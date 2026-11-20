@@ -4784,3 +4784,25 @@ Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
 - **The comment beside the 768 rule in `styles.css`** («at any width one of the two is there») is false on the board at
   ≥768, where neither the switcher nor the menu row draws — say «in the shared bar» (release-reviewer, phone-row
   review 2).
+
+### Left by TAS-505 pre-build (the company work export, 2026-11-20)
+
+Non-blocking notes from the pre-build verdicts (`docs/ai/reviews/TAS-505/`, git-ignored) and the residuals the build
+accepts on purpose. Backend asks A150–A159 are on [TAS-372](https://jira.ozero.dev/browse/TAS-372) (comment 15121), A151
+also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE «TAS-505».
+
+- **The strip does not show that it scrolls, now with up to six sections** (Company after the sibling merges: 652 wide;
+  a seventh, TAS-506, 784): the current item lands flush against the strip's edge and reads as the last one. Smallest
+  fix `scroll-padding-inline:12px` on `.area-rail` in strip mode, so `scrollIntoView` leaves a peek of the next item —
+  a shared §5.8 change for Admin, Settings and Company, with the existing strip-scroll entries above (art-director N1).
+- **The archive is held whole in memory** (the download is a bearer-header fetch): an export with attachments can reach
+  gigabytes and kill the tab; the UI's only answer is «The archive didn't finish downloading.» Removal: ask A158(b), a
+  single-use download ticket so the browser streams to disk (art-director N2, api-contract-guard N1).
+- **The §4.37 poll window (5 minutes) may be short for a large company** — «Check again» covers it; the numbers may be
+  tuned without a design change (art-director N3).
+- **A lost 202 followed by a reload leaves an invisible export**, and the next press makes a second one: the
+  Idempotency-Key is deliberately not persisted (a duplicate is a wasted build, not a second company). Removal: ask A152
+  (api-contract-guard N2).
+- **Develop's content-closed refusal is `READ_ONLY` + one reason**, which the session layer does not take as the
+  «content closed» mark (A2c / A35, TAS-537's to reconcile); the export section's own lines classify it by reasons and
+  are right either way.
