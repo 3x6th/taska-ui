@@ -25,7 +25,7 @@ import {
  * for one company can be on screen under another's.
  *
  * Outside every company — `/login`, `/invite`, `/auth/callback`,
- * `/companies` — the router has no prefix. Crossing the line is `go`: it
+ * `/companies` and (TAS-503) `/join` — the router has no prefix. Crossing the line is `go`: it
  * writes the history entry React Router would have written and announces it
  * the way the browser announces Back, so the router in charge picks it up, or
  * a new one is mounted for the new prefix.
@@ -115,7 +115,7 @@ export function AddressLink({
 }
 
 /**
- * Inside a company, one of the four routes outside every company was asked
+ * Inside a company, one of the routes outside every company was asked
  * for — `navigate("/login")` from code that does not know about companies.
  * The same entry is moved out of the prefix, router state and all.
  */
