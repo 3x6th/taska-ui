@@ -1,6 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
+import { holdCompanyInviteToken, previewHeldInvite, resetCompanyInvite } from "../lib/companyInviteLink";
 import { companiesHarness } from "../test/companiesHarness";
 import { LoginScreen } from "./LoginScreen";
 
@@ -84,5 +87,89 @@ describe("signing in to the companies build", () => {
     expect(state.calls).toEqual(["signIn"]);
     expect(go).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Email")).toHaveValue("anna@example.com");
+  });
+});
+
+/* ------------------------------------------- a company invitation (TAS-503) */
+
+const JOIN_TOKEN = "mock-join-tom-00000000000000000000000000000";
+const joinPreview = { tenantName: "Globex", invitedEmailMasked: "t•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+
+function Join() {
+  const location = useLocation();
+  return <span data-testid="join">{JSON.stringify(location.state)}</span>;
+}
+
+function renderLogin(state: unknown, companies = true) {
+  const routes = (
+    <Routes>
+      <Route path="/login" element={<LoginScreen {...props} initialMode="signin" />} />
+      <Route path="/join" element={<Join />} />
+    </Routes>
+  );
+  if (companies) {
+    const harness = companiesHarness({ path: "/login", state });
+    render(routes, { wrapper: harness.wrapper });
+    return harness;
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[{ pathname: "/login", state }]}>{routes}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return null;
+}
+
+describe("signing in for a company invitation (TAS-503, §4.41)", () => {
+  beforeEach(async () => {
+    resetCompanyInvite();
+    holdCompanyInviteToken(JOIN_TOKEN);
+    previewHeldInvite(async () => joinPreview);
+    await waitFor(() => undefined);
+  });
+  afterEach(() => resetCompanyInvite());
+
+  it("says what the sign-in is for, tied to Email, with focus there — from the invitation held in memory", async () => {
+    renderLogin({ from: "/join" });
+    const notice = await screen.findByText("Sign in as t•••@example.com to join Globex.");
+    expect(notice).toHaveClass("auth-notice");
+    await waitFor(() => expect(screen.getByLabelText("Email")).toHaveFocus());
+    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("Sign in as t•••@example.com to join Globex.");
+  });
+
+  it("returns to /join with a replace, past the company step: no list read, no company chosen", async () => {
+    const harness = renderLogin({ from: "/join" });
+    await screen.findByText("Sign in as t•••@example.com to join Globex.");
+    await submit();
+    await waitFor(() => expect(state.calls).toEqual(["signIn", "getCurrentUser"]));
+    for (const release of state.release) release();
+    expect(await screen.findByTestId("join")).toHaveTextContent('{"afterSignIn":true}');
+    expect(harness?.go).not.toHaveBeenCalled();
+  });
+
+  it("after a new account: Email filled from the answer, focus in Password, the notice tied to it", async () => {
+    renderLogin({ from: "/c/u/projects", accountReady: { company: "Umbrella", email: "lena@example.com" } });
+    expect(await screen.findByText("Your account is ready. Sign in to open Umbrella.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue("lena@example.com");
+    const password = screen.getByLabelText("Password", { selector: "input" });
+    await waitFor(() => expect(password).toHaveFocus());
+    expect(password).toHaveAccessibleDescription("Your account is ready. Sign in to open Umbrella.");
+  });
+
+  it("without the address, the notice is tied to Email and focus goes there", async () => {
+    renderLogin({ accountReady: { company: "Umbrella", email: null } });
+    await screen.findByText("Your account is ready. Sign in to open Umbrella.");
+    await waitFor(() => expect(screen.getByLabelText("Email")).toHaveFocus());
+    expect(screen.getByLabelText("Email")).toHaveValue("");
+  });
+
+  it("today's build reads none of it: no notice, no prefill", async () => {
+    renderLogin({ from: "/join", accountReady: { company: "Umbrella", email: "lena@example.com" } }, false);
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    expect(screen.queryByText(/Sign in as t•••@example\.com/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your account is ready/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue("");
+    expect(document.querySelector(".auth-notice")).toBeNull();
   });
 });
