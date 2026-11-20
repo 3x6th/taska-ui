@@ -2550,6 +2550,65 @@ Everything below is the entry as it stood, in the past tense.
   owners cannot pick a transfer recipient and its members cannot reach Leave under a pause.
 - **Removal:** delete with the flag, after the probe.
 
+### TAS-503: accepting a company invitation ships ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; both unchanged at develop `a0499412`, schemas
+  included; none in `openapi.yml`): `POST /api/v1/tenant-invitations/preview` (previewTenantInvitation, x-policy
+  INVITATION_BEARER_LIMITED, sent with no credential), `POST /api/v1/tenant-invitations/accept` (acceptTenantInvitation,
+  VERIFIED_INVITEE; the account web session for an existing identity, no credential for a new one). Reused:
+  `listTenants` (refreshed after a 200), `createTenantSession` (Open company), web-session start and revoke (sign in,
+  switch account). Backend: TAS-335 (create and its email), TAS-336 (preview and accept), TAS-339 (resend, revoke,
+  expiry) — none started, no PR; develop has no code for either route.
+- **Observed (2026-11-20, no token, body `{}`, api-contract-guard):** preview 404 "No static resource"
+  (`f4b349d4-6323-447c-8919-729bf497176f`), accept 404 (`6c371d6b-466d-4c84-abbc-79088ab09eec`); control
+  `GET /api/v1/projects` 401 (`79c01bfa-6c68-4d76-b47f-f831133057ad`).
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. DESIGN.md §4.41.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - The email carries `<origin>/join?token=<t>`: a second accept-URL setting beside notification-service's
+    `notification.invitation.accept-url`, validated the same way. Removal: ask A127.
+  - `requiresAccount: true` means an identity already exists for the invited address (sign in with it), `false` the
+    new-identity form; any non-boolean makes the preview unusable. Read from the schema's own description («Existing
+    identity requires…»); about 75% sure. Removal: ask A128.
+  - Dead links: malformed 400 `VALIDATION_FAILED`; unknown, replaced by resend or revoked 404 `RESOURCE_NOT_FOUND`;
+    accepted 409 `INVALID_STATE`; expired 422 `INVITATION_EXPIRED` — the same on both routes. Removal: ask A129.
+  - A valid session for another address is 422 `INVITATION_EMAIL_MISMATCH`; 401 only for a missing or invalid credential
+    (contracts §2 line 66 says «401/403», §6 says 422). Removal: ask A130 — **a precondition for the flag**: a 401 to a
+    valid session would refresh, retry, get 401 again and sign every tab out.
+  - A reload after a lost answer shows «already accepted» (409), not the earlier result, unless the same key is resent in
+    the same tab. Removal: ask A131 (replay to `accepted_by`).
+  - Granted projects are counts by role with no names, skipped ones a count per reason; no read to name them. Removal:
+    ask A132.
+  - A pause or block is learnt only at Join, from the code (`READ_ONLY` / `CAPABILITY_DISABLED`); `reasons` pick the
+    sentence when present, a general sentence otherwise. Removal: ask A133.
+  - `PROJECT_UNAVAILABLE` is an archived project; `SENDER_PERMISSION_LOST` is reachable only by a mock hook, since B03
+    revokes the whole invitation when the sender loses admin. Removal: ask A134.
+  - Accept is 200 only; any other 2xx is «not confirmed» and retried with the same key; preview takes a fresh key per
+    send; no 202 is expected. Removal: ask A135.
+  - The terms checkbox agrees to a document that does not exist yet; no link. Removal: ask A136 (a release blocker the
+    day the flag goes on at the stand).
+  - The client's own rules (not compensations): the token lives in memory only and a reload loses it; a new-identity
+    accept never carries and never signs out a foreign session — the reader signs out by «Sign in» after success;
+    `invitedEmailMasked` is printed as sent and never compared; expiry is never computed from `expiresAt`.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v6`): the codes above; the
+  order of checks — accept: key format, body shape, bearer, token lookup, receipt, `refuseNext`, invitation state,
+  identity, company (DELETED/DELETING 404, not ACTIVE 409, INVITE_ACCEPT restrictions 403 `READ_ONLY` with the blocking
+  reasons in §3's order), effect; preview: key, body, lookup, `refuseNext`, state, company deleted 404, 200 with the
+  address masked like `maskedDestination`; tokens kept in state (never on the wire) and rotated by resend; receipts
+  stored durably as a digest of the canonical body (the password and token never stored in clear), same key and body →
+  the stored 200 even after acceptance, same key and another body → 409 `IDEMPOTENCY_CONFLICT`, a new key after
+  acceptance → 409 `INVALID_STATE` with no membership, seat or grant change; preview never refused by a restriction;
+  financial READ_ONLY (PAYMENT_EXPIRED, OVER_QUOTA) accepted on the old reservation; both web-session kinds accepted for
+  an existing identity; a new-identity accept for an address that has an account → 401; a REMOVED member's row reused
+  without its old project rows; grants re-checked at accept time (missing project → PROJECT_REMOVED, archived →
+  PROJECT_UNAVAILABLE); new accounts kept durably (never their password) so sign-in finds them after a reload and in
+  other tabs; hooks `loseAnswer`, `refuseNext`, `delayMs` and `acceptSkips` for both operations.
+- **Turning the flag on** additionally needs TAS-335, TAS-336 and TAS-339 on the gateway, the stand's company accept URL
+  (A127), and **asks A128, A129 and A130 answered**. The enabling PR carries the stand probe: invite → reserved + 1;
+  preview with no credential → 200; existing-identity accept → used + 1, reserved − 1; reload and accept with a new key
+  → no change; wrong account → 422 and no sign-out; revoke, and resend → the old link dead, `expiresAt` unchanged;
+  paused company → refused; OVER_QUOTA → accepted.
+- **Removal:** delete with the flag, after the probe.
+
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
 
 - **Endpoints:** `GET /api/v1/users/me` (`ValidateAccessTokenResponseDto`);
