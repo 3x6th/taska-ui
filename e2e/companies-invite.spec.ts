@@ -1,0 +1,284 @@
+import { expect, test, type Page } from "@playwright/test";
+import { B2B, COMPANY, companyPath, setHooks, signIn } from "./companiesFixtures";
+
+/*
+ * Accepting a company invitation (TAS-503, DESIGN.md §4.41) on the third e2e
+ * server's mock, the companies build: the story's acceptance criteria — the
+ * right new or existing account accepts once, without a second seat; a wrong
+ * account, an expired, revoked or used link, and a paused or blocked company
+ * are clear refusals with no success; a financial READ_ONLY still accepts; a
+ * lost answer and a reload make no second membership; the granted and skipped
+ * projects are the server's. And the flag-off build, on the first server:
+ * `/join` is no route, and the platform's `?token=` landing is what it was.
+ *
+ * The links' tokens are `MOCK_TENANT_INVITATION_TOKENS`
+ * (src/api/mock/MockTenantServer.ts), copied rather than imported, as the
+ * fixture ids are.
+ */
+
+const token = (name: string) => `mock-join-${name}-`.padEnd(43, "0");
+const TOKEN = {
+  kai: token("kai"),
+  zoe: token("zoe"),
+  lena: token("lena"),
+  nina: token("nina"),
+  tom: token("tom"),
+  ines: token("ines"),
+  hana: token("hana"),
+  rita: token("rita"),
+  annaGlobex: token("anna-globex"),
+};
+const STRONG = "a password long enough";
+
+const joinUrl = (value: string) => `${B2B}/join?token=${value}`;
+const heading = (page: Page) => page.getByRole("heading", { level: 1 });
+
+/** The sign-in form the card already shows: fills it and sends. */
+async function signInHere(page: Page, email: string) {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
+  await page.locator("form button[type=submit]").click();
+}
+
+/** The new account's three answers, filled. */
+async function fillNewAccount(page: Page, name: string) {
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("New password").fill(STRONG);
+  await page.getByLabel("I agree to Taska’s terms of service.").check();
+}
+
+test("a signed-in account joins: the granted projects counted by role, the skipped ones by reason, then the company", async ({ page }) => {
+  await signIn(page, "nina@example.com");
+  await expect(page.getByRole("heading", { name: "You’re not in a company yet" })).toBeVisible();
+  await page.goto(joinUrl(TOKEN.nina));
+  // The token never stays in the address.
+  await expect(page).toHaveURL(`${B2B}/join`);
+  await expect(heading(page)).toHaveText("You’re invited to join Globex");
+  await expect(page).toHaveTitle("Globex — Taska");
+  await expect(page.getByText(/^This invitation is for n•••@example\.com and expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/)).toBeVisible();
+  await expect(page.locator(".join-session")).toHaveText("You’re signed in as nina@example.com.");
+  await expect(page.getByText("Not your email address? Ask the person who invited you to invite the right one.")).toBeVisible();
+  // The first screen of a tab takes no focus (§4.41).
+  await expect(heading(page)).not.toBeFocused();
+
+  await page.getByRole("button", { name: "Join company" }).click();
+  await expect(heading(page)).toHaveText("You joined Globex");
+  await expect(heading(page)).toBeFocused();
+  await expect(page.getByText("You’re a Member: you work in the projects you’re added to.")).toBeVisible();
+  await expect(page.locator(".join-projects")).toHaveText("You were added to 2 projects: 1 as Member, 1 as Viewer.");
+  await expect(page.locator(".join-skipped li")).toHaveText([
+    "1 project from the invitation no longer exists.",
+    "1 project from the invitation isn’t available right now.",
+    "You weren’t added to those projects. A company admin can add you later.",
+  ]);
+  await expect(page.getByText("Not your email address?")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open company" }).click();
+  await expect(page).toHaveURL(companyPath(COMPANY.globex));
+  await expect(page.locator("button.project-card .key-badge")).toHaveText(["OPS", "WEB"]);
+});
+
+test("signed out: Sign in to join, back on /join with focus on the heading, then Join — no projects, still joined", async ({ page }) => {
+  await page.goto(joinUrl(TOKEN.tom));
+  await expect(heading(page)).toHaveText("You’re invited to join Globex");
+  await expect(page.locator(".join-session")).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in to join" }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  const notice = page.locator(".auth-notice");
+  await expect(notice).toHaveText("Sign in as t•••@example.com to join Globex.");
+  await expect(page.getByLabel("Email")).toBeFocused();
+  await expect(page.getByLabel("Email")).toHaveAttribute("aria-describedby", (await notice.getAttribute("id")) ?? "");
+
+  await signInHere(page, "tom@example.com");
+  await expect(page).toHaveURL(`${B2B}/join`);
+  await expect(heading(page)).toHaveText("You’re invited to join Globex");
+  await expect(heading(page)).toBeFocused();
+  await expect(page.locator(".join-session")).toHaveText("You’re signed in as tom@example.com.");
+  await page.getByRole("button", { name: "Join company" }).click();
+  await expect(heading(page)).toHaveText("You joined Globex");
+  await expect(page.locator(".join-projects")).toHaveText("You’re not in any projects yet. A company admin can add you to them.");
+  await expect(page.locator(".join-skipped")).toHaveCount(0);
+});
+
+test("a new identity: the form's checks, Create account and join, then Sign in lands in the company", async ({ page }) => {
+  await page.goto(joinUrl(TOKEN.lena));
+  await expect(heading(page)).toHaveText("You’re invited to join Umbrella");
+  await expect(page.getByLabel("Name")).not.toBeFocused();
+  await expect(page.getByText("At least 12 characters.")).toBeVisible();
+
+  const create = page.getByRole("button", { name: "Create account and join" });
+  await create.click();
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
+  await page.getByLabel("Name").fill("Lena Petrova");
+  await page.getByLabel("New password").fill("too short");
+  await create.click();
+  await expect(page.getByLabel("New password")).toBeFocused();
+  await expect(page.getByLabel("New password")).toHaveAttribute("aria-invalid", "true");
+  await page.getByLabel("New password").fill(STRONG);
+  await create.click();
+  const terms = page.getByLabel("I agree to Taska’s terms of service.");
+  await expect(terms).toBeFocused();
+  await expect(page.getByText("Agree to the terms to create your account.")).toBeVisible();
+  await terms.check();
+  await expect(page.getByText("Agree to the terms to create your account.")).toHaveCount(0);
+  await create.click();
+
+  await expect(heading(page)).toHaveText("You joined Umbrella");
+  await expect(page.locator(".join-projects")).toHaveText("You were added to 1 project as a Viewer.");
+  await expect(page.locator(".join-session")).toHaveText("Your account is ready. Sign in as lena@example.com to open Umbrella.");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.locator(".auth-notice")).toHaveText("Your account is ready. Sign in to open Umbrella.");
+  await expect(page.getByLabel("Email")).toHaveValue("lena@example.com");
+  await expect(page.getByLabel("Password", { exact: true })).toBeFocused();
+  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
+  await page.locator("form button[type=submit]").click();
+  await expect(page).toHaveURL(companyPath(COMPANY.umbrella));
+  await expect(page.locator("button.project-card .key-badge")).toHaveText(["RND"]);
+});
+
+test("a new identity beside a foreign session: said, not signed out by the accept; Sign in logs out first", async ({ page }) => {
+  await signIn(page, "anna@example.com");
+  await expect(page).not.toHaveURL(`${B2B}/login`);
+  await page.goto(joinUrl(TOKEN.lena));
+  await expect(page.locator(".join-session")).toHaveText(
+    "You’re signed in as anna@example.com. The new account will be separate — you’ll sign in to it next.",
+  );
+  await fillNewAccount(page, "Lena Petrova");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(heading(page)).toHaveText("You joined Umbrella");
+  // Anna's session is still there: nothing sent it, nothing signed it out.
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).not.toBeNull();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.getByLabel("Email")).toHaveValue("lena@example.com");
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
+test("the wrong account: Anna opens Nina's link — refused in the session line's place, then Log out and switch account", async ({ page }) => {
+  await signIn(page, "anna@example.com");
+  await expect(page).not.toHaveURL(`${B2B}/login`);
+  await page.goto(joinUrl(TOKEN.nina));
+  await page.getByRole("button", { name: "Join company" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "You’re signed in as anna@example.com, and this invitation is for another address, so you didn’t join Globex.",
+  );
+  await expect(page.getByText("You joined")).toHaveCount(0);
+  const switchAccount = page.getByRole("button", { name: "Log out and switch account" });
+  await expect(switchAccount).toBeFocused();
+  await expect(page.getByRole("button", { name: "All companies" })).toBeVisible();
+  await switchAccount.click();
+
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.locator(".auth-notice")).toHaveText("Sign in as n•••@example.com to join Globex.");
+  await expect(page.getByLabel("Email")).toBeFocused();
+  await signInHere(page, "nina@example.com");
+  await expect(page).toHaveURL(`${B2B}/join`);
+  await page.getByRole("button", { name: "Join company" }).click();
+  await expect(heading(page)).toHaveText("You joined Globex");
+});
+
+test("dead links: expired, revoked, unknown, already accepted, incomplete, and none at all", async ({ page }) => {
+  const cases: Array<[string, string, string]> = [
+    [TOKEN.zoe, "This invitation has expired", "Ask the person who invited you to invite you again."],
+    [
+      TOKEN.rita,
+      "This invitation link doesn’t work",
+      "It was revoked, replaced by a newer email, or already accepted. If you already joined, sign in to open it; otherwise ask the person who invited you to invite you again.",
+    ],
+    [
+      "x".repeat(43),
+      "This invitation link doesn’t work",
+      "It was revoked, replaced by a newer email, or already accepted. If you already joined, sign in to open it; otherwise ask the person who invited you to invite you again.",
+    ],
+    [TOKEN.annaGlobex, "This invitation was already accepted", "If you accepted it, sign in to open the company."],
+    [
+      "short",
+      "This invitation link is incomplete",
+      "Open it again from your invitation email. If your email app breaks the link, copy all of it into the address bar.",
+    ],
+  ];
+  for (const [value, title, text] of cases) {
+    await page.goto(joinUrl(value));
+    await expect(heading(page)).toHaveText(title);
+    await expect(page.locator(".auth-text")).toHaveText(text);
+    await expect(page.getByRole("button", { name: /Join|Create account/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page).toHaveTitle("Company invitation — Taska");
+  }
+  await page.goto(`${B2B}/join`);
+  await expect(heading(page)).toHaveText("Open your invitation link");
+  await expect(page.locator(".auth-text")).toHaveText(
+    "A company invitation opens from the link in its email. If you already accepted it, sign in to open the company.",
+  );
+});
+
+test("a paused and a blocked company refuse with the form kept; the invitation is not used up", async ({ page }) => {
+  await page.goto(joinUrl(TOKEN.ines));
+  await expect(heading(page)).toHaveText("You’re invited to join Initech");
+  await fillNewAccount(page, "Ines Duarte");
+  const create = page.getByRole("button", { name: "Create account and join" });
+  await create.click();
+  await expect(page.getByRole("alert")).toHaveText(
+    /^Initech is paused, so no one can join it right now\. Your invitation isn’t used up — it still expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/,
+  );
+  await expect(create).toBeFocused();
+  await expect(page.getByLabel("Name")).toHaveValue("Ines Duarte");
+  await expect(page.getByLabel("Name")).not.toHaveAttribute("readonly");
+  await expect(page.getByText("You joined")).toHaveCount(0);
+
+  await page.goto(joinUrl(TOKEN.hana));
+  await fillNewAccount(page, "Hana Sato");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page.getByRole("alert")).toHaveText(/^Taska has blocked Hooli, so no one can join it right now\. Your invitation isn’t used up/);
+  // Still pending: the link previews the same after the refusal.
+  await page.goto(joinUrl(TOKEN.hana));
+  await expect(heading(page)).toHaveText("You’re invited to join Hooli");
+});
+
+test("a financial READ_ONLY (the restrict hook's PAYMENT_EXPIRED) does not stop a valid invitation", async ({ page }) => {
+  await page.goto(joinUrl(TOKEN.lena));
+  await expect(heading(page)).toHaveText("You’re invited to join Umbrella");
+  await setHooks(page, { restrict: { [COMPANY.umbrella]: ["PAYMENT_EXPIRED"] } });
+  await fillNewAccount(page, "Lena Petrova");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(heading(page)).toHaveText("You joined Umbrella");
+});
+
+test("a lost answer: Try again confirms it once; the link reopened is «already accepted»; seats 5 used, Kai once in Members", async ({ page }) => {
+  await page.goto(joinUrl(TOKEN.kai));
+  await expect(heading(page)).toHaveText("You’re invited to join Northwind");
+  await setHooks(page, { loseAnswer: ["acceptTenantInvitation"] });
+  await fillNewAccount(page, "Kai Lindqvist");
+  const create = page.getByRole("button", { name: "Create account and join" });
+  await create.click();
+  await expect(page.getByRole("alert")).toHaveText("Taska couldn’t confirm your account was created. Try again — it won’t create a second one.");
+  // Until a definite answer the fields are read-only and the checkbox disabled (§4.41).
+  await expect(page.getByLabel("Name")).toHaveAttribute("readonly", "");
+  await expect(page.getByLabel("I agree to Taska’s terms of service.")).toBeDisabled();
+  await create.click();
+  await expect(heading(page)).toHaveText("You joined Northwind");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+
+  await page.goto(joinUrl(TOKEN.kai));
+  await expect(heading(page)).toHaveText("This invitation was already accepted");
+
+  await signIn(page, "anna@example.com");
+  await expect(page).not.toHaveURL(`${B2B}/login`);
+  await page.goto(companyPath(COMPANY.northwind, "/settings/members"));
+  // Five used, none reserved: Kai's reservation became his seat, once.
+  await expect(page.locator(".company-seats")).toContainText("All 5 seats are in use");
+  await expect(page.locator(".company-seats")).not.toContainText("held by");
+  await expect(page.locator(".company-member-row").filter({ hasText: "kai@example.com" })).toHaveCount(1);
+  await expect(page.getByText("Pending invitations")).toHaveCount(0);
+});
+
+test("the flag-off build: /join is no route, and a ?token= on it is still the platform invitation's", async ({ page }) => {
+  await page.goto("/join");
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await page.goto(`/join?token=${TOKEN.kai}`);
+  await expect(page).toHaveURL(/\/invite$/);
+  await expect(page.getByRole("tab", { name: "Accept invite" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Create account and join")).toHaveCount(0);
+});
