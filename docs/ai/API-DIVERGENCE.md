@@ -2504,7 +2504,7 @@ Everything below is the entry as it stood, in the past tense.
   `application/zip`). No list operation exists. Not called: `getTenantCapabilities` (gateway `openapi.yml`), which never
   carries `export.*` (below). Backend: TAS-372 (To Do, no code — only the blueprint and `docs/b2b/contracts/b2b.proto`
   CreateTenantExport / GetTenantExport / DownloadTenantExport → `stream DownloadChunk`); platform flag `EXPORT`, default
-  true (D101/D102), owner issue-service (`tenant-service/PLATFORM-FLAGS.md:18`). DESIGN.md §4.44.
+  true (D101/D102), owner issue-service (`tenant-service/PLATFORM-FLAGS.md:18`). DESIGN.md §4.46.
 - **Observed (2026-11-20, no token):** all three answer 404 "No static resource" — orchestrator 20:07Z: create
   `b3de6067-43cb-4751-82bf-c353dc052948`, get `13ffc176-1200-4e07-b928-cffa0c136d1c`, content
   `ea39b1c0-2c53-4175-bc5c-e106c49b9d6c`; api-contract-guard 20:19Z with UUID paths: create
