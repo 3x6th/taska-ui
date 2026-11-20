@@ -2572,7 +2572,7 @@ Everything below is the entry as it stood, in the past tense.
   - Dead links: malformed 400 `VALIDATION_FAILED`; unknown, replaced by resend or revoked 404 `RESOURCE_NOT_FOUND`;
     accepted 409 `INVALID_STATE`; expired 422 `INVITATION_EXPIRED` — the same on both routes. Removal: ask A129.
   - A valid session for another address is 422 `INVITATION_EMAIL_MISMATCH`; 401 only for a missing or invalid credential
-    (contracts §2 line 66 says «401/403», §6 says 422). Removal: ask A130 — **a precondition for the flag**: a 401 to a
+    (contracts §5, the policy paragraph, says «401/403»; §6 says 422). Removal: ask A130 — **a precondition for the flag**: a 401 to a
     valid session would refresh, retry, get 401 again and sign every tab out.
   - A reload after a lost answer shows «already accepted» (409), not the earlier result, unless the same key is resent in
     the same tab. Removal: ask A131 (replay to `accepted_by`).
@@ -2607,6 +2607,7 @@ Everything below is the entry as it stood, in the past tense.
   preview with no credential → 200; existing-identity accept → used + 1, reserved − 1; reload and accept with a new key
   → no change; wrong account → 422 and no sign-out; revoke, and resend → the old link dead, `expiresAt` unchanged;
   paused company → refused; OVER_QUOTA → accepted.
+- **Asks:** A127–A136 on TAS-336 (comment 15107).
 - **Removal:** delete with the flag, after the probe.
 
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log

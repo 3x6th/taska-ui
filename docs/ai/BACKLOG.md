@@ -4815,7 +4815,7 @@ into the fix round.
 ### Left by TAS-503 pre-build (accepting a company invitation, B2B blueprint `758f8fc6`, 2026-11-20)
 
 From the api-contract-guard design and the art-director ruling (`docs/ai/reviews/TAS-503/`, git-ignored). Backend asks
-A127–A136 go to Jira as one comment on TAS-336.
+A127–A136 went to Jira as one comment on TAS-336 (comment 15107).
 
 - **«Invited by your team?» on the companies build's `/login`** — the Create account hint says «team», which §4.33 bans
   in that build; suggested «Invited to a company? Use the link in your invitation email instead.» Ride with the next
