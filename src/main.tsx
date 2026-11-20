@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, HashRouter } from "react-router-dom";
 import { AccountClientProvider, CompanyRouter } from "./components/CompanyRouter";
 import { ROUTER_MODE } from "./lib/appLinks";
+import { captureCompanyInviteLink } from "./lib/companyInviteLink";
 import { captureInviteLink } from "./lib/inviteLink";
 import { captureOAuthCallback } from "./lib/oauthCallback";
 import { createQueryClient } from "./lib/queryClient";
@@ -24,6 +25,12 @@ const Router = ROUTER_MODE === "hash" ? HashRouter : BrowserRouter;
 // with a one-time code, which is taken out here, held in memory, and the
 // address becomes the app's own callback route. Only on that path.
 captureOAuthCallback(window, import.meta.env.BASE_URL, ROUTER_MODE);
+
+// The companies build only (TAS-503, DESIGN.md §4.41): a company invitation's
+// email lands on `/join?token=…`; the token is held in memory and the address
+// becomes the app's `/join` route — before the platform capture below, which
+// then finds no token in it. Today's build never runs it.
+if (tenantsEnabled) captureCompanyInviteLink(window, import.meta.env.BASE_URL, ROUTER_MODE);
 
 // Before the router reads the address (TAS-208, DESIGN.md §4.27): the invitation
 // email's `?token=` is a query the hash build's router never sees, so it is

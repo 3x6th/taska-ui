@@ -16,6 +16,9 @@ export const COMPANIES_ROUTE = "/companies";
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
 
+/** A company invitation's landing (§4.41, TAS-503). Outside every company; the link's token never stays in the address. */
+export const JOIN_COMPANY_ROUTE = "/join";
+
 /**
  * Router state of a move from one card of the sign-in shell to another across
  * the company prefix (TAS-501, §3): the form's 202 to the company's address,
@@ -32,7 +35,7 @@ export const isContinuedShell = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as ContinuedShellState).continuedShell === true;
 
 /** The routes that live outside `/c/{companyId}` (§5.1). Everything else in the app lives inside it. */
-export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE];
+export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE, JOIN_COMPANY_ROUTE];
 
 /** Where a company's address opens when nothing more specific was asked for. */
 export const COMPANY_HOME = "/projects";
@@ -68,7 +71,7 @@ export function splitCompanyRoute(path: string): { companyId: string; rest: stri
   return { companyId, rest };
 }
 
-/** Whether an app path is one of the four that live outside the companies (§5.1). */
+/** Whether an app path is one of the five that live outside the companies (§5.1). */
 export function isOutsideCompanies(path: string): boolean {
   const pathname = pathnameOf(path);
   return OUTSIDE_COMPANY_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
@@ -77,7 +80,7 @@ export function isOutsideCompanies(path: string): boolean {
 /**
  * The path an address without a company would open inside one (§5.1:
  * «Адрес без префикса — замена на тот же путь в компании вкладки»), or `null`
- * for one that is not an in-company page: the four outside routes, `/admin`
+ * for one that is not an in-company page: the five outside routes, `/admin`
  * (absent in the companies build, §4.16) and anything unknown answer for
  * themselves.
  */

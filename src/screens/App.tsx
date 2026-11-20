@@ -13,7 +13,8 @@ import type { LoginRedirectState } from "../components/RequireSession";
 import { DEFAULT_SIGNED_IN_ROUTE, RequireSession } from "../components/RequireSession";
 import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
-import { CREATE_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "../lib/companies";
+import { CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "../lib/companies";
+import { holdCompanyInviteToken } from "../lib/companyInviteLink";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { AdminAuditSection } from "./admin/AdminAuditSection";
 import { AdminDataSection } from "./admin/AdminDataSection";
@@ -30,6 +31,7 @@ import { BoardScreen } from "./BoardScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
 import { IssueKeyScreen } from "./IssueKeyScreen";
+import { JoinCompanyScreen } from "./JoinCompanyScreen";
 import { LoginScreen } from "./LoginScreen";
 import { NotFoundScreen } from "./NotFoundScreen";
 import { ProjectsScreen } from "./ProjectsScreen";
@@ -88,12 +90,23 @@ export function App() {
   // any path. The first render under it does no harm: every route reads it as
   // an unknown parameter, and the replace lands before anything is asked.
   const routedInviteToken = inviteTokenIn({ search: location.search, hash: "" });
+  // The companies build only (TAS-503, §4.41): a token on `/join` is a company
+  // invitation's, held for that screen instead. Inside a company the entry is
+  // first moved out of the prefix, query and all (`LeaveCompanyPrefix`), and
+  // the router outside takes it from there. Today's build: `null`, unchanged.
+  const joinCompanyId = companies !== null && location.pathname === JOIN_COMPANY_ROUTE ? companies.companyId : undefined;
 
   useEffect(() => {
     if (routedInviteToken === null) return;
+    if (joinCompanyId !== undefined) {
+      if (joinCompanyId !== null) return;
+      holdCompanyInviteToken(routedInviteToken);
+      navigate(JOIN_COMPANY_ROUTE, { replace: true });
+      return;
+    }
     holdInviteToken(routedInviteToken);
     navigate("/invite", { replace: true });
-  }, [routedInviteToken, navigate]);
+  }, [routedInviteToken, joinCompanyId, navigate]);
 
   useEffect(() => {
     // A session dies in one place — a 401 the refresh could not repair — so it
@@ -151,6 +164,11 @@ export function App() {
                   </RequireSession>
                 }
               />
+              {/* TAS-503, §4.41: a company invitation — under neither guard, since
+                  it is opened signed out, signed in, or under somebody else's
+                  session, and the screen says which. Not one of `onAuthRoute`'s:
+                  an account session that dies here takes §5.1's way and comes back. */}
+              <Route path={JOIN_COMPANY_ROUTE} element={<JoinCompanyScreen {...screenProps} />} />
             </Route>
             <Route path="/invite" element={<LoginScreen {...screenProps} initialMode="invite" />} />
             <Route path="/auth/callback" element={<AuthCallbackScreen theme={theme} toggleTheme={toggleTheme} />} />

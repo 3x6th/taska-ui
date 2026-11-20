@@ -71,7 +71,9 @@ export default defineConfig(({ mode }) => {
       },
       // `dist/auth/callback/index.html`, byte-equal to the built `index.html`:
       // where a provider sign-in lands on Pages (TAS-426, scripts/callbackLanding.ts).
-      callbackLanding(),
+      // And `dist/join/index.html` in the companies build only, where a company
+      // invitation lands (TAS-503).
+      callbackLanding({ join: env.VITE_TASKA_TENANTS === "true" }),
     ],
     server: {
       port: 5173,
