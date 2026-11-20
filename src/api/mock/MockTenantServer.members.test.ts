@@ -118,8 +118,8 @@ describe("the fixtures (§7)", () => {
       expect(tenant).not.toHaveProperty("entitlementVersion");
       expect(tenant).not.toHaveProperty("quotaBreach");
     }
-    // v5 since TAS-512's fresh seed (the plans' usage and terms).
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(5);
+    // v6 since TAS-503's fresh seed (the invitations' links, the accounts they create).
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(6);
   });
 
   it("keeps TAS-500's directory: Northwind's ACTIVE people are Anna, Sofia and Tom", async () => {
@@ -140,7 +140,8 @@ describe("the fixtures (§7)", () => {
     ]);
     const globex = await inCompany("anna@example.com", MOCK_TENANT_IDS.globex);
     expect((await members(globex.api, MOCK_TENANT_IDS.globex)).length).toBe(2);
-    expect(await seats(globex.api, MOCK_TENANT_IDS.globex)).toEqual({ used: 2n, reserved: 0n, limit: 5n });
+    // TAS-503: Nina's and Tom's invitations hold two of Globex's seats (Rita's is revoked, Anna's accepted).
+    expect(await seats(globex.api, MOCK_TENANT_IDS.globex)).toEqual({ used: 2n, reserved: 2n, limit: 5n });
     expect(facts(await caught(invitations(globex.api, MOCK_TENANT_IDS.globex)))).toEqual({ status: 403, code: "SCOPE_DENIED" });
   });
 });

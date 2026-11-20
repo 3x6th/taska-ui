@@ -92,6 +92,7 @@ import type {
   MembershipPage,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import {
   ATTACHMENT_BUCKET,
   ATTACHMENT_MAX_SIZE_BYTES,
@@ -353,6 +354,8 @@ export interface MockTenantSeed {
     members: ReadonlyArray<readonly [string, ProjectRole]>;
     /** The first issue's number (default 1) — so a company's key can name the same issue number as another's. */
     firstNumber?: number;
+    /** Archived at this moment (TAS-503): a project an invitation's grant can name and acceptance skips. */
+    archivedAt?: string;
     issues: ReadonlyArray<{
       summary: string;
       issueType: IssueTypeCode;
@@ -4170,6 +4173,10 @@ export class MockTaskaStore {
         spec.members.map(([userId]) => userId),
         spec.createdAt,
       );
+      if (spec.archivedAt) {
+        project.archivedAt = spec.archivedAt;
+        project.updatedAt = spec.archivedAt;
+      }
       this.projects.push(project);
       this.membersByProject[project.id] = memberRows(project, spec.members);
       this.issueTypesByProject[project.id] = SEED_ISSUE_TYPES.map((type) => ({ ...type, generation: makeId("generation") }));
@@ -4281,6 +4288,57 @@ export class MockTaskaStore {
       }
     }
     for (const issue of this.issues) if (issue.assigneeId === userId) issue.assigneeId = null;
+  }
+
+  /**
+   * The account an address belongs to, compared trimmed and lower-cased,
+   * whatever its status — or `null` (TAS-503: what a company invitation's
+   * `requiresAccount` answers, api-contract-guard Q2). Never called in today's
+   * build.
+   */
+  accountIdByEmail(email: string): string | null {
+    const wanted = email.trim().toLowerCase();
+    return this.users.find((user) => user.email.trim().toLowerCase() === wanted)?.id ?? null;
+  }
+
+  /**
+   * An account a company invitation created (TAS-503), adopted by this store
+   * so it can sign in, be read and be named — `ACTIVE`, with a password the
+   * mock never keeps (its sign-in takes any). Once per id. Never called in
+   * today's build.
+   */
+  adoptAccount(account: { id: string; email: string; displayName: string }): void {
+    if (this.users.some((user) => user.id === account.id)) return;
+    this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
+  }
+
+  /**
+   * Where a company invitation's project grant stands at acceptance (TAS-503,
+   * api-contract-guard Q8): not in this store, archived, or open. Never called
+   * in today's build.
+   */
+  projectAvailability(projectId: string): "missing" | "archived" | "open" {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) return "missing";
+    return project.archivedAt ? "archived" : "open";
+  }
+
+  /**
+   * A project row an accepted company invitation grants (TAS-503): the person
+   * put on the project with the grant's role, outside the project's own ACL —
+   * the server's write, not a member's. A person already on it keeps the row
+   * they have. Never called in today's build.
+   */
+  grantCompanyProject(projectId: string, userId: string, role: ProjectRole): void {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) return;
+    const rows = this.membersByProject[projectId] ?? [];
+    if (rows.some((member) => member.userId === userId)) return;
+    this.membersByProject[projectId] = [
+      ...rows,
+      { userId, role, addedAt: now(), addedBy: userId, user: this.users.some((user) => user.id === userId) ? this.userSummary(userId) : undefined },
+    ];
+    if (!project.memberIds?.includes(userId)) project.memberIds = [...(project.memberIds ?? []), userId];
   }
 
   /**
@@ -9914,6 +9972,17 @@ export class MockTaskaApi implements TaskaApi {
 
   async getEntitlement(_tenantId: string): Promise<Entitlement> {
     throw new TenancyUnavailableError("getEntitlement");
+  }
+
+  // Accepting a company invitation (TAS-503): today's build has none, like the
+  // lists above — and its platform invitation (`previewInvitation`,
+  // `acceptInvitation`) is another route that this does not touch.
+  async previewTenantInvitation(_token: string): Promise<TenantInvitationPreview> {
+    throw new TenancyUnavailableError("previewTenantInvitation");
+  }
+
+  async acceptTenantInvitation(_input: AcceptTenantInvitationInput, _idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    throw new TenancyUnavailableError("acceptTenantInvitation");
   }
 
   async getMeta(): Promise<EnumDictionaries> {

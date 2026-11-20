@@ -125,6 +125,7 @@ import type {
   MembershipPage,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
 import type {
   AccessToken,
@@ -1600,6 +1601,20 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getEntitlement").getEntitlement(tenantId);
   }
 
+  /*
+   * Accepting a company invitation (TAS-503): the session layer picks each
+   * one's credential — none for the preview and for a new identity, the
+   * account's for an existing one. Today's build: no request.
+   */
+
+  async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
+    return this.companies("previewTenantInvitation").previewTenantInvitation(token);
+  }
+
+  async acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    return this.companies("acceptTenantInvitation").acceptTenantInvitation(input, idempotencyKey);
+  }
+
   /** The session layer, or the refusal today's build gives a company operation — without a request. */
   private companies(operation: string): WebSessionClient {
     if (this.web === null) throw new TenancyUnavailableError(operation);
@@ -1752,6 +1767,26 @@ export class RestTaskaApi implements TaskaApi {
       getSubscription: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/subscription`, {}, bearer, signal),
       // TAS-512.
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
+      // TAS-503. Both public (`security: []`); the status comes back beside the
+      // body — only a 200 is an answer. The accept's body is the session
+      // layer's, sent as given: `{token}`, or the four fields of a new identity.
+      previewTenantInvitation: async (token, idempotencyKey, signal) => {
+        const { status, data } = await this.transmit<unknown>(
+          "/tenant-invitations/preview",
+          { method: "POST", body: { token }, headers: key(idempotencyKey) },
+          null,
+          signal,
+        );
+        return { status, body: data };
+      },
+      acceptTenantInvitation: async (bearer, body, idempotencyKey) => {
+        const { status, data } = await this.transmit<unknown>(
+          "/tenant-invitations/accept",
+          { method: "POST", body, headers: key(idempotencyKey) },
+          bearer,
+        );
+        return { status, body: data };
+      },
     };
   }
 

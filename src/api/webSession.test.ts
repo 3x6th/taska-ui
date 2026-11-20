@@ -136,6 +136,19 @@ function fakeTransport() {
       tenantId, version: "3", planVersionId: "plan-free", coveragePeriodId: "period-1", validFrom: "2026-05-01T09:00:00Z", validUntil: "2026-12-07T09:00:00Z",
       restrictions: [], limits: [{ kind: "TASK_LIFETIME", limit: "50", unlimited: false }], features: ["projects.basic"], issuedAt: "2026-11-05T10:00:00Z",
     })),
+    // TAS-503.
+    previewTenantInvitation: vi.fn<B2bTransport["previewTenantInvitation"]>(async () => ({
+      status: 200,
+      body: { tenantName: "Northwind", invitedEmailMasked: "a•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true },
+    })),
+    acceptTenantInvitation: vi.fn<B2bTransport["acceptTenantInvitation"]>(async () => ({
+      status: 200,
+      body: {
+        membership: { id: "m-9", tenantId: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01", userId: USER, role: "MEMBER", state: "ACTIVE", isOwner: false, version: "1" },
+        grantedProjects: [],
+        skippedProjects: [],
+      },
+    })),
   };
 }
 
