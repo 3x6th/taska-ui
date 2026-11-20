@@ -46,8 +46,9 @@ test("AC1: a member of Globex sees its plan and usage — no price, payments or 
   await expect(page.getByText("The plan Globex is on and what it uses. Its price and payments are shown only to its owner.")).toBeVisible();
   await expect(labels(page)).toHaveText(["Plan", "Projects", "Seats", "Storage", "Issues per project"]);
   await expect(fact(page, "Plan")).toHaveText("Free · version 1");
-  // Globex's three projects against the FREE limit of 1 — said as the server counts them, nothing marked.
-  await expect(fact(page, "Projects")).toHaveText("3 used · 1 allowedArchived projects count too.");
+  // Globex's four projects against the FREE limit of 1 — said as the server counts them, nothing marked;
+  // since TAS-503 one of them is the archived ARC, which counts too.
+  await expect(fact(page, "Projects")).toHaveText("4 used · 1 allowedArchived projects count too.");
   await expect(fact(page, "Issues per project")).toHaveText("50 allowedDeleted issues still count.");
   await expect(page.locator(".company-plan")).not.toContainText("€");
   expect(await storedHooks(page)).toMatchObject({ refuseNext: { getSubscription: { code: "DEPENDENCY_UNAVAILABLE" } } });
