@@ -4827,3 +4827,12 @@ A127–A136 went to Jira as one comment on TAS-336 (comment 15107).
   (art-director note 2, with A128).
 - **The sign-in prefill after a new account is empty against the real backend** until `Membership.email` is filled
   (TAS-321, ask A19) (guard note 3).
+
+### Left by TAS-503 review (accepting a company invitation, build review of `565028f`, 2026-11-20)
+
+Non-blocking notes of the three roles (`docs/ai/reviews/TAS-503/`, git-ignored); the blockers and the cheap notes went
+into the fix round.
+
+- **A flag-on build ahead of deployment shows the generic «could not be opened» card** on the static 404; `isUndeployedRoute`
+  (`src/api/errors.ts`) could say «not available yet» instead. Moot once the flag waits for the routes, as it must
+  (api-contract-guard N3).

@@ -2562,19 +2562,27 @@ Everything below is the entry as it stood, in the past tense.
 - **Observed (2026-11-20, no token, body `{}`, api-contract-guard):** preview 404 "No static resource"
   (`f4b349d4-6323-447c-8919-729bf497176f`), accept 404 (`6c371d6b-466d-4c84-abbc-79088ab09eec`); control
   `GET /api/v1/projects` 401 (`79c01bfa-6c68-4d76-b47f-f831133057ad`).
-- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. DESIGN.md §4.41.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. DESIGN.md §4.44.
 - **What the UI assumes where the blueprint is silent — each removable:**
   - The email carries `<origin>/join?token=<t>`: a second accept-URL setting beside notification-service's
     `notification.invitation.accept-url`, validated the same way. Removal: ask A127.
   - `requiresAccount: true` means an identity already exists for the invited address (sign in with it), `false` the
     new-identity form; any non-boolean makes the preview unusable. Read from the schema's own description («Existing
     identity requires…»); about 75% sure. Removal: ask A128.
-  - Dead links: malformed 400 `VALIDATION_FAILED`; unknown, replaced by resend or revoked 404 `RESOURCE_NOT_FOUND`;
-    accepted 409 `INVALID_STATE`; expired 422 `INVITATION_EXPIRED` — the same on both routes. Removal: ask A129.
+  - Dead links: malformed 400 `VALIDATION_FAILED`; unknown, replaced by a resend, or revoked 404 `RESOURCE_NOT_FOUND`;
+    accepted 409 `INVALID_STATE`; expired 422 `INVITATION_EXPIRED` — the same on both routes. A 404 with any other code
+    is not a dead link. Today the stand answers both routes with the static-resource 404 (`code: NOT_FOUND`, «No static
+    resource …»; 2026-11-20, no token: `26f55cca-fdcc-4afc-8eea-4f43c99d6c46`, `75e4ec38-03e3-438a-ae3a-4ab3e91b1a27`).
+    The preview shows that as «could not be opened» and the accept as «You didn't join {Company}», each with the server's
+    words and the id. On accept, a 409 `INVALID_STATE` is read as «already accepted» whatever caused it, and the token is
+    forgotten. By the blueprint's lifecycle no other cause can meet a PENDING invitation: invitations exist only at an
+    ACTIVE company (D208), and ACTIVE leaves only for DELETING (state-machines.md:16), which revokes them (:130).
+    Removal: ask A129.
   - A valid session for another address is 422 `INVITATION_EMAIL_MISMATCH`; 401 only for a missing or invalid credential
     (contracts §5, the policy paragraph, says «401/403»; §6 says 422). Removal: ask A130 — **a precondition for the flag**: a 401 to a
     valid session would refresh, retry, get 401 again and sign every tab out.
-  - A reload after a lost answer shows «already accepted» (409), not the earlier result, unless the same key is resent in
+  - A reload, or leaving `/join` (signing out and back in included), after a lost answer shows «already accepted» (409),
+    not the earlier result, unless the same key is resent in
     the same tab. Removal: ask A131 (replay to `accepted_by`).
   - Granted projects are counts by role with no names, skipped ones a count per reason; no read to name them. Removal:
     ask A132.
@@ -2582,8 +2590,9 @@ Everything below is the entry as it stood, in the past tense.
     sentence when present, a general sentence otherwise. Removal: ask A133.
   - `PROJECT_UNAVAILABLE` is an archived project; `SENDER_PERMISSION_LOST` is reachable only by a mock hook, since B03
     revokes the whole invitation when the sender loses admin. Removal: ask A134.
-  - Accept is 200 only; any other 2xx is «not confirmed» and retried with the same key; preview takes a fresh key per
-    send; no 202 is expected. Removal: ask A135.
+  - Accept is 200 only. Any other 2xx is «not confirmed» and retried with the same key, and so is an existing identity's
+    401 that the session layer could not renew because the refresh got no answer (as for `createTenant`). The preview
+    takes a fresh key per send; no 202 is expected. Removal: ask A135.
   - The terms checkbox agrees to a document that does not exist yet; no link. Removal: ask A136 (a release blocker the
     day the flag goes on at the stand).
   - The client's own rules (not compensations): the token lives in memory only and a reload loses it; a new-identity
@@ -2592,16 +2601,22 @@ Everything below is the entry as it stood, in the past tense.
 - **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v6`): the codes above; the
   order of checks — accept: key format, body shape, bearer, token lookup, receipt, `refuseNext`, invitation state,
   identity, company (DELETED/DELETING 404, not ACTIVE 409, INVITE_ACCEPT restrictions 403 `READ_ONLY` with the blocking
-  reasons in §3's order), effect; preview: key, body, lookup, `refuseNext`, state, company deleted 404, 200 with the
+  reasons in §3's order), effect; at the effect, a person already ACTIVE or SUSPENDED in the company → 409
+  `INVALID_STATE` with the reservation kept. That is unreachable in the mock (create refuses a member's address, and
+  there is one PENDING invitation per address), and it is not the blueprint's rule, which takes no second seat and frees
+  the extra reservation (state-machines.md:34; ask A129). The not-ACTIVE 409 is unreachable too (above). Preview: key, body, lookup, `refuseNext`, state, company deleted 404, 200 with the
   address masked like `maskedDestination`; tokens kept in state (never on the wire) and rotated by resend; receipts
   stored durably as a digest of the canonical body (the password and token never stored in clear), same key and body →
-  the stored 200 even after acceptance, same key and another body → 409 `IDEMPOTENCY_CONFLICT`, a new key after
+  the stored 200 even after acceptance, without the access re-check contracts §7 makes (a member removed since still
+  gets the old answer), same key and another body → 409 `IDEMPOTENCY_CONFLICT`, a new key after
   acceptance → 409 `INVALID_STATE` with no membership, seat or grant change; preview never refused by a restriction;
   financial READ_ONLY (PAYMENT_EXPIRED, OVER_QUOTA) accepted on the old reservation; both web-session kinds accepted for
   an existing identity; a new-identity accept for an address that has an account → 401; a REMOVED member's row reused
   without its old project rows; grants re-checked at accept time (missing project → PROJECT_REMOVED, archived →
   PROJECT_UNAVAILABLE); new accounts kept durably (never their password) so sign-in finds them after a reload and in
-  other tabs; hooks `loseAnswer`, `refuseNext`, `delayMs` and `acceptSkips` for both operations.
+  other tabs; hooks `loseAnswer`, `refuseNext` and `delayMs` for both operations; `acceptSkips` (`{[projectId]: reason}`)
+  for the accept only; `restrict` and `paymentDispute` reach the accept too (`PAYMENT_EXPIRED` or `OVER_QUOTA` there
+  accepts; anything else refuses 403 `READ_ONLY`; `restrict` is the only way to `PENDING_FIRST_PAYMENT`, D208).
 - **Turning the flag on** additionally needs TAS-335, TAS-336 and TAS-339 on the gateway, the stand's company accept URL
   (A127), and **asks A128, A129 and A130 answered**. The enabling PR carries the stand probe: invite → reserved + 1;
   preview with no credential → 200; existing-identity accept → used + 1, reserved − 1; reload and accept with a new key
