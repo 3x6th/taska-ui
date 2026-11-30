@@ -377,6 +377,8 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
     const after = screen.getByRole("button", { name: "Try again" });
     expect(after).not.toHaveAttribute("aria-disabled");
     expect(after).not.toHaveClass("is-waiting");
+    // A refusal anew keeps «Try again» — and focus on it.
+    expect(after).toHaveFocus();
     expect(said()).toBe("");
     fireEvent.click(after);
     await act(async () => {
@@ -910,6 +912,146 @@ describe("a 404 nobody pressed for is said (§4.46 «Больше нет», art-
     });
     expect(statusLine()).toHaveTextContent("No longer available.");
     expect(said()).toBe("");
+  });
+});
+
+describe("focus when a control goes in the background (§4.46 «Фокус, когда контрол уходит в фоне»)", () => {
+  /** A start begun before a remount, picked up by the new section: its create answered, the read of its export still out. */
+  async function pickUpOut() {
+    const first = renderExport();
+    await waitFor(() => expect(startButton()).toHaveTextContent("Start export"));
+    const create = deferred<Wire>();
+    state.create = () => create.promise as unknown as Wire;
+    fireEvent.click(startButton());
+    await waitFor(() => expect(state.creates).toHaveLength(1));
+    first.unmount();
+    const pickUp = deferred<Wire>();
+    state.reads = [() => pickUp.promise as unknown as Wire];
+    renderExport();
+    await waitFor(() => expect(startButton()).toHaveAttribute("aria-disabled", "true"));
+    await act(async () => create.resolve(wire({ id: E1, state: "QUEUED" })));
+    await waitFor(() => expect(state.readCount).toBe(1));
+    return pickUp;
+  }
+
+  /** A first read refused 429 for 2 s, then `next` — the read after the wait. */
+  async function waitingRead(next: () => Wire) {
+    vi.useFakeTimers();
+    remember();
+    state.reads = [
+      () => {
+        throw refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 2 });
+      },
+      next,
+    ];
+    renderExport();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveAttribute("aria-disabled", "true");
+  }
+  const waitOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+
+  it("a picked-up start lands QUEUED with focus on Start: focus on the status line, not <body>, nothing said (B2)", async () => {
+    const pickUp = await pickUpOut();
+    fireEvent.keyDown(document, { key: "Tab" });
+    startButton().focus();
+    await act(async () => pickUp.resolve(wire({ id: E1, state: "QUEUED" })));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Queued."));
+    expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
+    expect(statusLine()).toHaveFocus();
+    expect(said()).toBe("");
+  });
+
+  it("a picked-up start lands QUEUED with focus on the checkbox: focus on the status line (B2)", async () => {
+    const pickUp = await pickUpOut();
+    fireEvent.keyDown(document, { key: "Tab" });
+    screen.getByRole("checkbox", { name: "Include attachments" }).focus();
+    await act(async () => pickUp.resolve(wire({ id: E1, state: "QUEUED" })));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Queued."));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(statusLine()).toHaveFocus();
+  });
+
+  it("while a picked-up start's export is read the checkbox is held: aria-disabled, a change not taken; let go when it lands (B2)", async () => {
+    const pickUp = await pickUpOut();
+    const box = screen.getByRole("checkbox", { name: "Include attachments" });
+    expect(box).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    // READY keeps the start block — and focus where it was.
+    box.focus();
+    await act(async () => pickUp.resolve(READY({ id: E1 })));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Ready to download."));
+    const after = screen.getByRole("checkbox", { name: "Include attachments" });
+    expect(after).toHaveFocus();
+    expect(after).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(after);
+    expect(after).toBeChecked();
+  });
+
+  it("a picked-up start lands with focus elsewhere: focus is not moved", async () => {
+    const pickUp = await pickUpOut();
+    const title = screen.getByRole("heading", { level: 1 });
+    title.focus();
+    await act(async () => pickUp.resolve(wire({ id: E1, state: "QUEUED" })));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Queued."));
+    expect(title).toHaveFocus();
+  });
+
+  it("focus on «Try again» through a 429 wait; the read after it answers READY: focus on the status line, nothing said (N6, W1)", async () => {
+    await waitingRead(() => READY());
+    fireEvent.keyDown(document, { key: "Tab" });
+    screen.getByRole("button", { name: "Try again" }).focus();
+    await waitOut();
+    expect(statusLine()).toHaveTextContent("Ready to download.");
+    expect(statusLine()).toHaveFocus();
+    expect(said()).toBe("");
+  });
+
+  it("focus on «Try again» through a 429 wait; the read after it is a 404: focus on «No longer available.», which focus reads — not said (N6, W2)", async () => {
+    await waitingRead(() => {
+      throw refusal(404, "RESOURCE_NOT_FOUND");
+    });
+    fireEvent.keyDown(document, { key: "Tab" });
+    screen.getByRole("button", { name: "Try again" }).focus();
+    await waitOut();
+    expect(statusLine()).toHaveTextContent("No longer available.");
+    expect(statusLine()).toHaveFocus();
+    expect(said()).toBe("");
+  });
+
+  it("the read after the wait is a content refusal — no line, no «Try again»: focus on the heading", async () => {
+    await waitingRead(() => {
+      throw refusal(403, "CAPABILITY_DISABLED", ["OWNER_PAUSE"]);
+    });
+    screen.getByRole("button", { name: "Try again" }).focus();
+    await waitOut();
+    expect(screen.getByText("Northwind is paused, so this export can’t be shown right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("focus on the refusal's id when the read after the wait is refused anew: the notice is drawn again — focus on the heading", async () => {
+    await waitingRead(() => {
+      throw refusal(503, "DEPENDENCY_UNAVAILABLE");
+    });
+    screen.getByRole("button", { name: /^Copy request id/ }).focus();
+    await waitOut();
+    expect(screen.getByRole("button", { name: "Copy request id rid-DEPENDENCY_UNAVAILABLE" })).not.toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("focus elsewhere through the wait is not moved", async () => {
+    await waitingRead(() => READY());
+    const title = screen.getByRole("heading", { level: 1 });
+    title.focus();
+    await waitOut();
+    expect(statusLine()).toHaveTextContent("Ready to download.");
+    expect(title).toHaveFocus();
   });
 });
 

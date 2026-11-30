@@ -133,6 +133,21 @@ const BOUNDARY_AGAIN_MS = 60_000;
  */
 const waitMs = (seconds: number) => Math.min(MAX_TIMER_MS, Math.max(0, seconds * 1000));
 
+/** Whether the start block is drawn (§4.46 «Состояния»): also under a running export while a 403 stands under its line. */
+function startDrawn(phase: Phase, slot: Slot): boolean {
+  switch (phase.kind) {
+    case "none":
+    case "gone":
+      return true;
+    case "refused":
+      return phase.reading === "denied";
+    case "shown":
+      return !isUnderWay(phase.export.state) || slot?.kind === "denied";
+    default:
+      return false;
+  }
+}
+
 function CompanyExport({ companyId }: { companyId: string }) {
   const company = useCompanyName(companyId);
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
@@ -186,6 +201,11 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const checkRef = useRef<HTMLButtonElement>(null);
   /** READY's row — Download, and Cancel in flight. */
   const actionsRef = useRef<HTMLDivElement>(null);
+  /** The start block — the checkbox, Start, the id of its refusal. */
+  const startRef = useRef<HTMLDivElement>(null);
+  /** A refused first read's notice (its id) and «Try again». */
+  const refusalRef = useRef<HTMLDivElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const startFailureRef = useRef<HTMLDivElement>(null);
   const downloadFailureRef = useRef<HTMLDivElement>(null);
 
@@ -208,10 +228,22 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
   const setPhase = useCallback((next: Phase) => {
-    // A change that takes READY's row away while focus is in it — a background
-    // read's EXPIRED, FAILED or 404 — would drop focus to <body>: it goes to
-    // the status line instead (N3), Cancel's claim on Download with it.
-    if (!(next.kind === "shown" && next.export.state === "READY") && actionsRef.current?.contains(document.activeElement)) {
+    // A change that takes away the control focus is on would drop focus to
+    // <body>: it goes to the status line instead, or to the heading when the
+    // next phase has none (§4.46 «Фокус, когда контрол уходит в фоне») —
+    // READY's row on a background EXPIRED, FAILED or 404 (N3, Cancel's claim
+    // on Download with it), the start block when a start picked up after a
+    // remount lands (B2), the read's refusal when the read after its wait
+    // answers (N6). Of the refusal only «Try again» outlives a refusal anew:
+    // its notice is drawn again by `at`. Every answer drawn clears the slot
+    // (`follow`), so the start is the table's without one.
+    const active = document.activeElement;
+    const loses = (block: HTMLElement | null, kept: boolean) => !kept && active !== null && block?.contains(active) === true;
+    if (
+      loses(actionsRef.current, next.kind === "shown" && next.export.state === "READY") ||
+      loses(startRef.current, startDrawn(next, null)) ||
+      loses(refusalRef.current, next.kind === "refused" && next.reading === "failed" && active === retryRef.current)
+    ) {
       cancelFocused.current = false;
       setFocusStatus((value) => value + 1);
     }
@@ -676,8 +708,9 @@ function CompanyExport({ companyId }: { companyId: string }) {
   };
 
   const onChoice = (checked: boolean) => {
-    // In flight the change is not taken (§4.46): the controlled box stays as it was.
-    if (creating) return;
+    // In flight — a start picked up after a remount too, until its export is
+    // read (B2) — the change is not taken (§4.46): the controlled box stays as it was.
+    if (creating || pickUp.current) return;
     unanswered.current = null;
     setChoice(checked);
   };
@@ -775,11 +808,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   }, [downloadNoteAt]);
 
   const blockShown = phase.kind === "loading" || phase.kind === "shown" || phase.kind === "gone" || phase.kind === "refused";
-  const startShown =
-    phase.kind === "none" ||
-    phase.kind === "gone" ||
-    (phase.kind === "refused" && phase.reading === "denied") ||
-    (shown !== null && (!isUnderWay(shown.state) || slot?.kind === "denied"));
+  const startShown = startDrawn(phase, slot);
   const primaryStart = !readyShown;
   const startLabel = phase.kind === "none" ? "Start export" : "Start a new export";
   const words: StatusWords | null = phase.kind === "gone" ? GONE_WORDS : shown !== null ? statusWords(shown) : null;
@@ -794,7 +823,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
             {phase.kind === "loading" ? (
               <ExportLoading />
             ) : phase.kind === "refused" ? (
-              <div className="company-export-refusal">
+              <div className="company-export-refusal" ref={refusalRef}>
                 {/* Found on arrival, not announced (§5.6); without the server's words, which may say «tenant». */}
                 <RefusalNotice error={phase.error} key={phase.at} note={phase.note} />
                 {phase.reading === "failed" ? (
@@ -802,6 +831,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
                     aria-disabled={retrying || retryWaiting || undefined}
                     className={`secondary-button compact-button company-export-retry${retryWaiting && !retrying ? " is-waiting" : ""}`}
                     onClick={() => void retry()}
+                    ref={retryRef}
                     type="button"
                   >
                     Try again
@@ -894,12 +924,12 @@ function CompanyExport({ companyId }: { companyId: string }) {
         ) : null}
 
         {startShown ? (
-          <div className={blockShown ? "company-export-start is-ruled" : "company-export-start"}>
+          <div className={blockShown ? "company-export-start is-ruled" : "company-export-start"} ref={startRef}>
             {readyShown ? <p className="company-export-replace">{REPLACE_TEXT}</p> : null}
             <label className="token-access-option company-export-option">
               <input
                 aria-describedby={descriptionId}
-                aria-disabled={creating || undefined}
+                aria-disabled={creating || pickingUp || undefined}
                 aria-labelledby={titleId}
                 checked={includeAttachments}
                 onChange={(event) => onChoice(event.target.checked)}
