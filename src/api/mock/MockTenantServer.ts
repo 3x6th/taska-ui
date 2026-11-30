@@ -2616,6 +2616,9 @@ export class MockTenantServer {
     let store = this.stores.get(tenantId);
     if (!store) {
       store = new MockTaskaStore();
+      // One profile per account (TAS-507): the company's people and their
+      // photos are the account store's, never a copy of its own.
+      store.shareAccountProfiles(this.accountStore);
       // Nina signs in here (the constructor's note) — and since TAS-501 she can
       // create a company and work in it, so every store knows her as ACTIVE.
       store.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");

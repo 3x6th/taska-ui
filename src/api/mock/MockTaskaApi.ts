@@ -634,6 +634,24 @@ export const MOCK_ATTACHMENT_TRIGGERS = {
    * state `currentUserProfile` already reads for a lost object.
    */
   avatarObjectLost: "object-lost",
+  /**
+   * **Avatar only** (TAS-507). The confirm writes the new row and deletes the
+   * previous object, then refuses — develop's `confirmAvatarUpload` presigns
+   * the new link last, and a storage error at that step answers 404/403/500/503
+   * although the photo was replaced (`ProfileServiceImpl`, develop `d2d9a55d`).
+   * The next `GET /users/me` shows the new photo. With `object-lost` in the
+   * same name the object is gone too, and that read answers
+   * `avatarUnavailable: true`. `confirm-fails` above is the refusal *before*
+   * anything is written.
+   */
+  avatarConfirmFailsAfterWrite: "presign-fails",
+  /**
+   * **Avatar only** (TAS-507). The confirm refuses after writing, as
+   * `presign-fails` does — or before, with `confirm-fails` in the same name —
+   * and the next `GET /users/me` is refused too, once: the read the photo
+   * controls make after a failed confirm (DESIGN.md §5.9 «Confirm отказал»).
+   */
+  avatarProfileReadFails: "profile-read-fails",
 } as const;
 
 // The avatar upload reads the same four failure names out of the same
@@ -641,9 +659,10 @@ export const MOCK_ATTACHMENT_TRIGGERS = {
 // there too, and `expired-link` is honoured by both. Named after attachments
 // because that is where they were written and where three of the four are
 // demonstrated; a second, identical table under a second name would be two
-// things to keep in step for no reader's benefit. `avatarObjectLost` is the one
-// entry the other way round: only the avatar confirm reads it, and an
-// attachment called `object-lost.txt` uploads like any other file.
+// things to keep in step for no reader's benefit. `avatarObjectLost`,
+// `avatarConfirmFailsAfterWrite` and `avatarProfileReadFails` are the entries
+// the other way round: only the avatar confirm reads them, and an attachment
+// called `object-lost.txt` uploads like any other file.
 
 type MockUploadBehaviour = "ok" | "storeUnreachable" | "storeRefused" | "confirmFails";
 
@@ -706,6 +725,10 @@ interface MockAvatarTicket {
   behaviour: MockUploadBehaviour;
   /** `MOCK_ATTACHMENT_TRIGGERS.avatarObjectLost`: the confirm succeeds, then the object is dropped. */
   objectLost: boolean;
+  /** `MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite` (or `avatarProfileReadFails`): the confirm writes, then refuses. */
+  failsAfterWrite: boolean;
+  /** `MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails`: a refused confirm also refuses the next profile read, once. */
+  failsProfileRead: boolean;
 }
 
 /**
@@ -943,10 +966,12 @@ class MockApiError extends Error {
      */
     public readonly details: ErrorDetails | null = null,
     /**
-     * The `X-Request-Id` of the answer — carried only by the 503 of a pending
+     * The `X-Request-Id` of the answer — carried by the 503 of a pending
      * command (`MOCK_PROJECT_TRIGGERS.stillApplying`), because that is the one
-     * refusal whose id the client sends back (`CommandRetry`). Every other
-     * mock refusal has none, as before.
+     * refusal whose id the client sends back (`CommandRetry`), and since
+     * TAS-507 by the avatar confirm's triggered refusals and the profile read
+     * one of them refuses, whose id the photo controls show (DESIGN.md §5.9
+     * «Confirm отказал»). Every other mock refusal has none, as before.
      */
     public readonly requestId?: string,
   ) {
@@ -2257,6 +2282,8 @@ export class MockTaskaStore {
    * two buckets, and an attachment key must not resolve as an avatar.
    */
   private avatarObjects = new Map<string, { contentType: string; sizeBytes: number; dataUrl: string }>();
+  /** `MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails` armed it: the next `GET /users/me` is refused, once (TAS-507). */
+  private profileReadRefused = false;
   private projectLabels: ProjectLabel[];
   /**
    * Which labels an issue carries, held as ids against `projectLabels` rather
@@ -4213,6 +4240,25 @@ export class MockTaskaStore {
         ];
       });
     }
+  }
+
+  /**
+   * One profile per account in the companies build (TAS-507, DESIGN.md §5.9):
+   * this company store reads its people — name, address, status — and their
+   * avatar rows and objects through `account`'s own, rather than through a
+   * seeded copy of its own. A rename or a photo written under any company is
+   * then what every company's boards, issue panels, comments and member lists
+   * name and draw, as on the server, where auth-service holds one profile and
+   * every read joins it in when it is asked (`getUserDetailsByIds`). A person's
+   * colour rides on the row, so it is one in every company too. Nothing here
+   * touches a company's projects, memberships or quotas: the avatar bucket was
+   * never part of `storageUsage`. Called once, right after construction, by
+   * `MockTenantServer` only; today's build never calls it.
+   */
+  shareAccountProfiles(account: MockTaskaStore): void {
+    this.users = account.users;
+    this.avatars = account.avatars;
+    this.avatarObjects = account.avatarObjects;
   }
 
   /** The companies build's directory scope (see `directoryScope`); never called in today's build. */
@@ -7452,6 +7498,10 @@ export class MockTaskaStore {
         : Date.now() + AVATAR_PRESIGNED_TTL_MS,
       behaviour,
       objectLost: input.fileName.toLowerCase().includes(MOCK_ATTACHMENT_TRIGGERS.avatarObjectLost),
+      failsAfterWrite:
+        input.fileName.toLowerCase().includes(MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite) ||
+        input.fileName.toLowerCase().includes(MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails),
+      failsProfileRead: input.fileName.toLowerCase().includes(MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails),
     });
 
     return { uploadUrl, objectKey, expiresIn: Math.round(AVATAR_PRESIGNED_TTL_MS / 1000) };
@@ -7539,7 +7589,8 @@ export class MockTaskaStore {
     if (ticket?.behaviour === "confirmFails") {
       // The object stays in the bucket with no row pointing at it. Nothing
       // sweeps those — the same orphan an attachment confirm leaves.
-      throw new MockApiError("UNAVAILABLE", "The avatar could not be recorded. Please try again.");
+      if (ticket.failsProfileRead) this.refuseNextProfileRead();
+      throw new MockApiError("UNAVAILABLE", "The avatar could not be recorded. Please try again.", null, mockUuid());
     }
 
     const stored = this.avatarObjects.get(input.objectKey);
@@ -7581,6 +7632,14 @@ export class MockTaskaStore {
       // object. Every later profile read then finds a row with nothing behind
       // it.
       this.avatarObjects.delete(avatar.objectKey);
+    }
+    if (ticket?.failsAfterWrite) {
+      // `MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite` (TAS-507): the
+      // row is written and the old object deleted, and then the presign meets
+      // a storage error — `S3ExceptionHandler`'s `SdkClientException` arm, so
+      // the server's own sentence. The photo was replaced all the same.
+      if (ticket.failsProfileRead) this.refuseNextProfileRead();
+      throw new MockApiError("UNAVAILABLE", "Storage service unavailable", null, mockUuid());
     }
     return { ...avatar };
   }
@@ -7633,6 +7692,28 @@ export class MockTaskaStore {
       avatarId: usable?.id ?? null,
       avatarUnavailable: avatar !== undefined && usable === null,
     };
+  }
+
+  /**
+   * `GET /users/me` itself: `currentUserProfile`, unless a confirm armed a
+   * refusal for it (`MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails`,
+   * TAS-507) — then that one read is refused, `UNAVAILABLE` with an id, and
+   * the next one answers as usual. The sentence is this mock's own, not one
+   * read off the gateway, and no screen prints it: after a refused confirm
+   * the photo controls quote no server words (DESIGN.md §5.9 «Confirm
+   * отказал»). Only this route takes the refusal: the rename's answer is built
+   * from the same profile and does not.
+   */
+  readOwnProfile(): User {
+    if (this.profileReadRefused) {
+      this.profileReadRefused = false;
+      throw new MockApiError("UNAVAILABLE", "The profile could not be read.", null, mockUuid());
+    }
+    return this.currentUserProfile();
+  }
+
+  private refuseNextProfileRead(): void {
+    this.profileReadRefused = true;
   }
 
   /**
@@ -9691,7 +9772,13 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   async getCurrentUser(): Promise<User> {
-    return wait(this.store.currentUserProfile());
+    try {
+      return wait(this.store.readOwnProfile());
+    } catch (error) {
+      // A refused read (TAS-507's trigger) takes as long to arrive as an answer does.
+      await wait(null);
+      throw error;
+    }
   }
 
   // The wait first, so a refusal takes as long to arrive as a success does.
