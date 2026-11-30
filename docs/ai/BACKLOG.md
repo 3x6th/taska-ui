@@ -4868,7 +4868,7 @@ Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
 ### Left by TAS-505 pre-build (the company work export, 2026-11-20)
 
 Non-blocking notes from the pre-build verdicts (`docs/ai/reviews/TAS-505/`, git-ignored) and the residuals the build
-accepts on purpose. Backend asks A150–A159 are on [TAS-372](https://jira.ozero.dev/browse/TAS-372) (comment 15121), A151
+accepts on purpose. Backend asks A180–A189 are on [TAS-372](https://jira.ozero.dev/browse/TAS-372) (comment 15121), A181
 also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE «TAS-505».
 
 - **The strip does not show that it scrolls, now with up to six sections** (Company after the sibling merges: 652 wide;
@@ -4876,12 +4876,12 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
   fix `scroll-padding-inline:12px` on `.area-rail` in strip mode, so `scrollIntoView` leaves a peek of the next item —
   a shared §5.8 change for Admin, Settings and Company, with the existing strip-scroll entries above (art-director N1).
 - **The archive is held whole in memory** (the download is a bearer-header fetch): an export with attachments can reach
-  gigabytes and kill the tab; the UI's only answer is «The archive didn't finish downloading.» Removal: ask A158(b), a
+  gigabytes and kill the tab; the UI's only answer is «The archive didn't finish downloading.» Removal: ask A188(b), a
   single-use download ticket so the browser streams to disk (art-director N2, api-contract-guard N1).
 - **The §4.37 poll window (5 minutes) may be short for a large company** — «Check again» covers it; the numbers may be
   tuned without a design change (art-director N3).
 - **A lost 202 followed by a reload leaves an invisible export**, and the next press makes a second one: the
-  Idempotency-Key is deliberately not persisted (a duplicate is a wasted build, not a second company). Removal: ask A152
+  Idempotency-Key is deliberately not persisted (a duplicate is a wasted build, not a second company). Removal: ask A182
   (api-contract-guard N2).
 - **Develop's content-closed refusal is `READ_ONLY` + one reason**, which the session layer does not take as the
   «content closed» mark (A2c / A35, TAS-537's to reconcile); the export section's own lines classify it by reasons and
@@ -4905,7 +4905,7 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
   - The 404 that forgets the record shows no request id; undeployed routes also answer 404 `NOT_FOUND`, so the id is the
     only trace — beside «No longer available.», placement for art-director (api-contract-guard).
   - A new in-progress state from the backend stops polling and offers Start; no dictionary carries `ExportState` — fold
-    into A152's answer (api-contract-guard).
+    into A182's answer (api-contract-guard).
   - The mock's id check accepts lowercase UUIDs only (`MockTenantServer.ts:587`), the client any case — harmless while
     the mock issues lowercase (api-contract-guard).
   - §4.1's `.58` recipe (opacity on the whole button) also dims the focus ring on focusable `aria-disabled` controls —

@@ -2575,10 +2575,10 @@ Everything below is the entry as it stood, in the past tense.
   with the 404.
 - **What the UI assumes where the blueprint is silent — each removable:**
   - «Start export» is offered to every member and nothing is read before the click; the create refusal decides. D90's
-    «unavailable when the flag is off» is unmet: `getTenantCapabilities` never carries `export.create`. Removal: ask A151.
+    «unavailable when the flag is off» is unmet: `getTenantCapabilities` never carries `export.create`. Removal: ask A181.
   - No role gate although createTenantExport says `x-policy: TENANT_ADMIN_OR_ADMIN_WRITE`: the access matrix, the
     capability registry in code, D168/D169 and TAS-372 let every member export their permitted subset; 403
-    `SCOPE_DENIED` reads «You can't start an export in {Company}». Removal: ask A150.
+    `SCOPE_DENIED` reads «You can't start an export in {Company}». Removal: ask A180.
   - The export this browser started is remembered in `localStorage` `taska.tenantExport.v1:{tenantId}`
     `{v, userId, exportId, includeAttachments}` — written after a 202 whose `tenantId` is the path's or absent
     (`ofCompany`'s rule; a present other one is rejected) and whose `id` is a UUID, also when the section has unmounted
@@ -2589,29 +2589,29 @@ Everything below is the entry as it stood, in the past tense.
     downloads in flight and their untold outcomes go too (`onTenantExportRecordsForgotten`). The section shows nothing
     else and never says there are no exports; one started elsewhere, one whose 202 was lost before a reload, or one
     whose 202 arrived after the tab had left the company (the session layer drops an older context's answer) is
-    invisible. While it is QUEUED or RUNNING, Start is not offered (one remembered export). Removal: ask A152.
+    invisible. While it is QUEUED or RUNNING, Start is not offered (one remembered export). Removal: ask A182.
   - A refusal is read by its reasons, then its code: `OWNER_PAUSE` / `PLATFORM_BLOCK` (with `CAPABILITY_DISABLED` or
     `READ_ONLY`) — content closed; `PENDING_FIRST_PAYMENT` / `PAYMENT_PENDING` — not open yet; `CAPABILITY_DISABLED`
     without them, on create — new exports switched off (D101). Reads go `{read: true}`, so §4.35's shell rules apply;
     their success lifts no mark.
   - Expiry is never computed: at `expiresAt` the section re-reads once (again after 60 s if still READY); a refused
-    download re-reads `getTenantExport` once to tell expired, unavailable and failed apart. Removal: ask A153.
+    download re-reads `getTenantExport` once to tell expired, unavailable and failed apart. Removal: ask A183.
   - A non-closing 403 on a read is «This export is no longer available to you.» with the record kept and polling
     stopped; a 404 of the read forgets it. On a download, a non-closing 403 or a 404 is decided by the follow-up read
     above; still READY, the download's own code words it (`SCOPE_DENIED`: «Your access in {Company} has changed since
-    this export was made…»). Removal: ask A154.
+    this export was made…»). Removal: ask A184.
   - FAILED says only that it failed; no scope is drawn — one sentence for every role (the projects and issues you can
     open; billing documents are never included); «Attachments» is drawn from the browser's own record of the request.
-    Removal: asks A155, A156.
-  - Create's 409 `INVALID_STATE` and any 422 get the section's own sentence, never the server's words. Removal: ask A157.
+    Removal: asks A185, A186.
+  - Create's 409 `INVALID_STATE` and any 422 get the section's own sentence, never the server's words. Removal: ask A187.
   - The archive is read whole into memory and saved as «{Company} export {UTC date of createdAt}.zip» («Taska export …»
     without a company name; anything but letters, digits, space, «.», «-» and «_» becomes «-»; at most 80 characters) —
     the gateway's CORS does not expose `Content-Disposition`, and `blob.type` is not read; `downloadPath` is not read —
     the path is built from the ids. A 401 renews the company session and asks again from the first byte. Removal:
-    asks A158, A159.
+    asks A188, A189.
   - One `Idempotency-Key` per press, re-sent with the same body only after no answer (no status, 408, 5xx — also an
     answer that held no export or named another company); kept in the section's memory only, so a lost answer then a
-    reload, or leaving the section and coming back, may leave a second job. Removal: ask A152.
+    reload, or leaving the section and coming back, may leave a second job. Removal: ask A182.
   - The client's own rules: an answer whose `tenantId` differs from the requested company, or whose `id` differs from
     the requested export, is a failed read (TAS-512); one without `tenantId` is the requested company's (`ofCompany`);
     one without `id`, with an `id` that is not a UUID, or without `state` holds no export — a failed read, and on a
@@ -2658,21 +2658,22 @@ Everything below is the entry as it stood, in the past tense.
     then answered like a dropped connection — the same key replays it), `getTenantExport` (read, then the answer
     dropped) and `downloadTenantExport` — its `delayMs` is spent sending the archive after the checks, half the bytes
     reported half-way, and a lost one is a body cut off with no status.
-- **Asks** (A150–A159, a block taken apart from the parallel sessions' numbering; posted on TAS-372, A151 also on
-  TAS-497): A150 createTenantExport's x-policy against the matrix and D168/D169 (doc-only); A151 `export.create` knowable
-  before the click (preferred inside A152's answer; or an `export.create` item in the company's capabilities answer
+- **Asks** (A180–A189 — first posted as A150–A159, renumbered 2026-11-30 because TAS-508 had taken A150–A160 minutes
+  earlier; posted on TAS-372, A181 also on
+  TAS-497): A180 createTenantExport's x-policy against the matrix and D168/D169 (doc-only); A181 `export.create` knowable
+  before the click (preferred inside A182's answer; or an `export.create` item in the company's capabilities answer
   with `disabledFlags: [EXPORT]` when the flag is off — the shape TAS-542 gave `pat.create` on develop after this pass's
   freeze, `b06d16ed`; unverified for a TENANT_PROJECT_SUBSET action without a project target; refinement posted on
-  TAS-372 and TAS-497 2026-11-30); A152 list the caller's own
-  exports (`GET …/exports` → page with optional `create` capability); A153 the code for an expired or not-ready download,
-  state computed at read time, the code for a non-ACTIVE company on get/download; A154 the code for lost access (403
-  `SCOPE_DENIED` own vs 404 another actor's; metadata still readable?); A155 a failure reason on FAILED
-  (`failureCode`, the `Operation.failureCode` precedent); A156 scope on the wire (`includeAttachments` echoed, scope,
-  project count); A157 what create's 409 and 422 mean (does a running export block a new one; replay after the flag goes
-  off); A158 download delivery — (a) `Content-Disposition` in the CORS exposed headers, (b) a single-use download ticket
-  of at most 60 s so the browser streams to disk instead of holding the archive in memory; A159 `downloadPath` defined
+  TAS-372 and TAS-497 2026-11-30); A182 list the caller's own
+  exports (`GET …/exports` → page with optional `create` capability); A183 the code for an expired or not-ready download,
+  state computed at read time, the code for a non-ACTIVE company on get/download; A184 the code for lost access (403
+  `SCOPE_DENIED` own vs 404 another actor's; metadata still readable?); A185 a failure reason on FAILED
+  (`failureCode`, the `Operation.failureCode` precedent); A186 scope on the wire (`includeAttachments` echoed, scope,
+  project count); A187 what create's 409 and 422 mean (does a running export block a new one; replay after the flag goes
+  off); A188 download delivery — (a) `Content-Disposition` in the CORS exposed headers, (b) a single-use download ticket
+  of at most 60 s so the browser streams to disk instead of holding the archive in memory; A189 `downloadPath` defined
   (present exactly when READY and before expiry, relative to the API origin) or dropped.
-- **Turning the flag on** additionally needs TAS-372's three routes on the gateway and asks A150, A153 and A154
+- **Turning the flag on** additionally needs TAS-372's three routes on the gateway and asks A180, A183 and A184
   answered. The enabling PR carries the stand probe: an admin's export → READY → the zip holds every project; a member's
   holds only theirs; removing the member from a project refuses their ready archive; flag off → create 403
   `CAPABILITY_DISABLED` while the ready one still downloads; after `expiresAt` the download is refused (code recorded);
