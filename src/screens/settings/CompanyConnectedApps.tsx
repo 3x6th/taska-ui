@@ -20,6 +20,7 @@ import {
   rowCompany,
   type RowCompany,
 } from "./integrationText";
+import { resendOnceIfVoided } from "./accountRequests";
 import { ConnectAiApp } from "./McpConnect";
 
 const keyFor = (userId: string) => ["connected-apps", userId] as const;
@@ -37,7 +38,6 @@ function rowKeys(items: readonly ConnectedApp[]): string[] {
   });
 }
 
-const sameRow = (a: ConnectedApp, b: ConnectedApp) => a.appId === b.appId && a.tenantId === b.tenantId;
 
 export function ConnectedAppsLoading() {
   return (
@@ -98,7 +98,13 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
   });
 
   const revoke = useMutation({
-    mutationFn: (vars: { app: ConnectedApp; lone: boolean; key: string }) => taskaApi.revokeConnectedApp(vars.app.appId),
+    // On `/account` a Disconnect voided by the tab's company closing is sent
+    // once more, with the account session, rather than dropped
+    // (release-reviewer B1); in a company the company's tree is gone with it.
+    mutationFn: (vars: { app: ConnectedApp; lone: boolean; key: string }) =>
+      account
+        ? resendOnceIfVoided(() => taskaApi.revokeConnectedApp(vars.app.appId))
+        : taskaApi.revokeConnectedApp(vars.app.appId),
     // Optimistic: every row of the app leaves at once — the request ends them all.
     onMutate: async ({ app }) => {
       await client.cancelQueries({ queryKey: key });
@@ -109,13 +115,16 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
       );
       return { removed };
     },
-    // And every one comes back where it was, the list read again, the note under the pressed row.
+    // And every one comes back where it was, the list read again, the note
+    // under the pressed row. By the entries removed, each at its index — not
+    // by identity: today's gateway can send two rows of one app that are alike
+    // (no company on either), and both left (release-reviewer N3). Rows of the
+    // app already there came with a read since, which is the server's word.
     onError: (error, { app, lone, key: rowKey }, context) => {
       client.setQueryData<ConnectedApps>(key, (current) => {
-        if (!current) return current;
+        if (!current || current.items.some((item) => item.appId === app.appId)) return current;
         const items = [...current.items];
         for (const { item, index } of context?.removed ?? []) {
-          if (items.some((other) => sameRow(other, item))) continue;
           items.splice(Math.max(0, Math.min(index, items.length)), 0, item);
         }
         return { ...current, items };

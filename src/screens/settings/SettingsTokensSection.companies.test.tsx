@@ -123,6 +123,19 @@ describe("the page (first ruling 1, addendum ruling 3)", () => {
   });
 });
 
+describe("revoking in a company", () => {
+  it("a revoke voided by the company closing is not sent again — the company's tree goes with it (only /account resends)", async () => {
+    api.revokeAccessToken.mockRejectedValue(new WorkspaceClosedError());
+    draw();
+    const rows = await screen.findAllByRole("listitem");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Revoke Northwind bot" }));
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Revoke token" }));
+    await waitFor(() => expect(api.revokeAccessToken).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.revokeAccessToken).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("creating a token for the tab's company", () => {
   it("states the company as a fact, the limits under Access, and requires a lifetime: 7, 30 or 90 without a policy", async () => {
     draw();

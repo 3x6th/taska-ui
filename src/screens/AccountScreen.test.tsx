@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceClosedError } from "../api/errors";
 import type { AccessTokenList, ConnectedApps } from "../domain/types";
 import { companiesHarness } from "../test/companiesHarness";
 import { AccountScreen } from "./AccountScreen";
@@ -121,5 +122,65 @@ describe("/account", () => {
     expect(await screen.findByText("Your access tokens could not be loaded.", undefined, { timeout: 4000 })).toBeVisible();
     expect(await screen.findByRole("list", { name: "Connected apps 2" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  });
+});
+
+describe("/account when the tab's company closes while a write is out (release-reviewer B1)", () => {
+  const status = (section: number) => document.querySelectorAll(".account-section .visually-hidden[role=status]")[section]?.textContent ?? "";
+
+  it("a revoke voided by the closing is sent once more, and lands", async () => {
+    api.revokeAccessToken.mockRejectedValueOnce(new WorkspaceClosedError()).mockResolvedValueOnce(undefined);
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Access tokens 1" });
+    fireEvent.click(within(list).getByRole("button", { name: "Revoke Northwind bot" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Revoke token" }));
+    await waitFor(() => expect(status(0)).toBe("The token “Northwind bot” was revoked."));
+    expect(api.revokeAccessToken.mock.calls).toEqual([["t-1"], ["t-1"]]);
+    expect(screen.getByText("No access tokens.")).toBeVisible();
+  });
+
+  it("voided twice, the row comes back with its refusal and the list is read again", async () => {
+    api.revokeAccessToken.mockRejectedValue(new WorkspaceClosedError());
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Access tokens 1" });
+    const reads = api.listAccessTokens.mock.calls.length;
+    fireEvent.click(within(list).getByRole("button", { name: "Revoke Northwind bot" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Revoke token" }));
+    expect(await screen.findByText("The token “Northwind bot” was not revoked.", { selector: ".error-note *" })).toBeVisible();
+    expect(within(screen.getByRole("list", { name: "Access tokens 1" })).getByText("Northwind bot")).toBeVisible();
+    expect(status(0)).toBe("The token “Northwind bot” was not revoked.");
+    expect(api.revokeAccessToken).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.listAccessTokens.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it("a Disconnect voided by the closing is sent once more, and lands", async () => {
+    api.revokeConnectedApp.mockRejectedValueOnce(new WorkspaceClosedError()).mockResolvedValueOnce(undefined);
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Connected apps 2" });
+    fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    await waitFor(() => expect(status(1)).toBe("Claude was disconnected from every company."));
+    expect(api.revokeConnectedApp.mock.calls).toEqual([[CLAUDE], [CLAUDE]]);
+    expect(screen.getByText("No connected apps.")).toBeVisible();
+  });
+
+  it("a Disconnect voided twice brings every row of the app back, with its refusal, and reads the list again", async () => {
+    api.revokeConnectedApp.mockRejectedValue(new WorkspaceClosedError());
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Connected apps 2" });
+    const reads = api.listConnectedApps.mock.calls.length;
+    fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    expect(
+      await screen.findByText("The server could not confirm that Claude was disconnected from every company. Refresh the list to check."),
+    ).toBeVisible();
+    expect(within(screen.getByRole("list", { name: "Connected apps 2" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(status(1)).toBe("Could not confirm that Claude was disconnected from every company.");
+    expect(api.revokeConnectedApp).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.listConnectedApps.mock.calls.length).toBeGreaterThan(reads));
   });
 });

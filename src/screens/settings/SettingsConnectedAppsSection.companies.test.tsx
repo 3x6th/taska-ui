@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceClosedError } from "../../api/errors";
 import type { ConnectedApp, ConnectedApps } from "../../domain/types";
 import { companiesHarness } from "../../test/companiesHarness";
 import { SettingsConnectedAppsSection } from "./SettingsConnectedAppsSection";
@@ -143,6 +144,36 @@ describe("Connected apps, companies build", () => {
     expect(await screen.findByText("No apps are connected yet.")).toBeVisible();
     expect(screen.getByText(/Each app you connect works only/)).toHaveFocus();
     await waitFor(() => expect(said()).toBe("ChatGPT was disconnected."));
+  });
+
+  it("a refusal brings back both of two identical rows of one app with no company (release-reviewer N3)", async () => {
+    apps = { available: true, items: [row(CLAUDE, "Claude", null), row(CHATGPT, "ChatGPT", null), row(CLAUDE, "Claude", null)] };
+    let fail!: (reason: Error) => void;
+    api.revokeConnectedApp.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    // The re-read after the refusal hangs: what is drawn is the rollback's alone.
+    draw();
+    await screen.findAllByRole("listitem");
+    api.listConnectedApps.mockImplementation(() => new Promise<ConnectedApps>(() => {}));
+    fireEvent.click(screen.getAllByRole("button", { name: "Disconnect Claude from every company" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    await waitFor(() => expect(names()).toEqual(["ChatGPT Company: Not stated"]));
+    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalled());
+    fail(Object.assign(new Error("Unavailable"), { status: 503, requestId: "req-503" }));
+    expect(await screen.findByText(/could not confirm that Claude was disconnected from every company/)).toBeVisible();
+    expect(names()).toEqual(["Claude Company: Not stated", "ChatGPT Company: Not stated", "Claude Company: Not stated"]);
+    // The note is under the pressed row — the second Claude.
+    expect(within(within(list()).getAllByRole("listitem")[2]).getByText(/could not confirm/)).toBeVisible();
+  });
+
+  it("in a company, a Disconnect voided by the company closing is not sent again — the company's tree goes with it", async () => {
+    api.revokeConnectedApp.mockRejectedValue(new WorkspaceClosedError());
+    draw();
+    await screen.findAllByRole("listitem");
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect ChatGPT" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.revokeConnectedApp).toHaveBeenCalledTimes(1);
   });
 
   it("an app with one row in a company says that company", async () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, companyPath, companyRow, setHooks, signIn } from "./companiesFixtures";
+import { ANNA, B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signIn } from "./companiesFixtures";
 
 /*
  * The companies build's tokens and connected apps (TAS-509; DESIGN.md §5.9
@@ -172,4 +172,49 @@ test("an address under a company leaves its prefix for /account, on a fresh load
   await expect(page.locator(".auth-card-wrap.is-app-entrance")).toHaveCount(1);
   // The first screen of the tab takes no focus.
   await expect(page.getByRole("heading", { level: 1, name: "Tokens and apps" })).not.toBeFocused();
+});
+
+/**
+ * release-reviewer B1: a tab that came to `/account` from inside a company
+ * still holds it, so its writes go with that company's session; if the company
+ * closes while one is out, the write is sent once more — with the account
+ * session — rather than dropped behind a row that left.
+ */
+async function accountHoldingInitech(page: Page) {
+  await inCompany(page, "Initech", COMPANY.initech);
+  await page.goto(`${B2B}/companies`);
+  await expect(companyRow(page, /^Initech/)).toHaveAttribute("aria-current", "true");
+  await page.getByRole("link", { name: "Tokens and apps" }).click();
+  await expect(page).toHaveURL(`${B2B}/account`);
+  await expect(page.getByRole("list", { name: /^Access tokens/ }).getByRole("listitem")).toHaveCount(4);
+  await expect(page.getByRole("list", { name: /^Connected apps/ }).getByRole("listitem")).toHaveCount(3);
+  // Anna loses Initech while the card is open.
+  await setHooks(page, { suspend: [{ tenantId: COMPANY.initech, userId: ANNA }] });
+}
+
+const sectionStatus = (page: Page, section: number) => page.locator(".account-section").nth(section).locator(".visually-hidden[role=status]");
+
+test("/account: a revoke still lands when the held company closes while it is out (B1)", async ({ page }) => {
+  await accountHoldingInitech(page);
+  const tokens = page.getByRole("list", { name: /^Access tokens/ });
+  const row = tokens.getByRole("listitem").filter({ hasText: "Globex weekly export" });
+  await row.getByRole("button", { name: "Revoke Globex weekly export" }).click();
+  await row.getByRole("button", { name: "Revoke token" }).click();
+  await expect(sectionStatus(page, 0)).toHaveText("The token “Globex weekly export” was revoked.");
+  await expect(tokens.getByRole("listitem")).toHaveCount(3);
+  await page.reload();
+  await expect(page.getByRole("list", { name: /^Access tokens/ }).getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByText("Globex weekly export")).toHaveCount(0);
+});
+
+test("/account: a Disconnect still lands when the held company closes while it is out (B1)", async ({ page }) => {
+  await accountHoldingInitech(page);
+  const apps = page.getByRole("list", { name: /^Connected apps/ });
+  await apps.getByRole("button", { name: "Disconnect ChatGPT" }).click();
+  await page.getByRole("button", { name: "Disconnect app" }).click();
+  await expect(sectionStatus(page, 1)).toHaveText("ChatGPT was disconnected.");
+  await expect(apps.getByRole("listitem")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByRole("list", { name: /^Connected apps/ }).getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("ChatGPT", { exact: true })).toHaveCount(0);
 });

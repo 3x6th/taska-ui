@@ -22,6 +22,7 @@ import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { useCopied } from "../../hooks/useCopied";
 import { focusNonControl } from "../../lib/inputModality";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
+import { resendOnceIfVoided } from "./accountRequests";
 import { accessTokensKey, accessTokensOptions } from "./accessTokensQuery";
 import {
   accessTokenAccessLabel,
@@ -321,7 +322,13 @@ export function AccessTokens({
 
   const revoke = useMutation({
     mutationKey: revokeKey,
-    mutationFn: (token: AccessToken) => taskaApi.revokeAccessToken(token.id),
+    // On `/account` a revoke voided by the tab's company closing is sent once
+    // more, with the account session, rather than dropped (release-reviewer
+    // B1); in a company the company's tree really is gone with it.
+    mutationFn: (token: AccessToken) =>
+      mode === "account"
+        ? resendOnceIfVoided(() => taskaApi.revokeAccessToken(token.id))
+        : taskaApi.revokeAccessToken(token.id),
     // Optimistic: the row leaves at once (§1, §5.6), and nothing is read
     // again — a revoke is 204 for any id (backend TAS-401), so its success says
     // everything a re-read would.
@@ -345,6 +352,10 @@ export function AccessTokens({
       });
       setRefusals((current) => ({ ...current, [token.id]: error }));
       say(`The token “${tokenLabel(token)}” was not revoked.`);
+      // On `/account` a refusal may follow a send voided twice by a company
+      // closing, which says nothing of the server: the list is its word
+      // (release-reviewer B1). Settings keep TAS-412's no re-read.
+      if (mode === "account") void queryClient.invalidateQueries({ queryKey: read.queryKey });
     },
     onSuccess: (_answer, token) => say(`The token “${tokenLabel(token)}” was revoked.`),
   });
