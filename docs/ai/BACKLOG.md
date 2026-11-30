@@ -4878,3 +4878,20 @@ into the fix round.
 - **A reload of `/account` or `/companies` reached from inside the app focuses the `h1`**: the router-state flag
   `focusHeading` survives a reload, while §4.33 / §4.45 say the first screen of a tab moves no focus. Replace the
   history state once the flag is consumed, in both screens together (release-reviewer TAS-509 N2).
+
+### Left by TAS-509 review (build review of `696d89d`, rebased onto `67f58e6`, 2026-11-30)
+
+- **`/account` should send the account session, always — before the flag goes on** (api-contract-guard N1, medium).
+  Today its reads and `DELETE`s follow the session layer's ordinary rule, so a tab still holding company A sends A's
+  session; if the reader's A membership is suspended, the gateway at `d2d9a55d` answers a message-only 403 (until
+  A127), nothing closes A, nothing is resent, and every revoke rolls back «was not revoked». Fix: a credential option
+  on `WebSessionClient.call` for `/account`'s four calls (removes the resend too), or at least `refusalCode` reading
+  `details.code` (trusted mode writes B2B codes there on legacy routes). Recorded in API-DIVERGENCE «TAS-509».
+- **The dates line breaks mid-fact** («Never / used», «Last used Nov / 29») in the 340 `/account` card and in Settings at
+  390: join each fact with non-breaking spaces so the line wraps only at « · » (art-director build N1). Touches the
+  flag-off Settings rows too, so not in TAS-509.
+- **`/account`'s h2 counts are list lengths**, right only while both lists are complete and unpaginated; if either list
+  ever paginates, the count must come from the server (api-contract-guard).
+- **Adopting TAS-542** (per-company Disconnect, `pat.create` from capabilities, `details.limit`, `tokenPrefix` /
+  `lastUsedAt` from the create answer) is a frontend story of its own; what changes is listed in API-DIVERGENCE
+  «TAS-509» («TAS-542 merged … not taken in it»).
