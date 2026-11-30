@@ -1,0 +1,899 @@
+import { useQuery } from "@tanstack/react-query";
+import { Download } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { taskaApi } from "../../api/client";
+import type { Export } from "../../api/tenantExports";
+import { newIdempotencyKey } from "../../api/tenantCreation";
+import { ApiNotice } from "../../components/ApiNotice";
+import { ErrorNote } from "../../components/ErrorNote";
+import { useCompanyName } from "../../hooks/useCompanies";
+import { useCompanyAddress } from "../../lib/companyAddress";
+import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
+import { formatBytes } from "../../lib/plans";
+import { MAX_TIMER_MS } from "./companyPlan";
+import { POLL_LIMIT_MS, formatDeadline, pollDelay } from "../companySetupText";
+import {
+  ATTACHMENTS_DESCRIPTION,
+  ATTACHMENTS_LABEL,
+  AVAILABLE_NOTE,
+  CANCELLED_STATUS,
+  DOWNLOADED_STATUS,
+  EXPIRED_STATUS,
+  EXPORT_LOADING_TEXT,
+  EXPORT_NOTE,
+  GONE_STATUS,
+  GONE_WORDS,
+  REFRESH_FAILED_TEXT,
+  REPLACE_TEXT,
+  attachmentsWord,
+  downloadingText,
+  downloadRefusal,
+  exportFileName,
+  exportLeadText,
+  isUnderWay,
+  outcomeStatus,
+  readRefusal,
+  startRefusal,
+  statusWords,
+  undecidedDownloadNote,
+  type ReadRefusal,
+  type RefusalNote,
+  type StatusWords,
+} from "./companyExportText";
+import {
+  cancelExportDownload,
+  forgetExportIfCurrent,
+  markExportDownloadSeen,
+  rememberedExport,
+  startCompanyExport,
+  startExportDownload,
+  useCreatingExport,
+  useExportDownload,
+} from "./companyExportTab";
+
+/**
+ * Company › Export (TAS-505, DESIGN.md §4.46, §5.10) — the B2B build only: a
+ * copy of the company's work to download, started by any member of any role
+ * (no role gate: D168/D169 and the access matrix; ask A150), on the B2B
+ * blueprint's three routes on the mock (docs/ai/API-DIVERGENCE.md «TAS-505»).
+ *
+ * - **Only what this browser started** (art-director B1, api-contract-guard
+ *   B3): the blueprint lists no exports, so the section shows the one export
+ *   whose id this browser remembers and never says there are none.
+ * - **Nothing is read before the press** (guard B1): capabilities never carry
+ *   `export.*`, so the create's refusal decides — read by its `reasons`, then
+ *   its code (B5).
+ * - **Only the server's numbers**: no progress but the bytes the client
+ *   really receives (art-director B3); the expiry is never computed — the
+ *   section reads again at `expiresAt` (ask A153).
+ * - **The download belongs to the tab** (B4, `companyExportTab`): leaving the
+ *   section neither aborts nor hides it.
+ */
+export function CompanyExportSection() {
+  const address = useCompanyAddress();
+  if (address?.companyId == null) return null;
+  return <CompanyExport companyId={address.companyId} key={address.companyId} />;
+}
+
+const heading = () => document.querySelector<HTMLElement>(".settings-area .area-section-title");
+
+/** What the export block shows. */
+type Phase =
+  /** `["me"]` has not answered: whose record to read is not known yet. */
+  | { kind: "waiting" }
+  /** Nothing remembered: no block, no read. */
+  | { kind: "none" }
+  /** The first read is out. */
+  | { kind: "loading" }
+  | { kind: "shown"; export: Export }
+  /** A 404 forgot the record; the line lives until the reader leaves (art-director B1). */
+  | { kind: "gone" }
+  /** The first read was refused — its notice in place of the status line. */
+  | { kind: "refused"; reading: "closed" | "denied" | "failed"; error: unknown; note: RefusalNote; at: number; waitSeconds: number | null };
+
+/** The place under the status line (§4.46): a poll's or a check's refusal, and «Check again». */
+type Slot =
+  | null
+  | { kind: "check" }
+  | { kind: "stale"; note: RefusalNote; at: number }
+  | { kind: "closed"; error: unknown; note: RefusalNote; at: number }
+  | { kind: "denied"; error: unknown; note: RefusalNote; at: number };
+
+interface Remembered {
+  exportId: string;
+  includeAttachments: boolean;
+}
+
+type ReadResult = { ok: true; export: Export } | { ok: false; error: unknown };
+
+/** A refusal drawn by an `ErrorNote`, remounted by `at` when the same refusal comes again. */
+type Note = RefusalNote & { at: number };
+
+/** The poll's three failures in a row (§4.46 «Опрос»). */
+const POLL_FAILURES = 3;
+/** The boundary's second read (§4.46 «READY на открытой странице»). */
+const BOUNDARY_AGAIN_MS = 60_000;
+
+function CompanyExport({ companyId }: { companyId: string }) {
+  const company = useCompanyName(companyId);
+  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
+  const meId = me.data?.id ?? null;
+  const meSettled = me.isSuccess || me.isError;
+  const descriptionId = useId();
+
+  const [phase, setPhaseState] = useState<Phase>({ kind: "waiting" });
+  const [record, setRecord] = useState<Remembered | null>(null);
+  const [slot, setSlot] = useState<Slot>(null);
+  const [poll, setPoll] = useState<{ exportId: string; run: number } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const [startNote, setStartNote] = useState<Note | null>(null);
+  const [waitUntil, setWaitUntil] = useState<number | null>(null);
+  const [downloadNote, setDownloadNote] = useState<Note | null>(null);
+  const [said, setSaid] = useState<{ text: string; seq: number } | null>(null);
+  /** Bumped to move focus after the commit that draws its target. */
+  const [focusStatus, setFocusStatus] = useState(0);
+  const [focusHeading, setFocusHeading] = useState(0);
+  const [focusDownload, setFocusDownload] = useState(0);
+
+  const creating = useCreatingExport(companyId);
+  const shown = phase.kind === "shown" ? phase.export : null;
+  const download = useExportDownload(companyId, shown?.state === "READY" ? shown.id : null);
+  const inFlight = download !== null && download.outcome === null;
+
+  const mounted = useRef(false);
+  /** The export the section follows; an answer about any other is dropped. */
+  const following = useRef<string | null>(null);
+  /** The export as last drawn — what a background read is compared with. */
+  const lastShown = useRef<Export | null>(null);
+  /** One read at a time across the poll, «Check again», the boundary and a return to the tab. */
+  const reading = useRef(false);
+  /** The press whose answer never came: its key and body, re-sent until the checkbox is touched (ruling 6). */
+  const unanswered = useRef<{ key: string; includeAttachments: boolean } | null>(null);
+  /** This section's own start is out — another's (before a remount) is picked up from the record when it ends. */
+  const ownStart = useRef(false);
+  /** Focus was on Cancel: when it goes, focus goes to Download (§4.46). */
+  const cancelFocused = useRef(false);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const downloadRef = useRef<HTMLButtonElement>(null);
+  const checkRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
+  const setPhase = useCallback((next: Phase) => {
+    lastShown.current = next.kind === "shown" ? next.export : null;
+    setPhaseState(next);
+  }, []);
+
+  useEffect(() => {
+    if (focusStatus > 0) statusRef.current?.focus();
+  }, [focusStatus]);
+  useEffect(() => {
+    if (focusHeading > 0) heading()?.focus();
+  }, [focusHeading]);
+  useEffect(() => {
+    if (focusDownload > 0) downloadRef.current?.focus();
+  }, [focusDownload]);
+
+  // Arrival (§4.46 «Память»): once `["me"]` has answered, this account's
+  // record or nothing — decided in render, so the first paint after it is
+  // already the skeleton or the start; every arrival reads again.
+  if (phase.kind === "waiting" && meSettled) {
+    const found = meId === null ? null : rememberedExport(companyId, meId);
+    if (found === null) {
+      setPhaseState({ kind: "none" });
+    } else {
+      setRecord({ exportId: found.exportId, includeAttachments: found.includeAttachments });
+      setPhaseState({ kind: "loading" });
+    }
+  }
+
+  /** One `getTenantExport` of the export the section follows — or `null` when another read is out or it is followed no more. */
+  const read = useCallback(
+    async (exportId: string): Promise<ReadResult | null> => {
+      if (reading.current) return null;
+      reading.current = true;
+      let result: ReadResult;
+      try {
+        result = { ok: true, export: await taskaApi.getTenantExport(companyId, exportId) };
+      } catch (error) {
+        result = { ok: false, error };
+      } finally {
+        reading.current = false;
+      }
+      return mounted.current && following.current === exportId ? result : null;
+    },
+    [companyId],
+  );
+
+  /** A 404 (ruling 3): the record forgotten, «No longer available.», nothing followed. */
+  const goneNow = useCallback(
+    (exportId: string) => {
+      forgetExportIfCurrent(companyId, exportId);
+      following.current = null;
+      setRecord(null);
+      setSlot(null);
+      setPoll(null);
+      setPhase({ kind: "gone" });
+    },
+    [companyId, setPhase],
+  );
+
+  /** An answer drawn; a background one that ended something says so (§4.46 «Клавиатура и фокус»). */
+  const showAnswer = useCallback(
+    (next: Export, announce: boolean) => {
+      const previous = lastShown.current;
+      setPhase({ kind: "shown", export: next });
+      if (announce && previous !== null && previous.state !== next.state) {
+        const text = outcomeStatus(next);
+        if (text !== null) say(text);
+      }
+    },
+    [say, setPhase],
+  );
+
+  /** A first read's refusal (on arrival, «Try again», a return to the tab): the block's notice, or the gone line. */
+  const refuseFirst = useCallback(
+    (exportId: string, refusal: ReadRefusal): "gone" | "kept" | "shell" => {
+      switch (refusal.kind) {
+        case "shell":
+          return "shell";
+        case "gone":
+          goneNow(exportId);
+          return "gone";
+        case "closed":
+        case "denied":
+          setPhase({ kind: "refused", reading: refusal.kind, error: refusal, note: refusal.note, at: Date.now(), waitSeconds: null });
+          return "kept";
+        case "wait":
+          setPhase({ kind: "refused", reading: "failed", error: refusal, note: refusal.note, at: Date.now(), waitSeconds: refusal.seconds });
+          return "kept";
+        default:
+          setPhase({ kind: "refused", reading: "failed", error: refusal, note: refusal.note, at: Date.now(), waitSeconds: null });
+          return "kept";
+      }
+    },
+    [goneNow, setPhase],
+  );
+
+  /** What a successful first read sets going: the poll while it is under way. */
+  const follow = useCallback((next: Export) => {
+    setSlot(null);
+    setPoll(isUnderWay(next.state) ? { exportId: next.id, run: Date.now() } : null);
+  }, []);
+
+  /** The arrival's one read, and any read a refused first read waits for. */
+  const firstRead = useCallback(
+    async (exportId: string): Promise<"answered" | "gone" | "kept" | "shell" | "busy"> => {
+      const result = await read(exportId);
+      if (result === null) return "busy";
+      if (result.ok) {
+        showAnswer(result.export, false);
+        follow(result.export);
+        return "answered";
+      }
+      return refuseFirst(exportId, readRefusal(result.error, company));
+    },
+    [company, follow, read, refuseFirst, showAnswer],
+  );
+
+  // The arrival's read, once the record is known.
+  const arrivalId = phase.kind === "loading" ? (record?.exportId ?? null) : null;
+  useEffect(() => {
+    if (arrivalId === null) return;
+    following.current = arrivalId;
+    void firstRead(arrivalId);
+  }, [arrivalId, firstRead]);
+
+  // A start that was out when this section mounted (it began before a
+  // remount): when it ends, its 202 is in the record — read it as an arrival.
+  const wasCreating = useRef(creating);
+  useEffect(() => {
+    const was = wasCreating.current;
+    wasCreating.current = creating;
+    if (!was || creating || ownStart.current || meId === null) return;
+    const found = rememberedExport(companyId, meId);
+    if (found === null || found.exportId === following.current) return;
+    following.current = found.exportId;
+    setRecord({ exportId: found.exportId, includeAttachments: found.includeAttachments });
+    void firstRead(found.exportId);
+  }, [companyId, creating, firstRead, meId]);
+
+  /* ------------------------------------------------------------- the poll */
+
+  // QUEUED and RUNNING only (§4.46 «Опрос», ruling 7): one request at a time,
+  // §4.37's cadence, nothing while the tab is hidden and a read at once on its
+  // return, stopped after 5 minutes with «Check again».
+  useEffect(() => {
+    if (poll === null) return;
+    const { exportId } = poll;
+    let live = true;
+    let timer: number | undefined;
+    let reads = 0;
+    let failures = 0;
+    const started = Date.now();
+    const stop = (next: Slot) => {
+      live = false;
+      setSlot(next);
+      setPoll(null);
+    };
+    const schedule = (ms = pollDelay(reads)) => {
+      timer = window.setTimeout(() => void tick(), ms);
+      reads += 1;
+    };
+    const tick = async () => {
+      timer = undefined;
+      if (!live || document.hidden) return;
+      if (Date.now() - started >= POLL_LIMIT_MS) {
+        stop({ kind: "check" });
+        return;
+      }
+      const result = await read(exportId);
+      if (!live) return;
+      if (result === null) {
+        if (mounted.current && following.current === exportId) schedule();
+        return;
+      }
+      if (result.ok) {
+        failures = 0;
+        showAnswer(result.export, true);
+        if (isUnderWay(result.export.state)) schedule();
+        else {
+          live = false;
+          setPoll(null);
+        }
+        return;
+      }
+      const refusal = readRefusal(result.error, company);
+      switch (refusal.kind) {
+        case "shell":
+          live = false;
+          setPoll(null);
+          return;
+        case "gone":
+          live = false;
+          goneNow(exportId);
+          return;
+        case "closed":
+        case "denied":
+          stop({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
+          return;
+        case "wait":
+          schedule(refusal.seconds === null ? pollDelay(reads) : refusal.seconds * 1000);
+          return;
+        case "failed":
+          failures += 1;
+          if (failures >= POLL_FAILURES) stop({ kind: "stale", note: { ...refusal.note, text: REFRESH_FAILED_TEXT }, at: Date.now() });
+          else schedule();
+          return;
+        default:
+          stop({ kind: "stale", note: { ...refusal.note, text: REFRESH_FAILED_TEXT }, at: Date.now() });
+      }
+    };
+    const onVisible = () => {
+      if (document.hidden || !live) return;
+      window.clearTimeout(timer);
+      void tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    schedule();
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [company, goneNow, poll, read, showAnswer]);
+
+  /** A read nobody pressed for — the boundary's, a return to the tab after a content refusal. */
+  const backgroundRead = useCallback(
+    async (exportId: string) => {
+      const result = await read(exportId);
+      if (result === null) return;
+      if (result.ok) {
+        showAnswer(result.export, true);
+        follow(result.export);
+        return;
+      }
+      const refusal = readRefusal(result.error, company);
+      if (refusal.kind === "gone") goneNow(exportId);
+      else if (refusal.kind === "closed" || refusal.kind === "denied") {
+        setSlot({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
+      }
+      // Anything else changes nothing on screen, as one failed poll does not.
+    },
+    [company, follow, goneNow, read, showAnswer],
+  );
+
+  // READY on an open page (§4.46): one read once the local clock passes
+  // `expiresAt` + 1 s — checked again on a return to the tab — and, still
+  // READY, one more 60 s later. The client never decides it has expired.
+  const readyId = shown?.state === "READY" && shown.expiresAt !== null ? shown.id : null;
+  const readyUntil = readyId !== null ? shown?.expiresAt ?? null : null;
+  useEffect(() => {
+    if (readyId === null || readyUntil === null) return;
+    const due = Date.parse(readyUntil) + 1000;
+    if (!Number.isFinite(due)) return;
+    let stage = 0;
+    let timer: number | undefined;
+    const fire = () => {
+      timer = undefined;
+      stage += 1;
+      void backgroundRead(readyId).then(() => {
+        if (stage === 1 && mounted.current && lastShown.current?.id === readyId && lastShown.current.state === "READY") {
+          timer = window.setTimeout(fire, BOUNDARY_AGAIN_MS);
+        }
+      });
+    };
+    const arm = () => {
+      const inMs = due - Date.now();
+      if (inMs <= 0) fire();
+      else if (inMs <= MAX_TIMER_MS) timer = window.setTimeout(fire, inMs);
+    };
+    const onVisible = () => {
+      if (document.hidden || stage !== 0 || Date.now() < due) return;
+      window.clearTimeout(timer);
+      fire();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    arm();
+    return () => {
+      stage = 2;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [backgroundRead, readyId, readyUntil]);
+
+  // A content refusal keeps the record: one read on each return to the tab (§4.46).
+  const closedAt = phase.kind === "refused" && phase.reading === "closed" ? phase.at : slot?.kind === "closed" ? slot.at : null;
+  const closedId = closedAt === null ? null : following.current;
+  useEffect(() => {
+    if (closedAt === null || closedId === null) return;
+    const onVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", onVisible);
+      void (lastShown.current === null ? firstRead(closedId) : backgroundRead(closedId));
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [backgroundRead, closedAt, closedId, firstRead]);
+
+  // A first read refused 429: «could not be loaded» until its wait is over, then one more read.
+  const waitedAt = phase.kind === "refused" && phase.waitSeconds !== null ? phase.at : null;
+  const waitSeconds = phase.kind === "refused" ? phase.waitSeconds : null;
+  useEffect(() => {
+    if (waitedAt === null || waitSeconds === null) return;
+    const exportId = following.current;
+    if (exportId === null) return;
+    const timer = window.setTimeout(() => void firstRead(exportId), waitSeconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [firstRead, waitSeconds, waitedAt]);
+
+  // A refused start's wait (§4.46): Start is `aria-disabled` until it is over.
+  useEffect(() => {
+    if (waitUntil === null) return;
+    const timer = window.setTimeout(() => setWaitUntil(null), Math.max(0, waitUntil - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [waitUntil]);
+
+  /* --------------------------------------------------------- the presses */
+
+  /** «Try again» of a first read that failed: whole — focus on the heading; failed again — the notice anew, focus kept. */
+  const retry = async () => {
+    const exportId = following.current;
+    if (retrying || exportId === null) return;
+    setRetrying(true);
+    const outcome = await firstRead(exportId);
+    if (!mounted.current) return;
+    setRetrying(false);
+    if (outcome === "answered" || (outcome === "kept" && lastRefusalWithoutRetry())) setFocusHeading((value) => value + 1);
+    else if (outcome === "gone") setFocusStatus((value) => value + 1);
+  };
+  /** The notice that came back has no «Try again» of its own (closed content, or no longer the reader's). */
+  const lastRefusalWithoutRetry = () => false;
+
+  /** «Check again» (§4.46): one read per press. */
+  const checkAgain = async () => {
+    const exportId = following.current;
+    if (checking || exportId === null) return;
+    setChecking(true);
+    const result = await read(exportId);
+    if (!mounted.current) return;
+    setChecking(false);
+    if (result === null) return;
+    if (result.ok) {
+      showAnswer(result.export, false);
+      follow(result.export);
+      setFocusStatus((value) => value + 1);
+      return;
+    }
+    const refusal = readRefusal(result.error, company);
+    switch (refusal.kind) {
+      case "shell":
+        return;
+      case "gone":
+        goneNow(exportId);
+        setFocusStatus((value) => value + 1);
+        return;
+      case "closed":
+      case "denied":
+        setSlot({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
+        setFocusStatus((value) => value + 1);
+        return;
+      default:
+        // The refusal anew above the button, focus kept on it.
+        setSlot({ kind: "stale", note: { ...refusal.note, text: REFRESH_FAILED_TEXT }, at: Date.now() });
+        checkRef.current?.focus();
+    }
+  };
+
+  const readyShown = shown?.state === "READY";
+  const shownRecord = shown !== null && record?.exportId === shown.id ? record : null;
+  const presetChoice = shown !== null && shownRecord !== null && ["READY", "FAILED", "EXPIRED"].includes(shown.state) ? shownRecord.includeAttachments : false;
+  const includeAttachments = choice ?? presetChoice;
+  const waiting = waitUntil !== null;
+
+  /** Start (§4.46 «Старт»): one key per press, the same one only after no answer and an untouched checkbox. */
+  const start = async () => {
+    if (creating || waiting) return;
+    // The previous refusal goes in the frame of the press.
+    setStartNote(null);
+    const prior = unanswered.current;
+    unanswered.current = null;
+    const key = prior !== null && prior.includeAttachments === includeAttachments ? prior.key : newIdempotencyKey();
+    ownStart.current = true;
+    let answer: Export;
+    try {
+      answer = await startCompanyExport({ companyId, userId: meId, includeAttachments, idempotencyKey: key });
+    } catch (error) {
+      ownStart.current = false;
+      if (!mounted.current) return;
+      const refusal = startRefusal(error, company, readyShown);
+      if (refusal === null) return;
+      if (refusal.keepKey) unanswered.current = { key, includeAttachments };
+      if (refusal.waitSeconds !== null) setWaitUntil(Date.now() + refusal.waitSeconds * 1000);
+      setStartNote({ ...refusal, at: Date.now() });
+      say(refusal.text);
+      return;
+    }
+    ownStart.current = false;
+    if (!mounted.current) return;
+    following.current = answer.id;
+    setRecord({ exportId: answer.id, includeAttachments });
+    setChoice(null);
+    setDownloadNote(null);
+    showAnswer(answer, false);
+    follow(answer);
+    // No announcement: focus on the status line reads it.
+    setFocusStatus((value) => value + 1);
+  };
+
+  const onChoice = (checked: boolean) => {
+    // In flight the change is not taken (§4.46): the controlled box stays as it was.
+    if (creating) return;
+    unanswered.current = null;
+    setChoice(checked);
+  };
+
+  const pressDownload = () => {
+    if (shown === null || shown.state !== "READY" || inFlight) return;
+    setDownloadNote(null);
+    startExportDownload(companyId, shown.id, exportFileName(company, shown.createdAt));
+  };
+
+  const cancel = () => {
+    if (shown === null) return;
+    cancelExportDownload(companyId, shown.id);
+  };
+
+  // The download's outcome, once (§4.46 «Скачивание», «Отказ скачивания») —
+  // also one that came while the section was not mounted.
+  const outcome = download?.outcome ?? null;
+  useEffect(() => {
+    if (download === null || outcome === null) return;
+    const exportId = download.exportId;
+    markExportDownloadSeen(companyId, exportId);
+    const backToDownload = () => {
+      if (cancelFocused.current) {
+        cancelFocused.current = false;
+        setFocusDownload((value) => value + 1);
+      }
+    };
+    if (outcome.kind === "saved" || outcome.kind === "cancelled") {
+      say(outcome.kind === "saved" ? DOWNLOADED_STATUS : CANCELLED_STATUS);
+      // Cancel's focus goes to Download, which never moved (§4.46).
+      if (outcome.kind === "cancelled") cancelFocused.current = true;
+      backToDownload();
+      return;
+    }
+    const reading = downloadRefusal(outcome.error, company);
+    if (reading.kind === "shell") return;
+    const keep = (text: RefusalNote) => {
+      setDownloadNote({ ...text, at: Date.now() });
+      say(text.text);
+      backToDownload();
+    };
+    if (reading.kind === "note") {
+      keep(reading.note);
+      return;
+    }
+    const followUp = outcome.followUp;
+    if (followUp?.kind === "gone") {
+      goneNow(exportId);
+      cancelFocused.current = false;
+      setFocusStatus((value) => value + 1);
+      say(GONE_STATUS);
+      return;
+    }
+    if (followUp?.kind === "export" && followUp.export.state !== "READY") {
+      showAnswer(followUp.export, false);
+      follow(followUp.export);
+      cancelFocused.current = false;
+      setFocusStatus((value) => value + 1);
+      say(followUp.export.state === "EXPIRED" ? EXPIRED_STATUS : (outcomeStatus(followUp.export) ?? statusWords(followUp.export).fact));
+      return;
+    }
+    if (followUp?.kind === "export") showAnswer(followUp.export, false);
+    keep(undecidedDownloadNote(outcome.error, company));
+    // The store's outcome is the event: once handled it is gone (`markExportDownloadSeen`).
+  }, [company, companyId, download, follow, goneNow, outcome, say, showAnswer]);
+
+  /* -------------------------------------------------------------- drawing */
+
+  const blockShown = phase.kind === "loading" || phase.kind === "shown" || phase.kind === "gone" || phase.kind === "refused";
+  const startShown =
+    phase.kind === "none" ||
+    phase.kind === "gone" ||
+    (phase.kind === "refused" && phase.reading === "denied") ||
+    (shown !== null && (!isUnderWay(shown.state) || slot?.kind === "denied"));
+  const primaryStart = !readyShown;
+  const startLabel = phase.kind === "none" ? "Start export" : "Start a new export";
+  const words: StatusWords | null = phase.kind === "gone" ? GONE_WORDS : shown !== null ? statusWords(shown) : null;
+
+  return (
+    <div className="settings-plane">
+      <div className="settings-column company-export">
+        <p className="settings-lead company-export-lead">{exportLeadText(company)}</p>
+
+        {blockShown ? (
+          <div className="company-export-block">
+            {phase.kind === "loading" ? (
+              <ExportLoading />
+            ) : phase.kind === "refused" ? (
+              <div className="company-export-refusal">
+                {/* Found on arrival, not announced (§5.6); without the server's words, which may say «tenant». */}
+                <ApiNotice error={phase.error instanceof Error ? phase.error : undefined} key={phase.at} live="off" words={false}>
+                  {phase.note.text}
+                </ApiNotice>
+                {phase.note.requestId !== null && !(phase.error instanceof Error) ? <RequestIdLine requestId={phase.note.requestId} /> : null}
+                {phase.reading === "failed" ? (
+                  <button
+                    aria-disabled={retrying || undefined}
+                    className="secondary-button compact-button company-export-retry"
+                    onClick={() => void retry()}
+                    type="button"
+                  >
+                    Try again
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {words !== null ? (
+                  // One node in every state — the focus target; not live: focus reads it.
+                  <p className="company-general-state company-export-status" ref={statusRef} tabIndex={-1}>
+                    <span className="company-general-state-fact">{words.fact}</span>
+                    {words.before}
+                    {words.deadline !== null && shown?.expiresAt ? <time dateTime={shown.expiresAt}>{words.deadline}</time> : null}
+                    {words.after}
+                  </p>
+                ) : null}
+                {slot !== null ? (
+                  <div className="company-export-slot">
+                    {slot.kind === "stale" ? (
+                      <ErrorNote key={slot.at} requestId={slot.note.requestId}>
+                        {slot.note.text}
+                      </ErrorNote>
+                    ) : null}
+                    {slot.kind === "closed" || slot.kind === "denied" ? (
+                      <RefusalNotice error={slot.error} key={slot.at} note={slot.note} />
+                    ) : null}
+                    {slot.kind === "check" || slot.kind === "stale" ? (
+                      <button
+                        aria-disabled={checking || undefined}
+                        className="company-export-ghost company-export-check"
+                        onClick={() => void checkAgain()}
+                        ref={checkRef}
+                        type="button"
+                      >
+                        Check again
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {shown !== null ? <ExportFacts item={shown} record={shownRecord} /> : null}
+                {readyShown && shown !== null ? (
+                  <>
+                    <div className="company-export-actions">
+                      {/* In flight (§4.1): `aria-disabled`, the label as it was, focus kept on it. */}
+                      <button
+                        aria-disabled={inFlight || undefined}
+                        className="primary-button compact-button company-export-download"
+                        onClick={pressDownload}
+                        ref={downloadRef}
+                        type="button"
+                      >
+                        <Download aria-hidden="true" size={13} />
+                        Download archive
+                      </button>
+                      {inFlight ? (
+                        <button
+                          aria-label="Cancel the download"
+                          className="company-export-ghost company-export-cancel"
+                          onBlur={() => {
+                            cancelFocused.current = false;
+                          }}
+                          onClick={() => {
+                            cancelFocused.current = true;
+                            cancel();
+                          }}
+                          onFocus={() => {
+                            cancelFocused.current = true;
+                          }}
+                          type="button"
+                        >
+                          Cancel
+                        </button>
+                      ) : null}
+                    </div>
+                    {inFlight && download !== null ? (
+                      <p className="company-export-progress">{downloadingText(download.received, shown.sizeBytes)}</p>
+                    ) : downloadNote !== null ? (
+                      <div className="company-export-download-failure">
+                        <ErrorNote key={downloadNote.at} requestId={downloadNote.requestId} serverWords={downloadNote.words}>
+                          {downloadNote.text}
+                        </ErrorNote>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+
+        {startShown ? (
+          <div className={blockShown ? "company-export-start is-ruled" : "company-export-start"}>
+            {readyShown ? <p className="company-export-replace">{REPLACE_TEXT}</p> : null}
+            <label className="token-access-option company-export-option">
+              <input
+                aria-describedby={descriptionId}
+                aria-disabled={creating || undefined}
+                checked={includeAttachments}
+                onChange={(event) => onChoice(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <span className="token-access-title">{ATTACHMENTS_LABEL}</span>
+                <span className="token-access-description" id={descriptionId}>
+                  {ATTACHMENTS_DESCRIPTION}
+                </span>
+              </span>
+            </label>
+            <div className="company-export-start-row">
+              <button
+                aria-disabled={creating || waiting || undefined}
+                className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating ? " is-waiting" : ""}`}
+                onClick={() => void start()}
+                type="button"
+              >
+                {startLabel}
+              </button>
+            </div>
+            {startNote !== null ? (
+              <div className="company-export-start-failure">
+                <ErrorNote key={startNote.at} requestId={startNote.requestId} serverWords={startNote.words}>
+                  {startNote.text}
+                </ErrorNote>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <p className="company-export-note">{EXPORT_NOTE}</p>
+
+        {/* One persistent region, a node per sentence (§5.6): mounted with the
+            section, so a screen reader is already listening when it speaks. */}
+        <div className="visually-hidden" role="status">
+          {phase.kind === "loading" || phase.kind === "waiting" ? (
+            <span>{EXPORT_LOADING_TEXT}</span>
+          ) : said !== null ? (
+            <span key={said.seq}>{said.text}</span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A refusal that stands in a notice (§5.6): the sentence and its request id, never the server's words. */
+function RefusalNotice({ error, note }: { error: unknown; note: RefusalNote }) {
+  return (
+    <ApiNotice error={error} live="off" words={false}>
+      {note.text}
+    </ApiNotice>
+  );
+}
+
+function RequestIdLine({ requestId }: { requestId: string }) {
+  return <p className="error-note-detail">{requestId}</p>;
+}
+
+/** The facts (§4.46): only the rows that are known. */
+function ExportFacts({ item, record }: { item: Export; record: Remembered | null }) {
+  const ready = item.state === "READY";
+  const rows: ReactNode[] = [];
+  if (item.createdAt !== null) {
+    rows.push(
+      <div key="started">
+        <dt>Started</dt>
+        <dd>
+          <time dateTime={item.createdAt}>{formatDeadline(item.createdAt)}</time>
+        </dd>
+      </div>,
+    );
+  }
+  if (record !== null) {
+    rows.push(
+      <div key="attachments">
+        <dt>Attachments</dt>
+        <dd>{attachmentsWord(record.includeAttachments)}</dd>
+      </div>,
+    );
+  }
+  if (ready && item.sizeBytes !== null) {
+    rows.push(
+      <div key="size">
+        <dt>Size</dt>
+        <dd className="company-export-size">{formatBytes(item.sizeBytes)}</dd>
+      </div>,
+    );
+  }
+  if (ready && item.expiresAt !== null) {
+    rows.push(
+      <div key="until">
+        <dt>Available until</dt>
+        <dd>
+          <span className="company-export-value">
+            <time dateTime={item.expiresAt}>{formatDeadline(item.expiresAt)}</time>
+          </span>
+          <span className="company-export-fact-note">{AVAILABLE_NOTE}</span>
+        </dd>
+      </div>,
+    );
+  }
+  return rows.length > 0 ? <dl className="settings-details company-export-facts">{rows}</dl> : null;
+}
+
+/** The first read in flight (§4.46): the status line as a bar, then two rows of the facts — no spinner. */
+function ExportLoading() {
+  return (
+    <div aria-busy="true" aria-hidden="true" className="company-export-loading">
+      <span className="value-skeleton company-export-skeleton-status" />
+      <div className="settings-details company-export-facts">
+        {[0, 1].map((row) => (
+          <div key={row}>
+            <span className="value-skeleton company-export-skeleton-label" />
+            <span className="value-skeleton company-export-skeleton-value" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

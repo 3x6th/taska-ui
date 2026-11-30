@@ -136,8 +136,18 @@ function fakeTransport() {
       tenantId, version: "3", planVersionId: "plan-free", coveragePeriodId: "period-1", validFrom: "2026-05-01T09:00:00Z", validUntil: "2026-12-07T09:00:00Z",
       restrictions: [], limits: [{ kind: "TASK_LIFETIME", limit: "50", unlimited: false }], features: ["projects.basic"], issuedAt: "2026-11-05T10:00:00Z",
     })),
+    // TAS-505.
+    createTenantExport: vi.fn<B2bTransport["createTenantExport"]>(async (_bearer, tenantId) => ({
+      id: EXPORT_ID, tenantId, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z",
+    })),
+    getTenantExport: vi.fn<B2bTransport["getTenantExport"]>(async (_bearer, tenantId, exportId) => ({
+      id: exportId, tenantId, state: "READY", createdAt: "2026-11-20T21:04:00Z", expiresAt: "2026-11-21T21:04:02Z", sizeBytes: "1234",
+    })),
+    downloadTenantExport: vi.fn<B2bTransport["downloadTenantExport"]>(async () => new Blob(["PK"], { type: "application/zip" })),
   };
 }
+
+const EXPORT_ID = "6f1b8c2a-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
 
 type FakeTransport = ReturnType<typeof fakeTransport>;
 

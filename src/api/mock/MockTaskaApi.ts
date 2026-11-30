@@ -82,6 +82,7 @@ import type {
   TenantOperation,
   TenantPage,
 } from "../tenants";
+import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import type {
   CreateInvitationInput,
   Invitation,
@@ -9914,6 +9915,19 @@ export class MockTaskaApi implements TaskaApi {
 
   async getEntitlement(_tenantId: string): Promise<Entitlement> {
     throw new TenancyUnavailableError("getEntitlement");
+  }
+
+  // The company's work export (TAS-505): today's build has none, like the lists above.
+  async createTenantExport(_tenantId: string, _input: CreateExportInput, _idempotencyKey: string): Promise<Export> {
+    throw new TenancyUnavailableError("createTenantExport");
+  }
+
+  async getTenantExport(_tenantId: string, _exportId: string): Promise<Export> {
+    throw new TenancyUnavailableError("getTenantExport");
+  }
+
+  async downloadTenantExport(_tenantId: string, _exportId: string, _options?: DownloadExportOptions): Promise<Blob> {
+    throw new TenancyUnavailableError("downloadTenantExport");
   }
 
   async getMeta(): Promise<EnumDictionaries> {

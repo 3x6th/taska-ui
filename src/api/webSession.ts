@@ -13,6 +13,16 @@ import type {
 import { TRANSPORT_FAILURE_REASON } from "./TaskaApi";
 import { TENANT_CREATION_KEY } from "./tenantCreation";
 import {
+  eitherSignal,
+  forgetAllTenantExportRecords,
+  ofExport,
+  toExport,
+  untilAborted,
+  type CreateExportInput,
+  type DownloadExportOptions,
+  type Export,
+} from "./tenantExports";
+import {
   toInvitation,
   toInvitationPage,
   toMembership,
@@ -198,6 +208,28 @@ export interface B2bTransport {
 
   /** `GET /tenants/{tenantId}/billing/entitlement` with that company's WEB_TENANT — 200 `Entitlement`, every member's read (TAS-512). */
   getEntitlement(bearer: string | null, tenantId: string, signal: AbortSignal): Promise<unknown>;
+
+  /*
+   * The company's work export (TAS-505), with that company's WEB_TENANT.
+   */
+
+  /** `POST /tenants/{tenantId}/exports` `{includeAttachments, format: "JSON_ZIP"}`, in that order, with the key — 202 `Export`. */
+  createTenantExport(bearer: string | null, tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<unknown>;
+  /** `GET /tenants/{tenantId}/exports/{exportId}` — 200 `Export`. */
+  getTenantExport(bearer: string | null, tenantId: string, exportId: string, signal: AbortSignal): Promise<unknown>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}/content` — 200 `application/zip`,
+   * the whole body as a `Blob`; `onProgress` hears the bytes received so far.
+   * A refusal is a Problem; a body that cannot be read to its end rejects with
+   * no status, as an answer that never came does.
+   */
+  downloadTenantExport(
+    bearer: string | null,
+    tenantId: string,
+    exportId: string,
+    signal: AbortSignal,
+    onProgress?: (received: number) => void,
+  ): Promise<Blob>;
 }
 
 /** `AccessSession` as this layer reads it: the four strings it needs, `tenantId` only on a company session. */
@@ -395,7 +427,7 @@ interface Owned {
 }
 
 /** Refusals that close the tab's company wherever they come from (§5). */
-const CLOSING_CODES: ReadonlySet<string> = new Set([
+export const CLOSING_CODES: ReadonlySet<string> = new Set([
   "MEMBERSHIP_INACTIVE",
   "TENANT_NOT_FOUND",
   "TENANT_REQUIRED",
@@ -613,6 +645,8 @@ export class WebSessionClient {
       }
       this.removeTab();
       this.removeItem(this.session, TENANT_CREATION_KEY);
+      // The exports this browser remembers are the account's (TAS-505, ruling 3).
+      forgetAllTenantExportRecords(this.local);
       this.removeItem(this.local, WEB_SESSION_KEY);
       clearLastCompany(this.local);
       this.accountUserId = null;
@@ -1115,6 +1149,55 @@ export class WebSessionClient {
     return ofCompany(
       toEntitlement(await this.inCompany(tenantId, (bearer, signal) => this.transport.getEntitlement(bearer, tenantId, signal))),
       tenantId,
+    );
+  }
+
+  /* -------------------------------------------- the company's work export (TAS-505) */
+
+  /*
+   * api-contract-guard's pre-build rulings 4–7: every call with the tab's
+   * company session, and only once the tab holds **that** company
+   * (`inCompany`). The create is a command — no `read` option, so its refusal
+   * marks nothing; the read and the download go `{read: true}`, so a content
+   * refusal tells the shell (§4.35) as any read's does, and without `content`,
+   * so their success lifts no pause's or block's mark. The key and the body
+   * are the caller's; a retry of one press sends the same ones.
+   */
+
+  async createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export> {
+    const answer = toExport(
+      await this.inCompany(tenantId, (bearer) =>
+        this.transport.createTenantExport(bearer, tenantId, { includeAttachments: input.includeAttachments }, idempotencyKey),
+      ),
+    );
+    if (answer === null) throw new Error("The answer held no export.");
+    return ofCompany(answer, tenantId);
+  }
+
+  async getTenantExport(tenantId: string, exportId: string): Promise<Export> {
+    const answer = toExport(
+      await this.inCompany(tenantId, (bearer, signal) => this.transport.getTenantExport(bearer, tenantId, exportId, signal), { read: true }),
+    );
+    if (answer === null) throw new Error("The answer held no export.");
+    return ofExport(ofCompany(answer, tenantId), exportId);
+  }
+
+  /**
+   * The archive (ruling 4), aborted by whichever comes first: the tab's
+   * context moving (a switch, a closed company, signing out — then
+   * `WorkspaceClosedError`, as every request of an older epoch) or the
+   * caller's own signal (its Cancel — an `AbortError`). A 401 renews the
+   * company session and asks again, from the first byte.
+   */
+  downloadTenantExport(tenantId: string, exportId: string, options: DownloadExportOptions = {}): Promise<Blob> {
+    const { signal: cancel, onProgress } = options;
+    return this.inCompany(
+      tenantId,
+      (bearer, epochSignal) => {
+        const signal = eitherSignal(epochSignal, cancel);
+        return untilAborted(this.transport.downloadTenantExport(bearer, tenantId, exportId, signal, onProgress), signal);
+      },
+      { read: true },
     );
   }
 
@@ -1655,6 +1738,7 @@ export class WebSessionClient {
     if (this.owned) this.dropOwned();
     this.removeTab();
     this.removeItem(this.session, TENANT_CREATION_KEY);
+    forgetAllTenantExportRecords(this.local);
     this.removeItem(this.local, WEB_SESSION_KEY);
     this.accountUserId = null;
     this.notifyChange();
@@ -1679,6 +1763,7 @@ export class WebSessionClient {
     if (this.owned) this.dropOwned();
     this.removeTab();
     this.removeItem(this.session, TENANT_CREATION_KEY);
+    forgetAllTenantExportRecords(this.local);
     this.accountUserId = account?.userId ?? null;
     this.notifyChange();
     if (account === null && hadAccount) this.expired.emit();

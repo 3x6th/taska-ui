@@ -1,0 +1,244 @@
+import { useSyncExternalStore } from "react";
+import { taskaApi } from "../../api/client";
+import { isWorkspaceClosed } from "../../api/errors";
+import {
+  isExportId,
+  readTenantExportRecord,
+  tenantExportKey,
+  writeTenantExportRecord,
+  type Export,
+} from "../../api/tenantExports";
+import { saveBlob } from "../../lib/browserFiles";
+import { downloadRefusal, isExportGone } from "./companyExportText";
+
+/*
+ * What Company › Export does that belongs to the **tab**, not to the section
+ * (TAS-505, DESIGN.md §4.46, art-director B4): a start whose answer has not
+ * come yet, and a download. Leaving the section neither aborts nor hides
+ * either — the 202 is still remembered, the archive still saved — and a return
+ * shows the download in flight, or its outcome once. What ends them is the
+ * tab's context: leaving the company, signing out, a closed company move the
+ * session layer's epoch, which aborts the request (`WorkspaceClosedError`,
+ * dropped here without a word); Cancel aborts the download alone.
+ *
+ * Module state, as `useCompanies`' «refused this visit» is: one per document,
+ * which is what a tab is. Keyed by company, and a download by its export too.
+ */
+
+type Listener = () => void;
+const listeners = new Set<Listener>();
+const notify = () => {
+  for (const listener of [...listeners]) listener();
+};
+const subscribe = (listener: Listener) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/** The storage the record lives in — the account session's own (`localStorage`). */
+const storage = (): Storage | null => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+};
+
+/* -------------------------------------------------------------- the start */
+
+const creating = new Set<string>();
+
+/**
+ * One press of Start (ruling 6): `createTenantExport` with the press's key and
+ * body. A 202 for this company whose id is a UUID is remembered for `userId`
+ * here — whether or not the section is still mounted (ruling 3) — replacing
+ * the previous record. Anything else is the caller's to read.
+ */
+export async function startCompanyExport(args: {
+  companyId: string;
+  userId: string | null;
+  includeAttachments: boolean;
+  idempotencyKey: string;
+}): Promise<Export> {
+  const { companyId, userId, includeAttachments, idempotencyKey } = args;
+  creating.add(companyId);
+  notify();
+  try {
+    const answer = await taskaApi.createTenantExport(companyId, { includeAttachments }, idempotencyKey);
+    const local = storage();
+    if (local !== null && userId !== null && isExportId(answer.id)) {
+      writeTenantExportRecord(local, companyId, { userId, exportId: answer.id, includeAttachments });
+    }
+    return answer;
+  } finally {
+    creating.delete(companyId);
+    notify();
+  }
+}
+
+/** Whether a start of this company is out — a section mounted meanwhile draws its Start in flight. */
+export function useCreatingExport(companyId: string): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => creating.has(companyId),
+    () => false,
+  );
+}
+
+/* ------------------------------------------------------------ the download */
+
+/** What a follow-up read after a refused download found (§4.46 «Отказ скачивания»). */
+export type FollowUp =
+  | { kind: "export"; export: Export }
+  | { kind: "gone" }
+  | { kind: "failed"; error: unknown };
+
+export type DownloadOutcome =
+  | { kind: "saved" }
+  | { kind: "cancelled" }
+  /** `followUp` is `null` when the refusal needed none (closed content, 429, no answer, the rest). */
+  | { kind: "refused"; error: unknown; followUp: FollowUp | null };
+
+export interface DownloadEntry {
+  companyId: string;
+  exportId: string;
+  /** The bytes the client really has — at most one notification per 250 ms (§4.46). */
+  received: number;
+  /** `null` while the archive is on its way; once settled, kept until a mounted section has shown it. */
+  outcome: DownloadOutcome | null;
+}
+
+const downloads = new Map<string, DownloadEntry>();
+const controllers = new Map<string, AbortController>();
+const downloadKey = (companyId: string, exportId: string) => `${companyId}:${exportId}`;
+
+/** How often the progress line may change (§4.46): never more than once per 250 ms. */
+export const PROGRESS_INTERVAL_MS = 250;
+
+function put(key: string, entry: DownloadEntry | null): void {
+  if (entry === null) downloads.delete(key);
+  else downloads.set(key, entry);
+  notify();
+}
+
+/**
+ * The company's record forgotten — only while it is still for `exportId`: a
+ * start that answered meanwhile has put a newer one there.
+ */
+export function forgetExportIfCurrent(companyId: string, exportId: string): void {
+  const local = storage();
+  if (local === null) return;
+  try {
+    const raw = local.getItem(tenantExportKey(companyId));
+    const parsed = raw === null ? null : (JSON.parse(raw) as { exportId?: unknown });
+    if (parsed !== null && parsed.exportId === exportId) local.removeItem(tenantExportKey(companyId));
+  } catch {
+    // Nothing readable was kept.
+  }
+}
+
+/** The record a section reads on arrival: this account's, or nothing. */
+export function rememberedExport(companyId: string, userId: string) {
+  const local = storage();
+  return local === null ? null : readTenantExportRecord(local, companyId, userId);
+}
+
+/**
+ * Downloads the archive (ruling 4): only on a press, never through the query
+ * cache, one at a time per export — a second press while one is out does
+ * nothing. Read whole into memory (ask A158b), then saved by the browser under
+ * `fileName` (`saveBlob`). A refusal that is a 403 naming no closed content,
+ * or a 404, is followed by one `getTenantExport` that decides what it was; a
+ * 404 there forgets the record.
+ */
+export function startExportDownload(companyId: string, exportId: string, fileName: string): void {
+  const key = downloadKey(companyId, exportId);
+  if (downloads.get(key)?.outcome === null) return;
+  const controller = new AbortController();
+  controllers.set(key, controller);
+  put(key, { companyId, exportId, received: 0, outcome: null });
+
+  let received = 0;
+  let shownAt = 0;
+  let timer: number | undefined;
+  const show = () => {
+    timer = undefined;
+    shownAt = Date.now();
+    const entry = downloads.get(key);
+    if (entry && entry.outcome === null && entry.received !== received) put(key, { ...entry, received });
+  };
+  const onProgress = (bytes: number) => {
+    received = bytes;
+    if (timer !== undefined) return;
+    const wait = PROGRESS_INTERVAL_MS - (Date.now() - shownAt);
+    if (wait <= 0) show();
+    else timer = window.setTimeout(show, wait);
+  };
+  const settle = (outcome: DownloadOutcome | null) => {
+    window.clearTimeout(timer);
+    controllers.delete(key);
+    const entry = downloads.get(key);
+    if (entry === undefined || entry.outcome !== null) return;
+    // A moved context: the company is not the tab's any more, and nothing is said here.
+    if (outcome === null) put(key, null);
+    else put(key, { ...entry, received, outcome });
+  };
+
+  void taskaApi.downloadTenantExport(companyId, exportId, { signal: controller.signal, onProgress }).then(
+    (blob) => {
+      saveBlob(blob, fileName);
+      settle({ kind: "saved" });
+    },
+    async (error: unknown) => {
+      if (isWorkspaceClosed(error)) return settle(null);
+      if (controller.signal.aborted) return settle({ kind: "cancelled" });
+      // The company name only words the sentence; what decides is the kind.
+      if (downloadRefusal(error, null).kind !== "decide") return settle({ kind: "refused", error, followUp: null });
+      let followUp: FollowUp;
+      try {
+        followUp = { kind: "export", export: await taskaApi.getTenantExport(companyId, exportId) };
+      } catch (readError) {
+        if (isWorkspaceClosed(readError)) return settle(null);
+        if (isExportGone(readError)) {
+          forgetExportIfCurrent(companyId, exportId);
+          followUp = { kind: "gone" };
+        } else {
+          followUp = { kind: "failed", error: readError };
+        }
+      }
+      settle({ kind: "refused", error, followUp });
+    },
+  );
+}
+
+/** Cancel (§4.46): the download is aborted; its outcome is «cancelled». */
+export function cancelExportDownload(companyId: string, exportId: string): void {
+  controllers.get(downloadKey(companyId, exportId))?.abort();
+}
+
+/** The outcome has been shown: the next return to the section does not show it again — and the entry goes. */
+export function markExportDownloadSeen(companyId: string, exportId: string): void {
+  const key = downloadKey(companyId, exportId);
+  const entry = downloads.get(key);
+  if (entry !== undefined && entry.outcome !== null) put(key, null);
+}
+
+/** The download of this export, as the section draws it — in flight, or settled and not yet shown. */
+export function useExportDownload(companyId: string, exportId: string | null): DownloadEntry | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => (exportId === null ? null : (downloads.get(downloadKey(companyId, exportId)) ?? null)),
+    () => null,
+  );
+}
+
+/** For tests: every start and download forgotten, every download aborted. */
+export function resetExportTab(): void {
+  for (const controller of controllers.values()) controller.abort();
+  controllers.clear();
+  downloads.clear();
+  creating.clear();
+  notify();
+}

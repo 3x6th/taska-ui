@@ -1,4 +1,5 @@
 import type { AccessTokenScopes } from "./accessTokens";
+import type { CreateExportInput, DownloadExportOptions, Export } from "./tenantExports";
 import type {
   CreateTenantInput,
   CreateTenantResult,
@@ -1669,6 +1670,43 @@ export interface TaskaApi {
    * request (`TenancyUnavailableError`).
    */
   getEntitlement(tenantId: string): Promise<Entitlement>;
+
+  /*
+   * The company's work export (TAS-505, DESIGN.md §4.46), on the B2B
+   * blueprint's routes — none of them on the stand (docs/ai/API-DIVERGENCE.md
+   * «TAS-505»). Each goes with the tab's company session and only for the
+   * company the tab holds (another company: `WorkspaceClosedError`, no
+   * request). Today's build refuses all three without a request
+   * (`TenancyUnavailableError`).
+   */
+
+  /**
+   * `POST /tenants/{tenantId}/exports` `{includeAttachments, format:
+   * "JSON_ZIP"}` with the caller's `Idempotency-Key` — one per press, and the
+   * same key with the same body only on a retry after no answer
+   * (api-contract-guard ruling 6). 202 `Export`, on the first send and on a
+   * replay. Not a read: its refusal is its own and marks nothing. An answer
+   * naming another company rejects (`ForeignCompanyAnswerError`); one without
+   * an export rejects with a plain error.
+   */
+  createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}` — a read (`{read: true}`), so
+   * a content refusal is an answer about the company (§4.35); its success
+   * lifts no mark. An answer naming another company
+   * (`ForeignCompanyAnswerError`) or another export
+   * (`ForeignExportAnswerError`) rejects.
+   */
+  getTenantExport(tenantId: string, exportId: string): Promise<Export>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}/content` — the archive, read
+   * whole into memory (ask A158b), as a read through the session layer: a 401
+   * renews and retries, a moved context aborts it. `signal` is the reader's
+   * Cancel (an `AbortError`); `onProgress` hears the bytes as they arrive. A
+   * refusal is the same Problem as every other route's; a body that stops
+   * half-way is a failure with no status, as no answer is. Never cached.
+   */
+  downloadTenantExport(tenantId: string, exportId: string, options?: DownloadExportOptions): Promise<Blob>;
 
   /**
    * `GET /meta` — the enum dictionaries (backend TAS-217), read once per
