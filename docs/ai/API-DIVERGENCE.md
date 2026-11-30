@@ -2617,8 +2617,30 @@ Everything below is the entry as it stood, in the past tense.
     hash. Creating a company token sends no notification.
   - Seeds: company tokens for Anna in two of her companies plus the existing unbound ones; one app connected in two
     companies plus one unbound connection.
+- **TAS-542 merged and deployed after this pass started — not taken in it** (backend PR #341, `4c23a32c`; develop
+  `d2d9a55d`; the pass's scope stays at develop `a0499412`, the owner's rule). What it ships, read in develop's
+  `openapi.yml` and the blueprint at `d2d9a55d`:
+  - `POST /api/v1/account/tenant-tokens` is now in **`openapi.yml`** (WEB_TENANT of the same company, `Idempotency-Key`
+    a required canonical UUID; same body; answer `TenantPersonalTokenCreatedDto` = `{metadata, secret}`). Probe
+    2026-11-30, no token: empty body → 400 `VALIDATION_FAILED` (`6f4b0c33-6a9f-461f-97a2-5f20199bce80`), a valid body →
+    401 (`794050da-9ba1-4fe2-b6c2-11cc4c5a8f15`) — deployed. The shape this build sends and reads is the same; the
+    answer's metadata now also carries `tokenPrefix` and a nullable `lastUsedAt` (K4), which this build sets to `""` and
+    `null` instead of reading.
+  - `tenantId` (nullable) is declared on `PersonalAccessTokenDto` and `ConnectedAppDto` (K3, K5) — the exact field this
+    build already reads as optional; the connected-apps order is now `connectedAt` desc, `appId` desc, `tenantId` nulls
+    first.
+  - `DELETE /users/me/connected-apps/{appId}` takes an optional `tenantId` query (K6): without it, every company.
+  - `pat.create` is in the company's capabilities with `disabledFlags` (K7); `Problem.details` carries
+    `maxLifetimeDays`, `limit`, `disabledFlags` (K10); both operations' `x-policy` is WEB_TENANT.
+  - **Moving to it changes:** Disconnect becomes per company (the request carries the row's `tenantId`; the app-wide
+    confirm sentences and the removal of every row of the app give way to one row and «…from {Company}»); Create token
+    can follow `pat.create` (a capabilities read per company, the refusal named by `disabledFlags`); the quota sentence
+    takes `details.limit`; the created row reads `tokenPrefix` / `lastUsedAt` from the answer; `docs/contract/openapi.yml`
+    is re-pinned past `a0499412`. Everything else in this entry stands. A new story, not this pass.
 - **Turning the flag on** additionally needs K1, K3, K5, K6 (K7 for the capabilities criterion), TAS-536, TAS-316/317,
-  the auth-service facts adapter, TAS-323 and A127.
+  the auth-service facts adapter, TAS-323 and A127. **K1, K3–K7 and K10 are done in TAS-542 (above)**, the facts adapter
+  with them (`TenantPersonalTokenFacts`, `TenantIntegrationFactsConfiguration`); what is left from this list is TAS-536,
+  TAS-316/317, TAS-323 and A127.
 - **Removal:** delete with the flag, after the probe.
 
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
