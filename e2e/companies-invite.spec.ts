@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { B2B, COMPANY, companyPath, setHooks, signIn } from "./companiesFixtures";
 
 /*
- * Accepting a company invitation (TAS-503, DESIGN.md §4.41) on the third e2e
+ * Accepting a company invitation (TAS-503, DESIGN.md §4.44) on the third e2e
  * server's mock, the companies build: the story's acceptance criteria — the
  * right new or existing account accepts once, without a second seat; a wrong
  * account, an expired, revoked or used link, and a paused or blocked company
@@ -58,7 +58,7 @@ test("a signed-in account joins: the granted projects counted by role, the skipp
   await expect(page.getByText(/^This invitation is for n•••@example\.com and expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/)).toBeVisible();
   await expect(page.locator(".join-session")).toHaveText("You’re signed in as nina@example.com.");
   await expect(page.getByText("Not your email address? Ask the person who invited you to invite the right one.")).toBeVisible();
-  // The first screen of a tab takes no focus (§4.41).
+  // The first screen of a tab takes no focus (§4.44).
   await expect(heading(page)).not.toBeFocused();
 
   await page.getByRole("button", { name: "Join company" }).click();
@@ -285,7 +285,7 @@ test("a lost answer: Try again confirms it once; the link reopened is «already 
   const create = page.getByRole("button", { name: "Create account and join" });
   await create.click();
   await expect(page.getByRole("alert")).toHaveText("Taska couldn’t confirm your account was created. Try again — it won’t create a second one.");
-  // Until a definite answer the fields are read-only and the checkbox disabled (§4.41).
+  // Until a definite answer the fields are read-only and the checkbox disabled (§4.44).
   await expect(page.getByLabel("Name")).toHaveAttribute("readonly", "");
   await expect(page.getByLabel("I agree to Taska’s terms of service.")).toBeDisabled();
   await create.click();

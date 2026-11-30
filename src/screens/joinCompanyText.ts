@@ -10,7 +10,7 @@ import { isDisplayNameInvalid } from "../api/errors";
 import { tooManyAttemptsText } from "./authText";
 
 /*
- * The words of «Приглашение в компанию» (TAS-503, DESIGN.md §4.41) and which
+ * The words of «Приглашение в компанию» (TAS-503, DESIGN.md §4.44) and which
  * of its rows a refusal is, as pure values and functions so they are pinned by
  * unit tests. The noun is «invitation», the reader's verb «join»; «accepted»
  * is only a state, and nothing here says tenant, seat, «Accept invite» or
@@ -35,7 +35,7 @@ export const invitedTitle = (company: string) => `You’re invited to join ${com
 export const joinedTitle = (company: string) => `You joined ${company}`;
 
 /**
- * Whether a preview can draw a working state (§4.41): the company, the mask
+ * Whether a preview can draw a working state (§4.44): the company, the mask
  * and an expiry the screen can show. Short of that it is «could not be
  * opened» — `requiresAccount` itself is already strict (`toTenantInvitationPreview`).
  */
@@ -74,7 +74,7 @@ const RETRYABLE: ReadonlySet<PreviewRefusalKind> = new Set(["unconfirmed", "rate
 export const isRetryablePreviewRefusal = (kind: PreviewRefusalKind) => RETRYABLE.has(kind);
 
 /**
- * A refused preview's row (§4.41's table; api-contract-guard Q3): any 401 and
+ * A refused preview's row (§4.44's table; api-contract-guard Q3): any 401 and
  * a 404 `RESOURCE_NOT_FOUND` are a dead link — unknown, replaced by a resend,
  * revoked; 409 `INVALID_STATE` accepted; 422 `INVITATION_EXPIRED`; 400
  * `VALIDATION_FAILED` the token's shape; 403 `READ_ONLY` /
@@ -121,7 +121,7 @@ const DEAD_TEXT_SIGNED_OUT =
   "It was revoked, replaced by a newer email, or already accepted. If you already joined, sign in to open it; otherwise ask the person who invited you to invite you again.";
 const INVITE_AGAIN = "Ask the person who invited you to invite you again.";
 
-/** §4.41 «Отказ preview»: the card for a preview's refusal — no company name, the error carries none. */
+/** §4.44 «Отказ preview»: the card for a preview's refusal — no company name, the error carries none. */
 export function previewRefusalCard(error: unknown, signedIn: boolean): RefusalCard {
   const kind = previewRefusalKind(error);
   const { requestId } = apiErrorFacts(error);
@@ -183,7 +183,7 @@ export const UNUSABLE_PREVIEW_CARD: RefusalCard = {
   retry: false,
 };
 
-/** No token in this tab — a reload, or `/join` typed (§4.41). */
+/** No token in this tab — a reload, or `/join` typed (§4.44). */
 export function noTokenCard(signedIn: boolean): RefusalCard {
   return {
     title: "Open your invitation link",
@@ -200,7 +200,7 @@ export function noTokenCard(signedIn: boolean): RefusalCard {
 export type FinalRefusal = "dead" | "accepted" | "expired";
 
 /**
- * What a refused accept is (§4.41, api-contract-guard Q3):
+ * What a refused accept is (§4.44, api-contract-guard Q3):
  *
  * - `final` — the link is spent or dead (404 `RESOURCE_NOT_FOUND`, 409
  *   `INVALID_STATE`, 422 `INVITATION_EXPIRED`): the form goes, the token is
@@ -243,7 +243,7 @@ export type AcceptOutcome =
   | { kind: "account-changed" }
   | { kind: "refused"; unknown: boolean };
 
-/** Whether an outcome leaves the attempt's key for the next press (§4.41 «Повтор и ключ»): only an answer that was not one. */
+/** Whether an outcome leaves the attempt's key for the next press (§4.44 «Повтор и ключ»): only an answer that was not one. */
 export const keepsAttempt = (outcome: AcceptOutcome) => outcome.kind === "unconfirmed" || outcome.kind === "rate-limited";
 
 export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): AcceptOutcome {
@@ -272,7 +272,7 @@ export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): Accep
   return { kind: "refused", unknown: code === null };
 }
 
-/** The sentence an outcome that keeps the form says under the primary (§4.41 «Прочие отказы, оставляющие форму»). */
+/** The sentence an outcome that keeps the form says under the primary (§4.44 «Прочие отказы, оставляющие форму»). */
 export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind: "existing" | "new"): string {
   switch (outcome.kind) {
     case "name":
@@ -300,7 +300,7 @@ export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind:
   }
 }
 
-/** Whether the refusal's `ErrorNote` carries the request id (§4.41's table: the name and the password rows, and a 429, do not). */
+/** Whether the refusal's `ErrorNote` carries the request id (§4.44's table: the name and the password rows, and a 429, do not). */
 export const refusalShowsRequestId = (outcome: AcceptOutcome) =>
   !(outcome.kind === "name" || outcome.kind === "password" || outcome.kind === "rate-limited");
 
@@ -310,7 +310,7 @@ export function refusalServerWords(outcome: AcceptOutcome, error: unknown): stri
   return null;
 }
 
-/** The wrong-account sentence, in the session line's slot (§4.41 «Чужой аккаунт»). */
+/** The wrong-account sentence, in the session line's slot (§4.44 «Чужой аккаунт»). */
 export function mismatchText(email: string | null, company: string): string {
   return email
     ? `You’re signed in as ${email}, and this invitation is for another address, so you didn’t join ${company}.`
@@ -337,7 +337,7 @@ export function closedLead(reasons: readonly string[], company: string): string 
 export const CLOSED_TAIL_BEFORE_DATE = "Your invitation isn’t used up — it still expires";
 
 /**
- * §4.41 «Окончательный отказ на accept»: the preview's card for that answer,
+ * §4.44 «Окончательный отказ на accept»: the preview's card for that answer,
  * now with the company. Expired and dead open with «You didn’t join
  * {Company}.»; «already accepted» does not — a 409 also comes back to someone
  * who did join (the answer was lost and a sign-in sent a new key; accepted in
@@ -391,7 +391,7 @@ function counted(keys: readonly string[], order: readonly string[]): Array<[stri
 }
 
 /**
- * The granted projects as a count by role (§4.41; no names and no read, ask
+ * The granted projects as a count by role (§4.44; no names and no read, ask
  * A132), for a Member: one role — «You were added to 1 project as a Viewer.»;
  * several — «You were added to 5 projects: 1 as Admin, 3 as Member, 1 as
  * Viewer.», Admin, Member, Viewer, then roles this build does not know by
@@ -440,7 +440,7 @@ function skippedReasonText(reason: string, count: number): string {
 }
 
 /**
- * The skipped projects, one item per reason in §4.41's order, then the last
+ * The skipped projects, one item per reason in §4.44's order, then the last
  * line — or none. Never `--danger`: facts of a success. A Member's only, as
  * the granted line is: an Admin (`TENANT_ADMIN`) is an admin in every project
  * (§4.38), so «You weren’t added…» would be false for them (art-director B3).
@@ -459,14 +459,14 @@ export function skippedLinesText(
   return [...lines, `You weren’t added to ${skipped.length === 1 ? "that project" : "those projects"}. A company admin can add you later.`];
 }
 
-/** A new account's line on the success (§4.41): it holds no session, so the next step is signing in. */
+/** A new account's line on the success (§4.44): it holds no session, so the next step is signing in. */
 export function accountReadyText(email: string | null, company: string): string {
   return email
     ? `Your account is ready. Sign in as ${email} to open ${company}.`
     : `Your account is ready. Sign in with the invited address to open ${company}.`;
 }
 
-/** The notices `/login` draws for `/join` (§4.41): before signing in to join, and after a new account. */
+/** The notices `/login` draws for `/join` (§4.44): before signing in to join, and after a new account. */
 export const signInToJoinNotice = (masked: string, company: string) => `Sign in as ${masked} to join ${company}.`;
 export const accountReadyNotice = (company: string) => `Your account is ready. Sign in to open ${company}.`;
 

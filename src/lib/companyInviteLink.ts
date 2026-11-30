@@ -3,7 +3,7 @@ import type { RouterMode } from "./appLinks";
 
 /**
  * A company invitation's link, from the address bar to `/join` (TAS-503,
- * DESIGN.md §4.41) — the companies build only: src/main.tsx calls the capture
+ * DESIGN.md §4.44) — the companies build only: src/main.tsx calls the capture
  * only when `tenantsEnabled`, so today's build never runs a line of this.
  *
  * The email carries `<origin>/join?token=<t>` (ask A127: the backend's accept
@@ -26,7 +26,7 @@ import type { RouterMode } from "./appLinks";
  * router state or any storage — together with the preview's answer, so the
  * two outlive a sign-out's cache clear and the §5.1 expiry path, and
  * `/join` → `/login` → `/join` sends no second preview. A reload loses both,
- * which §4.41 accepts: the preview spends nothing, and the email's link works
+ * which §4.44 accepts: the preview spends nothing, and the email's link works
  * again. After a 200 the token and the preview are forgotten and the result is
  * kept, so Back to `/join` in this tab shows the success, never the form.
  */

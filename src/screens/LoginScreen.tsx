@@ -150,7 +150,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const providers = companies ? [] : methods.providers;
   const signup = useSignup();
   const capturedToken = useSyncExternalStore(subscribeInviteToken, heldInviteToken);
-  // The companies build only (TAS-503, DESIGN.md §4.41): a sign-in that a
+  // The companies build only (TAS-503, DESIGN.md §4.44): a sign-in that a
   // company invitation sent here returns to `/join`, past the company step,
   // and the card says what it is for — from the invitation held in memory,
   // never from the address. Today's build reads none of it.
@@ -167,7 +167,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const [mode, setMode] = useState<AuthMode>(() =>
     providerRefusalFromState(redirect?.providerRefusal)?.tab === "signup" ? "signup" : initialMode,
   );
-  // After a company invitation made the account (§4.41): its address, from the answer — never from the mask.
+  // After a company invitation made the account (§4.44): its address, from the answer — never from the mask.
   const [email, setEmail] = useState(() => accountReady?.email ?? "");
   const [password, setPassword] = useState("");
   const [typedToken, setTypedToken] = useState("");
@@ -319,7 +319,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // in to continue." above a form headed "Activate account" describes neither.
   const expiredNotice = active === "signin" && redirect?.expired ? "Your session expired. Sign in to continue." : null;
   const activatedNotice = active === "signin" && activated ? "Password set. Sign in with your email and new password." : null;
-  // §4.41's two lines, the Sign in tab only, each tied to the field focus goes to.
+  // §4.44's two lines, the Sign in tab only, each tied to the field focus goes to.
   const accountReadyText =
     active === "signin" && accountReady ? accountReadyNotice(accountReady.company ?? joinPreview?.tenantName ?? "the company") : null;
   const joinNotice =
@@ -490,7 +490,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
           queryClient.setQueryData(["me"], await taskaApi.getCurrentUser());
           return "signedIn";
         }
-        // Back to the invitation (TAS-503, §4.41): no company list, no
+        // Back to the invitation (TAS-503, §4.44): no company list, no
         // `taska.lastCompany` — the account read for its session line, and a
         // failed read is that screen's to word («signed in on this browser»).
         if (fromJoin) {
@@ -555,7 +555,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
       }
       if (outcome === "adminCode") return;
       if (outcome === "join") {
-        // `replace`: Back does not land on the sign-in form of a session that exists. Focus on the heading (§4.41).
+        // `replace`: Back does not land on the sign-in form of a session that exists. Focus on the heading (§4.44).
         navigate(JOIN_COMPANY_ROUTE, { replace: true, state: { afterSignIn: true } satisfies JoinRouteState });
         return;
       }

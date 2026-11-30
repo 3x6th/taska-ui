@@ -59,7 +59,7 @@ function AuthShellBox({
   entrance: AuthShellEntrance;
   theme: Theme;
   toggleTheme: () => void;
-  /** The card's entrance held back (§4.41): hidden, not animating — its entrance starts when this goes. */
+  /** The card's entrance held back (§4.44): hidden, not animating — its entrance starts when this goes. */
   held?: boolean;
   children: ReactNode;
 }) {
@@ -89,7 +89,7 @@ function AuthShellBox({
  * decided by the route it opened on: the sign-in card's 500 ms on `/login`,
  * the token's on the other three (§3, B6) — and none when it continues a card
  * just left across the company prefix (TAS-501). Opened on `/join`, the
- * entrance waits for the invitation's screen to release it (§4.41).
+ * entrance waits for the invitation's screen to release it (§4.44).
  */
 export function AuthShellFrame({ theme, toggleTheme }: { theme: Theme; toggleTheme: () => void }) {
   const location = useLocation();

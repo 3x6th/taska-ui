@@ -68,12 +68,12 @@ import {
   type RefusalCard,
 } from "./joinCompanyText";
 
-/** What a navigation to `/join` may carry (§4.41): the reader has just signed in, so focus goes to the heading. */
+/** What a navigation to `/join` may carry (§4.44): the reader has just signed in, so focus goes to the heading. */
 export interface JoinRouteState {
   afterSignIn?: boolean;
 }
 
-/** One press's attempt (§4.41 «Повтор и ключ»): the key with the exact input it was sent with, kept while no answer was definite. */
+/** One press's attempt (§4.44 «Повтор и ключ»): the key with the exact input it was sent with, kept while no answer was definite. */
 interface Attempt {
   key: string;
   input: AcceptTenantInvitationInput;
@@ -81,14 +81,14 @@ interface Attempt {
 
 type FocusTarget = "heading" | "primary" | "name" | "password" | "terms";
 
-/** How long the card's first entrance waits for the answers before it enters with «Checking your invitation» (§4.41). */
+/** How long the card's first entrance waits for the answers before it enters with «Checking your invitation» (§4.44). */
 export const JOIN_ENTRANCE_WAIT_MS = 600;
 
 const subscribe = (listener: () => void) => subscribeCompanyInvite(listener);
 const preview = (token: string) => taskaApi.previewTenantInvitation(token);
 
 /**
- * DESIGN.md §4.41 «Приглашение в компанию» (TAS-503, the companies build
+ * DESIGN.md §4.44 «Приглашение в компанию» (TAS-503, the companies build
  * only): `/join` in the sign-in card's shell, under neither guard. The link's
  * token and the preview's answer are held in memory (src/lib/companyInviteLink.ts),
  * so `/join` → `/login` → `/join` sends no second preview and a sign-out's
@@ -135,7 +135,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const focused = useRef(-1);
   const requestFocus = (target: FocusTarget) => setFocusRequest((previous) => ({ target, seq: (previous?.seq ?? 0) + 1 }));
 
-  // The new account's form (§4.41 «Аккаунта нет — новый»).
+  // The new account's form (§4.44 «Аккаунта нет — новый»).
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [password, setPassword] = useState("");
@@ -159,7 +159,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const retryingFirst = held.preview === null || (held.preview.status === "pending" && held.preview.tries === 0);
   const waiting = held.token !== null && held.joined === null && finalRefusal === null && (retryingFirst || (signedIn && me.isPending));
 
-  // The first entrance (§4.41 «Preview в полёте»): held until both answers are in, or 600 ms.
+  // The first entrance (§4.44 «Preview в полёте»): held until both answers are in, or 600 ms.
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setLate(true), JOIN_ENTRANCE_WAIT_MS);
@@ -217,12 +217,12 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
 
   const signOutHere = async () => {
     await taskaApi.logout();
-    // Everything the session read goes; the token and the preview are the holder's, and stay (§4.41).
+    // Everything the session read goes; the token and the preview are the holder's, and stay (§4.44).
     queryClient.clear();
     forgetFreeUsed();
   };
 
-  /** «Sign in to join»: `/login` with a way back to `/join` — a push, so Back returns here with the token (§4.41). */
+  /** «Sign in to join»: `/login` with a way back to `/join` — a push, so Back returns here with the token (§4.44). */
   const signInToJoin = async () => {
     if (loggingOut) return;
     if (taskaApi.hasSession()) {
@@ -337,7 +337,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   );
 
   /**
-   * A new account's «Sign in» (§4.41): a session on this browser is somebody
+   * A new account's «Sign in» (§4.44): a session on this browser is somebody
    * else's, so it is signed out first («Logging out»); then `/login` with a
    * replace, the address prefilled from the answer's `membership.email` (never
    * from the mask) and the company's address to go to once signed in.
@@ -436,7 +436,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
           )}
         </ErrorNote>
       ) : null;
-    // R11 takes the primary's slot (§4.41).
+    // R11 takes the primary's slot (§4.44).
     const replacedPrimary =
       result?.kind === "account-changed" ? (
         <button
@@ -450,7 +450,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
       ) : null;
 
     if (result?.kind === "account-exists") {
-      // A new identity's 401 (§4.41 «401 на запрос нового аккаунта», art-director B2): an account has the
+      // A new identity's 401 (§4.44 «401 на запрос нового аккаунта», art-director B2): an account has the
       // address, so the new account's fields leave and the card is «Аккаунт есть, входа нет» with the
       // refusal under the primary. A session on this browser is somebody else's: the control says it logs
       // out — the press does that, never the answer — and either way `/login` follows, to come back here.
@@ -652,7 +652,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   );
 }
 
-/** The invitation's facts: the mask as it came, the expiry as sent (§4.41) — never compared, never decided on. */
+/** The invitation's facts: the mask as it came, the expiry as sent (§4.44) — never compared, never decided on. */
 function Facts({ masked, expiresAt }: { masked: string; expiresAt: string }) {
   return (
     <p className="auth-text">
@@ -671,7 +671,7 @@ function ExpiryTime({ expiresAt }: { expiresAt: string }) {
 }
 
 /**
- * §4.41 «Успех»: from a 200 only. The role in §4.38's words, the granted
+ * §4.44 «Успех»: from a 200 only. The role in §4.38's words, the granted
  * projects counted by role, the skipped ones by reason — facts of a success,
  * never `--danger` — and the way on: «Open company» for the account that
  * joined, «Sign in» for a new one, which holds no session yet.

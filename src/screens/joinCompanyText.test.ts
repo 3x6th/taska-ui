@@ -24,7 +24,7 @@ import {
   usablePreview,
 } from "./joinCompanyText";
 
-/* DESIGN.md §4.41's words and api-contract-guard Q3's rows (TAS-503), pinned. */
+/* DESIGN.md §4.44's words and api-contract-guard Q3's rows (TAS-503), pinned. */
 
 const problem = (status: number, code: string, options: { reasons?: string[]; violations?: { field: string; message: string }[] } = {}) =>
   new MockProblemError(
@@ -37,7 +37,7 @@ const problem = (status: number, code: string, options: { reasons?: string[]; vi
   );
 
 describe("the preview's refusals", () => {
-  it("maps codes, never sentences, to §4.41's rows", () => {
+  it("maps codes, never sentences, to §4.44's rows", () => {
     expect(previewRefusalKind(problem(401, "AUTHENTICATION_REQUIRED"))).toBe("dead");
     expect(previewRefusalKind(problem(404, "RESOURCE_NOT_FOUND"))).toBe("dead");
     expect(previewRefusalKind(problem(409, "INVALID_STATE"))).toBe("accepted");
@@ -126,7 +126,7 @@ describe("the accept's outcomes", () => {
     for (const kind of ["mismatch", "not-allowed", "details", "account-exists", "account-changed"] as const) expect(keepsAttempt({ kind })).toBe(false);
   });
 
-  it("says §4.41's sentences", () => {
+  it("says §4.44's sentences", () => {
     expect(acceptRefusalText({ kind: "unconfirmed" }, "Northwind", "existing")).toBe(
       "Taska couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.",
     );
@@ -199,7 +199,7 @@ describe("the success", () => {
     expect(grantedLineText("TENANT_ADMIN", [grant("ADMIN")], [])).toBeNull();
   });
 
-  it("lists the skipped ones by reason in §4.41's order, then the last line", () => {
+  it("lists the skipped ones by reason in §4.44's order, then the last line", () => {
     const skip = (reason: string) => ({ projectId: null, reason });
     expect(skippedLinesText("MEMBER", [], [skip("NEW_REASON"), skip("PROJECT_UNAVAILABLE"), skip("PROJECT_REMOVED"), skip("PROJECT_REMOVED")])).toEqual([
       "2 projects from the invitation no longer exist.",

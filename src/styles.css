@@ -12501,7 +12501,7 @@ button.attachment-open:hover:not(:disabled) {
 }
 
 /* ===================================================================
-   A company invitation (TAS-503, DESIGN.md §4.41, the companies build only):
+   A company invitation (TAS-503, DESIGN.md §4.44, the companies build only):
    `/join` in the sign-in card's shell. Only the existing recipes —
    `.auth-title`, `.auth-text`, `.field`, `.password-field`,
    `.auth-field-hint`, `.auth-submit`, `.auth-retry`, `.auth-ghost`,

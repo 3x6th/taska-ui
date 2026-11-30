@@ -16,7 +16,7 @@ export const COMPANIES_ROUTE = "/companies";
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
 
-/** A company invitation's landing (§4.41, TAS-503). Outside every company; the link's token never stays in the address. */
+/** A company invitation's landing (§4.44, TAS-503). Outside every company; the link's token never stays in the address. */
 export const JOIN_COMPANY_ROUTE = "/join";
 
 /**

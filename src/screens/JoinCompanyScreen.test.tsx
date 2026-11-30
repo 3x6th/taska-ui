@@ -10,7 +10,7 @@ import { companiesHarness } from "../test/companiesHarness";
 import { JoinCompanyScreen } from "./JoinCompanyScreen";
 
 /*
- * DESIGN.md §4.41 (TAS-503) on a fake `TaskaApi`: the held first entrance and
+ * DESIGN.md §4.44 (TAS-503) on a fake `TaskaApi`: the held first entrance and
  * its 600 ms, one preview per arrival, each working state, the refusals that
  * keep the form and those that end it, the key kept only while no answer was
  * definite, and where focus goes after each.

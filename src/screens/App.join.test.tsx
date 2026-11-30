@@ -10,7 +10,7 @@ import { forgetInviteToken, heldInviteToken } from "../lib/inviteLink";
 import { App } from "./App";
 
 /*
- * `/join` in the router (TAS-503, DESIGN.md §4.41, §5.1): the companies build
+ * `/join` in the router (TAS-503, DESIGN.md §4.44, §5.1): the companies build
  * routes it and takes a routed `?token=` on it for the company invitation;
  * today's build has no such route, and a `?token=` on `/join` is still the
  * platform invitation's, exactly as before.

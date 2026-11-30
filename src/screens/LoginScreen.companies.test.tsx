@@ -121,7 +121,7 @@ function renderLogin(state: unknown, companies = true) {
   return null;
 }
 
-describe("signing in for a company invitation (TAS-503, §4.41)", () => {
+describe("signing in for a company invitation (TAS-503, §4.44)", () => {
   beforeEach(async () => {
     resetCompanyInvite();
     holdCompanyInviteToken(JOIN_TOKEN);

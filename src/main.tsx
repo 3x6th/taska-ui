@@ -26,7 +26,7 @@ const Router = ROUTER_MODE === "hash" ? HashRouter : BrowserRouter;
 // address becomes the app's own callback route. Only on that path.
 captureOAuthCallback(window, import.meta.env.BASE_URL, ROUTER_MODE);
 
-// The companies build only (TAS-503, DESIGN.md §4.41): a company invitation's
+// The companies build only (TAS-503, DESIGN.md §4.44): a company invitation's
 // email lands on `/join?token=…`; the token is held in memory and the address
 // becomes the app's `/join` route — before the platform capture below, which
 // then finds no token in it. Today's build never runs it.

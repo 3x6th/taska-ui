@@ -12,7 +12,7 @@ import { toMembership, type Membership, type ProjectGrantRole } from "./tenantMe
  *
  * Named apart from the platform invitation's `InvitationPreview` and
  * `acceptInvitation` (TAS-208, DESIGN.md §4.27): another route, another screen
- * (§4.41), and the two never read as one.
+ * (§4.44), and the two never read as one.
  */
 
 /** `InvitationTokenRequest.token`'s bounds. */

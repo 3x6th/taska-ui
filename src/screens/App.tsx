@@ -90,7 +90,7 @@ export function App() {
   // any path. The first render under it does no harm: every route reads it as
   // an unknown parameter, and the replace lands before anything is asked.
   const routedInviteToken = inviteTokenIn({ search: location.search, hash: "" });
-  // The companies build only (TAS-503, §4.41): a token on `/join` is a company
+  // The companies build only (TAS-503, §4.44): a token on `/join` is a company
   // invitation's, held for that screen instead. Inside a company the entry is
   // first moved out of the prefix, query and all (`LeaveCompanyPrefix`), and
   // the router outside takes it from there. Today's build: `null`, unchanged.
@@ -164,7 +164,7 @@ export function App() {
                   </RequireSession>
                 }
               />
-              {/* TAS-503, §4.41: a company invitation — under neither guard, since
+              {/* TAS-503, §4.44: a company invitation — under neither guard, since
                   it is opened signed out, signed in, or under somebody else's
                   session, and the screen says which. Not one of `onAuthRoute`'s:
                   an account session that dies here takes §5.1's way and comes back. */}

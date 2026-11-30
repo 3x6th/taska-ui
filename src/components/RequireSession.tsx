@@ -33,7 +33,7 @@ export interface LoginRedirectState {
    */
   enterToken?: boolean;
   /**
-   * The companies build only (TAS-503, DESIGN.md §4.41): a company invitation
+   * The companies build only (TAS-503, DESIGN.md §4.44): a company invitation
    * just created this account, which holds no session yet — `/login` says so,
    * fills Email from the answer's `membership.email` when there is one, and
    * puts focus in Password. Read once, then taken out of the history entry

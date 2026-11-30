@@ -16,7 +16,7 @@ import {
 import { heldInviteToken } from "./inviteLink";
 
 /*
- * A company invitation's link (TAS-503, DESIGN.md §4.41): taken out of the
+ * A company invitation's link (TAS-503, DESIGN.md §4.44): taken out of the
  * address before the router, on `/join` only, into memory only; one preview
  * per arrival; the result kept after the token is spent.
  */
