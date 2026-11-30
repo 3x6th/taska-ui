@@ -101,6 +101,7 @@ import {
   attachmentSizeRefusalMessage,
 } from "../attachments";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import type { AccountDeletionOperation, DeletionPrerequisites } from "../accountDeletion";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
@@ -4304,6 +4305,34 @@ export class MockTaskaStore {
   overrideAccountEmail(userId: string, email: string): void {
     const user = this.users.find((item) => item.id === userId);
     if (user) user.email = email;
+  }
+
+  /**
+   * A person only the companies build's fixtures have (TAS-508): appended to
+   * this store's directory, `ACTIVE`, signing in with any password as the
+   * others do — so the seed every other spec reads is unchanged. Never called
+   * in today's build.
+   */
+  addCompaniesAccount(account: { id: string; email: string; displayName: string }): void {
+    if (this.users.some((user) => user.id === account.id)) return;
+    this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
+  }
+
+  /**
+   * An account deleted in the companies build (TAS-508), applied by
+   * `MockTenantServer` from its shared record before every operation: it signs
+   * in to nothing — its address now names nobody, so sign-in answers as for an
+   * unknown one and a sign-up may take the address again — and it leaves the
+   * directory. `BLOCKED` is the store's nearest status for that; it is never on
+   * a wire the companies build reads. The person's name stays where history
+   * holds it (TAS-529 draws a deleted author; this mock asserts nothing about
+   * it). Never called in today's build.
+   */
+  tombstoneAccount(userId: string): void {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return;
+    user.status = "BLOCKED";
+    user.email = `deleted-${userId}@tombstone.invalid`;
   }
 
   /**
@@ -9966,6 +9995,21 @@ export class MockTaskaApi implements TaskaApi {
 
   onAccountChanged(_listener: () => void): () => void {
     return () => {};
+  }
+
+  // TAS-508: deleting the account lives in the companies build only
+  // (`createCompaniesMockApi`, MockTenantServer's three routes). Today's build
+  // refuses each without a request.
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    throw new TenancyUnavailableError("getAccountDeletionPrerequisites");
+  }
+
+  async createAccountDeletionChallenge(_idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("createAccountDeletionChallenge");
+  }
+
+  async deleteAccount(_challengeId: string, _code: string, _idempotencyKey: string): Promise<AccountDeletionOperation | null> {
+    throw new TenancyUnavailableError("deleteAccount");
   }
 
   async getMeta(): Promise<EnumDictionaries> {

@@ -179,3 +179,120 @@ export function violationLines(error: unknown, fields: readonly FormField[]): Vi
 export function violatedFields(error: unknown, fields: readonly FormField[]): ReadonlySet<string> {
   return new Set(violationLines(error, fields).flatMap((line) => (line.field === null ? [] : [line.field])));
 }
+
+/* ------------------------------------------- deleting the account (TAS-508) */
+
+/*
+ * The words of the account's deletion: the Settings › Account panel, the
+ * `/delete-account` page and `/account-deleted` (art-director's pre-build
+ * ruling R1–R17 and its addendum, which wins where they differ). One copy for
+ * both doors: every state, word and refusal is shared. Which refusal a failure
+ * is follows api-contract-guard's B5 — the status and the blueprint's code,
+ * never the server's words. Product words are «company» and «account».
+ */
+
+/** The danger zone's sentence under Settings › Account (R1). */
+export const DELETION_ZONE_TEXT = "Deleting your account removes you from every company you belong to and signs you out everywhere.";
+
+/** While the prerequisites are read (R3) — the status region's line. */
+export const DELETION_CHECKING_TEXT = "Checking your companies";
+
+/* R4 — what the read answers. */
+export const DELETION_NOT_READY_TEXT = "Taska can’t delete accounts yet.";
+export const DELETION_REFUSED_TEXT = "Your account can’t be deleted right now.";
+export const DELETION_ALLOWED_STATUS = "Your account can be deleted.";
+export const DELETION_READ_FAILED_TEXT = "Taska couldn’t check whether your account can be deleted.";
+export const DELETION_READ_LOST_TEXT = "The server could not be reached, so Taska couldn’t check your companies.";
+
+/* R5 — blocked. */
+export const DELETION_BLOCKED_TEXT = "Your account can’t be deleted yet.";
+export const OWNED_GROUP_TITLE = "Companies you own";
+export const OWNED_GROUP_TEXT = "Transfer each one to another member in its Settings › General.";
+/** Said of every owned company alike: the client does not know which one is FREE (A30/A32), and the server decides. */
+export const OWNED_GROUP_RULE =
+  "Only a paid company with a current paid period can be transferred. A free company has to be deleted instead, and this version of Taska can’t delete companies yet.";
+export const LAST_ADMIN_GROUP_TITLE = "Companies where you’re the only active admin";
+export const LAST_ADMIN_GROUP_TEXT = "Make another active member an admin of each one in its Settings › Members.";
+/** A listed company the server sent without a name. */
+export const UNNAMED_COMPANY = "Unnamed company";
+/** The rest of a group — the ids not in the companies list and the part beyond the sample: «and {n} more». */
+export const moreCompaniesText = (n: string) => `and ${n} more`;
+/** A group none of whose companies could be named (R5). */
+export const unnamedCompaniesText = (n: string) =>
+  n === "1" ? "1 company — its name couldn’t be loaded." : `${n} companies — their names couldn’t be loaded.`;
+
+/*
+ * R6 (lines 5 and 6 as the addendum has them) — what deleting does. Lines 4–6
+ * are shared with `/account-deleted`, so the panel, the page and the after
+ * page never say it differently. No contact is named (ask A158).
+ */
+export const DELETION_CONSEQUENCES: readonly string[] = [
+  "You’re signed out of Taska everywhere at once, and your access tokens and connected apps stop working.",
+  "You leave every company you belong to. The companies and their projects stay, and so do the issues and comments you wrote — shown as from a deleted user.",
+  "This can’t be undone. Signing up again with the same email starts a new account, with nothing from this one.",
+];
+export const DELETION_DATA_TITLE = "What happens to your data";
+export const DELETION_DATA_LINES: readonly string[] = [
+  "Your profile is removed from Taska’s active systems within 30 days. Backups that still contain it are deleted within 35 days of being made.",
+  "Invoices and payment records are kept separately for as long as the law requires, and aren’t deleted with your account. Taska releases them only after verifying who is asking.",
+  "Anything under a legal hold is also kept separately, until the hold ends.",
+];
+
+/** R7 — where the code will go: the account's full address from `GET /users/me`, or the channel alone. */
+export const deletionCodeTargetText = (email: string | null) =>
+  email ? `We’ll send a code to ${email}.` : "We’ll send a code to your email.";
+
+/* R7 — Send code's refusals. */
+export const DELETION_CODE_NOT_SENT_TEXT = "The code was not sent.";
+export const DELETION_CODE_LOST_TEXT = "The server could not be reached, so the code may or may not have been sent. Send it again to make sure.";
+/** R7 amended: a 201 whose purpose is not DELETE_ACCOUNT, or that does not narrow — no words, no id, a new key. */
+export const DELETION_CODE_UNREADABLE_TEXT =
+  "Taska’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.";
+/** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Send code. */
+export const DELETION_CODE_CHANGED_TEXT = "No code was sent: something changed since Taska checked your companies.";
+
+/* R8 — the code step. */
+export const DELETION_ACKNOWLEDGEMENT =
+  "I understand that my account will be deleted, I’ll leave every company I belong to, and this can’t be undone.";
+export const DELETION_ACKNOWLEDGEMENT_MISSING = "Tick this box to delete your account.";
+
+/* R10 — Delete account's refusals. */
+export const ACCOUNT_NOT_DELETED_TEXT = "Your account was not deleted.";
+/** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Delete account. */
+export const ACCOUNT_CHANGED_TEXT = "Your account was not deleted: something changed since Taska checked your companies.";
+/** R10 amended: 409 `INVALID_STATE` on Delete account (it may mean a deletion already under way, A155) — and, after a lost answer, any refusal that is not definite. */
+export const DELETION_NOT_ACCEPTED_TEXT = "Taska didn’t accept this request.";
+export const ACCOUNT_NOT_DELETED_NOT_READY_TEXT = "Your account was not deleted. Taska can’t delete accounts yet.";
+export const ACCOUNT_DELETION_LOST_TEXT =
+  "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
+/** R10: a 202 that says FAILED — the detail line (§4.38). */
+export const failedOperationDetail = (operation: { id: string; failureCode: string | null }) =>
+  operation.failureCode ? `${operation.failureCode} · operation ${operation.id}` : `operation ${operation.id}`;
+
+/* R11 / R12 amended — `/account-deleted`. */
+export const ACCOUNT_DELETED_TITLE = "Your account is being deleted";
+export const ACCOUNT_DELETED_TEXT =
+  "You’re signed out. Taska is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.";
+export const ACCOUNT_DELETION_REVIEW_TEXT = "Taska needs to check this deletion first, which can take a while.";
+export const deletionReferenceText = (id: string) => `Reference ${id}`;
+export const ACCOUNT_DELETION_UNCONFIRMED_TITLE = "Taska couldn’t confirm whether your account was deleted";
+export const ACCOUNT_DELETION_UNCONFIRMED_TEXT = "You’re signed out in this browser. Your account may or may not have been deleted.";
+
+/* R17 — the door from `/companies`. */
+export const DELETE_ACCOUNT_PAGE_TITLE = "Delete your account";
+
+/**
+ * The 409s that mean the companies changed since the check (B5a–c): on either
+ * command, «something changed» and a fresh read. `INVALID_STATE` is not one —
+ * neutral words, its title and id, and a fresh read too.
+ */
+export const isMembershipChange = (error: unknown) => {
+  const code = refusalCode(error);
+  return apiErrorFacts(error).status === 409 && (code === "LAST_ADMIN" || code === "OWNER_MEMBERSHIP_PROTECTED");
+};
+
+export const isInvalidState = (error: unknown) => apiErrorFacts(error).status === 409 && refusalCode(error) === "INVALID_STATE";
+
+/** 503 `POLICY_NOT_CONFIGURED` on either command: the not-ready state. */
+export const isPolicyNotConfigured = (error: unknown) =>
+  apiErrorFacts(error).status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED";

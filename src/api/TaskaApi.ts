@@ -1,5 +1,6 @@
 import type { AccessTokenScopes } from "./accessTokens";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
+import type { AccountDeletionOperation, DeletionPrerequisites } from "./accountDeletion";
 import type {
   CreateTenantInput,
   CreateTenantResult,
@@ -1729,6 +1730,43 @@ export interface TaskaApi {
    * signal: what changed is read again from the server. Returns an unsubscribe.
    */
   onAccountChanged(listener: () => void): () => void;
+
+  /*
+   * Deleting the account (TAS-508), on the B2B blueprint's three routes —
+   * none of them on the stand (docs/ai/API-DIVERGENCE.md «TAS-508»). All three
+   * go with **the account session**, WEB_GLOBAL, from inside a company too,
+   * and from `/delete-account` outside every company. Today's build refuses
+   * all three without a request (`TenancyUnavailableError`). **Nothing is
+   * optimistic.**
+   */
+
+  /**
+   * `GET /account/deletion-prerequisites` — the server's preflight over every
+   * membership: whether the account may be deleted, the companies it owns and
+   * those where it is the last active admin (counts authoritative, ids a
+   * sample), and whether the deletion policy is provisioned. A 200 that does
+   * not narrow rejects as malformed (`MalformedAnswerError`): never a way on.
+   */
+  getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites>;
+  /**
+   * `POST /account/deletion-challenges` `{channel: "EMAIL"}` — 201
+   * `ConfirmationChallenge` with purpose `DELETE_ACCOUNT`: an 8-digit code goes
+   * to the account's confirmed address. Email only (ask A152). An answer for
+   * another purpose, or without an id, rejects as malformed. No resend: a new
+   * challenge with a new key is the way to a new code.
+   */
+  createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge>;
+  /**
+   * `POST /account/deletion` `{challengeId, code, confirmed: true}` — 202
+   * `Operation`. Answers the operation, or `null` for a 202 whose body does not
+   * narrow, which is accepted all the same (api-contract-guard B3b). From the
+   * send on, an answer is never discarded because the account's epoch moved
+   * (B4): a 202 that arrives is answered; a 401 the session cannot repair, a
+   * refused renewal or a moved epoch rejects `DeletionUnconfirmedError`
+   * instead — the outcome is unknown. Signing this browser out is the
+   * caller's.
+   */
+  deleteAccount(challengeId: string, code: string, idempotencyKey: string): Promise<AccountDeletionOperation | null>;
 
   /**
    * `GET /meta` — the enum dictionaries (backend TAS-217), read once per

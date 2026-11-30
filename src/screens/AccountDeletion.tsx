@@ -1,0 +1,926 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Link } from "react-router-dom";
+import type { ConfirmationChallengeView } from "../api/accountCredentials";
+import { MalformedAnswerError } from "../api/accountCredentials";
+import { DeletionUnconfirmedError, deletionVerdict, type AccountDeletionOperation, type DeletionBlockers, type DeletionVerdict } from "../api/accountDeletion";
+import { taskaApi } from "../api/client";
+import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
+import type { Tenant } from "../api/tenants";
+import { AddressLink } from "../components/CompanyRouter";
+import { ErrorNote } from "../components/ErrorNote";
+import { useCompanies } from "../hooks/useCompanies";
+import { useMutation } from "../hooks/useMutation";
+import { usePressKeys } from "../hooks/usePressKeys";
+import { accountDeletionOpen, sendAccountDeletion } from "../lib/accountDeletion";
+import { COMPANIES_ROUTE, companyRoute } from "../lib/companies";
+import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
+import {
+  ACCOUNT_CHANGED_TEXT,
+  ACCOUNT_DELETION_LOST_TEXT,
+  ACCOUNT_NOT_DELETED_NOT_READY_TEXT,
+  ACCOUNT_NOT_DELETED_TEXT,
+  CODE_HINT,
+  DEAD_CODE_TEXT,
+  DELETION_ACKNOWLEDGEMENT,
+  DELETION_ACKNOWLEDGEMENT_MISSING,
+  DELETION_ALLOWED_STATUS,
+  DELETION_BLOCKED_TEXT,
+  DELETION_CHECKING_TEXT,
+  DELETION_CODE_CHANGED_TEXT,
+  DELETION_CODE_LOST_TEXT,
+  DELETION_CODE_NOT_SENT_TEXT,
+  DELETION_CODE_UNREADABLE_TEXT,
+  DELETION_CONSEQUENCES,
+  DELETION_DATA_LINES,
+  DELETION_DATA_TITLE,
+  DELETION_NOT_ACCEPTED_TEXT,
+  DELETION_NOT_READY_TEXT,
+  DELETION_READ_FAILED_TEXT,
+  DELETION_READ_LOST_TEXT,
+  DELETION_REFUSED_TEXT,
+  LAST_ADMIN_GROUP_TEXT,
+  LAST_ADMIN_GROUP_TITLE,
+  OWNED_GROUP_RULE,
+  OWNED_GROUP_TEXT,
+  OWNED_GROUP_TITLE,
+  UNNAMED_COMPANY,
+  answered,
+  codeSentText,
+  deletionCodeTargetText,
+  failedOperationDetail,
+  isDeadCode,
+  isInvalidState,
+  isMembershipChange,
+  isPolicyNotConfigured,
+  isTooMany,
+  moreCompaniesText,
+  normalizeCode,
+  tooManyText,
+  unnamedCompaniesText,
+  violationLines,
+  type FormField,
+} from "./accountText";
+
+/*
+ * Deleting the account (TAS-508) — the one body both doors draw: the Settings
+ * › Account panel (art-director R1–R16) and the `/delete-account` page (R17,
+ * the addendum). Every state, every word and every refusal is this
+ * component's; the two doors differ only where R17 says — the heading that is
+ * the focus anchor, the action row (a compact left-aligned row in Settings, one
+ * full-width action and the ghosts in the card), Cancel (a ghost link to the
+ * companies on the page) and `Esc` (nothing on the page).
+ *
+ * The flow: one read of the prerequisites on arrival (R3, R4), with the
+ * companies' names from the account client's list in parallel (api-contract-
+ * guard N1) → blocked, not ready, refused, or the consequences and «Send code»
+ * (R6, R7) → the code step: the code, the acknowledgement and «Delete account»
+ * (R8, R9) → `/account-deleted`, which `App` opens when the outcome is held
+ * (R11, R12). Nothing is optimistic; nothing is remembered once the body goes.
+ */
+
+export type AccountDeletionVariant = "panel" | "page";
+
+const CODE_FIELDS: readonly FormField[] = [{ name: "code", label: "Code" }];
+/** Send code has no fields: a violation it names is printed as the server said it. */
+const NO_FIELDS: readonly FormField[] = [];
+/** The most company rows a group lists (R5); the rest is «and {n} more». */
+const GROUP_ROWS = 10;
+
+type Check =
+  | { kind: "loading" }
+  | { kind: "failed"; error: unknown }
+  | { kind: "answered"; verdict: DeletionVerdict };
+
+/** The note at the top of the content area (R10 amended): focused, not live — focus speaks it. */
+interface TopNote {
+  key: number;
+  text: string;
+  /** The server's title, or the FAILED operation's detail line. */
+  detail: string | null;
+  requestId: string | null;
+  /** 503 `POLICY_NOT_CONFIGURED` on Delete: the note says «can't delete accounts yet» itself. */
+  replacesVerdict?: boolean;
+}
+
+type FocusTarget = "anchor" | "anchor-ring" | "code" | "ack" | "dead" | "note" | "send" | "again" | "retry";
+
+export function AccountDeletion({
+  variant,
+  anchor,
+  onCancel,
+  onPending,
+}: {
+  variant: AccountDeletionVariant;
+  /** The panel's h2 or the page's h1: where focus goes on arrival and after a re-read that changes the state. */
+  anchor: RefObject<HTMLHeadingElement | null>;
+  /** The panel's Cancel and `Esc`; the page has a link instead. */
+  onCancel?: () => void;
+  /** A write is out (Send code, Delete account): the section's other triggers refuse meanwhile (R2). */
+  onPending?: (pending: boolean) => void;
+}) {
+  const page = variant === "page";
+  const companies = useCompanies();
+  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
+  const [check, setCheck] = useState<Check>({ kind: "loading" });
+  /** «Check again» / «Try again» is out: the content stays and the button is in flight (R4e, R5). */
+  const [rereading, setRereading] = useState<"again" | "retry" | null>(null);
+  /** A re-read under the top note: the skeleton in the content area only (R10). */
+  const [underNote, setUnderNote] = useState(false);
+  const [readKey, setReadKey] = useState(0);
+  const [step, setStep] = useState<"check" | "code" | "dead">("check");
+  const [challenge, setChallenge] = useState<{ value: ConfirmationChallengeView; sentence: string } | null>(null);
+  const [code, setCode] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [missing, setMissing] = useState<"code" | "ack" | null>(null);
+  const [note, setNote] = useState<TopNote | null>(null);
+  /** After a 202, or an outcome this tab cannot confirm: in flight until `App` navigates (R9). */
+  const [finishing, setFinishing] = useState(false);
+  const [focus, setFocus] = useState<{ target: FocusTarget; n: number } | null>({ target: "anchor-ring", n: 0 });
+  const attempts = useRef(0);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const ackRef = useRef<HTMLInputElement>(null);
+  const deadRef = useRef<HTMLDivElement>(null);
+  const noteRef = useRef<HTMLDivElement>(null);
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const againRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const refusalRef = useRef<HTMLDivElement>(null);
+  const sendKeys = usePressKeys();
+  const deleteKeys = usePressKeys();
+  const ids = {
+    status: useId(),
+    sent: useId(),
+    code: useId(),
+    codeHint: useId(),
+    codeLine: useId(),
+    ack: useId(),
+    ackReason: useId(),
+    owned: useId(),
+    lastAdmin: useId(),
+  };
+  const moveFocus = (target: FocusTarget) => setFocus((last) => ({ target, n: (last?.n ?? 0) + 1 }));
+
+  /** One read; a later one wins, and an answer after the body went lands nowhere. */
+  const read = (mode: "first" | "again" | "retry" | "under-note") => {
+    const attempt = ++attempts.current;
+    if (mode === "again" || mode === "retry") setRereading(mode);
+    if (mode === "under-note") setUnderNote(true);
+    if (mode === "first") setCheck({ kind: "loading" });
+    const before = check;
+    taskaApi.getAccountDeletionPrerequisites().then(
+      (prerequisites) => {
+        if (attempt !== attempts.current) return;
+        const verdict = deletionVerdict(prerequisites);
+        setCheck({ kind: "answered", verdict });
+        setReadKey((value) => value + 1);
+        setRereading(null);
+        setUnderNote(false);
+        // Still blocked after «Check again»: focus stays on it; any other change, the heading with its ring (R5).
+        if (mode === "again" && before.kind === "answered" && before.verdict.kind === verdict.kind && verdict.kind !== "allowed") return;
+        if (mode === "again" || mode === "retry") moveFocus("anchor-ring");
+      },
+      (error: unknown) => {
+        if (attempt !== attempts.current) return;
+        setRereading(null);
+        setUnderNote(false);
+        // The shell answers a closed context; nothing of it is drawn here.
+        if (isWorkspaceClosed(error)) return;
+        setCheck({ kind: "failed", error });
+        setReadKey((value) => value + 1);
+        if (mode === "retry") moveFocus("retry");
+        else if (mode === "again") moveFocus("anchor-ring");
+      },
+    );
+  };
+
+  useEffect(() => {
+    read("first");
+    return () => {
+      attempts.current += 1;
+    };
+    // On arrival only: each opening is one read (R2, api-contract-guard N2).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (focus === null) return;
+    const ring = (element: HTMLElement | null) => {
+      if (!element) return;
+      try {
+        element.focus({ focusVisible: true });
+      } catch {
+        element.focus();
+      }
+    };
+    switch (focus.target) {
+      case "anchor":
+        anchor.current?.focus();
+        break;
+      case "anchor-ring":
+        ring(anchor.current);
+        break;
+      case "code":
+        codeRef.current?.focus();
+        codeRef.current?.scrollIntoView({ block: "nearest" });
+        break;
+      case "ack":
+        ackRef.current?.focus();
+        break;
+      case "dead":
+        deadRef.current?.focus();
+        break;
+      case "note":
+        noteRef.current?.focus();
+        noteRef.current?.scrollIntoView({ block: "nearest" });
+        break;
+      case "send":
+        sendRef.current?.focus();
+        break;
+      case "again":
+        againRef.current?.focus();
+        break;
+      case "retry":
+        retryRef.current?.focus();
+        break;
+    }
+  }, [focus, anchor]);
+
+  /** The top note, then a fresh read under it (R10, B3a, B5). */
+  const noteAndReread = (next: Omit<TopNote, "key">) => {
+    setNote((last) => ({ ...next, key: (last?.key ?? 0) + 1 }));
+    setStep("check");
+    setChallenge(null);
+    setCode("");
+    setAcknowledged(false);
+    setMissing(null);
+    moveFocus("note");
+    read("under-note");
+  };
+
+  /** 503 `POLICY_NOT_CONFIGURED` on either command: the not-ready state, under its note (R7, R10). */
+  const notReady = (next: Omit<TopNote, "key">) => {
+    attempts.current += 1;
+    setRereading(null);
+    setUnderNote(false);
+    setNote((last) => ({ ...next, key: (last?.key ?? 0) + 1 }));
+    setCheck({ kind: "answered", verdict: { kind: "not-ready" } });
+    setReadKey((value) => value + 1);
+    setStep("check");
+    setChallenge(null);
+    setCode("");
+    setAcknowledged(false);
+    setMissing(null);
+    moveFocus("note");
+  };
+
+  const send = useMutation({
+    mutationFn: (key: string) => taskaApi.createAccountDeletionChallenge(key),
+    gcTime: 0,
+    retry: false,
+    onSuccess: (answer) => {
+      sendKeys.answered();
+      send.reset();
+      setChallenge({ value: answer, sentence: codeSentText(answer) });
+      setCode("");
+      setAcknowledged(false);
+      setMissing(null);
+      setStep("code");
+      moveFocus("code");
+    },
+    onError: (error) => {
+      sendKeys.answered(error);
+      const { message, requestId } = apiErrorFacts(error);
+      if (isMembershipChange(error)) {
+        send.reset();
+        noteAndReread({ text: DELETION_CODE_CHANGED_TEXT, detail: null, requestId });
+        return;
+      }
+      if (isInvalidState(error)) {
+        send.reset();
+        noteAndReread({ text: DELETION_CODE_NOT_SENT_TEXT, detail: message, requestId });
+        return;
+      }
+      if (isPolicyNotConfigured(error)) {
+        send.reset();
+        notReady({ text: DELETION_CODE_NOT_SENT_TEXT, detail: message, requestId });
+        return;
+      }
+      refusalRef.current?.scrollIntoView({ block: "nearest" });
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (input: { challengeId: string; code: string; key: string; afterLost: boolean }) =>
+      sendAccountDeletion(taskaApi, input.challengeId, input.code, input.key),
+    gcTime: 0,
+    retry: false,
+    onSuccess: (failed) => {
+      deleteKeys.answered();
+      if (failed === null) {
+        // Held as started: `App` goes to `/account-deleted`, and nothing here moves until it does (R9).
+        setFinishing(true);
+        return;
+      }
+      remove.reset();
+      noteAndReread({ text: ACCOUNT_NOT_DELETED_TEXT, detail: failedOperationDetail(failed), requestId: null });
+    },
+    onError: (error, input) => {
+      deleteKeys.answered(error);
+      if (error instanceof DeletionUnconfirmedError) {
+        setFinishing(true);
+        return;
+      }
+      const { message, requestId } = apiErrorFacts(error);
+      // After a lost press only a definite refusal is drawn as one (B4): the
+      // rest stay on the code step, drawn by `DeleteRefusal`.
+      if (input.afterLost && accountDeletionOpen()) {
+        refusalRef.current?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (isDeadCode(error)) {
+        remove.reset();
+        setCode("");
+        setAcknowledged(false);
+        setMissing(null);
+        setStep("dead");
+        moveFocus("dead");
+        return;
+      }
+      if (isMembershipChange(error)) {
+        remove.reset();
+        noteAndReread({ text: ACCOUNT_CHANGED_TEXT, detail: null, requestId });
+        return;
+      }
+      if (isInvalidState(error)) {
+        remove.reset();
+        noteAndReread({ text: DELETION_NOT_ACCEPTED_TEXT, detail: message, requestId });
+        return;
+      }
+      if (isPolicyNotConfigured(error)) {
+        remove.reset();
+        notReady({ text: ACCOUNT_NOT_DELETED_NOT_READY_TEXT, detail: null, requestId, replacesVerdict: true });
+        return;
+      }
+      // A refused code from Enter in Code: the code stays, selected, to retype at once (R10).
+      if (violationLines(error, CODE_FIELDS).some((line) => line.field === "code") && document.activeElement === codeRef.current) {
+        codeRef.current?.select();
+      }
+      refusalRef.current?.scrollIntoView({ block: "nearest" });
+    },
+  });
+
+  const pending = send.isPending || remove.isPending || finishing;
+  useEffect(() => {
+    onPending?.(pending);
+  }, [pending, onPending]);
+  useEffect(() => () => onPending?.(false), [onPending]);
+
+  const cancel = () => {
+    if (pending) return;
+    onCancel?.();
+  };
+
+  const sendCode = () => {
+    if (pending) return;
+    setNote(null);
+    send.mutate(sendKeys.take({ channel: "EMAIL" }));
+  };
+
+  const deleteAccount = () => {
+    if (pending || challenge === null) return;
+    const value = normalizeCode(code);
+    if (value === "") {
+      setMissing("code");
+      moveFocus("code");
+      return;
+    }
+    if (!acknowledged) {
+      setMissing("ack");
+      moveFocus("ack");
+      return;
+    }
+    const { challengeId } = challenge.value;
+    remove.mutate({ challengeId, code: value, key: deleteKeys.take({ challengeId, code: value }), afterLost: accountDeletionOpen() });
+  };
+
+  /** Back to the allowed step with no read, the key new; focus on Send code (R8). */
+  const startOver = () => {
+    if (pending) return;
+    setStep("check");
+    setChallenge(null);
+    setCode("");
+    setAcknowledged(false);
+    setMissing(null);
+    setNote(null);
+    send.reset();
+    remove.reset();
+    sendKeys.drop();
+    deleteKeys.drop();
+    moveFocus("send");
+  };
+
+  const checkAgain = (mode: "again" | "retry") => {
+    if (rereading !== null) return;
+    setNote(null);
+    read(mode);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) {
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
+    // `Esc` is Cancel in Settings while nothing is in flight; on the page it is nothing (R13, R17).
+    if (event.key !== "Escape" || page) return;
+    event.preventDefault();
+    cancel();
+  };
+
+  /* ---------------------------------------------------------------- parts */
+
+  const verdict = check.kind === "answered" ? check.verdict : null;
+  const namesPending = verdict?.kind === "blocked" && companies.isPending;
+  const loading = check.kind === "loading" || underNote || namesPending;
+
+  const statusText =
+    loading
+      ? DELETION_CHECKING_TEXT
+      : check.kind === "failed"
+        ? readFailedText(check.error)
+        : verdict === null
+          ? ""
+          : verdict.kind === "not-ready"
+            ? DELETION_NOT_READY_TEXT
+            : verdict.kind === "blocked"
+              ? DELETION_BLOCKED_TEXT
+              : verdict.kind === "refused"
+                ? DELETION_REFUSED_TEXT
+                : DELETION_ALLOWED_STATUS;
+
+  const back = page ? (
+    <BackToCompanies pending={pending} />
+  ) : null;
+
+  const cancelButton = page ? null : (
+    <button aria-disabled={pending || undefined} className="secondary-button compact-button" onClick={cancel} type="button">
+      Cancel
+    </button>
+  );
+
+  /** One action per state on the page, full width; a compact row with Cancel in Settings (R7, R17). */
+  const actions = (primary: ReactNode, extra: ReactNode = null) =>
+    page ? (
+      <>
+        {primary}
+        {extra ?? back}
+      </>
+    ) : (
+      <div className="settings-account-actions">
+        {primary}
+        {extra}
+        {cancelButton}
+      </div>
+    );
+
+  const actionClass = page ? "secondary-button auth-retry" : "secondary-button compact-button";
+
+  const topNote =
+    note !== null ? (
+      <div className="deletion-note" key={note.key} ref={noteRef} tabIndex={-1}>
+        <ErrorNote requestId={note.requestId} serverWords={note.detail}>
+          {note.text}
+        </ErrorNote>
+      </div>
+    ) : null;
+
+  let content: ReactNode;
+  if (loading) {
+    content = (
+      <>
+        <div aria-hidden="true" className="deletion-skeleton">
+          <span className="value-skeleton" />
+          <span className="value-skeleton" />
+          <span className="value-skeleton" />
+        </div>
+        {page ? back : null}
+      </>
+    );
+  } else if (check.kind === "failed") {
+    content = (
+      <>
+        {/* A state found on arrival: not live — the status says it (R4e). */}
+        <ErrorNote
+          key={readKey}
+          requestId={apiErrorFacts(check.error).requestId}
+          serverWords={answered(check.error) && !isTooMany(check.error) ? apiErrorFacts(check.error).message : null}
+        >
+          {readFailedText(check.error)}
+        </ErrorNote>
+        {actions(
+          <button
+            aria-disabled={rereading !== null || undefined}
+            className={actionClass}
+            onClick={() => checkAgain("retry")}
+            ref={retryRef}
+            type="button"
+          >
+            Try again
+          </button>,
+        )}
+      </>
+    );
+  } else if (verdict === null) {
+    content = null;
+  } else if (verdict.kind === "not-ready") {
+    content = (
+      <>
+        {note?.replacesVerdict ? null : <p className="deletion-lead">{DELETION_NOT_READY_TEXT}</p>}
+        {page ? back : <div className="settings-account-actions">{cancelButton}</div>}
+      </>
+    );
+  } else if (verdict.kind === "blocked" || verdict.kind === "refused") {
+    content = (
+      <>
+        {verdict.kind === "blocked" ? (
+          <>
+            <p className="deletion-lead">{DELETION_BLOCKED_TEXT}</p>
+            {verdict.owned.count !== "0" ? (
+              <BlockerGroup
+                companies={companies.data ?? null}
+                group={verdict.owned}
+                linkTo="/settings/company"
+                rule={OWNED_GROUP_RULE}
+                text={OWNED_GROUP_TEXT}
+                textId={ids.owned}
+                title={OWNED_GROUP_TITLE}
+              />
+            ) : null}
+            {verdict.lastAdmin.count !== "0" ? (
+              <BlockerGroup
+                companies={companies.data ?? null}
+                group={verdict.lastAdmin}
+                linkTo="/settings/members"
+                text={LAST_ADMIN_GROUP_TEXT}
+                textId={ids.lastAdmin}
+                title={LAST_ADMIN_GROUP_TITLE}
+              />
+            ) : null}
+          </>
+        ) : (
+          <p className="deletion-lead">{DELETION_REFUSED_TEXT}</p>
+        )}
+        {actions(
+          <button
+            aria-disabled={rereading !== null || undefined}
+            className={actionClass}
+            onClick={() => checkAgain("again")}
+            ref={againRef}
+            type="button"
+          >
+            Check again
+          </button>,
+        )}
+      </>
+    );
+  } else {
+    const consequences = <Consequences />;
+    if (step === "dead") {
+      content = (
+        <>
+          {consequences}
+          {/* A state the press led to, which takes focus: not live (R10). */}
+          <div className="settings-account-dead" ref={deadRef} tabIndex={-1}>
+            <ErrorNote requestId={apiErrorFacts(remove.error).requestId}>{DEAD_CODE_TEXT}</ErrorNote>
+          </div>
+          {actions(
+            <button className={actionClass} onClick={startOver} type="button">
+              Start over
+            </button>,
+          )}
+        </>
+      );
+    } else if (step === "code" && challenge !== null) {
+      const refusal = remove.error && !(remove.error instanceof DeletionUnconfirmedError) ? remove.error : null;
+      const marked = refusal !== null && violationLines(refusal, CODE_FIELDS).some((line) => line.field === "code");
+      const deleteButton = (
+        <button
+          aria-disabled={pending || undefined}
+          className={`${actionClass} member-confirm-accept deletion-submit`}
+          type="submit"
+        >
+          Delete account
+        </button>
+      );
+      content = (
+        <form
+          className="form-stack deletion-step"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            deleteAccount();
+          }}
+        >
+          {consequences}
+          <p className="settings-account-sent" id={ids.sent}>
+            {challenge.sentence}
+          </p>
+          <div className="field">
+            <label htmlFor={ids.code}>Code</label>
+            <input
+              aria-describedby={[ids.sent, ids.codeHint, marked ? ids.codeLine : null].filter(Boolean).join(" ")}
+              aria-invalid={missing === "code" || marked || undefined}
+              autoComplete="one-time-code"
+              className="settings-account-code"
+              id={ids.code}
+              inputMode="numeric"
+              onChange={(event) => {
+                setCode(event.target.value);
+                if (missing === "code") setMissing(null);
+                deleteKeys.drop();
+              }}
+              readOnly={pending}
+              ref={codeRef}
+              spellCheck={false}
+              type="text"
+              value={code}
+            />
+            <p className="auth-field-hint" id={ids.codeHint}>
+              {missing === "code" ? "Enter the code." : CODE_HINT}
+            </p>
+          </div>
+          <div className="deletion-ack-field">
+            <label className="deletion-ack" htmlFor={ids.ack}>
+              <input
+                aria-describedby={missing === "ack" ? ids.ackReason : undefined}
+                aria-invalid={missing === "ack" || undefined}
+                checked={acknowledged}
+                id={ids.ack}
+                onChange={(event) => {
+                  if (pending) return;
+                  setAcknowledged(event.target.checked);
+                  if (event.target.checked && missing === "ack") setMissing(null);
+                }}
+                onClick={(event) => {
+                  // In flight the box is inert, not dimmed, and keeps its Tab stop (R9).
+                  if (pending) event.preventDefault();
+                }}
+                onKeyDown={(event) => {
+                  if (pending && event.key === " ") event.preventDefault();
+                }}
+                ref={ackRef}
+                type="checkbox"
+              />
+              <span>{DELETION_ACKNOWLEDGEMENT}</span>
+            </label>
+            {missing === "ack" ? (
+              <p className="deletion-ack-reason" id={ids.ackReason}>
+                {DELETION_ACKNOWLEDGEMENT_MISSING}
+              </p>
+            ) : null}
+          </div>
+          {page ? (
+            <>
+              {deleteButton}
+              <div className="auth-ghosts">
+                <button aria-disabled={pending || undefined} className="auth-ghost" onClick={startOver} type="button">
+                  Start over
+                </button>
+                {back}
+              </div>
+            </>
+          ) : (
+            <div className="settings-account-actions">
+              {deleteButton}
+              <button aria-disabled={pending || undefined} className="secondary-button compact-button" onClick={startOver} type="button">
+                Start over
+              </button>
+              {cancelButton}
+            </div>
+          )}
+          {refusal !== null ? (
+            <DeleteRefusal afterLost={remove.variables?.afterLost === true} error={refusal} key={remove.submittedAt} lineId={ids.codeLine} ref={refusalRef} />
+          ) : null}
+        </form>
+      );
+    } else {
+      const refusal = send.error ?? null;
+      content = (
+        <>
+          {consequences}
+          <p className="deletion-lead">{deletionCodeTargetText(me.data?.email ?? null)}</p>
+          {actions(
+            <button aria-disabled={pending || undefined} className={actionClass} onClick={sendCode} ref={sendRef} type="button">
+              Send code
+            </button>,
+          )}
+          {refusal !== null && !isWorkspaceClosed(refusal) ? <SendRefusal error={refusal} key={send.submittedAt} ref={refusalRef} /> : null}
+        </>
+      );
+    }
+  }
+
+  return (
+    <div className={page ? "deletion-body is-page" : "deletion-body form-stack"} onKeyDown={onKeyDown}>
+      {topNote}
+      {content}
+      {/* Mounted with the body and never re-mounted, so each answer is a change to announce; keyed, so the same line twice is said twice (R2). */}
+      <p className="visually-hidden" id={ids.status} role="status">
+        <span key={`${readKey}-${loading ? "l" : "a"}`}>{statusText}</span>
+      </p>
+    </div>
+  );
+}
+
+/** The read's failure (R4e): 429 — the wait; no status — unreachable; else the generic sentence (+ the server's words). */
+function readFailedText(error: unknown): string {
+  if (isTooMany(error)) return tooManyText(error);
+  if (!answered(error)) return DELETION_READ_LOST_TEXT;
+  return DELETION_READ_FAILED_TEXT;
+}
+
+/** R6: what deleting does, then what happens to the data — lines 4–6 shared with `/account-deleted`. */
+function Consequences() {
+  return (
+    <div className="deletion-consequences">
+      <div className="deletion-lines">
+        {DELETION_CONSEQUENCES.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+      <DeletionDataLines />
+    </div>
+  );
+}
+
+/** «What happens to your data» and its three lines (R6 4–6, the addendum's 5 and 6). */
+export function DeletionDataLines({ titled = true }: { titled?: boolean }) {
+  return (
+    <div className="deletion-lines is-quiet">
+      {titled ? <h3 className="deletion-group-title">{DELETION_DATA_TITLE}</h3> : null}
+      {DELETION_DATA_LINES.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One blocked group (R5): its title and the server's count, the instruction,
+ * the companies the list could name — sorted by name, at most ten, each a link
+ * to where it is fixed — and the rest as «and {n} more». No claim about a
+ * single company's plan: the owned group's rule is said of all of them.
+ */
+function BlockerGroup({
+  title,
+  text,
+  textId,
+  rule,
+  group,
+  companies,
+  linkTo,
+}: {
+  title: string;
+  text: string;
+  textId: string;
+  rule?: string;
+  group: DeletionBlockers;
+  companies: readonly Tenant[] | null;
+  linkTo: "/settings/company" | "/settings/members";
+}) {
+  const named =
+    companies === null
+      ? []
+      : group.ids
+          .map((id) => {
+            const tenant = companies.find((item) => item.id === id);
+            return tenant ? { id, name: tenant.name ?? UNNAMED_COMPANY } : null;
+          })
+          .filter((item): item is { id: string; name: string } => item !== null)
+          .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+  const shown = named.slice(0, GROUP_ROWS);
+  const rest = BigInt(group.count) - BigInt(shown.length);
+  return (
+    <section className="deletion-group">
+      <h3 className="deletion-group-title">
+        {title} <span className="company-group-count">{group.count}</span>
+      </h3>
+      <p className="deletion-group-text" id={textId}>
+        {text}
+      </p>
+      <ul className="deletion-companies">
+        {shown.length === 0 ? (
+          <li className="deletion-more">{unnamedCompaniesText(group.count)}</li>
+        ) : (
+          <>
+            {shown.map((company) => (
+              <li key={company.id}>
+                <AddressLink
+                  aria-describedby={textId}
+                  className="admin-note-link deletion-company-link"
+                  path={companyRoute(company.id, linkTo)}
+                  title={company.name}
+                >
+                  {company.name}
+                </AddressLink>
+              </li>
+            ))}
+            {rest > 0n ? <li className="deletion-more">{moreCompaniesText(rest.toString())}</li> : null}
+          </>
+        )}
+      </ul>
+      {rule ? <p className="deletion-group-rule">{rule}</p> : null}
+    </section>
+  );
+}
+
+/** Send code's refusal under the action (R7, R7 amended): an alert, remounted per press. */
+function SendRefusal({ error, ref }: { error: unknown; ref: RefObject<HTMLDivElement | null> }) {
+  const { message, requestId } = apiErrorFacts(error);
+  const lines = violationLines(error, NO_FIELDS);
+  let sentence: ReactNode;
+  let words: string | null = null;
+  if (error instanceof MalformedAnswerError) sentence = DELETION_CODE_UNREADABLE_TEXT;
+  else if (lines.length > 0) sentence = lines.map((line, index) => <span className="error-note-line" key={index}>{line.text}</span>);
+  else if (isTooMany(error)) sentence = tooManyText(error);
+  else if (!answered(error)) sentence = DELETION_CODE_LOST_TEXT;
+  else {
+    sentence = DELETION_CODE_NOT_SENT_TEXT;
+    words = message;
+  }
+  return (
+    <ErrorNote live="alert" ref={ref} requestId={error instanceof MalformedAnswerError ? null : requestId} serverWords={words}>
+      {sentence}
+    </ErrorNote>
+  );
+}
+
+/**
+ * Delete account's refusal under the action (R10), an alert remounted per
+ * press, for the refusals that keep the code step: a 400's violations (the
+ * one on `code` carries the id the field is described by), a 429's wait, no
+ * answer, the neutral sentence for anything after a lost press that is not
+ * definite (B4), and «Your account was not deleted.» with the server's words
+ * and id for the rest — `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, a 403.
+ */
+function DeleteRefusal({
+  error,
+  afterLost,
+  lineId,
+  ref,
+}: {
+  error: unknown;
+  afterLost: boolean;
+  lineId: string;
+  ref: RefObject<HTMLDivElement | null>;
+}) {
+  const { message, requestId } = apiErrorFacts(error);
+  const lines = violationLines(error, CODE_FIELDS);
+  if (lines.length > 0) {
+    let named = false;
+    return (
+      <ErrorNote live="alert" ref={ref} requestId={requestId}>
+        {lines.map((line, index) => {
+          const first = line.field === "code" && !named;
+          if (line.field === "code") named = true;
+          return (
+            <span className="error-note-line" id={first ? lineId : undefined} key={index}>
+              {line.text}
+            </span>
+          );
+        })}
+      </ErrorNote>
+    );
+  }
+  const sentence = isTooMany(error)
+    ? tooManyText(error)
+    : !answered(error)
+      ? ACCOUNT_DELETION_LOST_TEXT
+      : afterLost && accountDeletionOpen()
+        ? DELETION_NOT_ACCEPTED_TEXT
+        : ACCOUNT_NOT_DELETED_TEXT;
+  const words = answered(error) && !isTooMany(error) ? message : null;
+  return (
+    <ErrorNote live="alert" ref={ref} requestId={requestId} serverWords={words}>
+      {sentence}
+    </ErrorNote>
+  );
+}
+
+/** The page's way out (R17): a ghost link to the companies, refusing navigation while a write is out. */
+function BackToCompanies({ pending }: { pending: boolean }) {
+  return (
+    <Link
+      aria-disabled={pending || undefined}
+      className="auth-ghost"
+      onClick={(event) => {
+        if (pending) event.preventDefault();
+      }}
+      to={COMPANIES_ROUTE}
+    >
+      Back to companies
+    </Link>
+  );
+}
+
+export type { AccountDeletionOperation };

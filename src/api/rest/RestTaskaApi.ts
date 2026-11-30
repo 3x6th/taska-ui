@@ -66,6 +66,7 @@ import {
   LEGACY_TENANCY,
 } from "../TaskaApi";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import type { AccountDeletionOperation, DeletionPrerequisites } from "../accountDeletion";
 import { attachmentRefusal } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
@@ -1632,6 +1633,24 @@ export class RestTaskaApi implements TaskaApi {
     return this.web ? this.web.onAccountChanged(listener) : () => {};
   }
 
+  /*
+   * Deleting the account (TAS-508): the account session for all three, the
+   * answers narrowed and the deletion's epoch rule kept by the session layer.
+   * Today's build: no request.
+   */
+
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    return this.companies("getAccountDeletionPrerequisites").getAccountDeletionPrerequisites();
+  }
+
+  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
+    return this.companies("createAccountDeletionChallenge").createAccountDeletionChallenge(idempotencyKey);
+  }
+
+  async deleteAccount(challengeId: string, code: string, idempotencyKey: string): Promise<AccountDeletionOperation | null> {
+    return this.companies("deleteAccount").deleteAccount(challengeId, code, idempotencyKey);
+  }
+
   /** The session layer, or the refusal today's build gives a company operation — without a request. */
   private companies(operation: string): WebSessionClient {
     if (this.web === null) throw new TenancyUnavailableError(operation);
@@ -1825,6 +1844,22 @@ export class RestTaskaApi implements TaskaApi {
           bearer,
         );
       },
+      // TAS-508. The bodies rebuilt field by field in the blueprint's order, so
+      // a retry with the same key sends the same bytes; no abort signal on the
+      // two commands.
+      getAccountDeletionPrerequisites: (bearer) => send("/account/deletion-prerequisites", {}, bearer),
+      createAccountDeletionChallenge: (bearer, body, idempotencyKey) =>
+        send("/account/deletion-challenges", { method: "POST", body: { channel: body.channel }, headers: key(idempotencyKey) }, bearer),
+      deleteAccount: (bearer, body, idempotencyKey) =>
+        send(
+          "/account/deletion",
+          {
+            method: "POST",
+            body: { challengeId: body.challengeId, code: body.code, confirmed: body.confirmed },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        ),
     };
   }
 

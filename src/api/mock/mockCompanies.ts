@@ -113,6 +113,11 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   requestAccountEmailChange: "session",
   confirmAccountEmailChange: "session",
   onAccountChanged: "session",
+  // TAS-508: the account session for all three, picked by the session layer
+  // as for the REST leg — the deletion's epoch rule with it.
+  getAccountDeletionPrerequisites: "session",
+  createAccountDeletionChallenge: "session",
+  deleteAccount: "session",
   getMeta: "account",
   listProjects: "tenant-read",
   createProject: "tenant-write",
@@ -260,6 +265,9 @@ type SessionMethods = Pick<
   | "requestAccountEmailChange"
   | "confirmAccountEmailChange"
   | "onAccountChanged"
+  | "getAccountDeletionPrerequisites"
+  | "createAccountDeletionChallenge"
+  | "deleteAccount"
 >;
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -345,6 +353,9 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     requestAccountEmailChange: (newEmail, currentPassword, key) => web.requestAccountEmailChange(newEmail, currentPassword, key),
     confirmAccountEmailChange: (challengeId, code, key) => web.confirmAccountEmailChange(challengeId, code, key),
     onAccountChanged: (listener) => web.onAccountChanged(listener),
+    getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
+    createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
+    deleteAccount: (challengeId, code, key) => web.deleteAccount(challengeId, code, key),
   };
 
   const api: Record<string, unknown> = {};

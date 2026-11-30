@@ -28,19 +28,22 @@ export interface DeliveryAcknowledgement {
 }
 
 /**
- * `ConfirmationChallenge` (201 from `POST /account/email-changes`) as the code
- * step draws it. `purpose` is not kept: an answer whose purpose is not
- * `CHANGE_EMAIL` is no answer to this request and is refused as malformed.
- * `delivery` is kept as sent — a value this build does not know draws the
- * neutral sentence (§6).
+ * `ConfirmationChallenge` (201 from `POST /account/email-changes`, and since
+ * TAS-508 from `POST /account/deletion-challenges`) as the code step draws it.
+ * `purpose` is not kept: an answer whose purpose is not the one the request
+ * asked for is no answer to it and is refused as malformed. `delivery` is kept
+ * as sent — a value this build does not know draws the neutral sentence (§6).
  */
-export interface EmailChangeChallenge {
+export interface ConfirmationChallengeView {
   challengeId: string;
   /** An ISO instant, or `null` for one the answer did not carry or that does not parse. */
   expiresAt: string | null;
   delivery: "EMAIL" | "TELEGRAM" | (string & {}) | null;
   maskedDestination: string | null;
 }
+
+/** The email change's challenge (TAS-527). */
+export type EmailChangeChallenge = ConfirmationChallengeView;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
@@ -74,10 +77,19 @@ export function toDeliveryAcknowledgement(wire: unknown): DeliveryAcknowledgemen
 
 /** The challenge, or `null` for an answer that is not one for an email change. */
 export function toEmailChangeChallenge(wire: unknown): EmailChangeChallenge | null {
+  return toConfirmationChallenge(wire, "CHANGE_EMAIL");
+}
+
+/**
+ * A `ConfirmationChallenge` of exactly `purpose`, or `null` — no id, or a
+ * challenge for something else: a deletion code never stands in for an email
+ * change's, nor the other way round (TAS-508, api-contract-guard B7).
+ */
+export function toConfirmationChallenge(wire: unknown, purpose: "CHANGE_EMAIL" | "DELETE_ACCOUNT"): ConfirmationChallengeView | null {
   if (typeof wire !== "object" || wire === null) return null;
   const row = wire as Record<string, unknown>;
   const challengeId = text(row.challengeId);
-  if (challengeId === null || row.purpose !== "CHANGE_EMAIL") return null;
+  if (challengeId === null || row.purpose !== purpose) return null;
   const expiresAt = text(row.expiresAt);
   return {
     challengeId,

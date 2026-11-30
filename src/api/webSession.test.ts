@@ -145,6 +145,16 @@ function fakeTransport() {
       challengeId: "challenge-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
     })),
     confirmAccountEmailChange: vi.fn<B2bTransport["confirmAccountEmailChange"]>(async () => undefined),
+    // TAS-508.
+    getAccountDeletionPrerequisites: vi.fn<B2bTransport["getAccountDeletionPrerequisites"]>(async () => ({
+      allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false,
+    })),
+    createAccountDeletionChallenge: vi.fn<B2bTransport["createAccountDeletionChallenge"]>(async () => ({
+      challengeId: "deletion-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-20T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
+    })),
+    deleteAccount: vi.fn<B2bTransport["deleteAccount"]>(async () => ({
+      id: "op-delete", type: "deleteAccount", state: "PENDING", createdAt: "2026-11-20T10:00:00Z", updatedAt: "2026-11-20T10:00:00Z",
+    })),
   };
 }
 
