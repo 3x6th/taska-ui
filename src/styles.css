@@ -2877,7 +2877,8 @@ h1 {
   margin-top: 14px;
 }
 
-/* The companies build, where Create token would be (§4.33 «Что ещё меняет сборка B2B»). */
+/* The companies build's one line where Connect an AI app's steps would be
+   (TAS-509, §5.9 «Connected apps — сборка B2B»). */
 .tokens-unoffered {
   margin: 0;
   color: var(--fg-2);
@@ -3075,6 +3076,47 @@ h1 {
 .token-expiry {
   display: flex;
   flex-direction: column;
+}
+
+/* The companies build's dialog (TAS-509, §5.9 «Access tokens — сборка B2B»):
+   the company first, as a fact — no box, no chevron, nothing that looks
+   editable or disabled — and what no token may do under Access. Every line
+   sets its colour: `--fg-2` on the modal's `--surface` is 7.26 / 6.75. */
+.token-company {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.token-company-label {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.token-company-name {
+  overflow: hidden;
+  margin: 3px 0 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-company-note,
+.token-access-note {
+  margin: 4px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.token-access-note {
+  margin-top: 6px;
 }
 
 /* `--fg-2`, not `.field-note`'s `--fg-3`: the one place the date itself is
@@ -12050,6 +12092,88 @@ button.attachment-open:hover:not(:disabled) {
 .companies-signed-in {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* «Tokens and apps» and «Log out» side by side (TAS-509, §4.33): 115.2 + 8 +
+   63.3 fit one row down to 320; a narrower card wraps rather than clips. */
+.companies-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.companies-footer-actions a.auth-ghost,
+.account-all {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* ---------- Tokens and apps outside every company (TAS-509, §4.45) ----------
+   The picker's card with Settings' rows inside it: the rows sit on the card's
+   `--surface`, their question strip on `--surface-2` — two grounds, as in a
+   dialog. No new token; nothing enters but the card itself (§3). */
+.account-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.account-lead {
+  margin: 6px 0 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  text-wrap: pretty;
+}
+
+.account-section {
+  margin-top: 22px;
+}
+
+.account-lead + .account-section,
+.account-lead + .account-profile-failure {
+  margin-top: 14px;
+}
+
+/* §4.38's group label: 12/600 `--fg-2`, the count beside it in 400 tabular. */
+.account-section-title {
+  width: fit-content;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-section-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-section .token-list,
+.account-section .token-list-loading,
+.account-section .tokens-empty,
+.account-section .tokens-unavailable,
+.account-section .token-read-failure {
+  margin-top: 4px;
+}
+
+.account-all {
+  align-self: center;
+  margin-top: 16px;
+}
+
+/* At 320 the text column is ~150: the action goes under the text rather than
+   squeezing the dates into a column of words (§4.45 «Ширины»). */
+@media (max-width: 359px) {
+  .account-section .token-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-section .token-row > .token-revoke {
+    justify-self: start;
+    margin-top: 8px;
+  }
 }
 
 /* §4.33 «Вход администратора»: a note in the refusal slot, not a refusal. */

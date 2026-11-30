@@ -5,6 +5,7 @@ import type {
   BoardColumnPageParams,
   BoardParams,
   CreateAccessTokenInput,
+  CreateTenantAccessTokenInput,
   ConfirmAttachmentUploadInput,
   ConfirmAvatarUploadInput,
   CreateAttachmentUploadUrlInput,
@@ -2211,6 +2212,7 @@ export class MockTaskaStore {
     metadataUrl: "https://claude.ai/.well-known/oauth-client", scopes: ["offline_access", "read", "write"],
     connectedAt: new Date(Date.now() - 8 * 86400000).toISOString(),
     lastUsedAt: new Date(Date.now() - 86400000).toISOString(), expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+    tenantId: null,
   }] }]]);
   private users: StoredUser[];
   private projects: Project[];
@@ -9753,6 +9755,17 @@ export class MockTaskaApi implements TaskaApi {
     await wait(null);
     const revoked = this.store.accessTokens.revoke(this.store.currentUser().id, tokenId);
     if (revoked) this.store.notifyAccessToken("revoked", revoked.tokenPrefix);
+  }
+
+  // TAS-509: a token for one company is the companies build's
+  // (`createCompaniesMockApi`, answered by `MockTenantServer`); today's build
+  // has no company to bind one to.
+  async createTenantAccessToken(
+    _tenantId: string,
+    _input: CreateTenantAccessTokenInput,
+    _idempotencyKey: string,
+  ): Promise<IssuedAccessToken> {
+    throw new TenancyUnavailableError("createTenantAccessToken");
   }
 
   hasSession(): boolean {

@@ -17,6 +17,16 @@ export const COMPANIES_ROUTE = "/companies";
 export const CREATE_COMPANY_ROUTE = "/companies/new";
 
 /**
+ * «Tokens and apps» (§4.45, TAS-509): the reader's tokens and connected apps
+ * outside every company — revoke and disconnect with the account session, so a
+ * reader who lost their last company can still end them.
+ */
+export const ACCOUNT_ROUTE = "/account";
+
+/** `/account`'s document title (§4.34, §4.45). */
+export const ACCOUNT_DOCUMENT_TITLE = "Tokens and apps — Taska";
+
+/**
  * Router state of a move from one card of the sign-in shell to another across
  * the company prefix (TAS-501, §3): the form's 202 to the company's address,
  * the never-opened card to the picker or the form, a picker row to a company.
@@ -32,7 +42,7 @@ export const isContinuedShell = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as ContinuedShellState).continuedShell === true;
 
 /** The routes that live outside `/c/{companyId}` (§5.1). Everything else in the app lives inside it. */
-export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE];
+export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE, ACCOUNT_ROUTE];
 
 /** Where a company's address opens when nothing more specific was asked for. */
 export const COMPANY_HOME = "/projects";
@@ -68,7 +78,7 @@ export function splitCompanyRoute(path: string): { companyId: string; rest: stri
   return { companyId, rest };
 }
 
-/** Whether an app path is one of the four that live outside the companies (§5.1). */
+/** Whether an app path is one of those that live outside the companies (§5.1). */
 export function isOutsideCompanies(path: string): boolean {
   const pathname = pathnameOf(path);
   return OUTSIDE_COMPANY_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));

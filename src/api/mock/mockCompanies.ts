@@ -24,7 +24,9 @@ import { MockTenantServer, type MockRouteKind } from "./MockTenantServer";
  * - `sync`: not a request at all (the provider's start address);
  * - `account`: the account's own routes — GLOBAL_SELF, the avatar, tokens and
  *   connected apps, `/meta` — which either session may call (api-contract-guard
- *   §2); answered from the account's store;
+ *   §2); answered from the account's store — except, since TAS-509, the token
+ *   and connection lists and their revokes, which `MockTenantServer` answers
+ *   from its shared state, so a second tab sees what the first made;
  * - `tenant-self`: the reader's own notifications and their settings, Telegram
  *   with them (TENANT_SELF, TAS-325) — a company session, not stopped by a
  *   restriction;
@@ -58,6 +60,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   listAccessTokens: "account",
   createAccessToken: "withheld",
   revokeAccessToken: "account",
+  // TAS-509: a token for the tab's company, with its company session — picked
+  // by the session layer as for the REST leg. The list and revoke above stay
+  // the account's, answered from the server's shared state.
+  createTenantAccessToken: "session",
   hasSession: "session",
   onSessionExpired: "session",
   getTenancy: "session",
@@ -245,6 +251,7 @@ type SessionMethods = Pick<
   | "transferTenantOwnership"
   | "getSubscription"
   | "getEntitlement"
+  | "createTenantAccessToken"
 >;
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -324,6 +331,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
       web.transferTenantOwnership(tenantId, newOwnerUserId, version, key),
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
+    createTenantAccessToken: (tenantId, input, key) => web.createTenantAccessToken(tenantId, input, key),
   };
 
   const api: Record<string, unknown> = {};

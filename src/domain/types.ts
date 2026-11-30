@@ -2153,6 +2153,13 @@ export interface AccessToken {
   expiresAt: string;
   /** `null`: the token has never been used. */
   lastUsedAt: string | null;
+  /**
+   * The one company the token works in (TAS-509, the companies build), or
+   * `null` when the answer named none — which on today's gateway is every row:
+   * `PersonalAccessTokenDto` has no `tenantId` (ask K3). `null` never means
+   * «every company» and never «the tab's».
+   */
+  tenantId: string | null;
 }
 
 /**
@@ -2187,16 +2194,26 @@ export interface IssuedAccessToken {
   secret: string;
 }
 
-/** An OAuth client with active grants, as returned by TAS-446. */
+/**
+ * An OAuth client with active grants, as returned by TAS-446 — read field by
+ * field (TAS-509, api-contract-guard N1): a date the answer did not carry is
+ * `null`, not a string typed as one.
+ */
 export interface ConnectedApp {
   appId: string;
   name: string;
   host: string;
   metadataUrl: string | null;
   scopes: string[];
-  connectedAt: string;
-  lastUsedAt: string;
-  expiresAt: string;
+  connectedAt: string | null;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  /**
+   * The company this connection works in (TAS-509): oauth-server keeps one per
+   * app and company, the gateway drops it (ask K5) — so on today's gateway
+   * `null` on every row, and two rows of one app may both say none.
+   */
+  tenantId: string | null;
 }
 
 export interface ConnectedApps {

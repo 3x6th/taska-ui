@@ -46,6 +46,10 @@ export function CompanyRouter({ children }: { children: ReactNode }) {
     const follow = () => setCompanyId(companyOf(readAppPath()));
     window.addEventListener("popstate", follow);
     if (ROUTER_MODE === "hash") window.addEventListener("hashchange", follow);
+    // A child's effect runs before this one: on a page loaded at
+    // `/c/{id}/companies` or `/c/{id}/account`, `LeaveCompanyPrefix` has
+    // already moved the address — and announced it to nobody (TAS-509).
+    follow();
     return () => {
       window.removeEventListener("popstate", follow);
       window.removeEventListener("hashchange", follow);

@@ -1,3 +1,4 @@
+import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { apiErrorFacts, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import {
@@ -11,7 +12,7 @@ import {
   type ListCompanyPageParams,
 } from "../tenantMembers";
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
-import type { B2bTransport } from "../webSession";
+import type { B2bTransport, TenantPersonalTokenBody } from "../webSession";
 import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed } from "./MockTaskaApi";
 
 /*
@@ -23,16 +24,19 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v5`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v6`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
- * writes' durable receipts, since TAS-504 each company's subscription, and
- * since TAS-512 each company's entitlement version, its scheduled plan, the
- * quota kinds it is over and every project's lifetime issue counter — read
- * and written on every operation, so a second tab — or a duplicated one —
- * meets the same server. (v1 was TAS-500's, v2 TAS-501's, v3 TAS-502's, v4
- * TAS-504's; each bump re-seeds, signing every mock account out once.)
+ * writes' durable receipts, since TAS-504 each company's subscription, since
+ * TAS-512 each company's entitlement version, its scheduled plan, the quota
+ * kinds it is over and every project's lifetime issue counter, and since
+ * TAS-509 every account's personal access tokens (metadata only — the
+ * company each names and its shown prefix, **never the secret or a hash of
+ * it**) and app connections — read and written on every operation, so a
+ * second tab — or a duplicated one — meets the same server. (v1 was TAS-500's,
+ * v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's; each bump re-seeds,
+ * signing every mock account out once.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -41,7 +45,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v5";
+export const MOCK_SERVER_KEY = "taska.mockServer.v6";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -138,6 +142,17 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v5";
  * - `clockOffsetMs` also applies a scheduled plan change once its
  *   `scheduledEffectiveAt` has passed.
  *
+ * Tokens for one company and the account's connections (TAS-509,
+ * api-contract-guard ruling 6):
+ *
+ * - `platformFlags`: `{PERSONAL_API_TOKENS, FREE_PERSONAL_API_TOKENS}` — the
+ *   platform's two switches (platform-wide, PLATFORM-FLAGS.md); defaults
+ *   `true` and `false`, so a company on the FREE plan (Northwind, Globex)
+ *   refuses a new token 403 `CAPABILITY_DISABLED` unless the second is `true`;
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `createTenantPersonalToken`
+ *   — a lost create is made and then answered like a dropped connection, once;
+ *   the same key within 60 s replays it.
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -172,6 +187,7 @@ export interface MockTenantHooks {
   applyPlan?: Record<string, string>;
   taskLifetime?: Record<string, number>;
   paymentDispute?: Record<string, boolean>;
+  platformFlags?: { PERSONAL_API_TOKENS?: boolean; FREE_PERSONAL_API_TOKENS?: boolean };
 }
 
 /** The fixture companies' ids (fixed, `createdAt` ascending in this order). */
@@ -441,8 +457,36 @@ interface StoredCreation {
   operationId: string;
 }
 
+/**
+ * A personal access token as the server keeps it for the lists (TAS-509): the
+ * metadata `PersonalAccessTokenRepository` lists — legacy tokens with no
+ * company and company tokens alike — and **never the secret, nor a hash of
+ * it**. A revoked token is taken out (the list never shows one).
+ */
+interface StoredPersonalToken extends AccessToken {
+  userId: string;
+}
+
+/** One app's connection in one company, or in none (TAS-509) — oauth-server's grouping (`ConnectedAppStore`). */
+interface StoredConnection extends ConnectedApp {
+  userId: string;
+}
+
+/**
+ * A create's secret receipt (TAS-509, contracts §7): **this page's memory
+ * only**, never the shared state — the secret must not reach storage. By
+ * `{userId}:{key}`; `answer` is dropped once the 60 s are over, the rest kept,
+ * so a late retry is told `INVALID_STATE` rather than given a second token.
+ */
+interface TokenReceipt {
+  hash: string;
+  tokenId: string;
+  at: number;
+  answer: { metadata: unknown; secret: string } | null;
+}
+
 interface ServerState {
-  v: 5;
+  v: 6;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -479,6 +523,10 @@ interface ServerState {
   taskLifetime: Record<string, { tenantId: string; count: number }>;
   /** The `taskLifetime` hook's values already applied, by project — one value is applied once. */
   lifetimeApplied: Record<string, number>;
+  /** TAS-509: every account's personal access tokens, without their secrets. */
+  personalTokens: StoredPersonalToken[];
+  /** TAS-509: every account's app connections, one per app and company. */
+  connections: StoredConnection[];
 }
 
 /**
@@ -867,6 +915,149 @@ export const MOCK_TASK_LIFETIME_SEED: ReadonlyArray<readonly [tenantId: string, 
   [MOCK_TENANT_IDS.longName, MOCK_TENANT_PROJECT_IDS.longNameProject, 64],
 ];
 
+/** TAS-509: the seeded tokens' ids — Anna's two of today's seed, with no company, and one in each of two of her companies. */
+export const MOCK_TOKEN_IDS = {
+  laptop: "7d0c1a52-4b8e-4f43-9a41-2f5d8c6b1e01",
+  weekly: "7d0c1a52-4b8e-4f43-9a41-2f5d8c6b1e02",
+  northwind: "7d0c1a52-4b8e-4f43-9a41-2f5d8c6b1e03",
+  globex: "7d0c1a52-4b8e-4f43-9a41-2f5d8c6b1e04",
+} as const;
+
+/** TAS-509: the seeded apps — Claude connected in two of Anna's companies, ChatGPT connected in none. */
+export const MOCK_APP_IDS = {
+  claude: "4c7dd987-4192-4b58-a16c-55bb07c01a28",
+  chatgpt: "5d8ee098-5203-4c69-b27f-66cc18d12b39",
+} as const;
+
+/**
+ * The legacy list's policy, which the company tokens share (TAS-509; backend
+ * `PersonalTokenProperties`): 90 days at most — the company store takes
+ * `min(90, policy)` — and ten unexpired tokens per account, whatever their
+ * company.
+ */
+const TOKEN_POLICY: AccessTokenPolicy = { maxLifetimeDays: 90, maxActiveTokens: 10 };
+const TENANT_TOKEN_MAX_DAYS = 90;
+/** `PersonalAccessTokenService`'s value: `tsk_pat_` and 32 random bytes, unpadded base64url. The list keeps 12 characters of it. */
+const TOKEN_SECRET_PREFIX = "tsk_pat_";
+const TOKEN_SHOWN_PREFIX = TOKEN_SECRET_PREFIX.length + 4;
+
+function tokenSecret(): string {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  const base64 = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return TOKEN_SECRET_PREFIX + base64;
+}
+
+/** Code-unit order, as the database compares. */
+const byUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Anna's tokens and connections (TAS-509, api-contract-guard ruling 6). Tokens:
+ * today's seed's two, which name no company, and one each in Northwind and
+ * Globex. Connections: Claude in Northwind and in Initech — one app, two
+ * companies — and ChatGPT in none, the row today's gateway would send for
+ * every app. Every other account starts with neither.
+ */
+function seedIntegrations(seedAt: number): Pick<ServerState, "personalTokens" | "connections"> {
+  const iso = (offset: number) => new Date(seedAt + offset).toISOString();
+  const hour = 60 * MINUTE;
+  const ids = MOCK_TENANT_IDS;
+  return {
+    personalTokens: [
+      {
+        userId: anna,
+        id: MOCK_TOKEN_IDS.laptop,
+        name: "Claude Code on laptop",
+        tokenPrefix: "tsk_pat_3fA9",
+        scopes: ["read", "write"],
+        createdAt: iso(-12 * DAY),
+        expiresAt: iso(18 * DAY),
+        lastUsedAt: iso(-2 * hour),
+        tenantId: null,
+      },
+      {
+        userId: anna,
+        id: MOCK_TOKEN_IDS.weekly,
+        name: "Weekly report script",
+        tokenPrefix: "tsk_pat_Qm7x",
+        scopes: ["read"],
+        createdAt: iso(-3 * DAY),
+        expiresAt: iso(87 * DAY),
+        lastUsedAt: null,
+        tenantId: null,
+      },
+      {
+        userId: anna,
+        id: MOCK_TOKEN_IDS.northwind,
+        name: "Northwind deploy bot",
+        tokenPrefix: "tsk_pat_Nw4k",
+        scopes: ["read", "write"],
+        createdAt: iso(-6 * DAY),
+        expiresAt: iso(24 * DAY),
+        lastUsedAt: iso(-1 * DAY),
+        tenantId: ids.northwind,
+      },
+      {
+        userId: anna,
+        id: MOCK_TOKEN_IDS.globex,
+        name: "Globex weekly export",
+        tokenPrefix: "tsk_pat_Gx2p",
+        scopes: ["read"],
+        createdAt: iso(-1 * DAY),
+        expiresAt: iso(29 * DAY),
+        lastUsedAt: null,
+        tenantId: ids.globex,
+      },
+    ],
+    connections: [
+      {
+        userId: anna,
+        appId: MOCK_APP_IDS.claude,
+        name: "Claude",
+        host: "claude.ai",
+        metadataUrl: "https://claude.ai/.well-known/oauth-client",
+        scopes: ["offline_access", "read", "write"],
+        connectedAt: iso(-8 * DAY),
+        lastUsedAt: iso(-1 * DAY),
+        expiresAt: iso(30 * DAY),
+        tenantId: ids.northwind,
+      },
+      {
+        userId: anna,
+        appId: MOCK_APP_IDS.claude,
+        name: "Claude",
+        host: "claude.ai",
+        metadataUrl: "https://claude.ai/.well-known/oauth-client",
+        scopes: ["offline_access", "read"],
+        connectedAt: iso(-5 * DAY),
+        lastUsedAt: iso(-2 * DAY),
+        expiresAt: iso(30 * DAY),
+        tenantId: ids.initech,
+      },
+      {
+        userId: anna,
+        appId: MOCK_APP_IDS.chatgpt,
+        name: "ChatGPT",
+        host: "chatgpt.com",
+        metadataUrl: null,
+        scopes: ["offline_access", "read"],
+        connectedAt: iso(-2 * DAY),
+        lastUsedAt: iso(-3 * hour),
+        expiresAt: iso(28 * DAY),
+        tenantId: null,
+      },
+    ],
+  };
+}
+
+/** The account routes this server answers from its shared state (TAS-509), not from the account's in-memory store. */
+const SHARED_ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set([
+  "listAccessTokens",
+  "revokeAccessToken",
+  "listConnectedApps",
+  "revokeConnectedApp",
+]);
+
 /**
  * Each company's projects. Northwind is today's seed's TAS, WEB and MOB — with
  * Anna, its admin, on all three, Sofia on WEB only, Tom a viewer of TAS and
@@ -1051,6 +1242,8 @@ export class MockTenantServer {
   private memory: ServerState | null = null;
   /** The `cleared` entries each of this page's company stores has applied, by `seq` (TAS-502). */
   private readonly appliedClears = new Map<string, Set<number>>();
+  /** TAS-509: the creates' secret receipts — this page's memory, never the shared state (`TokenReceipt`). */
+  private readonly tokenReceipts = new Map<string, TokenReceipt>();
 
   constructor(options: MockTenantServerOptions) {
     this.storage = options.storage;
@@ -1095,6 +1288,7 @@ export class MockTenantServer {
         this.transferTenantOwnership(bearer, tenantId, newOwnerUserId, version, key),
       getSubscription: (bearer, tenantId) => this.getSubscription(bearer, tenantId),
       getEntitlement: (bearer, tenantId) => this.getEntitlement(bearer, tenantId),
+      createTenantPersonalToken: (bearer, body, key) => this.createTenantPersonalToken(bearer, body, key),
     };
   }
 
@@ -1133,6 +1327,12 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : state.cleared.filter((item) => item.tenantId === tenantId) };
     });
+    // TAS-509: the account's tokens and connections are the server's, shared
+    // by every tab, rather than this page's account store's.
+    if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
+      if (this.latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
+      return this.accountIntegration(operation, grant.userId, args) as T;
+    }
     const store = kind === "account" || grant.tenantId === null ? this.accountStore : this.tenantStore(grant.tenantId);
     if (grant.tenantId !== null && store !== this.accountStore) this.applyClears(grant.tenantId, cleared);
     if (!store.restoreSession(grant.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
@@ -1904,6 +2104,200 @@ export class MockTenantServer {
     return answer;
   }
 
+  /* --------------------------- tokens for one company, the account's lists (TAS-509) */
+
+  /**
+   * `POST /account/tenant-tokens` (`createTenantPersonalToken`, TAS-509) in
+   * api-contract-guard ruling 6's order — the service's, where the blueprint
+   * is silent the mock's own (docs/ai/API-DIVERGENCE.md «TAS-509»):
+   *
+   * 1. a bearer and a live session (401), then a `refuseNext` hook;
+   * 2. the body's shape and the key — `tenantId` a UUID, `name` 1–100,
+   *    `scopes` one or two unique of `read` / `write`, `expiresInDays` a whole
+   *    1–90, nothing else; the key a canonical UUID — 400 `VALIDATION_FAILED`,
+   *    no violations (the TAS-501 precedent);
+   * 3. the credential: the account session is 403 `SESSION_REQUIRED`, another
+   *    company's session 403 `TENANT_MISMATCH`;
+   * 4. the company there (404 `TENANT_NOT_FOUND`) and the caller ACTIVE in it
+   *    (403 `MEMBERSHIP_INACTIVE`);
+   * 5. the platform's flags: `PERSONAL_API_TOKENS` off, or a FREE company
+   *    without `FREE_PERSONAL_API_TOKENS`, is 403 `CAPABILITY_DISABLED` with no
+   *    reasons — never a pause, a block, a payment or the lifecycle;
+   * 6. the trimmed name, the canonical scopes and the lifetime against
+   *    `min(90, policy)` — 400 `VALIDATION_FAILED`;
+   * 7. the key's receipt, after admission so a replay is admitted again: the
+   *    same body within 60 s answers the same token and secret; another body
+   *    409 `IDEMPOTENCY_CONFLICT`; after 60 s, or once the token is revoked or
+   *    expired, 409 `INVALID_STATE`;
+   * 8. the cap: as many unexpired tokens as the policy allows — legacy and
+   *    every company's alike — is 422 `QUOTA_EXCEEDED`.
+   *
+   * No rate budget (only the hook), and no notification of the creation in the
+   * companies build. The token is stored without its value; the value lives in
+   * the receipt, in this page's memory, for the 60 s.
+   */
+  private async createTenantPersonalToken(bearer: string | null, body: TenantPersonalTokenBody, key: string): Promise<unknown> {
+    await this.delay("createTenantPersonalToken");
+    const answer = this.write((state) => {
+      if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+      const session = this.sessionOf(state, bearer);
+      const refusal = this.takeRefusal("createTenantPersonalToken");
+      if (refusal) throw refusal;
+      const wire = (typeof body === "object" && body !== null ? body : {}) as unknown as Record<string, unknown>;
+      const { tenantId, name, scopes, expiresInDays } = wire;
+      const shaped =
+        Object.keys(wire).every((field) => ["tenantId", "name", "scopes", "expiresInDays"].includes(field)) &&
+        typeof tenantId === "string" &&
+        UUID_PATTERN.test(tenantId) &&
+        typeof name === "string" &&
+        name.length >= 1 &&
+        name.length <= 100 &&
+        Array.isArray(scopes) &&
+        scopes.length >= 1 &&
+        scopes.length <= 2 &&
+        new Set(scopes).size === scopes.length &&
+        scopes.every((scope) => scope === "read" || scope === "write") &&
+        typeof expiresInDays === "number" &&
+        Number.isInteger(expiresInDays) &&
+        expiresInDays >= 1 &&
+        expiresInDays <= TENANT_TOKEN_MAX_DAYS;
+      if (!shaped || !CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Invalid request");
+      if (session.kind === "WEB_GLOBAL") throw problem(403, "SESSION_REQUIRED", "A company session is required");
+      if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
+      const tenant = state.tenants.find((item) => item.id === tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+      if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+        throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
+      }
+      const flags = this.hooks().platformFlags ?? {};
+      const tokensOn = flags.PERSONAL_API_TOKENS !== false;
+      const freeOn = flags.FREE_PERSONAL_API_TOKENS === true;
+      if (!tokensOn || (isFreePlan(tenant.subscription.planVersionId) && !freeOn)) {
+        throw problem(403, "CAPABILITY_DISABLED", "Personal API tokens are not available");
+      }
+      const trimmed = name.trim();
+      const asked = [...scopes].sort().join(",");
+      if (!trimmed || trimmed.length > 100 || (asked !== "read" && asked !== "read,write")) {
+        throw problem(400, "VALIDATION_FAILED", "Invalid request");
+      }
+      if (expiresInDays > Math.min(TENANT_TOKEN_MAX_DAYS, TOKEN_POLICY.maxLifetimeDays)) {
+        throw problem(400, "VALIDATION_FAILED", "Token lifetime is outside policy");
+      }
+      const now = this.now();
+      const receiptKey = `${session.userId}:${key}`;
+      const hash = JSON.stringify({ tenantId, name, scopes: asked, expiresInDays });
+      const receipt = this.tokenReceipts.get(receiptKey);
+      if (receipt) {
+        if (receipt.hash !== hash) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        const live = state.personalTokens.some(
+          (token) => token.id === receipt.tokenId && token.userId === session.userId && Date.parse(token.expiresAt) > now,
+        );
+        if (now - receipt.at > SECRET_RECEIPT_MS || !live || receipt.answer === null) {
+          receipt.answer = null;
+          throw problem(409, "INVALID_STATE", "The token's value is no longer available");
+        }
+        return structuredClone(receipt.answer);
+      }
+      const active = state.personalTokens.filter((token) => token.userId === session.userId && Date.parse(token.expiresAt) > now);
+      if (active.length >= TOKEN_POLICY.maxActiveTokens) throw problem(422, "QUOTA_EXCEEDED", "Active token limit reached");
+
+      const secret = tokenSecret();
+      const token: StoredPersonalToken = {
+        userId: session.userId,
+        id: uuid(),
+        name: trimmed,
+        tokenPrefix: secret.slice(0, TOKEN_SHOWN_PREFIX),
+        scopes: asked === "read" ? ["read"] : ["read", "write"],
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + expiresInDays * DAY).toISOString(),
+        lastUsedAt: null,
+        tenantId,
+      };
+      state.personalTokens.push(token);
+      // `PersonalTokenCreated`: the blueprint's `PersonalToken` — no prefix, no last use (ask K4).
+      const created = {
+        metadata: {
+          id: token.id,
+          tenantId,
+          name: token.name,
+          scopes: [...token.scopes],
+          createdAt: token.createdAt,
+          expiresAt: token.expiresAt,
+          revoked: false,
+        },
+        secret,
+      };
+      for (const [stale, entry] of this.tokenReceipts) if (entry.at < now - DAY) this.tokenReceipts.delete(stale);
+      this.tokenReceipts.set(receiptKey, { hash, tokenId: token.id, at: now, answer: created });
+      return structuredClone(created);
+    });
+    // Made, and the answer never arrives: the same key within 60 s replays it.
+    if (this.takeLostAnswer("createTenantPersonalToken")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /**
+   * The account's own four routes over the shared state (TAS-509), after
+   * `serve` checked the session — either web session, as today:
+   *
+   * - `listAccessTokens` — the reader's tokens that are not revoked, expired
+   *   ones included, legacy and every company's, `createdAt` then `id` newest
+   *   first, and the policy (`PersonalAccessTokenRepository`);
+   * - `revokeAccessToken` — 204 for any id: unknown, another account's,
+   *   already revoked;
+   * - `listConnectedApps` — one row per app and company, `connectedAt` then
+   *   `appId` newest first, a row with no company before the app's others
+   *   (`ConnectedAppStore`, `tenant_id NULLS FIRST`); OAuth always on here;
+   * - `revokeConnectedApp` — **every** connection of the app, in every company
+   *   (the gateway's `DELETE` carries no company, B2); an id that is not a UUID
+   *   is the gateway's 400, as today's mock answers it.
+   */
+  private accountIntegration(operation: string, userId: string, args: readonly unknown[]): unknown {
+    if (operation === "listAccessTokens") {
+      return this.read((state): AccessTokenList => {
+        const tokens = state.personalTokens
+          .filter((token) => token.userId === userId)
+          .sort((a, b) => byUnits(b.createdAt, a.createdAt) || byUnits(b.id, a.id))
+          .map(({ userId: _owner, ...token }) => structuredClone(token));
+        return { tokens, policy: { ...TOKEN_POLICY } };
+      });
+    }
+    if (operation === "revokeAccessToken") {
+      const tokenId = typeof args[0] === "string" ? args[0] : "";
+      this.write((state) => {
+        state.personalTokens = state.personalTokens.filter((token) => !(token.userId === userId && token.id === tokenId));
+      });
+      return undefined;
+    }
+    if (operation === "listConnectedApps") {
+      return this.read((state): ConnectedApps => {
+        const items = state.connections
+          .filter((item) => item.userId === userId)
+          .sort(
+            (a, b) =>
+              byUnits(b.connectedAt ?? "", a.connectedAt ?? "") ||
+              byUnits(b.appId, a.appId) ||
+              (a.tenantId === null ? (b.tenantId === null ? 0 : -1) : b.tenantId === null ? 1 : byUnits(a.tenantId, b.tenantId)),
+          )
+          .map(({ userId: _owner, ...item }) => structuredClone(item));
+        return { available: true, items };
+      });
+    }
+    const appId = typeof args[0] === "string" ? args[0] : "";
+    if (!/^[0-9a-f]{1,8}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,12}$/i.test(appId)) {
+      throw Object.assign(new Error("Invalid request parameters"), { code: "INVALID_ARGUMENT", details: null });
+    }
+    const canonical = appId
+      .split("-")
+      .map((part, index) => part.padStart([8, 4, 4, 4, 12][index], "0"))
+      .join("-")
+      .toLowerCase();
+    this.write((state) => {
+      state.connections = state.connections.filter((item) => !(item.userId === userId && item.appId.toLowerCase() === canonical));
+    });
+    return undefined;
+  }
+
   /* ------------------------------- the company's name, owner and pause (TAS-504) */
 
   /*
@@ -2651,14 +3045,15 @@ export class MockTenantServer {
       const raw = this.storage.getItem(MOCK_SERVER_KEY);
       if (raw !== null) {
         const parsed = JSON.parse(raw) as ServerState;
-        if (parsed && parsed.v === 5 && Array.isArray(parsed.tenants)) return parsed;
+        if (parsed && parsed.v === 6 && Array.isArray(parsed.tenants)) return parsed;
       }
     } catch {
       if (this.memory) return this.memory;
     }
     return {
-      v: 5,
+      v: 6,
       ...seedTenants(this.now()),
+      ...seedIntegrations(this.now()),
       lifetimeApplied: {},
       sessions: [],
       access: {},

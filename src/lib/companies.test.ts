@@ -36,7 +36,7 @@ describe("the company in the address (DESIGN.md §5.1)", () => {
   });
 
   it("knows the four routes outside every company, and what an address without one would open", () => {
-    for (const path of ["/login", "/invite?token=x", "/auth/callback", "/companies"]) expect(isOutsideCompanies(path)).toBe(true);
+    for (const path of ["/login", "/invite?token=x", "/auth/callback", "/companies", "/account"]) expect(isOutsideCompanies(path)).toBe(true);
     for (const path of ["/projects", "/c/x/login", "/loginx"]) expect(isOutsideCompanies(path)).toBe(false);
     expect(inCompanyRest("/")).toBe("/projects");
     expect(inCompanyRest("/projects/p/issues/i")).toBe("/projects/p/issues/i");

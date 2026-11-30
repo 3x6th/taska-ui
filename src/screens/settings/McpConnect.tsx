@@ -31,15 +31,21 @@ import {
  * `onSecretCopied` hears a snippet copy that reached the clipboard while the
  * snippet carried a real value — never the page's `YOUR_TOKEN` — so the
  * dialog knows the value is saved somewhere and stops holding `Esc` (§5.9).
+ *
+ * `company` is the companies build's (TAS-509, §5.9 «Access tokens — сборка
+ * B2B»): every token works in one company, so the lead says which — on the
+ * page «in that token’s company», in the dialog the token's own by name.
  */
 export function McpConnect({
   token,
   headingLevel,
   onSecretCopied,
+  company,
 }: {
   token: string | null;
   headingLevel: 2 | 3;
   onSecretCopied?: () => void;
+  company?: { name: string | null };
 }) {
   const url = mcpServerUrl();
   const [client, setClient] = useState<McpClient>("claude-code");
@@ -52,9 +58,13 @@ export function McpConnect({
         Connect an AI agent
       </Heading>
       <p className="settings-lead">
-        {token
-          ? "Taska’s MCP server lets an agent read and change your issues with this token."
-          : "Taska’s MCP server lets an agent read and change your issues with one of these tokens."}
+        {company
+          ? token
+            ? `Taska’s MCP server lets an agent read and change your issues in ${company.name ?? "this company"} with this token.`
+            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company."
+          : token
+            ? "Taska’s MCP server lets an agent read and change your issues with this token."
+            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens."}
       </p>
       {url ? (
         <>
@@ -103,11 +113,35 @@ export function McpConnect({
  * snippet. The steps say the intended path and nothing else (AGENTS.md, no
  * compensations for the backend). Without a server address there is nothing
  * to connect to, and everything under the lead is one line.
+ *
+ * In the companies build (`companies`, TAS-509; art-director's addendum
+ * ruling 1) the heading stays and its lead, picker and steps are one line: in
+ * company mode the consent page refuses Allow without a chosen company, and
+ * the step that chooses one is TAS-544's. The note sending Claude Code and
+ * scripts to Access tokens stays under it.
  */
-export function ConnectAiApp() {
+export function ConnectAiApp({ companies = false }: { companies?: boolean }) {
   const url = mcpServerUrl();
   const [app, setApp] = useState<OAuthApp>("claude");
   const headingId = useId();
+
+  if (companies) {
+    return (
+      <section aria-labelledby={headingId} className="mcp-connect">
+        <h2 className="mcp-connect-title" id={headingId}>
+          Connect an AI app
+        </h2>
+        <p className="tokens-unoffered">This version of Taska can’t connect apps to a company yet.</p>
+        <p className="mcp-note">
+          For Claude Code or a script,{" "}
+          <Link className="admin-note-link" to="/settings/tokens">
+            create an access token
+          </Link>{" "}
+          instead.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby={headingId} className="mcp-connect">

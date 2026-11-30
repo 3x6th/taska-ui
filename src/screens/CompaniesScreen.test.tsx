@@ -187,3 +187,39 @@ describe("Choose a company", () => {
     expect(go).toHaveBeenCalledWith("/c/g/projects", { state: { continuedShell: true } });
   });
 });
+
+describe("Tokens and apps in the footer (TAS-509, §4.33, §4.45)", () => {
+  const footerActions = () => [...document.querySelectorAll(".companies-footer-actions > *")].map((node) => [node.tagName, node.textContent]);
+
+  it("sits beside Log out in every state of the card — a list, none, only closed ones, a failed read", async () => {
+    for (const setup of [
+      () => (state.tenants = [tenant("n", "Northwind")]),
+      () => (state.tenants = []),
+      () => (state.tenants = [tenant("m", "Massive Dynamic", "AUTO_CLOSED")]),
+      () => (state.refusal = Object.assign(new Error("Unavailable"), { status: 503 })),
+    ]) {
+      state.refusal = null;
+      setup();
+      const { wrapper } = companiesHarness({ path: "/companies" });
+      const { unmount } = render(<CompaniesScreen {...props} />, { wrapper });
+      await waitFor(() => expect(screen.queryByText("Loading your companies")).toBeNull());
+      expect(footerActions()).toEqual([
+        ["A", "Tokens and apps"],
+        ["BUTTON", "Log out"],
+      ]);
+      // A real address, so a modifier opens it in a new tab.
+      expect(screen.getByRole("link", { name: "Tokens and apps" })).toHaveAttribute("href", "/account");
+      unmount();
+    }
+  });
+
+  it("comes after Create a company and before Log out in the Tab order", async () => {
+    state.tenants = [tenant("n", "Northwind")];
+    const { wrapper } = companiesHarness({ path: "/companies" });
+    render(<CompaniesScreen {...props} />, { wrapper });
+    await screen.findByRole("list", { name: "Companies" });
+    const order = [...document.querySelectorAll("a, button")].map((node) => node.textContent);
+    expect(order.indexOf("Tokens and apps")).toBeGreaterThan(order.indexOf("Create a company"));
+    expect(order.indexOf("Log out")).toBeGreaterThan(order.indexOf("Tokens and apps"));
+  });
+});
