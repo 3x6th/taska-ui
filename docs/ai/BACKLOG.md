@@ -4768,8 +4768,10 @@ What the native profile changes on routes the live build already calls; nothing 
 - **«No env override» on the 2 MB ceiling is too strong** (`attachments.ts` ~41-44, API-DIVERGENCE limits entry):
   `StorageProperties` is `@ConfigurationProperties(prefix = "storage")`, so relaxed binding lets an env var
   `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
-- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `758f8fc6` on main; develop's copy
-  changed again in `d2d9a55d`, +26/−9). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
+  In the same pass: `TaskaApi.ts` ~2371 and `attachments.ts` ~60 date the gateway's `@Max` «from backend PR #147 to
+  `d2d9a55d`» — it ran until TAS-365 `e7b85fe0` (last pinned at `a0499412`). Cosmetic (release-reviewer, TAS-548).
+- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `758f8fc6` on main; develop's copy at
+  `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
   `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
 - **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
   `appId` and Disconnect revokes in every company; key by `(appId, tenantId)` and send `?tenantId=` on revoke. The native
