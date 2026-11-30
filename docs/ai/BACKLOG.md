@@ -4886,3 +4886,11 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
 - **Develop's content-closed refusal is `READ_ONLY` + one reason**, which the session layer does not take as the
   «content closed» mark (A2c / A35, TAS-537's to reconcile); the export section's own lines classify it by reasons and
   are right either way.
+- **From release-reviewer wave 1 on `b4acfdc`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into the fix round:
+  - `eitherSignal` leaves one listener per download on the epoch signal until the epoch moves.
+  - Cancel pressed during the follow-up read after a refused download is ignored: the outcome is «refused», not
+    «cancelled».
+  - The «server words» on an unanswered start or download are client strings («Failed to fetch», «The answer held no
+    export.»).
+  - «Check again» silently does nothing while another read is out.
+  - Company names with combining marks (NFD) become «-» in the archive's file name (`\p{M}` is not allowed).
