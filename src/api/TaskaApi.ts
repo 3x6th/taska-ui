@@ -824,15 +824,21 @@ export interface UpdateProjectLabelInput {
  * required by the contract, and the server validates two of them
  * (`S3StorageClient.validateFileParams`) before it will sign anything.
  *
- * `fileName` is the odd one out: the contract requires it and **the gateway
- * drops it**. `GrpcIssueAttachmentServiceClient.createAttachmentUploadUrl`
- * builds `CreateAttachmentUploadUrlRequestBody` from `contentType`,
- * `sizeBytes`, `actorUserId` and `issueId` and nothing else, so the name dies
- * at the gRPC boundary and `AttachmentServiceImpl.createUploadUrl` is never
- * offered it. The conclusion is the one it always was — the object key is a
- * fresh UUID and the name is only stored at leg 3, from that leg's own copy —
- * so this field is sent because the contract asks for it, not because it
- * decides anything here. Read at backend `f53dca38`.
+ * `fileName` is the odd one out: the contract requires it and **legacy
+ * issue-service — what the stand runs — drops it**. Until backend `d2d9a55d`
+ * the gateway dropped it first: `GrpcIssueAttachmentServiceClient` built
+ * `CreateAttachmentUploadUrlRequestBody` from `contentType`, `sizeBytes`,
+ * `actorUserId` and `issueId` and nothing else (read at `f53dca38`). Since
+ * TAS-365 (`e7b85fe0`, in `develop` `d2d9a55d`) the gateway forwards
+ * `fileName` on leg 1, along with `projectId` and an idempotency key. But the
+ * legacy `GrpcAttachmentService` neither validates the name nor passes it on —
+ * it calls `AttachmentServiceImpl.createUploadUrl` with `issueId`,
+ * `actorUserId`, `contentType` and `sizeBytes` alone (line 75 at `d2d9a55d`) —
+ * so on the stand the name still dies before the service is offered it. The
+ * conclusion there is the one it always was — the object key is a fresh UUID
+ * and the name is only stored at leg 3, from that leg's own copy — so this
+ * field is sent because the contract asks for it, not because it decides
+ * anything on the stand. Read in the code at `d2d9a55d`, not measured.
  */
 export interface CreateAttachmentUploadUrlInput {
   fileName: string;
@@ -2328,13 +2334,18 @@ export interface TaskaApi {
    * `delete-attachment-roles: ADMIN` when somebody else did. Hiding a control
    * on those rules is presentation; the server decides.
    *
-   * `projectId` is in every signature because it is in every path, but it is
-   * **not** an access check on the wire: `IssueAttachmentController` says so in
-   * its own comment — "projectId в пути используется только для
-   * REST-иерархии/читаемости URL и не участвует в авторизации" — and forwards
-   * only `issueId` (or `attachmentId`) over gRPC. The mock resolves an issue
-   * *within* a project and so does enforce it, which is a known divergence of
-   * the same shape as `getIssue`'s.
+   * `projectId` is in every signature because it is in every path. Since
+   * `develop` `d2d9a55d` the gateway forwards it on every attachment RPC, and
+   * `issueId` on the download link and the delete as well; the controller
+   * comment that used to say `projectId` was only for the REST hierarchy is
+   * gone, and `IssueAttachmentController` now says the native RPC checks the
+   * tenant and every identifier of the REST hierarchy. **Legacy issue-service
+   * — what the stand runs — still does not:** `AttachmentServiceImpl` looks
+   * the issue up by `issueId` and the attachment by `attachmentId` alone, so on
+   * the stand `projectId` is still no access check. The mock resolves an issue
+   * *within* a project and so does enforce it, which on the stand is still a
+   * known divergence of the same shape as `getIssue`'s. Read in the code at
+   * `d2d9a55d`, not measured.
    */
   listAttachments(projectId: string, issueId: string): Promise<IssueAttachment[]>;
 
@@ -2350,11 +2361,16 @@ export interface TaskaApi {
    * the server refuses all three, so a mock that accepted them would hide the
    * failure from the e2e suite.
    *
-   * All three answer the same at this leg, `400` `INVALID_ARGUMENT`: the type
-   * from issue-service, and the empty file and the ceiling from the gateway's
-   * own bean validation (`minimum: 1`, `maximum: 2097152`) before issue-service
-   * is asked. The ceiling is checked again at leg 3, where an oversized object
-   * answers `400` `OUT_OF_RANGE` (read at `develop` `1cfe4d79f074`).
+   * On the classic profile — the stand — the type answers `400`
+   * `INVALID_ARGUMENT` from issue-service and the empty file `400`
+   * `INVALID_ARGUMENT` from the gateway's own bean validation (`minimum: 1`),
+   * before issue-service is asked. The ceiling is refused as `400`
+   * `OUT_OF_RANGE` at both leg 1 and leg 3, by issue-service each time: the
+   * contract stopped stating `maximum: 2097152` in TAS-365 (`e7b85fe0`), so
+   * the gateway no longer refuses it first as `INVALID_ARGUMENT`, which it did
+   * from backend PR #147 to `d2d9a55d`. On the native profile the limit is the
+   * plan's `max_attachment_bytes`, not `ATTACHMENT_MAX_SIZE_BYTES`. Read in the
+   * code at `develop` `d2d9a55d`, not measured.
    *
    * This comment said the ceiling was a **500** until TAS-224, and no gateway
    * ever answered one: that was a reading of backend PR #147's older head

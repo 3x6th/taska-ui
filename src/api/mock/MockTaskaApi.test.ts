@@ -4806,12 +4806,15 @@ describe("MockTaskaApi", () => {
         code: "INVALID_ARGUMENT",
         message: "File size must be positive, got: 0",
       });
-      // INVALID_ARGUMENT, not OUT_OF_RANGE: the contract's `maximum: 2097152`
-      // refuses the size in the gateway's own bean validation, before the issue
-      // service that would say OUT_OF_RANGE — as it already did at backend
-      // PR #147's head `deeedbf`, before any gateway served the route.
+      // OUT_OF_RANGE, not INVALID_ARGUMENT: since TAS-365 (`e7b85fe0`, in
+      // `develop` `d2d9a55d`) the contract no longer states `maximum: 2097152`,
+      // so the gateway's own bean validation lets the size through and, on
+      // classic, issue-service's `validateFileParams` refuses it as OUT_OF_RANGE
+      // (read in the code, not measured). From backend PR #147 to `d2d9a55d`
+      // the gateway's `@Max` refused it first as INVALID_ARGUMENT, and this
+      // test asserted that.
       await expect(ask(ATTACHMENT_MAX_SIZE_BYTES + 1)).rejects.toMatchObject({
-        code: "INVALID_ARGUMENT",
+        code: "OUT_OF_RANGE",
         message: attachmentSizeRefusalMessage(ATTACHMENT_MAX_SIZE_BYTES + 1),
       });
       // Inclusive: 2097152 is the largest accepted, not the smallest refused.

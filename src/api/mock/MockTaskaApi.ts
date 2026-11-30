@@ -98,6 +98,7 @@ import {
   ATTACHMENT_PRESIGNED_TTL_MS,
   ATTACHMENT_STORE_ORIGIN,
   attachmentRefusal,
+  attachmentRefusalKind,
   attachmentSizeRefusalMessage,
 } from "../attachments";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
@@ -7052,15 +7053,19 @@ export class MockTaskaStore {
    * `createPresignedUploadUrl`, before it returns a `Mono` at all, so the
    * `DomainException` escapes into the enclosing `flatMap` in
    * `GrpcAttachmentService` and becomes the answer; the role check never
-   * subscribes. Verified against backend `f53dca38`.
+   * subscribes. Verified against backend `f53dca38`, and unchanged on the
+   * legacy path at `d2d9a55d` — where only the names have moved: the chain
+   * starts at `checkUserHasWriteRoleForIssue` and the issue is looked up by
+   * `findActiveIssue`.
    *
    * So leg 1's real order is: field validation (the `Mono.zip` of
    * `GrpcRequestValidators` — 400), then the file (400), then the issue
    * (404, `findActiveIssueProjectId`), then the role (403,
    * `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
    * refuses the file before it sends anything, so this ordering is what keeps
-   * the two answering the same code to the same input rather than `rest`
-   * saying `INVALID_ARGUMENT` where `mock` said `PERMISSION_DENIED`.
+   * the two answering the same code to the same input, rather than `rest`
+   * refusing the file — `INVALID_ARGUMENT` or `OUT_OF_RANGE` — where `mock`
+   * said `PERMISSION_DENIED`.
    *
    * **Leg 3 is genuinely the other way round** and `confirmAttachmentUpload`
    * below is right to check the role first: `confirmUpload` passes no
@@ -7083,19 +7088,24 @@ export class MockTaskaStore {
   ): AttachmentUploadTicket {
     const refusal = attachmentRefusal(input);
     if (refusal) {
-      // One code for all three, as the gateway answers this leg: an unusable
-      // type is INVALID_ARGUMENT from issue-service, and the empty file and the
-      // ceiling are INVALID_ARGUMENT from the gateway's own bean validation
-      // (`minimum: 1`, `maximum: 2097152`), before issue-service is asked. This
-      // store threw OUT_OF_RANGE for the ceiling until TAS-224, from a reading
-      // of backend PR #147's older head `f53dca38`; the head moved to `deeedbf`
+      // The code each arm meets on classic, read in the code at `d2d9a55d`:
+      // an unusable type is INVALID_ARGUMENT from issue-service's
+      // `validateFileParams`; the empty file is INVALID_ARGUMENT from the
+      // gateway's own bean validation (`minimum: 1`, "Invalid request
+      // parameters"), before issue-service is asked; and the ceiling is
+      // OUT_OF_RANGE from `validateFileParams`, in `attachmentSizeRefusalMessage`'s
+      // words, since TAS-365 (`e7b85fe0`) took `maximum: 2097152` out of the
+      // contract and with it the gateway's `@Max`. Between backend PR #147 and
+      // `d2d9a55d` that `@Max` refused the ceiling first as INVALID_ARGUMENT,
+      // and this store threw that. Before TAS-224 it threw OUT_OF_RANGE, from a
+      // reading of PR #147's older head `f53dca38`; the head moved to `deeedbf`
       // (2026-09-09) with the `maximum` and `RestErrorMapper`'s OUT_OF_RANGE row
       // before any gateway served this route, and the 2026-09-12 re-pin updated
       // the YAML half but missed the Java half. `MockApiError` carries no
       // status, so the code is the whole of what this side can express;
       // `refuseAttachment` in RestTaskaApi.ts carries the status and states the
       // chain. Leg 3's re-measure below is still OUT_OF_RANGE.
-      throw new MockApiError("INVALID_ARGUMENT", refusal);
+      throw new MockApiError(attachmentRefusalKind(input) === "size" ? "OUT_OF_RANGE" : "INVALID_ARGUMENT", refusal);
     }
     const issue = this.findIssue(projectId, issueId);
     this.refuseArchivedWrite(projectId);
