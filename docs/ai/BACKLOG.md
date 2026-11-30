@@ -4760,8 +4760,14 @@ What the native profile changes on routes the live build already calls; nothing 
 - **Storage quota details use dotted keys** (`quota.kind`, `quota.used`, `quota.reserved`, `quota.limit`) while
   TASK_LIFETIME uses `quotaKind` plus a top-level `quota` object (`GatewayErrorHandler.java` ~111-125). Do not assume one shape.
 - **The native attachment limit is the plan's `max_attachment_bytes`**: `ATTACHMENT_MAX_SIZE_BYTES` and «Up to 2 MB» are
-  classic-only. Native delete really cleans S3, so `TaskaApi.ts` ~2466-2472 («the object is left in the bucket») is
+  classic-only. Native delete really cleans S3, so `TaskaApi.ts` ~2482-2488 («the object is left in the bucket») is
   classic-only too.
+- **Native PUT window ≤ 300 s** (`AttachmentUploadStore.java:91`): `ATTACHMENT_PRESIGNED_TTL_MS`, the mock's expiry and
+  the «fifteen-minute clock» (`TaskaApi.ts` ~2354, `attachments.ts` ~110-129) are classic-only. Removed by
+  `expiresInSeconds` on `upload-url` (TAS-549). The allowlist and the byte-identical `Content-Type` do apply on native.
+- **«No env override» on the 2 MB ceiling is too strong** (`attachments.ts` ~41-44, API-DIVERGENCE limits entry):
+  `StorageProperties` is `@ConfigurationProperties(prefix = "storage")`, so relaxed binding lets an env var
+  `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
 - **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
   `appId` and Disconnect revokes in every company; key by `(appId, tenantId)` and send `?tenantId=` on revoke. The native
   PAT list includes company-bound tokens with `tenantId`, shown today without a company label (TAS-509's line).

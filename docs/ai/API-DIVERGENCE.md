@@ -6523,14 +6523,19 @@ chosen rather than refusing one after; the ticket is requested when the file is
 chosen rather than when the panel opens; and a 403 on the PUT is read as an
 expired window rather than as a permission failure.
 
-**Removed by:** the contract stating the classic limits (asked on TAS-367,
-2026-11-30, TAS-548), or a read that serves them per profile — the service's
+**Removed by:** the contract stating the classic limits (asked in TAS-549,
+2026-11-30, from TAS-548), or a read that serves them per profile — the service's
 values on classic, the plan's `max_attachment_bytes` on native. Until then each
 constant is a snapshot of a YAML line and says so — the 2 MB becomes a lie the
 moment that line changes, and nothing here would notice. **Half removed by PR
 #147, re-opened by TAS-365 at `d2d9a55d`:** the ceiling was contract from
 `1cfe4d7` to `a0499412` and is YAML only again; the allowlist and the TTL never
-left the YAML. On native none of the four constants applies.
+left the YAML. On native the ceiling is the plan's `max_attachment_bytes` and
+the PUT link is signed for at most 300 s (`AttachmentUploadStore.java:91`,
+`S3UploadObjects.presign`), not 15 minutes; the allowlist is the same YAML list
+(`IssueApiConfiguration.java:79` → `AttachmentUploadStore.java:76`) and the
+`Content-Type` must still match byte for byte. The window is asked as
+`expiresInSeconds` on `upload-url` in TAS-549.
 
 ### `projectId` in the attachment paths is not an access check, and the mock is stricter
 
