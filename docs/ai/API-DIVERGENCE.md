@@ -2596,7 +2596,8 @@ Everything below is the entry as it stood, in the past tense.
   - The terms checkbox agrees to a document that does not exist yet; no link. Removal: ask A136 (a release blocker the
     day the flag goes on at the stand).
   - The client's own rules (not compensations): the token lives in memory only and a reload loses it; a new-identity
-    accept never carries and never signs out a foreign session — the reader signs out by «Sign in» after success;
+    accept never carries and never signs out a foreign session — the reader signs out by pressing «Sign in» after success,
+    or «Log out and switch account» after its 401 (an account has the address);
     `invitedEmailMasked` is printed as sent and never compared; expiry is never computed from `expiresAt`.
 - **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v6`): the codes above; the
   order of checks — accept: key format, body shape, bearer, token lookup, receipt, `refuseNext`, invitation state,
@@ -2622,7 +2623,7 @@ Everything below is the entry as it stood, in the past tense.
   preview with no credential → 200; existing-identity accept → used + 1, reserved − 1; reload and accept with a new key
   → no change; wrong account → 422 and no sign-out; revoke, and resend → the old link dead, `expiresAt` unchanged;
   paused company → refused; OVER_QUOTA → accepted.
-- **Asks:** A127–A136 on TAS-336 (comment 15107).
+- **Asks:** A127–A136 on TAS-336 (comment 15107; the A129 addition on a current member's 409, comment 15125).
 - **Removal:** delete with the flag, after the probe.
 
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log

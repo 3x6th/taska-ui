@@ -4833,6 +4833,9 @@ A127–A136 went to Jira as one comment on TAS-336 (comment 15107).
 Non-blocking notes of the three roles (`docs/ai/reviews/TAS-503/`, git-ignored); the blockers and the cheap notes went
 into the fix round.
 
+- **No test pins the request id on an accept's unusable 200** (`webSession.ts` ~1223): dropping it leaves every test
+  green. In the N1 case of `webSession.test.ts`, answer the accept with `{status: 200, body: "x", requestId: "rid-bad"}`
+  and assert `apiErrorFacts(error).requestId` (api-contract-guard re-verdict, mutation M7).
 - **A flag-on build ahead of deployment shows the generic «could not be opened» card** on the static 404; `isUndeployedRoute`
   (`src/api/errors.ts`) could say «not available yet» instead. Moot once the flag waits for the routes, as it must
   (api-contract-guard N3).
