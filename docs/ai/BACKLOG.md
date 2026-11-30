@@ -2457,11 +2457,10 @@ is what recurs.
   already raised on TAS-131. Whether the stand's environment overrides any of it
   is unknown, and the first upload from taska.ozero.dev after the deploy is the
   measurement, not another reading.
-- **An avatar confirm can fail after it has committed** (`api-contract-guard`,
-  2026-09-14). The presign and its HEAD run after the transaction. When they
-  fail, the new avatar is saved, yet the menu says nothing was saved and does
-  not re-read — which the attachments panel does. The backend half would be to
-  answer with `downloadUrl: null` rather than fail.
+- ~~**An avatar confirm can fail after it has committed**~~ (`api-contract-guard`,
+  2026-09-14) — **graduated by TAS-507** (2026-11-30): the client half (one re-read,
+  DESIGN.md §5.9 «Confirm отказал») ships with it; the backend half is A165 on TAS-366
+  (comment 15609), tracked in API-DIVERGENCE «TAS-507».
 - **The PUT-leg tests never assert that `isUndeployedRoute` is false against an
   `ObjectStoreError`** (`RestTaskaApi.test.ts` around 3157 and 3409), and the
   avatar block has no blocked-preflight case of its own (`api-contract-guard`,
@@ -4856,3 +4855,14 @@ into the fix round.
   drops `from` the same way. Fix: pass `from` into `SignupPanel` and carry it in the Link's state.
 - **Name and Email typed on Create account are lost when the link is taken** — the screen remounts on /invite
   and Back remounts /login (release-reviewer residual). Same root as «Back lands on Sign in» above.
+
+### Left by TAS-507 pre-build (one account profile across companies, develop `d2d9a55d`, 2026-11-30)
+- **One person, two fills on the mock** (art-director N1): the mock-only `color` rides on project member and
+  stats rows but not on the board assignee or tenant member rows, so Sofia is pink on project cards and green on
+  the board and company Members (§4.38 «один человек — один цвет»). Mock only — the server sends no colour.
+- **A successful photo upload is silent for screen readers** (art-director N2): «Uploading…» is not live and
+  success has no status line, unlike «Your name is now {name}.». A hidden `role="status"` «Your photo is saved.»
+  on a 200 from confirm would close it. Predates TAS-507.
+- **The parked half of TAS-507** — the 2,000,000 bound, the upload-flag capability and the named avatar refusals
+  (A162–A164 on TAS-366) — comes back as the rest of TAS-507 once TAS-366 puts them in the contract.
+

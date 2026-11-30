@@ -2550,6 +2550,48 @@ Everything below is the entry as it stood, in the past tense.
   owners cannot pick a transfer recipient and its members cannot reach Leave under a pause.
 - **Removal:** delete with the flag, after the probe.
 
+### TAS-507: one account name and photo across companies — today's routes, and what waits for TAS-366 and TAS-477
+
+Read at develop `d2d9a55d` (2026-11-30). The blueprint has no profile or avatar operation; the
+four write routes are today's, already global to the account, and deployed (no-token probes:
+`PATCH /users/me` 401 `6c577c0c-6a40-4d12-bbdf-f3d3d7e3ed88`, upload-url 401
+`1de0c60c-b1ff-4a5e-b656-9b30861d87da`, confirm 401 `8ff9e4c2-a377-4120-b2b7-400ab1699a92`,
+`DELETE /users/me/avatar` 401 `cedcea68-2ae9-4207-96d1-bb1d94be4a50`). Asks: A160, A166, A167 on
+[TAS-477](https://jira.ozero.dev/browse/TAS-477) (comment 15608); A161–A165 on
+[TAS-366](https://jira.ozero.dev/browse/TAS-366) (comment 15609).
+
+- **Confirm can fail after it has written — the one compensation.**
+  `POST /users/me/avatar/confirm`: `ProfileServiceImpl.confirmAvatarUpload` replaces the avatar
+  row and deletes the old object, then presigns the new link; a storage error at that last step
+  answers 404/403/500/503 although the photo was replaced. The UI therefore re-reads
+  `GET /users/me` once after **any** confirm failure and words the notice from what the server
+  holds, comparing `avatar.id` with the id taken when the file was chosen (DESIGN.md §5.9
+  «Confirm отказал»). Cost: +1 read, only after a failed confirm. **Removed by** A165
+  (TAS-366: confirm answers 200 once it has written): delete the re-read and this bullet.
+- **The avatar bound is the contract's 2,097,152, not D142's 2,000,000.** The contract's
+  `CreateAvatarUploadUrlRequestDto.sizeBytes` says `maximum: 2097152` and auth-service enforces
+  that at both legs; D142 and `docs/b2b/async-and-files.md` say 2,000,000 decimal bytes as a
+  typed property no route carries. The client keeps `AVATAR_MAX_SIZE_BYTES` from the contract —
+  its own 2,000,000 would refuse files the server stores. No compensation. **Changes with**
+  A162/A163 (TAS-366): the bound comes from the profile read and the literal goes.
+- **No effective avatar-upload capability (D90, D123, D124).** The platform flag `AVATAR_UPLOAD`
+  exists, but no route returns it and the profile service never checks it;
+  `account.avatar_write` is account-level and outside `/tenants/…/capabilities`. The UI offers
+  upload and replace unconditionally, as before. No compensation. **Changes with** A163/A164.
+- **The allowed avatar refusals are unnamed.** Today's contract lists 400/401/404 with no
+  reasons; the UI prints the server's sentence and request id (`useOwnPhoto.ts`). **Changes
+  with** A164 (TAS-366): reasons per route, read by code.
+- **D221 is not enforced on the classic profile.** All four write routes say `x-pat-scope:
+  write`, so on the stand a write-scoped PAT or OAuth client can rename the account and replace
+  or delete its photo (read in code, not measured with a PAT); native refuses at the RPC layer
+  with a bare 403. The UI sends only web sessions, so nothing on the client depends on it.
+  **Closed by** A160 (TAS-477) and A161 (TAS-366): `x-pat-scope: session`.
+- **Two rules for a name's length.** The account name is 1–128 code points (`DisplayNames`,
+  `PATCH /users/me`); the blueprint's `Membership.displayName`, `AcceptInvitationRequest` and
+  PR #339's `TenantMemberDto` say `maxLength: 120`. The client keeps any non-empty name on a
+  member row (`src/api/tenantMembers.ts`), so nothing goes blank. **Closed by** A166 (TAS-477,
+  with TAS-321).
+
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
 
 - **Endpoints:** `GET /api/v1/users/me` (`ValidateAccessTokenResponseDto`);
