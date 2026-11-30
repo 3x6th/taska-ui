@@ -2521,13 +2521,20 @@ Everything below is the entry as it stood, in the past tense.
   - The 202 (A153): any state but `FAILED`, an unknown one, and a body that does not narrow → this tab signs out locally and
     shows `/account-deleted` from a module-level holder (not router state, which survives a reload); the words are «being
     deleted / started», never «deleted»; `FAILED` → not deleted, no sign-out, a fresh read. `Operation.type` is never read.
-  - Lost answers (A154): from send until the page shows, a deleteAccount answer is never discarded because the account
-    epoch moved — a 202 that arrives is honoured. After send, a 401 the session cannot repair, a renewal refusal or an epoch
-    move ends on the «couldn't confirm» variant, signed out, with no «not deleted». After a lost answer only a 202 or a
-    definite refusal (400, 404, 409, 422, 503 `POLICY_NOT_CONFIGURED`) is drawn as such; the deletion stays open for the life
-    of the document until one comes, an outcome shows, or the reader logs out. A session expiry that arrives while the
-    deletion is in flight is held back and, when the send ends with no outcome (202 `FAILED`, a refusal, nothing sent),
-    handed back to the ordinary expiry path.
+  - Unknown outcomes (A154, A160): on Delete account an answer with no HTTP status, a 408, or any 5xx but 503
+    `POLICY_NOT_CONFIGURED` is unknown — the gateway maps a gRPC deadline to 503 `DEPENDENCY_UNAVAILABLE`
+    (`RestErrorMapper.java:25-26`), so it may come after the command was accepted (README §7). It is drawn «may or may not
+    have been deleted» with the server's words and id when there was an answer, never «not deleted»; the code step stays and
+    the next press sends the same key and body. After an unknown answer only 400, 404, 409, 422 and 503
+    `POLICY_NOT_CONFIGURED` are definite; 403, 408, 429 and 5xx keep it unknown. Send code follows the same unknown rule
+    («may or may not have been sent», same key). From send until the page shows, a deleteAccount answer is never discarded
+    because the account epoch moved — a 202 that arrives is honoured. The «couldn't confirm» variant comes only after an
+    epoch move, an account replaced, any 401 or refused renewal after an unknown answer, or an expiry while an unknown
+    deletion of the same account is open. A first-press 401 (nothing unknown before it, epoch unchanged) was refused at
+    authentication and takes the account commands' path: a refused renewal signs every tab out, a 401 after a good renewal
+    is «not deleted» with its id. The unknown deletion stays open until a definite answer, an outcome, a deliberate log out
+    or the tab's account changing to another; an expiry that arrives while the deletion is in flight is held back and, when
+    the send ends with no outcome (202 `FAILED`, a definite refusal, nothing sent), handed back to the ordinary expiry path.
   - `policyReady: false` → «Taska can't delete accounts yet» before any blocker, and 503 `POLICY_NOT_CONFIGURED` on either
     command the same way (contracts §10).
   - Retention words follow ES_V1 literally: active copies within 30 days; backups deleted within 35 days **of being made**
@@ -2565,11 +2572,12 @@ Everything below is the entry as it stood, in the past tense.
   - Fixtures: Dana Novak (`dana@example.com`, companies build only), a MEMBER of Pied Piper (paid Team plan, owner and only
     admin Mark, one project PIP with one issue assigned to Dana) — the one seeded account that can delete with a company;
     Nina (no companies) deletes from `/delete-account`; Anna stays blocked. `refuseNext`, `delayMs`, `loseAnswer` on all three.
-- **Turning the flag on** needs TAS-461 and TAS-494 deployed and A151, A153 and A154 answered. Probe: the read for an owner, a
+- **Turning the flag on** needs TAS-461 and TAS-494 deployed, A151, A153, A154 and A160 answered, and TAS-529 (PR #140)
+  merged for «shown as from a deleted user». Probe: the read for an owner, a
   last admin and a plain member; a wrong, an expired and an email-change code refused; a same-key replay after a lost answer;
   sessions dead in every tab and company after the 202; the address reusable for sign-up.
 - **Removal:** delete with the flag, after the probe. Asks A150–A153 and A155–A159 on TAS-461 (comment 15119), A154 on TAS-494
-  (comment 15120).
+  (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
 
 ### TAS-512: the company plan, usage and the explanation of restrictions ship ahead of the gateway, on the B2B blueprint
 

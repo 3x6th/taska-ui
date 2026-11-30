@@ -4845,3 +4845,7 @@ Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVE
 - **A lost deletion stays open for the life of the document** (any later unrepairable 401 lands on «couldn't confirm»);
   revisit when A153 or A154 is answered.
 - **Telegram for the code** waits for A152 (a channels read); **the financial-documents contact** for A158.
+- **The «couldn't confirm» page carries no request id** — the deletion's last answered request id is what support would need
+  (api-contract-guard build note 1); add it as the page's reference line.
+- **No mock hook applies a deletion and then answers 5xx** — the «unknown but landed» branch is covered by unit tests only
+  (api-contract-guard NB1, optional part).
