@@ -4294,9 +4294,12 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+/* A refusal that appears is scrolled into view (§4.40's recipe): with a
+   margin, so it is not flush with the content area's edge at 320. */
 .company-export-download-failure,
 .company-export-start-failure {
   margin-top: 8px;
+  scroll-margin-block: 8px;
 }
 
 .company-export-download-failure > .error-note,

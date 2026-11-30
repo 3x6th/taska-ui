@@ -49,7 +49,9 @@ function readZip(download: Download, path: string) {
 }
 
 test("a start goes QUEUED → RUNNING → READY on the same line, and Download saves a real zip under the company's name", async ({ page }) => {
-  await openExport(page, { exportStepMs: 800 });
+  // 2.5 s a step: the poll's second read (1 + 2 s, ≈3.2 s with the mock's
+  // latency) lands in RUNNING (2.5–5 s) with ≥ 0.6 s either side.
+  await openExport(page, { exportStepMs: 2500 });
   // Nothing remembered: no block, no claim that there are none.
   await expect(page.locator(".company-export-block")).toHaveCount(0);
   await expect(page.getByText("Only the last export you started in this browser is shown here.")).toBeVisible();

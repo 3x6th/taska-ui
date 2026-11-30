@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
-import { tenantExportKey } from "../../api/tenantExports";
+import { forgetAllTenantExportRecords, tenantExportKey } from "../../api/tenantExports";
 import { companiesHarness } from "../../test/companiesHarness";
 import { CompanyExportSection } from "./CompanyExportSection";
 import { resetExportTab } from "./companyExportTab";
@@ -102,6 +102,13 @@ function renderExport(options: { strict?: boolean } = {}) {
       )
     : render(page, { wrapper: Wrapper });
   return { ...harness, ...view };
+}
+
+/** A promise held open until the test answers it. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
 }
 
 const statusLine = () => document.querySelector<HTMLElement>(".company-export-status");
@@ -294,6 +301,25 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
+  it("a first read refused 429 with a Retry-After past a timer's reach: «could not be loaded», and no loop of reads", async () => {
+    vi.useFakeTimers();
+    remember();
+    state.reads = [
+      () => {
+        throw refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 3_000_000_000 });
+      },
+    ];
+    renderExport();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("This export’s state could not be loaded.")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(state.readCount).toBe(1);
+  });
+
   it("StrictMode reads once on arrival", async () => {
     remember();
     state.reads = [() => READY()];
@@ -408,6 +434,64 @@ describe("Start (§4.46 «Старт», ruling 6)", () => {
       await vi.advanceTimersByTimeAsync(3100);
     });
     expect(startButton()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("a start in flight across a remount whose arrival read of the previous export is still out: the new export is read, not a skeleton forever (B1)", async () => {
+    remember(E1);
+    state.reads = [() => wire({ state: "FAILED" })];
+    const first = renderExport();
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Failed."));
+    const create = deferred<Wire>();
+    state.create = () => create.promise as unknown as Wire;
+    fireEvent.click(startButton());
+    await waitFor(() => expect(state.creates).toHaveLength(1));
+    first.unmount();
+    const oldRead = deferred<Wire>();
+    state.reads = [() => oldRead.promise as unknown as Wire, () => wire({ id: E2, state: "QUEUED" })];
+    state.readCount = 0;
+    renderExport();
+    await waitFor(() => expect(state.readCount).toBe(1));
+    await act(async () => create.resolve(wire({ id: E2, state: "QUEUED" })));
+    await act(async () => oldRead.resolve(wire({ state: "FAILED" })));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Queued."));
+    expect(document.querySelector(".company-export-loading")).toBeNull();
+    expect(stored()).toMatchObject({ exportId: E2 });
+  });
+
+  it("a refusal that appears is brought into view, no smooth scroll, focus kept on Start (N1)", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    state.create = () => {
+      throw refusal(409, "INVALID_STATE");
+    };
+    renderExport();
+    const start = await screen.findByRole("button", { name: "Start export" });
+    start.focus();
+    scroll.mockClear();
+    fireEvent.click(start);
+    expect(await inStart().findByText("An export can’t be started right now.")).toBeInTheDocument();
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+    expect(scroll.mock.contexts).toContain(document.querySelector(".company-export-start-failure"));
+    expect(startButton()).toHaveFocus();
+    // The same refusal again is a new note, brought into view again.
+    scroll.mockClear();
+    fireEvent.click(startButton());
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(startButton()).toHaveFocus();
+    scroll.mockRestore();
+  });
+
+  it("a 429 whose Retry-After is past a timer's reach holds Start — it does not let go at once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    state.create = () => {
+      throw refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 3_000_000_000 });
+    };
+    renderExport();
+    fireEvent.click(await screen.findByRole("button", { name: "Start export" }));
+    await inStart().findByText(/^Too many exports were started just now\./);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(startButton()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("a closed company and one not open yet are read from the reasons; the shell's codes say nothing", async () => {
@@ -528,6 +612,31 @@ describe("the poll and «Check again» (§4.46 «Опрос»)", () => {
     expect(screen.getByRole("button", { name: "Check again" })).toHaveFocus();
   });
 
+  it("a 429 mid-poll whose Retry-After is past a timer's reach waits — it does not become a loop of reads", async () => {
+    vi.useFakeTimers();
+    remember();
+    state.reads = [
+      () => wire({ state: "RUNNING" }),
+      () => {
+        throw refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 3_000_000_000 });
+      },
+      () => wire({ state: "RUNNING" }),
+    ];
+    renderExport();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(state.readCount).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(state.readCount).toBe(2);
+    expect(statusLine()).toHaveTextContent("Being prepared.");
+  });
+
   it("a 403 mid-poll stops it and puts that refusal under the line; a 404 is «No longer available.»", async () => {
     vi.useFakeTimers();
     remember();
@@ -591,6 +700,41 @@ describe("READY on an open page (§4.46)", () => {
     expect(state.readCount).toBe(2);
     expect(statusLine()).toHaveTextContent("Expired.");
     expect(said()).toBe("The export has expired.");
+  });
+
+  it("the boundary's read turns it EXPIRED while focus is on Download: focus goes to the status line, not <body> (N3)", async () => {
+    vi.useFakeTimers();
+    remember();
+    const at = new Date(Date.now() + 5000).toISOString();
+    state.reads = [() => READY({ expiresAt: at }), () => wire({ state: "EXPIRED", expiresAt: at })];
+    renderExport();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    screen.getByRole("button", { name: "Download archive" }).focus();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(statusLine()).toHaveTextContent("Expired.");
+    expect(screen.queryByRole("button", { name: "Download archive" })).toBeNull();
+    expect(statusLine()).toHaveFocus();
+  });
+
+  it("the boundary's read leaves Download where it is when focus is elsewhere", async () => {
+    vi.useFakeTimers();
+    remember();
+    const at = new Date(Date.now() + 5000).toISOString();
+    state.reads = [() => READY({ expiresAt: at }), () => wire({ state: "FAILED" })];
+    renderExport();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    startButton().focus();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(statusLine()).toHaveTextContent("Failed.");
+    expect(startButton()).toHaveFocus();
   });
 
   it("still READY: one more read 60 s later, then none", async () => {
@@ -762,6 +906,98 @@ describe("the download (§4.46 «Скачивание», B4)", () => {
     expect(statusLine()).toHaveFocus();
     expect(said()).toBe("Taska no longer has this export.");
     expect(stored()).toBeNull();
+  });
+
+  it("a refusal that appears is brought into view, no smooth scroll, focus kept on Download (N1)", async () => {
+    const control = held();
+    await ready();
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    const download = screen.getByRole("button", { name: "Download archive" });
+    download.focus();
+    fireEvent.click(download);
+    scroll.mockClear();
+    await act(async () => control.fail(refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 20 })));
+    expect(await inActions().findByText("Too many downloads just now. Try again in 20 seconds.")).toBeInTheDocument();
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
+    expect(scroll.mock.contexts).toContain(document.querySelector(".company-export-download-failure"));
+    expect(download).toHaveFocus();
+  });
+
+  it("Cancel focused when the boundary finds the export gone: focus on the status line, not <body> (N3)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    held();
+    remember();
+    const at = new Date(Date.now() + 5000).toISOString();
+    state.reads = [
+      () => READY({ expiresAt: at }),
+      () => {
+        throw refusal(404, "RESOURCE_NOT_FOUND");
+      },
+    ];
+    renderExport();
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Ready to download."));
+    fireEvent.click(screen.getByRole("button", { name: "Download archive" }));
+    const cancel = screen.getByRole("button", { name: "Cancel the download" });
+    cancel.focus();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(statusLine()).toHaveTextContent("No longer available.");
+    expect(screen.queryByRole("button", { name: "Cancel the download" })).toBeNull();
+    expect(statusLine()).toHaveFocus();
+  });
+
+  it("the account's boundary drops the download in flight and every outcome no section heard (N2)", async () => {
+    const first = held();
+    const view = await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Download archive" }));
+    view.unmount();
+    await act(async () => first.fail(refusal(429, "RATE_LIMITED", [], { retryAfterSeconds: 20 })));
+    // Sign-out, an expired session or another account: `WebSessionClient` forgets every record.
+    act(() => forgetAllTenantExportRecords(window.localStorage));
+    // The same account back in the same tab hears nothing of the last session's download.
+    remember();
+    state.readCount = 0;
+    const again = renderExport();
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Ready to download."));
+    await act(async () => undefined);
+    expect(inActions().queryByText(/Too many downloads/)).toBeNull();
+    expect(said()).toBe("");
+
+    // One in flight is aborted, and its end says nothing — not even «cancelled».
+    const second = held();
+    fireEvent.click(screen.getByRole("button", { name: "Download archive" }));
+    expect(screen.getByRole("button", { name: "Cancel the download" })).toBeInTheDocument();
+    act(() => forgetAllTenantExportRecords(window.localStorage));
+    expect(second.signal?.aborted).toBe(true);
+    await act(async () => undefined);
+    expect(screen.queryByRole("button", { name: "Cancel the download" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download archive" })).not.toHaveAttribute("aria-disabled");
+    expect(said()).toBe("");
+    again.unmount();
+    remember();
+    renderExport();
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Ready to download."));
+    await act(async () => undefined);
+    expect(said()).toBe("");
+    expect(saved).toHaveLength(0);
+  });
+
+  it("another account in the same tab is never shown the last one's export through a queued outcome (N2)", async () => {
+    const control = held();
+    const view = await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Download archive" }));
+    view.unmount();
+    state.reads = [() => wire({ state: "EXPIRED", expiresAt: "2026-11-21T21:04:02Z" })];
+    // Refused, and its follow-up read finds it EXPIRED — kept for the next section of this company.
+    await act(async () => control.fail(refusal(404, "RESOURCE_NOT_FOUND")));
+    state.me = "tom";
+    renderExport();
+    expect(await screen.findByRole("button", { name: "Start export" })).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(statusLine()).toBeNull();
+    expect(document.querySelector(".company-export-block")).toBeNull();
+    expect(said()).toBe("");
   });
 
   it("a cut body: «didn't finish downloading», with the words; closed content: §4.35's turn — no follow-up read", async () => {

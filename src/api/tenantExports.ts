@@ -144,12 +144,13 @@ function parse(storage: Storage, key: string): unknown {
   }
 }
 
+/** A record this build can read — an `exportId` that is not a UUID is not one: read, it would 400 for ever, never forgotten. */
 function toRecord(value: unknown): TenantExportRecord | null {
   if (typeof value !== "object" || value === null) return null;
   const row = value as Record<string, unknown>;
   const userId = text(row.userId);
   const exportId = text(row.exportId);
-  if (row.v !== 1 || userId === null || exportId === null || typeof row.includeAttachments !== "boolean") return null;
+  if (row.v !== 1 || userId === null || exportId === null || !isExportId(exportId) || typeof row.includeAttachments !== "boolean") return null;
   return { v: 1, userId, exportId, includeAttachments: row.includeAttachments };
 }
 
@@ -185,6 +186,21 @@ export function forgetTenantExportRecord(storage: Storage, tenantId: string): vo
   }
 }
 
+const forgottenListeners = new Set<() => void>();
+
+/**
+ * Fires each time every record is forgotten — the account's boundary (sign-out,
+ * an expired session, another account in a sibling tab): what the tab keeps of
+ * the account's exports beside the records goes then too (TAS-505 N2, the
+ * downloads in `companyExportTab`). Returns an unsubscribe.
+ */
+export function onTenantExportRecordsForgotten(listener: () => void): () => void {
+  forgottenListeners.add(listener);
+  return () => {
+    forgottenListeners.delete(listener);
+  };
+}
+
 /** Every company's record gone: sign-out, an expired session, another account. */
 export function forgetAllTenantExportRecords(storage: Storage): void {
   try {
@@ -197,6 +213,7 @@ export function forgetAllTenantExportRecords(storage: Storage): void {
   } catch {
     // A storage that refuses kept nothing.
   }
+  for (const listener of [...forgottenListeners]) listener();
 }
 
 /* ------------------------------------------------------- the download's abort */

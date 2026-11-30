@@ -10,6 +10,7 @@ import {
   isExportId,
   isKnownExportState,
   ofExport,
+  onTenantExportRecordsForgotten,
   readTenantExportRecord,
   tenantExportKey,
   toExport,
@@ -127,6 +128,43 @@ describe("the record (ruling 3, §4.46 «Память»)", () => {
       expect(readTenantExportRecord(storage, NW, "anna"), raw).toBeNull();
       expect(storage.getItem(tenantExportKey(NW))).toBeNull();
     }
+  });
+
+  it("a record whose exportId is not a UUID is no record, and goes — read, it would 400 for ever", () => {
+    const storage = new MemoryStorage();
+    for (const exportId of ["not-a-uuid", `${ID}x`, "../content"]) {
+      storage.setItem(tenantExportKey(NW), JSON.stringify({ v: 1, userId: "anna", exportId, includeAttachments: false }));
+      expect(readTenantExportRecord(storage, NW, "anna"), exportId).toBeNull();
+      expect(storage.getItem(tenantExportKey(NW))).toBeNull();
+    }
+    // Any case is still a UUID.
+    storage.setItem(tenantExportKey(NW), JSON.stringify({ v: 1, userId: "anna", exportId: ID.toUpperCase(), includeAttachments: false }));
+    expect(readTenantExportRecord(storage, NW, "anna")?.exportId).toBe(ID.toUpperCase());
+  });
+
+  it("forgetting all tells the account's boundary — also when the storage refuses; an unsubscribed listener hears nothing", () => {
+    const storage = new MemoryStorage();
+    let heard = 0;
+    const stop = onTenantExportRecordsForgotten(() => {
+      heard += 1;
+    });
+    writeTenantExportRecord(storage, NW, { userId: "anna", exportId: ID, includeAttachments: false });
+    forgetAllTenantExportRecords(storage);
+    expect(heard).toBe(1);
+    expect(storage.getItem(tenantExportKey(NW))).toBeNull();
+    // Forgetting one company is not the boundary.
+    forgetTenantExportRecord(storage, NW);
+    expect(heard).toBe(1);
+    const refusing = {
+      get length(): number {
+        throw new Error("denied");
+      },
+    } as Storage;
+    forgetAllTenantExportRecords(refusing);
+    expect(heard).toBe(2);
+    stop();
+    forgetAllTenantExportRecords(storage);
+    expect(heard).toBe(2);
   });
 
   it("the next write replaces it; forgetting one company leaves the others; forgetting all leaves other keys", () => {

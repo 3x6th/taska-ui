@@ -127,6 +127,12 @@ const POLL_FAILURES = 3;
 /** The boundary's second read (§4.46 «READY на открытой странице»). */
 const BOUNDARY_AGAIN_MS = 60_000;
 
+/**
+ * A `Retry-After` as a timer's delay — no longer than a timer can wait: past
+ * `MAX_TIMER_MS` the engine fires it at once, and a wait would become a loop.
+ */
+const waitMs = (seconds: number) => Math.min(MAX_TIMER_MS, Math.max(0, seconds * 1000));
+
 function CompanyExport({ companyId }: { companyId: string }) {
   const company = useCompanyName(companyId);
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
@@ -162,8 +168,13 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const following = useRef<string | null>(null);
   /** The export as last drawn — what a background read is compared with. */
   const lastShown = useRef<Export | null>(null);
-  /** One read at a time across the poll, «Check again», the boundary and a return to the tab. */
-  const reading = useRef(false);
+  /**
+   * The export being read: one read of it at a time across the poll, «Check
+   * again», the boundary and a return to the tab. Per export, so a read of the
+   * one followed before never holds off the one followed now (B1: a start
+   * that lands during the arrival's read of the previous export).
+   */
+  const reading = useRef<string | null>(null);
   /** The press whose answer never came: its key and body, re-sent until the checkbox is touched (ruling 6). */
   const unanswered = useRef<{ key: string; includeAttachments: boolean } | null>(null);
   /** This section's own start is out — another's (before a remount) is picked up from the record when it ends. */
@@ -173,6 +184,10 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const downloadRef = useRef<HTMLButtonElement>(null);
   const checkRef = useRef<HTMLButtonElement>(null);
+  /** READY's row — Download, and Cancel in flight. */
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const startFailureRef = useRef<HTMLDivElement>(null);
+  const downloadFailureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -193,6 +208,13 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
   const setPhase = useCallback((next: Phase) => {
+    // A change that takes READY's row away while focus is in it — a background
+    // read's EXPIRED, FAILED or 404 — would drop focus to <body>: it goes to
+    // the status line instead (N3), Cancel's claim on Download with it.
+    if (!(next.kind === "shown" && next.export.state === "READY") && actionsRef.current?.contains(document.activeElement)) {
+      cancelFocused.current = false;
+      setFocusStatus((value) => value + 1);
+    }
     lastShown.current = next.kind === "shown" ? next.export : null;
     setPhaseState(next);
   }, []);
@@ -215,7 +237,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
     };
   }, []);
   useEffect(() => {
-    if (focusStatus > 0) focusTarget(statusRef.current, !pointerLast.current);
+    // A refused read draws its notice in place of the line: then the heading.
+    if (focusStatus > 0) focusTarget(statusRef.current ?? heading(), !pointerLast.current);
   }, [focusStatus]);
   useEffect(() => {
     if (focusHeading > 0) focusTarget(heading(), !pointerLast.current);
@@ -237,18 +260,18 @@ function CompanyExport({ companyId }: { companyId: string }) {
     }
   }
 
-  /** One `getTenantExport` of the export the section follows — or `null` when another read is out or it is followed no more. */
+  /** One `getTenantExport` of the export the section follows — or `null` when another read of it is out or it is followed no more. */
   const read = useCallback(
     async (exportId: string): Promise<ReadResult | null> => {
-      if (reading.current) return null;
-      reading.current = true;
+      if (reading.current === exportId) return null;
+      reading.current = exportId;
       let result: ReadResult;
       try {
         result = { ok: true, export: await taskaApi.getTenantExport(companyId, exportId) };
       } catch (error) {
         result = { ok: false, error };
       } finally {
-        reading.current = false;
+        if (reading.current === exportId) reading.current = null;
       }
       return mounted.current && following.current === exportId ? result : null;
     },
@@ -413,7 +436,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
           stop({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
           return;
         case "wait":
-          schedule(refusal.seconds === null ? pollDelay(reads) : refusal.seconds * 1000);
+          schedule(refusal.seconds === null ? pollDelay(reads) : waitMs(refusal.seconds));
           return;
         case "failed":
           failures += 1;
@@ -518,14 +541,14 @@ function CompanyExport({ companyId }: { companyId: string }) {
     if (waitedAt === null || waitSeconds === null) return;
     const exportId = following.current;
     if (exportId === null) return;
-    const timer = window.setTimeout(() => void firstRead(exportId), waitSeconds * 1000);
+    const timer = window.setTimeout(() => void firstRead(exportId), waitMs(waitSeconds));
     return () => window.clearTimeout(timer);
   }, [firstRead, waitSeconds, waitedAt]);
 
   // A refused start's wait (§4.46): Start is `aria-disabled` until it is over.
   useEffect(() => {
     if (waitUntil === null) return;
-    const timer = window.setTimeout(() => setWaitUntil(null), Math.max(0, waitUntil - Date.now()));
+    const timer = window.setTimeout(() => setWaitUntil(null), Math.min(MAX_TIMER_MS, Math.max(0, waitUntil - Date.now())));
     return () => window.clearTimeout(timer);
   }, [waitUntil]);
 
@@ -645,6 +668,10 @@ function CompanyExport({ companyId }: { companyId: string }) {
   // also one that came while the section was not mounted.
   const settledDownload = (settledOne: SettledDownload) => {
     const { exportId, outcome } = settledOne;
+    // Only of the export this section follows, or of the record its arrival is
+    // about to read (N2): never of one a new start replaced, never of an
+    // export this account's record does not name — another account's.
+    if ((following.current ?? record?.exportId ?? null) !== exportId) return;
     const backToDownload = () => {
       if (cancelFocused.current) {
         cancelFocused.current = false;
@@ -658,9 +685,6 @@ function CompanyExport({ companyId }: { companyId: string }) {
       backToDownload();
       return;
     }
-    // A refusal of an export no longer followed — a new one took its place — is not this page's to say.
-    // Before the arrival has chosen one (`["me"]` still out) it is kept for the export it was of.
-    if (following.current !== null && following.current !== exportId) return;
     const reading = downloadRefusal(outcome.error, company);
     if (reading.kind === "shell") return;
     const keep = (text: RefusalNote) => {
@@ -695,9 +719,27 @@ function CompanyExport({ companyId }: { companyId: string }) {
   useEffect(() => {
     onSettled.current = settledDownload;
   });
-  useEffect(() => onExportDownloadSettled(companyId, (settledOne) => onSettled.current(settledOne)), [companyId]);
+  // Heard once `["me"]` has answered: before it, whose record this is is not
+  // known, and an outcome waits in the tab for the arrival to choose.
+  useEffect(() => {
+    if (meId === null) return;
+    return onExportDownloadSettled(companyId, (settledOne) => onSettled.current(settledOne));
+  }, [companyId, meId]);
 
   /* -------------------------------------------------------------- drawing */
+
+  // A refusal that appears is brought into view (§4.40's recipe: at 320 it
+  // lands below the fold), with no smooth scroll; focus stays on Start or
+  // Download, where it was.
+  const startNoteAt = startNote?.at ?? null;
+  useEffect(() => {
+    if (startNoteAt !== null) startFailureRef.current?.scrollIntoView({ block: "nearest" });
+  }, [startNoteAt]);
+  const downloadNoteShown = downloadNote !== null && readyShown && !inFlight && shown?.id === downloadNote.exportId;
+  const downloadNoteAt = downloadNoteShown ? downloadNote.at : null;
+  useEffect(() => {
+    if (downloadNoteAt !== null) downloadFailureRef.current?.scrollIntoView({ block: "nearest" });
+  }, [downloadNoteAt]);
 
   const blockShown = phase.kind === "loading" || phase.kind === "shown" || phase.kind === "gone" || phase.kind === "refused";
   const startShown =
@@ -770,7 +812,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
                 {shown !== null ? <ExportFacts item={shown} record={shownRecord} /> : null}
                 {readyShown && shown !== null ? (
                   <>
-                    <div className="company-export-actions">
+                    <div className="company-export-actions" ref={actionsRef}>
                       {/* In flight (§4.1): `aria-disabled`, the label as it was, focus kept on it. */}
                       <button
                         aria-disabled={inFlight || undefined}
@@ -804,8 +846,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
                     </div>
                     {inFlight && download !== null ? (
                       <p className="company-export-progress">{downloadingText(download.received, shown.sizeBytes)}</p>
-                    ) : downloadNote !== null && downloadNote.exportId === shown.id ? (
-                      <div className="company-export-download-failure">
+                    ) : downloadNoteShown ? (
+                      <div className="company-export-download-failure" ref={downloadFailureRef}>
                         <ErrorNote key={downloadNote.at} requestId={downloadNote.requestId} serverWords={downloadNote.words}>
                           {downloadNote.text}
                         </ErrorNote>
@@ -850,7 +892,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
               </button>
             </div>
             {startNote !== null ? (
-              <div className="company-export-start-failure">
+              <div className="company-export-start-failure" ref={startFailureRef}>
                 <ErrorNote key={startNote.at} requestId={startNote.requestId} serverWords={startNote.words}>
                   {startNote.text}
                 </ErrorNote>

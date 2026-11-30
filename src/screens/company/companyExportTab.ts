@@ -3,6 +3,7 @@ import { taskaApi } from "../../api/client";
 import { isWorkspaceClosed } from "../../api/errors";
 import {
   isExportId,
+  onTenantExportRecordsForgotten,
   readTenantExportRecord,
   tenantExportKey,
   writeTenantExportRecord,
@@ -19,7 +20,9 @@ import { downloadRefusal, isExportGone } from "./companyExportText";
  * shows the download in flight, or its outcome once. What ends them is the
  * tab's context: leaving the company, signing out, a closed company move the
  * session layer's epoch, which aborts the request (`WorkspaceClosedError`,
- * dropped here without a word); Cancel aborts the download alone.
+ * dropped here without a word); Cancel aborts the download alone. The
+ * account's boundary also drops every download and every outcome not yet told
+ * (`forgetAccountDownloads`), so the next account in the tab hears none.
  *
  * Module state, as `useCompanies`' «refused this visit» is: one per document,
  * which is what a tab is. Keyed by company, and a download by its export too.
@@ -171,11 +174,13 @@ export function startExportDownload(companyId: string, exportId: string, fileNam
   let received = 0;
   let shownAt = 0;
   let timer: number | undefined;
+  /** This run is still the tab's — not dropped with the account (`forgetAccountDownloads`). */
+  const current = () => controllers.get(key) === controller;
   const show = () => {
     timer = undefined;
     shownAt = Date.now();
     const entry = downloads.get(key);
-    if (entry && entry.received !== received) put(key, { ...entry, received });
+    if (current() && entry && entry.received !== received) put(key, { ...entry, received });
   };
   const onProgress = (bytes: number) => {
     received = bytes;
@@ -186,6 +191,8 @@ export function startExportDownload(companyId: string, exportId: string, fileNam
   };
   const settle = (outcome: DownloadOutcome | null) => {
     window.clearTimeout(timer);
+    // Dropped with the account: its end is nobody's to hear, and a later run of the same export is not this one.
+    if (!current()) return;
     controllers.delete(key);
     if (!downloads.has(key)) return;
     // A moved context: the company is not the tab's any more, and nothing is said here.
@@ -264,6 +271,23 @@ export function useExportDownload(companyId: string, exportId: string | null): D
     () => null,
   );
 }
+
+/**
+ * The account's downloads go with its records (N2): where `WebSessionClient`
+ * forgets every `taska.tenantExport.v1:` key — sign-out, an expired session,
+ * another account in a sibling tab — every download is dropped, then aborted,
+ * so its end says nothing; and every outcome no section was told of is
+ * forgotten, so the next account in this tab never hears the last one's.
+ */
+function forgetAccountDownloads(): void {
+  const aborting = [...controllers.values()];
+  controllers.clear();
+  downloads.clear();
+  settled.clear();
+  for (const controller of aborting) controller.abort();
+  notify();
+}
+onTenantExportRecordsForgotten(forgetAccountDownloads);
 
 /** For tests: every start and download forgotten, every download aborted. */
 export function resetExportTab(): void {

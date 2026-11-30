@@ -15,7 +15,7 @@ import {
 } from "./webSession";
 import type { WorkspaceClosedEvent, WorkspaceLeftEvent, WorkspacePendingEvent, WorkspaceRestrictedEvent } from "./TaskaApi";
 import { TENANT_CREATION_KEY } from "./tenantCreation";
-import { tenantExportKey } from "./tenantExports";
+import { onTenantExportRecordsForgotten, tenantExportKey } from "./tenantExports";
 
 /*
  * The companies build's session layer (TAS-500) against a scripted transport.
@@ -1503,15 +1503,28 @@ describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
 
   const exportKeys = (local: MemoryStorage) => local.keys().filter((key) => key.startsWith("taska.tenantExport.v1:"));
 
-  it("signing out forgets every company's remembered export", async () => {
+  /** How often the account's boundary was told (the tab's downloads go with it, N2). */
+  function boundary() {
+    let told = 0;
+    const stop = onTenantExportRecordsForgotten(() => {
+      told += 1;
+    });
+    return { told: () => told, stop };
+  }
+
+  it("signing out forgets every company's remembered export, and tells the boundary", async () => {
     const { client, local } = await inNorthwind();
+    const heard = boundary();
     await client.signOut();
     expect(exportKeys(local)).toEqual([]);
     expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
   });
 
   it("an account session that dies forgets them too", async () => {
     const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
     transport.refreshWebSession.mockRejectedValue(refusal(401, "AUTHENTICATION_REQUIRED"));
     transport.createTenantSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
     await expect(
@@ -1520,17 +1533,23 @@ describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
       }),
     ).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
   });
 
   it("another account in a sibling tab forgets them; the same account's rotation does not", async () => {
     const events = new EventTarget();
     const { local } = await inNorthwind(events);
+    const heard = boundary();
     signedIn(local, "g9");
     events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
     expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
     local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("g9"), userId: "user-b" }));
     events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
     expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
   });
 
   it("all three go with the tab's company session; the create's body field by field, the key the caller's", async () => {
