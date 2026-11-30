@@ -101,7 +101,7 @@ import {
   attachmentSizeRefusalMessage,
 } from "../attachments";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
-import type { AccountDeletionOperation, DeletionPrerequisites } from "../accountDeletion";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
@@ -9865,6 +9865,11 @@ export class MockTaskaApi implements TaskaApi {
     return null;
   }
 
+  // TAS-508: the companies build's account session; today's build has none to name.
+  currentAccountId(): string | null {
+    return null;
+  }
+
   // Creating a company (TAS-501): today's build has none, like the list above.
   async listBillingPlans(_params?: ListBillingPlansParams): Promise<PlanVersionPage> {
     throw new TenancyUnavailableError("listBillingPlans");
@@ -10008,7 +10013,12 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("createAccountDeletionChallenge");
   }
 
-  async deleteAccount(_challengeId: string, _code: string, _idempotencyKey: string): Promise<AccountDeletionOperation | null> {
+  async deleteAccount(
+    _challengeId: string,
+    _code: string,
+    _idempotencyKey: string,
+    _options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null> {
     throw new TenancyUnavailableError("deleteAccount");
   }
 

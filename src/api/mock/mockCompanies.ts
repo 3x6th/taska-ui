@@ -73,6 +73,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   onWorkspaceLeft: "session",
   onWorkspaceRestricted: "session",
   lastCompanyHint: "session",
+  // TAS-508: what the tab holds, never a request.
+  currentAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -237,6 +239,7 @@ type SessionMethods = Pick<
   | "onWorkspaceLeft"
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
+  | "currentAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -324,6 +327,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceLeft: (listener) => web.onWorkspaceLeft(listener),
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
+    currentAccountId: () => web.currentAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -355,7 +359,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onAccountChanged: (listener) => web.onAccountChanged(listener),
     getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
     createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
-    deleteAccount: (challengeId, code, key) => web.deleteAccount(challengeId, code, key),
+    deleteAccount: (challengeId, code, key, options) => web.deleteAccount(challengeId, code, key, options),
   };
 
   const api: Record<string, unknown> = {};

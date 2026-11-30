@@ -26,6 +26,7 @@ import {
   toDeletionPrerequisites,
   type AccountDeletionOperation,
   type DeleteAccountBody,
+  type DeleteAccountOptions,
   type DeletionChallengeBody,
   type DeletionPrerequisites,
 } from "./accountDeletion";
@@ -110,6 +111,9 @@ import {
  *   switch, a closed company, a re-selected session, signing in and signing
  *   out; an answer for an older epoch — success or failure — becomes
  *   `WorkspaceClosedError`, and the older epoch's `AbortController` is aborted.
+ *   **One exception, `deleteAccount`** (TAS-508, B4): once sent, its 202 is
+ *   answered whatever the epoch did, and a refusal after a move is
+ *   `DeletionUnconfirmedError`, never `WorkspaceClosedError`.
  *   A request made while a transition is in flight waits for it, and is then
  *   refused without being sent if the epoch moved meanwhile.
  */
@@ -686,6 +690,11 @@ export class WebSessionClient {
   lastCompanyHint(): string | null {
     const account = this.readAccount();
     return account ? readLastCompany(this.local, account.userId) : null;
+  }
+
+  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
+  currentAccountId(): string | null {
+    return this.accountUserId;
   }
 
   /* -------------------------------------------------------------- companies */
@@ -1279,15 +1288,29 @@ export class WebSessionClient {
   }
 
   /**
-   * `POST /account/deletion` with the account session (B3, B4). Before the
-   * send, a moved epoch or no account is `WorkspaceClosedError` — nothing
-   * left. After it: the 202's operation, or `null` for one that does not
-   * narrow — answered **whatever the epoch did meanwhile**; a refusal with its
-   * status, as it came, unless the epoch moved, which is
-   * `DeletionUnconfirmedError` like any 401 (after a rotation that succeeded,
-   * too: `proof`) and a refused renewal. Nobody is signed out here.
+   * `POST /account/deletion` with the account session (B3, B4, build note 1).
+   * Before the send, a moved epoch or no account is `WorkspaceClosedError` —
+   * nothing left. After it: the 202's operation, or `null` for one that does
+   * not narrow — answered **whatever the epoch did meanwhile**. A refusal:
+   *
+   * - the epoch moved, or another account replaced this one —
+   *   `DeletionUnconfirmedError`;
+   * - after an unknown answer (`afterUnknown`), any 401 or a refused renewal —
+   *   `DeletionUnconfirmedError` too: the earlier press may have revoked the
+   *   very sessions this one goes with;
+   * - otherwise a 401 was a refusal at authentication, not the deletion's
+   *   outcome, and goes the account commands' way (TAS-527): a refused
+   *   renewal signs every tab out (`WorkspaceClosedError`); a 401 after a
+   *   renewal that succeeded (`proof`), or whose renewal got no answer, is
+   *   answered as it came;
+   * - anything else as it came.
    */
-  async deleteAccount(challengeId: string, code: string, idempotencyKey: string): Promise<AccountDeletionOperation | null> {
+  async deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options: DeleteAccountOptions = {},
+  ): Promise<AccountDeletionOperation | null> {
     const body = deleteAccountBody(challengeId, code);
     const epoch = this.accountEpoch;
     await this.settled();
@@ -1296,9 +1319,13 @@ export class WebSessionClient {
     try {
       answer = await this.withAccount((bearer) => this.transport.deleteAccount(bearer, body, idempotencyKey), { proof: true });
     } catch (error) {
-      if (error instanceof AccountGone || epoch !== this.accountEpoch || apiErrorFacts(error).status === 401) {
-        throw new DeletionUnconfirmedError();
+      if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
+      if (error instanceof AccountGone) {
+        if (!error.refused || options.afterUnknown === true) throw new DeletionUnconfirmedError();
+        this.expireAccount();
+        throw new WorkspaceClosedError();
       }
+      if (apiErrorFacts(error).status === 401 && options.afterUnknown === true) throw new DeletionUnconfirmedError();
       throw error;
     }
     return toTenantOperation(answer);

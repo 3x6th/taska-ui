@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { toConfirmationChallenge, toEmailChangeChallenge, wasAnswered } from "./accountCredentials";
+import { MalformedAnswerError, toConfirmationChallenge, toEmailChangeChallenge, wasAnswered } from "./accountCredentials";
 import {
   DeletionUnconfirmedError,
   deleteAccountBody,
   deletionChallengeBody,
   deletionVerdict,
   isDefiniteDeletionRefusal,
+  isUnknownAnswer,
+  leavesDeletionUnknown,
   toDeletionPrerequisites,
   type DeletionPrerequisites,
 } from "./accountDeletion";
-import { apiErrorFacts, isWorkspaceClosed } from "./errors";
+import { WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed } from "./errors";
 
 /*
  * The account deletion's narrowing (TAS-508, api-contract-guard B3, B5, B7):
@@ -153,5 +155,43 @@ describe("the refusals", () => {
       expect(isDefiniteDeletionRefusal(refusal(status, code)), `${status} ${code}`).toBe(false);
     }
     expect(isDefiniteDeletionRefusal(new TypeError("Failed to fetch"))).toBe(false);
+  });
+});
+
+describe("unknown answers (api-contract-guard build NB1)", () => {
+  it("no status, 408 and every 5xx but 503 POLICY_NOT_CONFIGURED leave the outcome unknown; the client's own errors never do", () => {
+    for (const error of [
+      new TypeError("Failed to fetch"),
+      refusal(408, "TIMEOUT"),
+      refusal(500, "INTERNAL"),
+      refusal(502, "BAD_GATEWAY"),
+      refusal(503, "DEPENDENCY_UNAVAILABLE"),
+      refusal(504, "INTERNAL"),
+    ]) {
+      expect(isUnknownAnswer(error), String(apiErrorFacts(error).status)).toBe(true);
+    }
+    for (const error of [
+      refusal(503, "POLICY_NOT_CONFIGURED"),
+      refusal(400, "VALIDATION_FAILED"),
+      refusal(401, "AUTHENTICATION_REQUIRED"),
+      refusal(403, "SCOPE_DENIED"),
+      refusal(409, "INVALID_STATE"),
+      refusal(422, "CONFIRMATION_EXPIRED"),
+      refusal(429, "RATE_LIMITED"),
+      new MalformedAnswerError(),
+      new DeletionUnconfirmedError(),
+      new WorkspaceClosedError(),
+    ]) {
+      expect(isUnknownAnswer(error), error.message || error.name).toBe(false);
+    }
+  });
+
+  it("after an unknown press, anything not definite keeps the deletion unknown; on a first press only an unknown answer does", () => {
+    expect(leavesDeletionUnknown(refusal(403, "SCOPE_DENIED"), false)).toBe(false);
+    expect(leavesDeletionUnknown(refusal(403, "SCOPE_DENIED"), true)).toBe(true);
+    expect(leavesDeletionUnknown(refusal(429, "RATE_LIMITED"), true)).toBe(true);
+    expect(leavesDeletionUnknown(refusal(504, "INTERNAL"), false)).toBe(true);
+    expect(leavesDeletionUnknown(refusal(409, "LAST_ADMIN"), true)).toBe(false);
+    expect(leavesDeletionUnknown(refusal(503, "POLICY_NOT_CONFIGURED"), true)).toBe(false);
   });
 });

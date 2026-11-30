@@ -32,6 +32,8 @@ const { fakeApi, state } = vi.hoisted(() => {
       };
     },
     onAccountChanged: () => () => {},
+    currentAccountId: () => (state.session ? "anna" : null),
+    onWorkspaceChange: () => () => {},
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     getMeta: () => new Promise(() => {}),
     getCurrentUser: () => new Promise(() => {}),

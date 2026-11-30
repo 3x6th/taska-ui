@@ -207,12 +207,13 @@ export const DELETION_READ_LOST_TEXT = "The server could not be reached, so Task
 /* R5 — blocked. */
 export const DELETION_BLOCKED_TEXT = "Your account can’t be deleted yet.";
 export const OWNED_GROUP_TITLE = "Companies you own";
-export const OWNED_GROUP_TEXT = "Transfer each one to another member in its Settings › General.";
+/** «Settings › General» held together by no-break spaces, so a narrow line never starts with «›» (art-director build note 2). */
+export const OWNED_GROUP_TEXT = "Transfer each one to another member in its Settings\u00a0›\u00a0General.";
 /** Said of every owned company alike: the client does not know which one is FREE (A30/A32), and the server decides. */
 export const OWNED_GROUP_RULE =
   "Only a paid company with a current paid period can be transferred. A free company has to be deleted instead, and this version of Taska can’t delete companies yet.";
 export const LAST_ADMIN_GROUP_TITLE = "Companies where you’re the only active admin";
-export const LAST_ADMIN_GROUP_TEXT = "Make another active member an admin of each one in its Settings › Members.";
+export const LAST_ADMIN_GROUP_TEXT = "Make another active member an admin of each one in its Settings\u00a0›\u00a0Members.";
 /** A listed company the server sent without a name. */
 export const UNNAMED_COMPANY = "Unnamed company";
 /** The rest of a group — the ids not in the companies list and the part beyond the sample: «and {n} more». */
@@ -244,6 +245,7 @@ export const deletionCodeTargetText = (email: string | null) =>
 
 /* R7 — Send code's refusals. */
 export const DELETION_CODE_NOT_SENT_TEXT = "The code was not sent.";
+/** No answer, a 408 or a 5xx but the policy's 503 (build NB1): the same sentence, with the server's words and id when it answered. */
 export const DELETION_CODE_LOST_TEXT = "The server could not be reached, so the code may or may not have been sent. Send it again to make sure.";
 /** R7 amended: a 201 whose purpose is not DELETE_ACCOUNT, or that does not narrow — no words, no id, a new key. */
 export const DELETION_CODE_UNREADABLE_TEXT =
@@ -260,9 +262,10 @@ export const DELETION_ACKNOWLEDGEMENT_MISSING = "Tick this box to delete your ac
 export const ACCOUNT_NOT_DELETED_TEXT = "Your account was not deleted.";
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Delete account. */
 export const ACCOUNT_CHANGED_TEXT = "Your account was not deleted: something changed since Taska checked your companies.";
-/** R10 amended: 409 `INVALID_STATE` on Delete account (it may mean a deletion already under way, A155) — and, after a lost answer, any refusal that is not definite. */
+/** R10 amended: 409 `INVALID_STATE` on Delete account (it may mean a deletion already under way, A155) — the top note. */
 export const DELETION_NOT_ACCEPTED_TEXT = "Taska didn’t accept this request.";
 export const ACCOUNT_NOT_DELETED_NOT_READY_TEXT = "Your account was not deleted. Taska can’t delete accounts yet.";
+/** An unknown outcome (build NB1, B4): no answer, a 408 or 5xx but the policy's 503, or after one anything not definite — with the server's words and id when it answered. Never «not deleted». */
 export const ACCOUNT_DELETION_LOST_TEXT =
   "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
 /** R10: a 202 that says FAILED — the detail line (§4.38). */

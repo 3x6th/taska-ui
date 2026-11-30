@@ -8,6 +8,7 @@ import {
   heldDeletionOutcome,
   onDeletionOutcome,
   onExpiryHandedBack,
+  accountDeletionLost,
   releaseDeletionOutcome,
   sendAccountDeletion,
   showDeletionOutcome,
@@ -37,9 +38,29 @@ const operation = (state: string, extra: Partial<AccountDeletionOperation> = {})
 const refusal = (status: number, code: string) => Object.assign(new Error(code), { status, code, requestId: "rid" });
 const lost = () => new TypeError("Failed to fetch");
 
-const api = (answer: () => Promise<AccountDeletionOperation | null>) => ({ deleteAccount: vi.fn(answer) });
+/** The tab's account, and who is told when it may have changed (`onWorkspaceChange`). */
+const tab = { account: "anna" as string | null, listeners: new Set<() => void>() };
+const accountBecomes = (account: string | null) => {
+  tab.account = account;
+  for (const listener of [...tab.listeners]) listener();
+};
 
-afterEach(() => forgetAccountDeletion());
+const api = (answer: () => Promise<AccountDeletionOperation | null>) => ({
+  deleteAccount: vi.fn((_challengeId: string, _code: string, _key: string, _options?: { afterUnknown?: boolean }) => answer()),
+  currentAccountId: () => tab.account,
+  onWorkspaceChange: (listener: () => void) => {
+    tab.listeners.add(listener);
+    return () => {
+      tab.listeners.delete(listener);
+    };
+  },
+});
+
+afterEach(() => {
+  forgetAccountDeletion();
+  tab.account = "anna";
+  tab.listeners.clear();
+});
 
 describe("sendAccountDeletion (B3, B4)", () => {
   it("any 202 but FAILED is held as started — an unreadable one too — and the listener is told", async () => {
@@ -82,8 +103,9 @@ describe("sendAccountDeletion (B3, B4)", () => {
     forgetAccountDeletion();
     await expect(sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k")).rejects.toThrow("Failed to fetch");
     expect(accountDeletionOpen()).toBe(true);
-    // A 429 and a 500 say nothing about the lost one.
+    // A 429, a 403 and a 500 say nothing about the lost one.
     await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(429, "RATE_LIMITED"))), "c", "12345678", "k")).rejects.toBeTruthy();
+    await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(403, "SCOPE_DENIED"))), "c", "12345678", "k")).rejects.toBeTruthy();
     await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(500, "INTERNAL"))), "c", "12345678", "k")).rejects.toBeTruthy();
     expect(accountDeletionOpen()).toBe(true);
     // Nothing was sent: as it was.
@@ -193,5 +215,54 @@ describe("subscribable (release-reviewer B1) and the expiry handed back (N1a)", 
     await out;
     expect(heldDeletionOutcome()).toEqual({ kind: "unconfirmed" });
     expect(handedBack).not.toHaveBeenCalled();
+  });
+});
+
+describe("unknown answers (api-contract-guard build NB1) and whose deletion it is (notes 1, 2)", () => {
+  it("a first press answered 503 DEPENDENCY_UNAVAILABLE, 504, 500 or 408 leaves the deletion lost; 503 POLICY_NOT_CONFIGURED does not", async () => {
+    for (const [status, code] of [
+      [503, "DEPENDENCY_UNAVAILABLE"],
+      [504, "INTERNAL"],
+      [500, "INTERNAL"],
+      [408, "TIMEOUT"],
+    ] as const) {
+      await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(status, code))), "c", "12345678", "k")).rejects.toBeTruthy();
+      expect(accountDeletionLost(), `${status} ${code}`).toBe(true);
+      forgetAccountDeletion();
+    }
+    await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(503, "POLICY_NOT_CONFIGURED"))), "c", "12345678", "k")).rejects.toBeTruthy();
+    expect(accountDeletionLost()).toBe(false);
+    // A 403 on a first press is definite enough: nothing was lost before it.
+    await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(403, "SCOPE_DENIED"))), "c", "12345678", "k")).rejects.toBeTruthy();
+    expect(accountDeletionLost()).toBe(false);
+  });
+
+  it("the session layer is told whether an unknown answer came before (note 1)", async () => {
+    const first = api(async () => Promise.reject(refusal(504, "INTERNAL")));
+    await sendAccountDeletion(first, "c", "12345678", "k").catch(() => undefined);
+    expect(first.deleteAccount.mock.calls[0][3]).toEqual({ afterUnknown: false });
+    const second = api(async () => operation("PENDING"));
+    await sendAccountDeletion(second, "c", "12345678", "k");
+    expect(second.deleteAccount.mock.calls[0][3]).toEqual({ afterUnknown: true });
+  });
+
+  it("a lost deletion is dropped when the tab's account becomes another — never when it goes, nor on a company switch (note 2)", async () => {
+    await sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k").catch(() => undefined);
+    expect(accountDeletionLost()).toBe(true);
+    accountBecomes("anna");
+    expect(accountDeletionLost()).toBe(true);
+    accountBecomes("sofia");
+    expect(accountDeletionLost()).toBe(false);
+    // Account Sofia's own expiry is the session's, not «couldn't confirm».
+    expect(deletionTakesExpiry()).toBe(false);
+    expect(tab.listeners.size).toBe(0);
+
+    tab.account = "anna";
+    await sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k").catch(() => undefined);
+    accountBecomes(null);
+    expect(accountDeletionLost()).toBe(true);
+    expect(deletionTakesExpiry()).toBe(true);
+    expect(heldDeletionOutcome()).toEqual({ kind: "unconfirmed" });
+    expect(tab.listeners.size).toBe(0);
   });
 });

@@ -1728,21 +1728,51 @@ describe("deleting the account: credentials, bodies, narrowing and the epoch rul
     expect(expired).toHaveBeenCalledTimes(1);
   });
 
-  it("a deletion's 401 that a renewal cannot cure, or after one that did, is unconfirmed — and nobody is expired here", async () => {
+  it("after an unknown answer, a 401 a renewal cannot cure, or after one that did, is unconfirmed — and nobody is expired here", async () => {
     const { client, transport } = await inNorthwind();
     const expired = vi.fn();
     client.onSessionExpired(expired);
-    // Renewal refused: the operation itself may have revoked every session.
+    // Renewal refused: the earlier press may have revoked every session.
     transport.deleteAccount.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
     transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
-    await expect(client.deleteAccount("c", "12345678", "key-1")).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    await expect(client.deleteAccount("c", "12345678", "key-1", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
     expect(expired).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
 
     // Renewed, and the retry — same key, same body — still 401 (`proof`).
     const other = await inNorthwind();
     other.transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
-    await expect(other.client.deleteAccount("c", "12345678", "key-2")).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    await expect(other.client.deleteAccount("c", "12345678", "key-2", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
     expect(other.transport.deleteAccount.mock.calls.map((call) => call[2])).toEqual(["key-2", "key-2"]);
+  });
+
+  it("on any other press a 401 was refused at authentication — the account commands' way, never unconfirmed (build note 1)", async () => {
+    // A refused renewal signs every tab out, as for TAS-527's commands.
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.deleteAccount("c", "12345678", "key-3")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(client.hasSession()).toBe(false);
+
+    // A 401 that survives a renewal that succeeded is the command's own refusal, answered as it came — the retry's.
+    const other = await inNorthwind();
+    const otherExpired = vi.fn();
+    other.client.onSessionExpired(otherExpired);
+    const own = Object.assign(refusal(401, "AUTHENTICATION_REQUIRED"), { requestId: "rid-the-command" });
+    other.transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(own);
+    await expect(other.client.deleteAccount("c", "12345678", "key-4", { afterUnknown: false })).rejects.toBe(own);
+    expect(otherExpired).not.toHaveBeenCalled();
+    expect(other.client.hasSession()).toBe(true);
+
+    // A 401 whose renewal got no answer: as it came too.
+    const third = await inNorthwind();
+    const first = refusal(401, "AUTHENTICATION_REQUIRED");
+    third.transport.deleteAccount.mockRejectedValueOnce(first);
+    third.transport.refreshWebSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(third.client.deleteAccount("c", "12345678", "key-5")).rejects.toBe(first);
   });
 
   it("a refusal with a status, and no answer at all, are passed on as they came", async () => {

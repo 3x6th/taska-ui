@@ -1,4 +1,5 @@
-import { apiErrorFacts, refusalCode } from "./errors";
+import { MalformedAnswerError } from "./accountCredentials";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "./errors";
 import type { TenantOperation } from "./tenants";
 
 /*
@@ -134,13 +135,20 @@ export interface DeleteAccountBody {
 
 export const deleteAccountBody = (challengeId: string, code: string): DeleteAccountBody => ({ challengeId, code, confirmed: true });
 
+/** What the caller knows of this deletion that the session layer cannot (build note 1). */
+export interface DeleteAccountOptions {
+  /** An earlier press of this deletion got an unknown answer: a 401 now may be the deletion's own revocation. */
+  afterUnknown?: boolean;
+}
+
 /* ----------------------------------------------------------- the refusals */
 
 /**
- * A deletion whose outcome this tab cannot know (api-contract-guard B4):
- * after the request left, a 401 the session could not repair, a renewal
- * refused, or the account's epoch moved (a sign-out or an expiry, here or in
- * another tab) — and no 202 arrived. The account may or may not be deleted;
+ * A deletion whose outcome this tab cannot know (api-contract-guard B4, build
+ * note 1): after the request left, the account's epoch moved (a sign-out, an
+ * expiry or another account, here or in another tab), or — once an earlier
+ * press of the same deletion got an unknown answer — any 401 or a refused
+ * renewal; and no 202 arrived. The account may or may not be deleted;
  * the screen says exactly that and signs this browser out, never «not
  * deleted». The client's own reading, so its message is empty: no status, code
  * or request id is found in it, and it is not `WorkspaceClosedError`.
@@ -154,12 +162,44 @@ export class DeletionUnconfirmedError extends Error {
 
 /**
  * Whether a refusal of `deleteAccount` is definite enough to be drawn as one
- * after an earlier press of the same deletion got no answer (B4): a 400, 404,
- * 409 or 422, or a 503 `POLICY_NOT_CONFIGURED`. Anything else — a 403, 429,
- * 5xx — says nothing about whether the lost one landed.
+ * after an earlier press of the same deletion got an unknown answer (B4): a
+ * 400, 404, 409 or 422, or a 503 `POLICY_NOT_CONFIGURED`. Anything else — a
+ * 403, 429, 408, 5xx — says nothing about whether the earlier one landed.
  */
 export function isDefiniteDeletionRefusal(error: unknown): boolean {
   const { status } = apiErrorFacts(error);
   if (status === 400 || status === 404 || status === 409 || status === 422) return true;
   return status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED";
+}
+
+/**
+ * An answer to either command that leaves its outcome unknown
+ * (api-contract-guard build NB1; README §7's transient rule; the leave flow's
+ * precedent, guard M4 on TAS-502): no HTTP status at all, a 408, or a 5xx —
+ * the gateway answers a gRPC deadline 503 `DEPENDENCY_UNAVAILABLE`, which may
+ * come after the command was accepted. **Except 503 `POLICY_NOT_CONFIGURED`**,
+ * which the blueprint answers before anything is done (contracts README §10):
+ * that one is definite. A client error of its own is never one —
+ * `WorkspaceClosedError` (nothing left), `DeletionUnconfirmedError`, an
+ * answer this build could not read (`MalformedAnswerError`). The press is
+ * retried with the same key and body; the screen says «may or may not».
+ */
+export function isUnknownAnswer(error: unknown): boolean {
+  if (error instanceof MalformedAnswerError || error instanceof DeletionUnconfirmedError || isWorkspaceClosed(error)) return false;
+  const { status } = apiErrorFacts(error);
+  if (status === null || status === 408) return true;
+  if (status < 500) return false;
+  return !(status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED");
+}
+
+/**
+ * Whether the deletion's outcome is still unknown after this refusal: an
+ * unknown answer, or — when an earlier press of it already got one — any
+ * refusal that is not definite (`isDefiniteDeletionRefusal`). Then the
+ * deletion stays `lost`, the next press goes with the same key and body, and
+ * the screen never says «not deleted».
+ */
+export function leavesDeletionUnknown(error: unknown, afterUnknown: boolean): boolean {
+  if (isUnknownAnswer(error)) return true;
+  return afterUnknown && !isDefiniteDeletionRefusal(error);
 }

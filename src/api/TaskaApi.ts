@@ -1,6 +1,6 @@
 import type { AccessTokenScopes } from "./accessTokens";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
-import type { AccountDeletionOperation, DeletionPrerequisites } from "./accountDeletion";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "./accountDeletion";
 import type {
   CreateTenantInput,
   CreateTenantResult,
@@ -1512,6 +1512,13 @@ export interface TaskaApi {
    * tab that has none (DESIGN.md §5.1). A hint; it opens nothing.
    */
   lastCompanyHint(): string | null;
+  /**
+   * The id of the account this tab holds a session for, or `null` — a read of
+   * what the tab holds, never a request (TAS-508: a lost deletion belongs to
+   * the account that sent it, api-contract-guard build note 2). Changes are
+   * told by `onWorkspaceChange`. `null` in today's build.
+   */
+  currentAccountId(): string | null;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — none of them
@@ -1761,12 +1768,21 @@ export interface TaskaApi {
    * `Operation`. Answers the operation, or `null` for a 202 whose body does not
    * narrow, which is accepted all the same (api-contract-guard B3b). From the
    * send on, an answer is never discarded because the account's epoch moved
-   * (B4): a 202 that arrives is answered; a 401 the session cannot repair, a
-   * refused renewal or a moved epoch rejects `DeletionUnconfirmedError`
-   * instead — the outcome is unknown. Signing this browser out is the
+   * (B4): a 202 that arrives is answered; a moved epoch rejects
+   * `DeletionUnconfirmedError` — the outcome is unknown. A 401 the session
+   * cannot repair is that too **only after an unknown answer**
+   * (`options.afterUnknown`, build note 1); on any other press it was refused
+   * at authentication, and is the account commands' own: a refused renewal
+   * signs every tab out (`WorkspaceClosedError`), a 401 after a renewal is
+   * answered as it came. Signing this browser out after an outcome is the
    * caller's.
    */
-  deleteAccount(challengeId: string, code: string, idempotencyKey: string): Promise<AccountDeletionOperation | null>;
+  deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null>;
 
   /**
    * `GET /meta` — the enum dictionaries (backend TAS-217), read once per

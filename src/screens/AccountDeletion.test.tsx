@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import { DeletionUnconfirmedError } from "../api/accountDeletion";
 import type { TaskaApi } from "../api/TaskaApi";
-import { forgetAccountDeletion, heldDeletionOutcome } from "../lib/accountDeletion";
+import { accountDeletionLost, forgetAccountDeletion, heldDeletionOutcome } from "../lib/accountDeletion";
+import { WorkspaceClosedError } from "../api/errors";
 import { companiesHarness } from "../test/companiesHarness";
 import { AccountDeletion, type AccountDeletionVariant } from "./AccountDeletion";
+import { LAST_ADMIN_GROUP_TEXT, OWNED_GROUP_TEXT } from "./accountText";
 
 /*
  * The deletion's one body (TAS-508, art-director R2–R13, R17 and the
@@ -32,6 +34,8 @@ const { fakeApi, state } = vi.hoisted(() => {
   };
   const api = {
     getCurrentUser: () => Promise.resolve({ id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" }),
+    currentAccountId: () => "anna",
+    onWorkspaceChange: () => () => {},
     listTenants: async () => {
       if (state.tenantsFail) throw Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE", requestId: "rid-t" });
       return {
@@ -233,7 +237,10 @@ describe("blocked (R5, N1)", () => {
     const links = within(owned).getAllByRole("link");
     expect(links.map((link) => link.textContent)).toEqual(["Northwind", "Umbrella", "Unnamed company"]);
     expect(links[0]).toHaveAttribute("href", "/c/nw/settings/company");
-    expect(links[0]).toHaveAccessibleDescription("Transfer each one to another member in its Settings › General.");
+    expect(links[0]).toHaveAccessibleDescription(OWNED_GROUP_TEXT);
+    // «Settings › General» never breaks at the «›» (art-director build note 2).
+    expect(OWNED_GROUP_TEXT).toContain("Settings\u00a0›\u00a0General");
+    expect(LAST_ADMIN_GROUP_TEXT).toContain("Settings\u00a0›\u00a0Members");
     expect(within(owned).getByText("and 3 more")).toBeInTheDocument();
     expect(within(owned).getByText(/^Only a paid company with a current paid period can be transferred\./)).toBeInTheDocument();
     const lastAdmin = screen.getByRole("heading", { level: 3, name: "Companies where you’re the only active admin 1" }).closest("section") as HTMLElement;
@@ -294,6 +301,27 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     await screen.findByLabelText("Code");
     expect(state.keys[0]).not.toBe(state.keys[1]);
   });
+
+  for (const [status, code] of [
+    [503, "DEPENDENCY_UNAVAILABLE"],
+    [504, "INTERNAL"],
+    [500, "INTERNAL"],
+  ] as const) {
+    it(`Send code answered ${status} ${code}: «may or may not have been sent» with the words and id, the same key next (build NB1)`, async () => {
+      queue("send", reject(refusal(status, code)));
+      open();
+      fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The server could not be reached, so the code may or may not have been sent. Send it again to make sure.",
+      );
+      expect(screen.getByText("the server's words", SHOWN)).toBeInTheDocument();
+      expect(screen.getByText("rid-1", SHOWN)).toBeInTheDocument();
+      expect(screen.queryByText("The code was not sent.", SHOWN)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+      await screen.findByLabelText("Code");
+      expect(state.keys[1]).toBe(state.keys[0]);
+    });
+  }
 
   it("anything else: «The code was not sent.» with the server's words and id", async () => {
     queue("send", reject(refusal(403, "SCOPE_DENIED")));
@@ -451,8 +479,8 @@ describe("the code step (R8, R9)", () => {
     await waitFor(() => expect(state.calls.filter((call) => call === "read")).toHaveLength(2));
   });
 
-  it("a lost answer: «may or may not», the same key and body again; then a 500 is not «not deleted»; then the 202", async () => {
-    queue("delete", reject(refusal(null, null)), reject(refusal(500, "INTERNAL")));
+  it("a lost answer: «may or may not», the same key and body again; then a 403 is not «not deleted» either; then the 202", async () => {
+    queue("delete", reject(refusal(null, null)), reject(refusal(403, "SCOPE_DENIED")));
     open();
     await toCodeStep();
     await pressDelete();
@@ -462,10 +490,62 @@ describe("the code step (R8, R9)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
     await waitFor(() => expect(state.bodies).toHaveLength(2));
     expect(state.bodies[1]).toEqual(state.bodies[0]);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska didn’t accept this request.");
-    expect(screen.queryByText("Your account was not deleted.", SHOWN)).toBeNull();
+    // Not definite after an unknown press: still «may or may not», now with the server's words and id (build NB1).
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.",
+    );
+    expect(screen.getByText("the server's words", SHOWN)).toBeInTheDocument();
+    expect(screen.getByText("rid-1", SHOWN)).toBeInTheDocument();
+    expect(screen.queryByText(/not deleted|didn’t accept/, SHOWN)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    await waitFor(() => expect(state.bodies).toHaveLength(3));
+    expect(state.bodies[2]).toEqual(state.bodies[0]);
     await waitFor(() => expect(heldDeletionOutcome()?.kind).toBe("started"));
+  });
+
+  for (const [status, code] of [
+    [503, "DEPENDENCY_UNAVAILABLE"],
+    [504, "INTERNAL"],
+    [500, "INTERNAL"],
+  ] as const) {
+    it(`a first press answered ${status} ${code} is unknown: «may or may not» with the words and id, still lost, the same key next (build NB1)`, async () => {
+      queue("delete", reject(refusal(status, code)), held());
+      open();
+      await toCodeStep();
+      await pressDelete();
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.",
+      );
+      expect(screen.getByText("the server's words", SHOWN)).toBeInTheDocument();
+      expect(screen.getByText("rid-1", SHOWN)).toBeInTheDocument();
+      expect(screen.queryByText(/not deleted/, SHOWN)).toBeNull();
+      expect(accountDeletionLost()).toBe(true);
+      expect(screen.getByLabelText("Code")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+      await waitFor(() => expect(state.bodies).toHaveLength(2));
+      expect(state.bodies[1]).toEqual(state.bodies[0]);
+    });
+  }
+
+  it("503 POLICY_NOT_CONFIGURED stays definite: «not deleted, can't delete accounts yet», nothing lost", async () => {
+    queue("delete", reject(refusal(503, "POLICY_NOT_CONFIGURED")));
+    open();
+    await toCodeStep();
+    await pressDelete();
+    expect(await screen.findByText("Your account was not deleted. Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    expect(accountDeletionLost()).toBe(false);
+  });
+
+  it("a delete that never left (WorkspaceClosedError): no alert, no «may or may not», no «not deleted» (release-reviewer note 1)", async () => {
+    queue("delete", reject(new WorkspaceClosedError()));
+    open();
+    await toCodeStep();
+    await pressDelete();
+    await waitFor(() => expect(state.bodies).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete account" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/may or may not|not deleted/, SHOWN)).toBeNull();
   });
 
   it("an outcome this tab cannot confirm is held as unconfirmed, in flight until the page changes", async () => {

@@ -12907,6 +12907,14 @@ a.auth-ghost,
   accent-color: var(--accent);
 }
 
+/* Brought into view (after the 201, a Tab, a refusal), Code and the box keep
+   44 below them, so a phone never lands them flush on its bottom edge with
+   the hint and the sentence out of sight (art-director build note 1). */
+.deletion-step .settings-account-code,
+.deletion-ack input {
+  scroll-margin-block: 8px 44px;
+}
+
 .deletion-ack-reason {
   margin: 0;
   color: var(--fg-2);

@@ -1,5 +1,4 @@
-import { wasAnswered } from "../api/accountCredentials";
-import { DeletionUnconfirmedError, isDefiniteDeletionRefusal, type AccountDeletionOperation } from "../api/accountDeletion";
+import { DeletionUnconfirmedError, leavesDeletionUnknown, type AccountDeletionOperation } from "../api/accountDeletion";
 import { isWorkspaceClosed } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 
@@ -28,6 +27,12 @@ import type { TaskaApi } from "../api/TaskaApi";
  * Back from `/account-deleted`). An expiry taken while a deletion was out is
  * remembered, and handed back to the App's usual expiry path when the send
  * ends with no outcome (N1a: a FAILED 202, or nothing sent).
+ *
+ * `lost` belongs to the account that sent the deletion (api-contract-guard
+ * build note 2): when the tab's account becomes another one — a sibling tab
+ * signing in as somebody else — it is dropped, so that account's own expiry
+ * is never read as this deletion's outcome. An account going (an expiry, a
+ * sign-out) keeps it: that is exactly what it is there to answer.
  */
 
 /** `/delete-account` — the door from `/companies` (art-director R17); a public route outside every company, guarded by the account session. */
@@ -43,6 +48,9 @@ let phase: Phase = "idle";
 let held: DeletionOutcome | null = null;
 /** A session expiry the deletion took while it was out (`deletionTakesExpiry`), not yet answered. */
 let expiryTaken = false;
+/** The account a `lost` deletion was sent by, and the watch that drops it when the tab's account becomes another. */
+let lostFor: string | null = null;
+let unwatchAccount: (() => void) | null = null;
 /** The outcomes whose local sign-out has been made — once each, whatever remounts. */
 const signedOut = new WeakSet<DeletionOutcome>();
 const listeners = new Set<(outcome: DeletionOutcome) => void>();
@@ -53,11 +61,31 @@ function changed(): void {
   for (const listener of [...stateListeners]) listener();
 }
 
-function setPhase(next: Phase): void {
+/** The phase moves; leaving `lost` ends the account watch. Told to the subscribers unless `quiet`. */
+function setPhase(next: Phase, quiet = false): void {
+  if (next !== "lost") stopWatchingAccount();
   if (phase === next) return;
   phase = next;
-  changed();
+  if (!quiet) changed();
 }
+
+function stopWatchingAccount(): void {
+  unwatchAccount?.();
+  unwatchAccount = null;
+  lostFor = null;
+}
+
+/** A deletion of `userId` is `lost`: dropped if the tab's account becomes another (note 2). */
+function watchAccount(api: AccountWatch, userId: string | null): void {
+  if (userId === null || unwatchAccount !== null) return;
+  lostFor = userId;
+  unwatchAccount = api.onWorkspaceChange(() => {
+    const now = api.currentAccountId();
+    if (phase === "lost" && now !== null && now !== lostFor) setPhase("idle");
+  });
+}
+
+type AccountWatch = Pick<TaskaApi, "currentAccountId" | "onWorkspaceChange">;
 
 function setHeld(next: DeletionOutcome | null): void {
   if (held === next) return;
@@ -103,7 +131,7 @@ export function onDeletionOutcome(listener: (outcome: DeletionOutcome) => void):
 function settle(outcome: DeletionOutcome): void {
   expiryTaken = false;
   held = outcome;
-  phase = "idle";
+  setPhase("idle", true);
   changed();
   for (const listener of [...listeners]) listener(outcome);
 }
@@ -126,7 +154,7 @@ function endWithoutOutcome(next: Phase): void {
     settle({ kind: "unconfirmed" });
     return;
   }
-  phase = next;
+  setPhase(next, true);
   for (const listener of [...handBackListeners]) listener();
 }
 
@@ -153,33 +181,39 @@ export function deletionTakesExpiry(): boolean {
  * One press of «Delete account». Resolves with the operation when the 202
  * says `FAILED` — not deleted, nobody signed out — and with `null` once any
  * other 202 is held as `started`; rejects with what the screen draws:
- * `DeletionUnconfirmedError` (held as `unconfirmed` too), a refusal with its
- * status, or no answer at all, which leaves the deletion `lost`. A refusal that
- * is not definite (`isDefiniteDeletionRefusal`) leaves a lost one lost.
- * `WorkspaceClosedError` means nothing was sent, and changes nothing. Ended
- * with no outcome, an expiry taken meanwhile is answered (`endWithoutOutcome`).
+ * `DeletionUnconfirmedError` (held as `unconfirmed` too), or a refusal. An
+ * answer that leaves the outcome unknown — none, 408, a 5xx but 503
+ * `POLICY_NOT_CONFIGURED` (build NB1) — leaves the deletion `lost`, and after
+ * one any refusal that is not definite keeps it so (`leavesDeletionUnknown`).
+ * The session layer is told whether an unknown answer came before
+ * (`afterUnknown`, note 1). `WorkspaceClosedError` means nothing was sent, and
+ * changes nothing. Ended with no outcome, an expiry taken meanwhile is
+ * answered (`endWithoutOutcome`).
  */
 export async function sendAccountDeletion(
-  api: Pick<TaskaApi, "deleteAccount">,
+  api: Pick<TaskaApi, "deleteAccount"> & AccountWatch,
   challengeId: string,
   code: string,
   idempotencyKey: string,
 ): Promise<AccountDeletionOperation | null> {
   const before = phase;
+  const account = api.currentAccountId();
   expiryTaken = false;
   setPhase("sending");
   let operation: AccountDeletionOperation | null;
   try {
-    operation = await api.deleteAccount(challengeId, code, idempotencyKey);
+    operation = await api.deleteAccount(challengeId, code, idempotencyKey, { afterUnknown: before === "lost" });
   } catch (error) {
     if (error instanceof DeletionUnconfirmedError) {
       settle({ kind: "unconfirmed" });
     } else if (isWorkspaceClosed(error)) {
       endWithoutOutcome(before);
-    } else if (!wasAnswered(error)) {
+      if (phase === "lost") watchAccount(api, account);
+    } else if (leavesDeletionUnknown(error, before === "lost")) {
       endWithoutOutcome("lost");
+      if (phase === "lost") watchAccount(api, account);
     } else {
-      endWithoutOutcome(before === "lost" && !isDefiniteDeletionRefusal(error) ? "lost" : "idle");
+      endWithoutOutcome("idle");
     }
     throw error;
   }
@@ -219,8 +253,12 @@ export function signOutAfterDeletion(outcome: DeletionOutcome, api: Pick<TaskaAp
 /** A deliberate Log out, and the tests: nothing of a deletion outlives the account that sent it. */
 export function forgetAccountDeletion(): void {
   expiryTaken = false;
+  stopWatchingAccount();
   const before = phase !== "idle" || held !== null;
   phase = "idle";
   held = null;
   if (before) changed();
 }
+
+/** The deletion's outcome is unknown and stays open (`lost`) — the panel keeps the press's key for it (NB1). */
+export const accountDeletionLost = (): boolean => phase === "lost";

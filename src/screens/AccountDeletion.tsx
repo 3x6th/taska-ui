@@ -3,7 +3,15 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 import { Link } from "react-router-dom";
 import type { ConfirmationChallengeView } from "../api/accountCredentials";
 import { MalformedAnswerError } from "../api/accountCredentials";
-import { DeletionUnconfirmedError, deletionVerdict, type AccountDeletionOperation, type DeletionBlockers, type DeletionVerdict } from "../api/accountDeletion";
+import {
+  DeletionUnconfirmedError,
+  deletionVerdict,
+  isUnknownAnswer,
+  leavesDeletionUnknown,
+  type AccountDeletionOperation,
+  type DeletionBlockers,
+  type DeletionVerdict,
+} from "../api/accountDeletion";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
 import type { Tenant } from "../api/tenants";
@@ -12,7 +20,7 @@ import { ErrorNote } from "../components/ErrorNote";
 import { useCompanies } from "../hooks/useCompanies";
 import { useMutation } from "../hooks/useMutation";
 import { usePressKeys } from "../hooks/usePressKeys";
-import { accountDeletionOpen, sendAccountDeletion } from "../lib/accountDeletion";
+import { accountDeletionLost, accountDeletionOpen, sendAccountDeletion } from "../lib/accountDeletion";
 import { COMPANIES_ROUTE, companyRoute } from "../lib/companies";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import {
@@ -293,7 +301,10 @@ export function AccountDeletion({
       moveFocus("code");
     },
     onError: (error) => {
-      sendKeys.answered(error);
+      // An answer that leaves it unknown whether a code went (none, 408, 5xx
+      // but the policy's 503) keeps the key: Send code again is the same press
+      // (build NB1). `usePressKeys`' own rule — TAS-527's — is unchanged.
+      if (!isUnknownAnswer(error)) sendKeys.answered(error);
       const { message, requestId } = apiErrorFacts(error);
       if (isMembershipChange(error)) {
         send.reset();
@@ -327,16 +338,17 @@ export function AccountDeletion({
       remove.reset();
       noteAndReread({ text: ACCOUNT_NOT_DELETED_TEXT, detail: failedOperationDetail(failed), requestId: null });
     },
-    onError: (error, input) => {
-      deleteKeys.answered(error);
+    onError: (error) => {
       if (error instanceof DeletionUnconfirmedError) {
         setFinishing(true);
         return;
       }
+      // The outcome is still unknown (build NB1, B4): the step stays, drawn by
+      // `DeleteRefusal` as «may or may not», and Delete account again is the
+      // same press — the same key and body. Anything definite, a new key.
+      if (accountDeletionLost()) return;
+      deleteKeys.answered(error);
       const { message, requestId } = apiErrorFacts(error);
-      // After a lost press only a definite refusal is drawn as one (B4): the
-      // rest stay on the code step, drawn by `DeleteRefusal`.
-      if (input.afterLost && accountDeletionOpen()) return;
       if (isDeadCode(error)) {
         // The refusal stays in the mutation: its request id is the dead block's (§4.42).
         setCode("");
@@ -694,7 +706,12 @@ export function AccountDeletion({
             </div>
           )}
           {refusal !== null ? (
-            <DeleteRefusal afterLost={remove.variables?.afterLost === true} error={refusal} key={remove.submittedAt} lineId={ids.codeLine} />
+            <DeleteRefusal
+              error={refusal}
+              key={remove.submittedAt}
+              lineId={ids.codeLine}
+              unknown={leavesDeletionUnknown(refusal, remove.variables?.afterLost === true)}
+            />
           ) : null}
           {page ? (
             <div className="auth-ghosts">
@@ -842,7 +859,6 @@ function BlockerGroup({
   );
 }
 
-/** Send code's refusal under the action (R7, R7 amended): an alert, remounted per press. */
 /** A refusal note scrolls itself into view as it lands (R10: `block: "nearest"`, its own 8px `scroll-margin-block`). */
 function useScrolledIn() {
   const box = useRef<HTMLDivElement>(null);
@@ -852,6 +868,11 @@ function useScrolledIn() {
   return box;
 }
 
+/**
+ * Send code's refusal under the action (R7, R7 amended, build NB1): an alert,
+ * remounted per press — «may or may not have been sent» for no answer, a 408
+ * or a 5xx but the policy's 503, with the words and id when it answered.
+ */
 function SendRefusal({ error }: { error: unknown }) {
   const ref = useScrolledIn();
   const { message, requestId } = apiErrorFacts(error);
@@ -861,8 +882,11 @@ function SendRefusal({ error }: { error: unknown }) {
   if (error instanceof MalformedAnswerError) sentence = DELETION_CODE_UNREADABLE_TEXT;
   else if (lines.length > 0) sentence = lines.map((line, index) => <span className="error-note-line" key={index}>{line.text}</span>);
   else if (isTooMany(error)) sentence = tooManyText(error);
-  else if (!answered(error)) sentence = DELETION_CODE_LOST_TEXT;
-  else {
+  else if (isUnknownAnswer(error)) {
+    // None, 408 or 5xx (build NB1): the code may or may not have gone; with an answer, its words and id.
+    sentence = DELETION_CODE_LOST_TEXT;
+    words = answered(error) ? message : null;
+  } else {
     sentence = DELETION_CODE_NOT_SENT_TEXT;
     words = message;
   }
@@ -876,12 +900,15 @@ function SendRefusal({ error }: { error: unknown }) {
 /**
  * Delete account's refusal under the action (R10), an alert remounted per
  * press, for the refusals that keep the code step: a 400's violations (the
- * one on `code` carries the id the field is described by), a 429's wait, no
- * answer, the neutral sentence for anything after a lost press that is not
- * definite (B4), and «Your account was not deleted.» with the server's words
- * and id for the rest — `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, a 403.
+ * one on `code` carries the id the field is described by), a 429's wait;
+ * «may or may not have been deleted» for an unknown outcome — no answer, a
+ * 408 or 5xx but the policy's 503 (build NB1), or after an unknown press
+ * anything not definite (B4) — with the server's words and id when it
+ * answered; and «Your account was not deleted.» with the words and id for the
+ * rest on a first press — `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, a
+ * 403, a 401 after a renewal (note 1).
  */
-function DeleteRefusal({ error, afterLost, lineId }: { error: unknown; afterLost: boolean; lineId: string }) {
+function DeleteRefusal({ error, unknown, lineId }: { error: unknown; unknown: boolean; lineId: string }) {
   const ref = useScrolledIn();
   const { message, requestId } = apiErrorFacts(error);
   const lines = violationLines(error, CODE_FIELDS);
@@ -898,13 +925,9 @@ function DeleteRefusal({ error, afterLost, lineId }: { error: unknown; afterLost
       </ErrorNote>
     );
   }
-  const sentence = isTooMany(error)
-    ? tooManyText(error)
-    : !answered(error)
-      ? ACCOUNT_DELETION_LOST_TEXT
-      : afterLost && accountDeletionOpen()
-        ? DELETION_NOT_ACCEPTED_TEXT
-        : ACCOUNT_NOT_DELETED_TEXT;
+  // Unknown (build NB1): no answer, a 408 or 5xx — or, after an earlier
+  // unknown press, anything not definite. Never «not deleted».
+  const sentence = isTooMany(error) ? tooManyText(error) : unknown ? ACCOUNT_DELETION_LOST_TEXT : ACCOUNT_NOT_DELETED_TEXT;
   const words = answered(error) && !isTooMany(error) ? message : null;
   return (
     <ErrorNote live="alert" ref={ref} requestId={requestId} serverWords={words}>

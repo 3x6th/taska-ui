@@ -253,8 +253,9 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     expect(operation).toMatchObject({ type: "deleteAccount", state: "PENDING" });
     expect(operation?.createdAt).toBe(operation?.updatedAt);
 
-    // The same key again — the sessions it would go with are revoked, the session checked before the receipt.
-    expect(await caught(dana.deleteAccount(challenge.challengeId, code, press))).toBeInstanceOf(DeletionUnconfirmedError);
+    // The same key again, as after an unknown answer — the sessions it would go with are revoked, the session
+    // checked before the receipt: unconfirmed.
+    expect(await caught(dana.deleteAccount(challenge.challengeId, code, press, { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
     // The other tab's session is dead too: its next request signs it out.
     expect(await caught(other.listTenants())).toBeInstanceOf(WorkspaceClosedError);
   });
