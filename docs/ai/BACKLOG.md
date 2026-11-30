@@ -4894,3 +4894,17 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
     export.»).
   - «Check again» silently does nothing while another read is out.
   - Company names with combining marks (NFD) become «-» in the archive's file name (`\p{M}` is not allowed).
+- **From the build verdicts on `d5cffa1`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into fix round 2:
+  - A download in flight when the export expires loses its Cancel and progress line (READY's row unmounts); it carries on
+    and «The archive was downloaded.» is said once, but there is no visible trace or way to cancel meanwhile
+    (art-director).
+  - The «Check again» ghost label sits 11 right of the column edge at rest — the shared ghost recipe (art-director).
+  - The Request ID breaks across two lines at 292 inside ErrorNote and ApiNotice — the shared §5.6 row (art-director).
+  - Focus moved to the status line plus the hidden status saying the same outcome may be spoken twice — revisit if
+    screen-reader testing shows one interrupting the other (art-director).
+  - The 404 that forgets the record shows no request id; undeployed routes also answer 404 `NOT_FOUND`, so the id is the
+    only trace — beside «No longer available.», placement for art-director (api-contract-guard).
+  - A new in-progress state from the backend stops polling and offers Start; no dictionary carries `ExportState` — fold
+    into A152's answer (api-contract-guard).
+  - The mock's id check accepts lowercase UUIDs only (`MockTenantServer.ts:587`), the client any case — harmless while
+    the mock issues lowercase (api-contract-guard).
