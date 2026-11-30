@@ -425,7 +425,7 @@ Slide-over — единственная поверхность с горизон
   карточки: оболочка не перемонтируется, второго входа нет. Переход `/login` → `/invite` по ссылке
   подсказки Create account (TAS-467) — продолжение той же карточки: `entrance="none"`, второго
   входа нет. Так же входит и меняет содержимое той же карточки `/account` — токены и подключения вне
-  компании (§4.45, TAS-509).
+  компании (§4.45, TAS-509), — и `/connect`, выбор компании для приложения (§4.51, TAS-544).
 
 ---
 
@@ -3037,6 +3037,18 @@ recognize»; `?logout` — своя карточка «You’re signed out of Ta
 только после того, как `/login/context` подтвердил ожидающий запрос. Меняется §2 — CSS этих
 страниц переписывается тем же изменением, иначе они молча разойдутся с приложением.
 
+**Режим компаний — цель TAS-543, не построено** (решение art-director 2026-11-30, TAS-544). До влития
+бэка `consent.js` этого не делает, а в режиме компаний Allow отказывает. Изменения CSS и HTML этих
+страниц уходят вложением в TAS-543, не в этот репозиторий.
+- Согласие без `tenant_grant` карточку не рисует и делает `location.replace` на `{base}connect` приложения
+  (§4.51) с `state`, `client_id`, `scope` — абсолютный адрес из конфигурации oauth-server
+  (`https://taska.ozero.dev/connect` на стенде), путь и запрос, никогда фрагмент.
+- С `tenant_grant` — прежняя карточка и под ней строка «It will work only in {Company}.»: имя из `tenant_name`
+  ответа `/oauth/consent`, без него — «…in the company you chose.». Allow нажимает читатель, автоотправки нет
+  никогда; `tenant_grant` уходит вместе с `decision=allow`.
+- С `tenant_choice=cancelled` первой стоит Deny (secondary), за ней primary «Choose a company», ведущая назад на
+  `/connect` с тем же запросом.
+
 ### 4.33 Выбор компании (TAS-500)
 Только в сборке B2B (флаг сборки `VITE_TASKA_TENANTS`, §6); без флага экрана нет, и на стенде,
 пока гейтвей не отдаёт маршруты компаний, флаг выключен (`docs/ai/API-DIVERGENCE.md` «TAS-500»).
@@ -3053,6 +3065,8 @@ recognize»; `?logout` — своя карточка «You’re signed out of Ta
 **Когда.** После входа клиент читает `GET /tenants` (`limit` 100, по `nextCursor` до конца — у
 человека не бывает сотен компаний); кнопка всё это время «Signing in» (§4.27), промежуточного
 экрана нет. Затем первое подходящее:
+- запомненный адрес — `/connect` (§4.51, TAS-544) — туда, раньше остальных правил: шаг сам выбирает
+  компанию; ни `taska.lastCompany`, ни единственная компания первой группы его не обходят;
 - запомненный адрес (§5.1) называет компанию — туда;
 - подсказка `taska.lastCompany` (§5.1) называет компанию из списка — туда;
 - в первой группе списка (ниже, «Порядок») ровно одна компания — туда, даже если есть другие во
@@ -3140,8 +3154,8 @@ Tokens and apps → Log out → тема.
 — вход через провайдера в B2B контракт ещё не описал; в Settings → Access tokens (§5.9) «Create token»
 — всегда, только для компании вкладки (TAS-509, §5.9 «Сборка B2B»), capabilities не читаются; список и
 отзыв — все токены читателя, у строки — её компания; блок Connect an AI app на Connected apps — одна
-строка «This version of Taska can’t connect apps to a company yet.» (шаг выбора компании для OAuth —
-отдельная история, TAS-544); Administration и `/admin` нет (§4.16).
+строка «This version of Taska can’t connect apps to a company yet.», пока сборке не задан origin сервера
+авторизации (§4.51, §5.9; шаг выбора компании для OAuth — TAS-544); Administration и `/admin` нет (§4.16).
 
 **Вход администратора (до TAS-510).** Аккаунт `GLOBAL_ADMIN` по контракту получает после пароля
 только запрос кода из почты. Экрана кода в этой сборке нет, поэтому форма входа показывает в слоте
@@ -3189,7 +3203,7 @@ Platform access (вход в компанию без членства) — не 
   кадр. Без перезагрузки фокус — на триггер: его имя и есть объявление.
 - **Заголовок документа** — «{Company} — Taska» на всём под адресом компании; имя неизвестно (компании
   нет в списке читателя) — «Taska»; `/companies` — «Choose a company — Taska»; `/account` — «Tokens and
-  apps — Taska» (§4.45); прочее — «Taska».
+  apps — Taska» (§4.45); `/connect` — «Connect an app — Taska» (§4.51); прочее — «Taska».
 - **Platform access** (для TAS-510, в TAS-500 не строится): маркер по рецепту `read-only` §5.8
   (10.5 моно `--fg-2`, `1px --border`, radius 6, padding 2 7), текст `platform access` — в триггере
   после имени, в баре доски после «Board», в меню профиля после имени в «Company». Имя триггера —
@@ -3772,6 +3786,134 @@ Revoke 56.8×44 у края колонки текста, кольцо §7 вну
 (отступ переключателя темы; общий `.auth-screen` не меняется — вход, выбор и создание компании те же).
 Новых токенов и анимаций нет; `--fg-2` на `--surface` 7.26 / 6.75.
 
+### 4.51 Выбор компании для приложения (TAS-544)
+
+Решение art-director 2026-11-20 (в TAS-544), пересмотренное до сборки 2026-11-30 и сведённое с api-contract-guard
+(B1–B6, API-DIVERGENCE «TAS-544»). Только сборка B2B. **Зачем.** В режиме компаний OAuth-подключение приложения
+одобряет сессия одной компании (TAS-498); у страницы согласия oauth-server такой сессии нет, поэтому компанию
+выбирают здесь. Allow остаётся на странице сервера авторизации и его нажимает читатель; автоотправки нет никогда;
+наша кнопка — «Continue».
+
+**Поток.** Страница согласия в режиме компаний без `tenant_grant` карточку не рисует и делает `location.replace` на
+`{base}connect` с `state`, `client_id` и `scope` (§4.32 — цель TAS-543, не построено). Continue входит в выбранную
+компанию, одобряет подключение (`approveTenantOAuthGrant`) и делает `location.assign` на origin сервера авторизации
+плюс `redirectPath`; карточка согласия тогда называет компанию, и читатель ещё может сузить доступ. Cancel ничего не
+шлёт на сервер: `location.assign` на `{origin}/consent?state=…&tenant_choice=cancelled`, где первой стоит Deny, а
+primary «Choose a company» ведёт обратно сюда.
+
+**Origin** — из сборочной переменной `VITE_TASKA_OAUTH_ORIGIN` и только из неё: валиден `https:` origin без пути,
+запроса и фрагмента (`http:` — только localhost). Переменная — заявление сборки: её ставят только сборке, у стенда
+которой страница согласия уже передаёт выбор. Нет или невалидна — `h1` «Apps can’t be connected here yet», текст
+«This version of Taska can’t connect apps to a company yet. Go back to the app.», кнопок нет (Cancel вести некуда);
+компания не входится, одобрения нет. **Порядок проверок:** origin → запрос → сессия → список. «Origin нет» и «запрос
+недействителен» — про адрес, не про аккаунт: рисуются до проверки сессии, без `/login`; подвал — только при сессии.
+
+**Запрос.** Захватывается в `main.tsx` до роутера, только на `{base}connect` и `{base}connect/`, в обоих режимах
+роутера (прецедент `/auth/callback`, §4.31; на Pages — копия `dist/connect/index.html`, только в сборке B2B);
+`#/connect?…` не читается. Проверка: `state` — `[A-Za-z0-9_.~=-]`, 1–256; `client_id` — 1–2048, без пробелов по
+краям, уходит байт в байт; `scope` — непустые уникальные токены через пробел из read, write, offline_access, read
+обязателен. Затем `replaceState` на `{base}connect` (`#/connect` в hash-сборке): запроса в адресе больше нет. Хранится
+в `sessionStorage` вкладки (`taska.connectRequest`) вместе с ключами идемпотентности по компаниям и `lockedTenantId`,
+поэтому перезагрузка показывает шаг. Его нет в DOM (ни скрытых полей, ни data-атрибутов, ни `title`, ни текста
+отказа), в состоянии роутера, в запомненном адресе (`/login` помнит только `/connect`), в localStorage и в консоли.
+Новый захват заменяет сохранённый и сбрасывает выбор, ключи и отказы. Стирается на Cancel (до навигации), на 409
+`INVALID_STATE` одобрения, на выход из аккаунта и через 10 минут после захвата: сохранённый запрос старше этого при
+чтении из хранилища молча отбрасывается — «This connection request isn’t valid»; таймера на экране нет. Передачу на
+согласие запрос переживает: Back со страницы согласия до Allow повторяет тот же ключ и получает тот же grant. Смерть
+сессии запрос не стирает: `/login`, затем снова сюда.
+
+**Маршрут и оболочка.** `/connect`, вне `/c/` (`OUTSIDE_COMPANY_ROUTES`), внутри layout-маршрута `AuthShellFrame` —
+иначе `/login` → `/connect` перемонтировал бы карточку. По сессии аккаунта; без неё — `/login` с запомненным адресом
+и обратно сюда, мимо `/companies` (§4.33 «Когда», первое правило). Карточка 392 (§4.33); первым экраном вкладки —
+`tk-pop var(--dur-enter)`, после `/login` — смена содержимого той же карточки, второго входа нет (§3). Обёртка —
+`padding-block:18px`, как у `/account` (§4.45); общий `.auth-screen` не меняется. Заголовок документа «Connect an app
+— Taska». Компанию вкладки `/connect` не отпускает (как `/companies` и `/account`); выбрана она же — повторного входа
+нет, другая — переключение по §5.1 без навигации роутера в `/c/`. Закрытие компании (`MEMBERSHIP_INACTIVE` и др.)
+говорится на строке — не экраном §4.35 и не уходом с адреса.
+
+**Анатомия.** `h1.auth-title` «Choose a company» (14/650, `tabIndex=-1`). Лид 13/400 `--fg`, lh 1.55,
+`overflow-wrap:anywhere`: «{App} is asking for read and write access to Taska.» (в `scope` есть write) или «{App} is
+asking for read access to Taska.» (только read); `offline_access` не называется. Затем «Choose the one company it will
+work in. You’ll confirm on the next page.» {App}: `client_id` — `https:` URL → «The app at » и его `hostname`
+(ASCII/punycode), моно 12/500 `--fg` в `bdi translate="no"`, без многоточия — переносится по дефису и точке; иначе
+«An app». Имя из адреса не показывается никогда.
+
+**Строки** — радио, не кнопки: `fieldset` со скрытой `legend` «Company», `margin-top:14; gap:2`. Строка — `label` с
+боксом строки §4.33 (`margin-inline:-11px`, `min-height:44` на любой ширине, padding `7 11`, radius 9, `gap:10`,
+`align-items:center`, hover `--surface-3` за `--dur-hover`); цель нажатия — весь `label`. Нативное радио 14 с
+`accent-color` — токен акцента в роли «активное» (§4.36), кольцо — глобальное §7 на самом радио. Имя 13/600 `--fg`,
+многоточие и `title`; «Owner» 11.5 `--fg-2` справа; строка состояния 11.5 `--fg-2` по таблице §4.33. Ни шеврона, ни
+`Check` у компании вкладки: выбор показывает только радио. Только первая группа, порядок §4.33. **Набор строк
+фиксирует первый список, прочитанный за визит:** отказ меняет состояние строки, но не её наличие и не порядок. Две
+компании и больше — ничего не выбрано, компания вкладки тоже; одна — выбрана заранее, а шаг всё равно показывается.
+
+*Выключенная строка* — `input disabled`, `.58` только на радио, имя `--fg-2`, без hover-заливки, `cursor:not-allowed`,
+стрелки её пропускают. Строка состояния: после `MEMBERSHIP_INACTIVE` — «You no longer have access»; после отказа входа
+по жизненному циклу — «Can’t be opened». Это не живая область: отказ уже произносит alert.
+
+**Действия.** Стек `margin-top:14; gap:13` (§4.36): primary «Continue» во всю ширину, 39 — единственный акцент экрана;
+`ErrorNote` отказа; ghost «Cancel» 32, 12.5/550 `--fg-2`, по центру. Ничего не выбрано — Continue `aria-disabled`
+(.58), нажатие ставит фокус в группу: на выбранное радио, иначе на первое доступное, доступных нет — никуда. Подвал —
+линия §4.33 и только «Signed in as {email}»: ни «Tokens and apps», ни «Log out» — уход теряет запрос. Tab: группа (одна
+остановка) → Continue → Cancel → тема.
+
+**Состояния.**
+- *Загрузка* (первым экраном вкладки): «Loading your companies», `role="status"`, без скелетона. После `/login` список
+  прочитан, пока кнопка была «Signing in» (§4.27): шаг рисуется из кэша, без кадра загрузки.
+- *Отказ чтения*: `ErrorNote` §4.33 «Your companies could not be loaded.» и secondary «Try again» во всю ширину; Cancel и
+  подвал на месте; ответ на вход и на Try again — `live="alert"`.
+- *Нет компаний*: `h1` «You’re not in a company yet», текст «An app can work in Taska only inside a company. Ask a
+  company admin to invite you, or create a company, then connect the app again.», только Cancel.
+- *Первая группа пуста*: `h1` прежний; вместо строк 12.5/400 `--fg-2` «None of your companies is open, so the app can’t
+  be connected to one.» и Cancel.
+- *Запрос недействителен* (нет `state` или `client_id`, любой из трёх не прошёл проверку, сохранённый старше 10 минут):
+  `h1` «This connection request isn’t valid», текст «Go back to the app and start connecting again.», кнопок нет.
+- *Origin нет* — выше.
+- *Возврат после одобрения* (есть `lockedTenantId`): строка этой компании выбрана, остальные выключены рецептом выше —
+  оставить их значит отдать читателя гарантированному 409, который убивает запрос; вторая фраза лида — «You chose
+  {Company} for it. Continue to confirm on the next page; to use another company, start connecting again from the
+  app.»; `h1` прежний; Continue живая и повторяет запрос тем же ключом.
+
+**В полёте.** Continue — рецепт полёта §4.1 с подписью «Continuing»: исключение форм оболочки входа (§4.27, §4.36) —
+до навигации идут два-три запроса (вход, одобрение, при смене компании — ещё отзыв прежней сессии), а на таче
+`cursor:progress` нет. Cancel — рецепт полёта, подпись прежняя. Радио `aria-disabled` без затемнения, строки
+`cursor:progress`; обработчик отклоняет клик и стрелки (нативное радио с `aria-disabled` иначе переключилось бы).
+Длится до выгрузки страницы; `pageshow` с `persisted` сбрасывает.
+
+**Отказы** — `ErrorNote` под Continue, `live="alert"`, перемонтируется на каждую попытку (§4.27); request id — всегда,
+когда он есть; слова сервера — только в «couldn’t confirm» (операция блюпринта, §5.9). «Choose another company.» —
+только если осталась доступная строка; иначе фраза кончается предыдущим предложением, а Continue стойко
+`aria-disabled` и по нажатию ничего не делает. Отказ входа не запирает выбор: одобрения не было.
+
+| Когда | Текст | Выбор |
+| --- | --- | --- |
+| вход или одобрение: `MEMBERSHIP_INACTIVE` | «You no longer have access to {Company}, so the app can’t work in it. Choose another company.» | строка выключена, «You no longer have access»; фокус остаётся на Continue |
+| вход: компания не открывается (404 `TENANT_NOT_FOUND`; на моке 409 `INVALID_STATE`) | «{Company} can’t be opened, so the app can’t work in it. Choose another company.» | строка выключена, «Can’t be opened» |
+| вход: `READ_ONLY` / `CAPABILITY_DISABLED` (на develop не приходит) | оговорка причины §4.35 + «, so no app can be connected to it right now.»; без причины — «Apps can’t be connected to {Company} right now.» | не запирается |
+| одобрение: `CAPABILITY_DISABLED`, в `details.disabledFlags` есть MCP | «Apps can’t be connected to {Company} right now.» (другая компания не поможет) | не запирается |
+| одобрение: `CAPABILITY_DISABLED`, только FREE_MCP | «Apps can’t be connected to {Company} on its free plan. Choose another company.» | не запирается |
+| одобрение: 409 `INVALID_STATE` | «This connection request can’t take a company any more: it expired, or a company was already chosen for it. Start connecting again from the app.» | запрос стёрт, Continue стойко `aria-disabled` |
+| 429 | «Too many attempts. Try again in {wait}.» | ключ сохранён, не запирается |
+| 5xx (и 503 — он может прийти после фиксации), 408, сеть | «Taska couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.» + слова сервера и id | заперт до итогового ответа: радио `aria-disabled`, `cursor:not-allowed`, без затемнения; повтор — тот же ключ и тело; Cancel доступна |
+| 201, не прошедший проверку ответа | «Taska’s answer didn’t match this connection request, so the app was not connected to {Company}. Start connecting again from the app.»; id — если транспорт его отдал | навигации нет, заперт, Continue стойко `aria-disabled`; фокус на Continue |
+| прочее: `SCOPE_DENIED`, `SESSION_REQUIRED`, 400, 404, 422, `IDEMPOTENCY_CONFLICT`, неизвестный код | «The app was not connected to {Company}.» | не запирается, строка не выключается |
+| 401 | слой сессий (продление и тот же запрос ещё раз, затем вход) | — |
+
+**Идемпотентность.** Один ключ на пару «запрос — компания», хранится с запросом; повтор после неизвестного исхода и
+после возврата с согласия — тот же ключ и то же тело.
+
+**Фокус.** Первым экраном вкладки, после перезагрузки и после `pageshow` с `persisted` — не ставится. После `/login` и
+после успешного Try again — на `h1`, кольцо только после клавиатуры (§7 «Программный фокус после указателя»). Отказ —
+фокус остаётся на Continue.
+
+**Ширины** (замер art-director 2026-11-30, прототип на моке). Содержимое карточки 338 / 297 / 234 при ≥ 392 / 390 / 320
+(рамка 1px — числа §4.45 её не учитывают); текстовая колонка строки 314 / 273 / 210, с «Owner» 270 / 229 / 166; радио
+(14 + 10) занимает место шеврона выбора компании. Самая длинная строка состояния, «Read-only · paid period ended», —
+153.8: не обрезается нигде. Карточка с пятью компаниями — 543 при 1440, 1280 и 390, 563 при 320; на 320×568 экран
+прокручивается на 124, Continue в первом кадре, Cancel на сгибе; с отказом — 650 (688 на 320). Лид на 320 — 3 строки, с
+хостом из 68 знаков — 6; горизонтального переполнения нет. Новых токенов, цветов и анимаций нет; `--fg-2` на
+`--surface` 7.26 / 6.75; один акцент на экран в обеих темах.
+
 ## 5. Patterns
 
 ### 5.1 App shell и маршруты
@@ -3821,11 +3963,12 @@ Safari 16.2) *новее* базы `dvh` (Chrome 108 / Safari 15.4) — брау
 | Choose a company (сборка B2B) | `/companies` (§4.33) | по сессии аккаунта |
 | Create a company (сборка B2B) | `/companies/new` (§4.36) | по сессии аккаунта |
 | Токены и подключения вне компании (сборка B2B) | `/account` (§4.45) | по сессии аккаунта (запросы — сессией компании, если вкладка её ещё держит; §4.45 «Какой сессией») |
+| Выбор компании для приложения (сборка B2B) | `{base}connect` — захват запроса до роутера, затем `/connect` (§4.51) | origin и запрос проверяются до сессии; затем по сессии аккаунта, одобрение — сессией выбранной компании |
 | Компания (сборка B2B) | `/c/:companyId/…` — Projects, Board, Issue card, Issue by key и Settings (в том числе Settings › Members, §4.38) под префиксом; Admin нет (§4.16) | по сессии аккаунта и сессии компании вкладки; отказ — §4.35 / §4.18; компания, которая ещё не открывалась, — карточка §4.37 вместо app shell |
 
 **Компания — в адресе** (TAS-500, сборка B2B). Компания вкладки — та, что в адресе:
 `/c/{companyId}` — префикс, под которым живёт всё приложение, кроме `/login`, `/invite`,
-`/auth/callback`, `/companies` и `/account` (§4.45); внутренние `to="/projects"` остаются в нём (механизм —
+`/auth/callback`, `/companies`, `/account` (§4.45) и `/connect` (§4.51); внутренние `to="/projects"` остаются в нём (механизм —
 `basename` роутера или равный ему). Settings — тоже под префиксом: их чтения и записи идут с
 сессией компании (api-contract-guard §2: настройки уведомлений — свои у каждой компании), а сессия
 аккаунта данных не открывает. Гарантии, которые механизм обязан держать: короткая ссылка не
@@ -5417,12 +5560,22 @@ every company.» / «Could not confirm that {App} was disconnected from every co
 строки без компании — слова TAS-414. Отказ отключения (и отзыва токена) — со словами сервера, как TAS-414:
 это маршруты аккаунта из `openapi.yml`; запрет на слова сервера — у операций блюпринта (выпуск токена).
 
-Блок Connect an AI app сохраняет `h2`, а его лид, выбор приложения и шаги заменяет одна строка 12.5/400
-`--fg-2`: «This version of Taska can’t connect apps to a company yet.» (прецедент §4.33): в режиме компаний
-Allow без выбора компании отказывает, а шаг выбора — отдельная история (TAS-544). Заметка «For Claude Code
-or a script, create an access token instead.» остаётся под ней. Строка рисуется и без `VITE_TASKA_MCP_URL`:
-второй строки о сервере MCP нет. Входа через провайдера здесь нет: раздел их не перечисляет. Без флага —
-как в TAS-414.
+**Connect an AI app — сборка B2B (TAS-544).** Решение art-director 2026-11-30. Что рисует блок, решает origin
+сервера авторизации (`VITE_TASKA_OAUTH_ORIGIN`, §4.51) — заявление сборки, что страница согласия её стенда уже
+передаёт выбор компании:
+- origin не задан или невалиден — блок сохраняет `h2`, а его лид, выбор приложения и шаги заменяет одна строка 12.5/400
+  `--fg-2` «This version of Taska can’t connect apps to a company yet.» (прецедент §4.33, TAS-509): в режиме компаний
+  Allow без выбора компании отказывает. Строка рисуется и без `VITE_TASKA_MCP_URL`: второй строки о сервере MCP нет;
+- origin есть, адреса MCP нет — лид B2B и «The MCP server is not available yet.»;
+- есть оба — лид B2B, выбор приложения, шаги, заметка.
+
+Лид B2B: «Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska, choose
+one company for the app and what to allow, and the app then appears in this list.» Последние шаги: Claude — «Choose
+Connect, sign in to Taska, choose a company and allow access.»; ChatGPT — «Set authentication to OAuth and create the
+plugin, then sign in to Taska, choose a company and allow access.»; Cursor — «In Cursor’s MCP settings, choose to
+connect Taska, then sign in to Taska, choose a company and allow access.» Остальные шаги и разметка — как TAS-414.
+Заметка «For Claude Code or a script, create an access token instead.» — во всех трёх случаях. Входа через провайдера
+здесь нет: раздел их не перечисляет. Без флага — как в TAS-414.
 
 **Appearance.** Без кнопки Save, без тоста и без «Saved»: выбор применяется сразу и пишется в
 `localStorage`. Под шапкой — вводная 12.5/400 `--fg-2` «These choices are saved in this browser.»;
@@ -5527,6 +5680,7 @@ workflow-статуса раньше подписи сборки, если в н
 | board ui | `{ q, type, assignee, label }` — набранное; в ключ чтения доски `q` уходит после паузы 200 мс, обрезанный и непустой (§5.4); dragIssueId, dragOverStatus | локальный стейт экрана |
 | app ui | notifOpen, creating, draft, editingCommentId | локальный стейт / контекст |
 | reader prefs (TAS-380, TAS-532) | theme, issueDetails, boardColumns, boardDoneWindow | `localStorage` (`taska.theme`, `taska.issueDetails`, `taska.boardColumns`, `taska.boardDoneWindow`); `boardDoneWindow` (`2w`/`all`, незнакомое — `2w`) в `<html>` не отражается и читается синхронно при инициализации доски (§4.13); остальные отражены в атрибуты `<html>` до первой отрисовки; незнакомое значение — по умолчанию (§5.9) |
+| connect request (TAS-544, сборка B2B) | `state`, `client_id`, `scope`, время захвата, ключи идемпотентности по компаниям, `lockedTenantId` | `sessionStorage` `taska.connectRequest` вкладки; живёт 10 минут от захвата, стирается на Cancel, 409 `INVALID_STATE`, выход и новый захват; никогда в DOM, адресе после захвата, состоянии роутера, localStorage и консоли (§4.51) |
 | company (TAS-500, сборка B2B) | `companyId`, сессия аккаунта, сессия компании вкладки | адрес (§5.1); `localStorage` `taska.webSession` (общая для вкладок, продлевается одной вкладкой за раз под Web Lock) и `sessionStorage` `taska.tab` (своя у вкладки); **свой QueryClient на каждую сессию компании**, перемонтируется при её смене — кэш другой компании структурно недоступен, ключи запросов не меняются; ответ прежней сессии отбрасывается в API-слое (`WorkspaceClosedError`), а не на экране; reader prefs общие; `taska.lastCompany` — подсказка §5.1 (api-contract-guard §3–§4) |
 
 Возврат фокуса перечитывает только упавшие чтения (TAS-202). Видимые следствия: чужие изменения приходят с навигацией, своей записью или перезагрузкой; колокольчик перечитывает inbox при открытии (§4.12).
@@ -5844,6 +5998,9 @@ e2e). Другое значение останавливает dev-сервер,
 - **Открыто в TAS-504** (решение art-director 2026-11-05, до сборки): новых долгов нет — карандаш, кнопки зоны и полосы паузы, Save/Cancel переименования, select и футер модалки передачи ниже 820 — 44 своими рецептами (§4.38, §5.9, §4.11); build review меряет. Триггер полосы паузы носит рамку ответа, пока вопрос открыт; триггеры Leave company (TAS-502), Archive project и Cancel creation сведены с ним в один класс `.strip-trigger` (TAS-504). N5 закрыт: §4.35 остаётся вне shell.
 - **Открыто в TAS-512** (решение art-director 2026-11-05, до сборки): новых долгов нет — «Try again» и «See Plan» ниже 820 — 44 своими рецептами; маркер состояния §4.34 без цвета, смысл несёт слово. Пункты рельса ниже 820 — 29, долг §7 тот же.
 - **Открыто в TAS-532** (решение art-director 2026-11-17, до сборки): фильтр-бар ниже 820 — ни одной цели 44: select'ы Type и Label 26, «All» 34.8×26, аватары 28, Issue types / Members / Manage labels 32, «Clear» 28, сегменты окна Done 24 с зоной 28. Select'ы и «All» (26) ниже и пола §1 — так было до TAS-532, не записывалось. Лечится псевдоэлементом по правилу пары всем баром сразу; при `row-gap:11` цели 44 соседних строк перекрываются на 1 — решать вместе с шагом строк; у `select` `::before` нет — долг TAS-158. Одинокая 44 у окна Done не ставится: это ровно тот разнобой, который правило пары запрещает.
+- **Открыто в TAS-544** (решение art-director 2026-11-30, до сборки): ghost «Cancel» на `/connect` (§4.51) — 60.9×32
+  на 390; тот же долг, псевдоэлемент и правило пары, что у Cancel формы §4.36 (TAS-501). Строки-радио — не меньше 44 на
+  любой ширине, цель — весь `label`, долга нет.
 - **Открыто в TAS-467** (решение art-director 2026-11-20): ссылка «enter your invitation token» в подсказке Create account (§4.31) — 133.8×28 зоной `::before` вниз от текста на любой ширине: пол §1 держит, 44 на тач-ширинах нет. Ссылка стоит внутри предложения 11.5/1.45: зона ±14.5 легла бы на первую строку подсказки, вниз до 44 — на разделитель «or». Тот же долг и ниже пола — у «create an access token» в Connected apps (§5.9): 116.8×15, без зоны, раньше не записывался; чинится тем же `::before` вниз.
 - Поповер уведомлений: `aria-expanded` на триггере, счётчик непрочитанных в `aria-label`.
 - Иконки-кнопки без текста — обязателен `aria-label`.
