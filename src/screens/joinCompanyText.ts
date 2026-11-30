@@ -336,7 +336,13 @@ export function closedLead(reasons: readonly string[], company: string): string 
 
 export const CLOSED_TAIL_BEFORE_DATE = "Your invitation isn’t used up — it still expires";
 
-/** §4.41 «Окончательный отказ на accept»: the preview's card for that answer, now with the company. */
+/**
+ * §4.41 «Окончательный отказ на accept»: the preview's card for that answer,
+ * now with the company. Expired and dead open with «You didn’t join
+ * {Company}.»; «already accepted» does not — a 409 also comes back to someone
+ * who did join (the answer was lost and a sign-in sent a new key; accepted in
+ * another tab), and must not tell them they didn't (art-director B1).
+ */
 export function finalRefusalCard(refusal: FinalRefusal, company: string, signedIn: boolean): RefusalCard {
   const lead = `You didn’t join ${company}.`;
   switch (refusal) {
@@ -351,8 +357,8 @@ export function finalRefusalCard(refusal: FinalRefusal, company: string, signedI
       return {
         title: "This invitation was already accepted",
         text: signedIn
-          ? `${lead} If you accepted it, or you’re already in ${company}, it’s in your list.`
-          : `${lead} If you accepted it, or you’re already in ${company}, sign in to open ${company}.`,
+          ? `If you accepted it, or you’re already in ${company}, the company is in your list.`
+          : `If you accepted it, or you’re already in ${company}, sign in to open the company.`,
         note: null,
         retry: false,
       };
@@ -433,9 +439,19 @@ function skippedReasonText(reason: string, count: number): string {
   }
 }
 
-/** The skipped projects, one item per reason in §4.41's order, then the last line — or none. Never `--danger`: facts of a success. */
-export function skippedLinesText(granted: readonly GrantedProject[] | null, skipped: readonly SkippedProject[] | null): string[] {
-  if (granted === null || skipped === null || skipped.length === 0) return [];
+/**
+ * The skipped projects, one item per reason in §4.41's order, then the last
+ * line — or none. Never `--danger`: facts of a success. A Member's only, as
+ * the granted line is: an Admin (`TENANT_ADMIN`) is an admin in every project
+ * (§4.38), so «You weren’t added…» would be false for them (art-director B3).
+ * A role this build does not know keeps both, as a Member does.
+ */
+export function skippedLinesText(
+  role: string | null,
+  granted: readonly GrantedProject[] | null,
+  skipped: readonly SkippedProject[] | null,
+): string[] {
+  if (role === "TENANT_ADMIN" || granted === null || skipped === null || skipped.length === 0) return [];
   const lines = counted(
     skipped.map((skip) => skip.reason),
     REASON_ORDER,

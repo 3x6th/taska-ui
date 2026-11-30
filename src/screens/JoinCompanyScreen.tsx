@@ -412,7 +412,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
     const token = held.token;
     const tenantName = answer.tenantName;
     const result = outcome?.result ?? null;
-    const existing = answer.requiresAccount || (held.accountExists && result?.kind !== "account-exists");
+    const existing = answer.requiresAccount || held.accountExists;
     const swapped = result?.kind === "mismatch" || result?.kind === "not-allowed";
     const locked = attempt !== null;
     const nameProblem = nameTouched ? displayNameProblem(name) : null;
@@ -436,7 +436,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
           )}
         </ErrorNote>
       ) : null;
-    // R11 and the new identity's 401 take the primary's slot (§4.41).
+    // R11 takes the primary's slot (§4.41).
     const replacedPrimary =
       result?.kind === "account-changed" ? (
         <button
@@ -447,19 +447,34 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
         >
           {signedIn ? "All companies" : "Sign in"}
         </button>
-      ) : result?.kind === "account-exists" ? (
-        <button
-          aria-disabled={loggingOut || undefined}
-          className="primary-button auth-submit"
-          onClick={() => void signInToJoin()}
-          ref={primaryRef}
-          type="button"
-        >
-          {loggingOut ? "Logging out" : "Sign in to join"}
-        </button>
       ) : null;
 
-    if (existing && signedIn) {
+    if (result?.kind === "account-exists") {
+      // A new identity's 401 (§4.41 «401 на запрос нового аккаунта», art-director B2): an account has the
+      // address, so the new account's fields leave and the card is «Аккаунт есть, входа нет» with the
+      // refusal under the primary. A session on this browser is somebody else's: the control says it logs
+      // out — the press does that, never the answer — and either way `/login` follows, to come back here.
+      body = (
+        <div className="form-stack join-company">
+          <h1 className="auth-title" ref={headingRef} tabIndex={-1}>
+            {invitedTitle(tenantName)}
+          </h1>
+          {facts}
+          {signedIn ? <p className="join-session">{sessionLineText("existing", email)}</p> : null}
+          <button
+            aria-disabled={loggingOut || undefined}
+            className="primary-button auth-submit"
+            onClick={() => void signInToJoin()}
+            ref={primaryRef}
+            type="button"
+          >
+            {loggingOut ? "Logging out" : signedIn ? "Log out and switch account" : "Sign in to join"}
+          </button>
+          {note}
+          <p className="auth-hint">{JOIN_HINT}</p>
+        </div>
+      );
+    } else if (existing && signedIn) {
       body = (
         <form
           className="form-stack join-company"
@@ -681,7 +696,7 @@ function JoinedView({
   const role = acceptance.membership?.role ?? null;
   const roleText = joinedRoleText(role);
   const granted = grantedLineText(role, acceptance.grantedProjects, acceptance.skippedProjects);
-  const skipped = skippedLinesText(acceptance.grantedProjects, acceptance.skippedProjects);
+  const skipped = skippedLinesText(role, acceptance.grantedProjects, acceptance.skippedProjects);
   const tenantId = acceptance.membership?.tenantId ?? null;
   return (
     <div className="form-stack join-company">

@@ -156,6 +156,37 @@ test("a new identity beside a foreign session: said, not signed out by the accep
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
+test("an account already has the address (401): the fields leave, Log out and switch account, then the account's Join", async ({ page }) => {
+  await signIn(page, "anna@example.com");
+  await expect(page).not.toHaveURL(`${B2B}/login`);
+  await page.goto(joinUrl(TOKEN.lena));
+  await expect(heading(page)).toHaveText("You’re invited to join Umbrella");
+  // An account made for the address after the preview: the accept's own 401 (row R5).
+  await setHooks(page, { refuseNext: { acceptTenantInvitation: { status: 401, code: "AUTHENTICATION_REQUIRED" } } });
+  await fillNewAccount(page, "Lena Petrova");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "A Taska account for this address already exists, so no new one was created. Sign in with it to join Umbrella.",
+  );
+  await expect(page.getByLabel("Name")).toHaveCount(0);
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await expect(page.locator(".join-session")).toHaveText("You’re signed in as anna@example.com.");
+  const switchAccount = page.getByRole("button", { name: "Log out and switch account" });
+  await expect(switchAccount).toBeFocused();
+  // The answer signed nobody out; the press does.
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).not.toBeNull();
+  await switchAccount.click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.locator(".auth-notice")).toHaveText("Sign in as l•••@example.com to join Umbrella.");
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+  await signInHere(page, "tom@example.com");
+  await expect(page).toHaveURL(`${B2B}/join`);
+  await expect(heading(page)).toBeFocused();
+  await expect(page.locator(".join-session")).toHaveText("You’re signed in as tom@example.com.");
+  await expect(page.getByRole("button", { name: "Join company" })).toBeVisible();
+  await expect(page.getByLabel("Name")).toHaveCount(0);
+});
+
 test("the wrong account: Anna opens Nina's link — refused in the session line's place, then Log out and switch account", async ({ page }) => {
   await signIn(page, "anna@example.com");
   await expect(page).not.toHaveURL(`${B2B}/login`);

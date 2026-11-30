@@ -373,7 +373,7 @@ describe("a new account", () => {
     });
   });
 
-  it("an account already has the address (401): Sign in to join takes the primary's place and focus", async () => {
+  it("an account already has the address (401): the fields leave, Sign in to join takes focus, and back after signing in it is the account's Join", async () => {
     state.accept = () => Promise.reject(new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Sign in"));
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
@@ -383,7 +383,43 @@ describe("a new account", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "A Taska account for this address already exists, so no new one was created. Sign in with it to join Northwind.",
     );
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in to join" })).toHaveFocus());
+    const primary = screen.getByRole("button", { name: "Sign in to join" });
+    await waitFor(() => expect(primary).toHaveFocus());
+    // «Аккаунт есть, входа нет»: no fields, no session line, the hint stays.
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("I agree to Taska’s terms of service.")).not.toBeInTheDocument();
+    expect(document.querySelector(".join-session")).toBeNull();
+    expect(screen.getByText("Not your email address? Ask the person who invited you to invite the right one.")).toBeInTheDocument();
     expect(heldCompanyInvite().accountExists).toBe(true);
+    fireEvent.click(primary);
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/login"));
+    expect(screen.getByTestId("state")).toHaveTextContent('{"from":"/join"}');
+    expect(state.logouts).toBe(0);
+    // Signed in (any account) and back: the address has an account, so it is the signed-in existing state.
+    state.signedIn = true;
+    fireEvent.click(screen.getByRole("button", { name: "Back to the invitation" }));
+    expect(await screen.findByRole("button", { name: "Join company" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+  });
+
+  it("an account already has the address, beside a foreign session: the account's session line, Log out and switch account focused, logging out on the press", async () => {
+    state.signedIn = true;
+    state.accept = () => Promise.reject(new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Sign in"));
+    renderJoin();
+    await screen.findByRole("button", { name: "Create account and join" });
+    fill("Kai", "a long enough password");
+    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    press("Create account and join");
+    await screen.findByRole("alert");
+    expect(document.querySelector(".join-session")).toHaveTextContent(/^You’re signed in as anna@example\.com\.$/);
+    const primary = screen.getByRole("button", { name: "Log out and switch account" });
+    await waitFor(() => expect(primary).toHaveFocus());
+    // The answer signed nobody out; the press does.
+    expect(state.logouts).toBe(0);
+    fireEvent.click(primary);
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/login"));
+    expect(state.logouts).toBe(1);
+    expect(screen.getByTestId("state")).toHaveTextContent('{"from":"/join"}');
   });
 });

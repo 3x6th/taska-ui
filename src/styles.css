@@ -12556,13 +12556,16 @@ button.attachment-open:hover:not(:disabled) {
 }
 
 /* The skipped ones, one item per reason: 12.5/400 `--fg-2`, gap 4 — facts of
-   a success, so no `--danger` and no `ErrorNote`. */
+   a success, so no `--danger` and no `ErrorNote`. Plain lines, flush left like
+   the rest of the card: a bullet would make the closing sentence read as one
+   more reason (art-director N3). */
 .join-skipped {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 0;
-  padding-left: 18px;
+  padding-left: 0;
+  list-style: none;
   color: var(--fg-2);
   font-size: 12.5px;
   font-weight: 400;
@@ -12583,7 +12586,7 @@ button.attachment-open:hover:not(:disabled) {
   color: var(--fg);
   font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.45;
   cursor: pointer;
 }
 
@@ -12603,9 +12606,12 @@ button.attachment-open:hover:not(:disabled) {
   color: var(--fg);
 }
 
-/* «Agree to the terms…» under the row, as a field's hint sits under its field. */
+/* «Agree to the terms…» under the row, as a field's hint sits under its field
+   — hung under the label's text, past the checkbox and the gap (14 + 9), so
+   at the 44 row of touch widths it still reads as the row's (art-director N2). */
 .join-terms-required {
   margin-top: -9px;
+  padding-left: 23px;
 }
 
 /* §4.3's read-only field while an attempt's answer is not definite: no fill,

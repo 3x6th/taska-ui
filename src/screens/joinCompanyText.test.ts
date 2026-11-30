@@ -162,12 +162,15 @@ describe("the accept's outcomes", () => {
 
   it("a final refusal is the preview's card for that answer, with the company", () => {
     expect(finalRefusalCard("expired", "Northwind", true).text).toBe("You didn’t join Northwind. Ask the person who invited you to invite you again.");
-    expect(finalRefusalCard("accepted", "Northwind", true).text).toBe(
-      "You didn’t join Northwind. If you accepted it, or you’re already in Northwind, it’s in your list.",
-    );
+    // Already accepted drops the lead: a 409 also comes back to someone who did join (art-director B1).
+    expect(finalRefusalCard("accepted", "Northwind", true)).toMatchObject({
+      title: "This invitation was already accepted",
+      text: "If you accepted it, or you’re already in Northwind, the company is in your list.",
+    });
     expect(finalRefusalCard("accepted", "Northwind", false).text).toBe(
-      "You didn’t join Northwind. If you accepted it, or you’re already in Northwind, sign in to open Northwind.",
+      "If you accepted it, or you’re already in Northwind, sign in to open the company.",
     );
+    expect(finalRefusalCard("dead", "Northwind", true).text).toMatch(/^You didn’t join Northwind\. It was revoked/);
     expect(finalRefusalCard("dead", "Northwind", false).title).toBe("This invitation link doesn’t work");
   });
 });
@@ -198,18 +201,24 @@ describe("the success", () => {
 
   it("lists the skipped ones by reason in §4.41's order, then the last line", () => {
     const skip = (reason: string) => ({ projectId: null, reason });
-    expect(skippedLinesText([], [skip("NEW_REASON"), skip("PROJECT_UNAVAILABLE"), skip("PROJECT_REMOVED"), skip("PROJECT_REMOVED")])).toEqual([
+    expect(skippedLinesText("MEMBER", [], [skip("NEW_REASON"), skip("PROJECT_UNAVAILABLE"), skip("PROJECT_REMOVED"), skip("PROJECT_REMOVED")])).toEqual([
       "2 projects from the invitation no longer exist.",
       "1 project from the invitation isn’t available right now.",
       "1 project from the invitation wasn’t added (NEW_REASON).",
       "You weren’t added to those projects. A company admin can add you later.",
     ]);
-    expect(skippedLinesText([], [skip("SENDER_PERMISSION_LOST")])).toEqual([
+    expect(skippedLinesText("MEMBER", [], [skip("SENDER_PERMISSION_LOST")])).toEqual([
       "The person who invited you can no longer add people to 1 project.",
       "You weren’t added to that project. A company admin can add you later.",
     ]);
-    expect(skippedLinesText([], [skip("X"), skip("X")])[0]).toBe("2 projects from the invitation weren’t added (X).");
-    expect(skippedLinesText(null, [skip("X")])).toEqual([]);
+    expect(skippedLinesText("MEMBER", [], [skip("X"), skip("X")])[0]).toBe("2 projects from the invitation weren’t added (X).");
+    expect(skippedLinesText("MEMBER", null, [skip("X")])).toEqual([]);
+    // An Admin is an admin in every project: no skipped lines, as no granted line (art-director B3).
+    expect(skippedLinesText("TENANT_ADMIN", [], [skip("PROJECT_REMOVED")])).toEqual([]);
+    // A role this build does not know keeps both, as a Member does; no role at all too.
+    expect(skippedLinesText("AUDITOR", [], [skip("PROJECT_REMOVED")])).toHaveLength(2);
+    expect(skippedLinesText(null, [], [skip("PROJECT_REMOVED")])).toHaveLength(2);
+    expect(grantedLineText("AUDITOR", [{ projectId: null, role: "VIEWER" }], [])).toBe("You were added to 1 project as a Viewer.");
   });
 
   it("says where a new account goes next, and reads that back from router state", () => {
