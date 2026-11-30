@@ -7046,22 +7046,23 @@ export class MockTaskaStore {
    *
    * **The file is judged before the role, and that is the server's order even
    * though the source reads the other way round.** `createUploadUrl` is
-   * `checkUserHasRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`,
-   * and `Mono.then(Mono other)` evaluates its argument **at assembly** — while
-   * the chain is still being built, before anything subscribes. `S3StorageClient`
-   * calls `validateFileParams` synchronously at the top of
+   * `checkUserHasWriteRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`
+   * (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono other)`
+   * evaluates its argument **at assembly** — while the chain is still being
+   * built, before anything subscribes. `S3StorageClient` calls
+   * `validateFileParams` synchronously at the top of
    * `createPresignedUploadUrl`, before it returns a `Mono` at all, so the
    * `DomainException` escapes into the enclosing `flatMap` in
    * `GrpcAttachmentService` and becomes the answer; the role check never
-   * subscribes. Verified against backend `f53dca38`, and unchanged on the
-   * legacy path at `d2d9a55d` — where only the names have moved: the chain
-   * starts at `checkUserHasWriteRoleForIssue` and the issue is looked up by
-   * `findActiveIssue`.
+   * subscribes. Verified against backend `f53dca38` and unchanged on the
+   * legacy path at `d2d9a55d`; only the names have moved since PR #147 merged
+   * (`0bfced0b`), when the chain started at `checkUserHasRoleForIssue` — now
+   * the read-side helper — and the issue was looked up by
+   * `findActiveIssueProjectId`.
    *
    * So leg 1's real order is: field validation (the `Mono.zip` of
    * `GrpcRequestValidators` — 400), then the file (400), then the issue
-   * (404, `findActiveIssueProjectId`), then the role (403,
-   * `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
+   * (404, `findActiveIssue`), then the role (403, `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
    * refuses the file before it sends anything, so this ordering is what keeps
    * the two answering the same code to the same input, rather than `rest`
    * refusing the file — `INVALID_ARGUMENT` or `OUT_OF_RANGE` — where `mock`
@@ -9296,7 +9297,8 @@ export class MockTaskaStore {
   /**
    * `upload-attachment-roles: ADMIN,MEMBER`, checked on both legs that reach
    * the gateway — `createUploadUrl` and `confirmUpload` each open with their
-   * own `checkUserHasRoleForIssue` against that same set.
+   * own `checkUserHasWriteRoleForIssue` against that same set (lines 46 and 61
+   * of `AttachmentServiceImpl.java` at `d2d9a55d`).
    *
    * Nothing in the UI can reach either leg as a VIEWER, because the picker is
    * hidden. That is exactly why the mock enforces it: a hidden control is a

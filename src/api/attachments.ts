@@ -70,8 +70,8 @@ export const ATTACHMENT_MAX_SIZE_BYTES = 2097152;
 /**
  * The thirteen MIME types the server accepts, **verbatim and in the order the
  * YAML lists them** (`storage.allowed-content-types`, same file and same
- * commit). Unlike the ceiling above, the contract does not state this list: the
- * YAML is its only source.
+ * commit). Like the ceiling above since TAS-365 (`e7b85fe0`), the contract
+ * does not state this list: the YAML is its only source.
  *
  * `S3StorageClient.validateFileParams` tests them with
  * `List.contains(contentType)` — an exact string comparison. There is no

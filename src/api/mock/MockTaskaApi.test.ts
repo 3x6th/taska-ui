@@ -5191,12 +5191,14 @@ describe("MockTaskaApi", () => {
 
     it("judges the file before the role at leg 1, and the role before the object at leg 3", async () => {
       // Not symmetry, and not what this store used to assume. `createUploadUrl`
-      // is `checkUserHasRoleForIssue(...).then(createPresignedUploadUrl(...))`,
-      // and `Mono.then(Mono)` evaluates its argument at assembly — while
+      // is `checkUserHasWriteRoleForIssue(...).then(createPresignedUploadUrl(...))`
+      // (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono)`
+      // evaluates its argument at assembly — while
       // `S3StorageClient.createPresignedUploadUrl` calls `validateFileParams`
       // synchronously before it returns a Mono. So the file refusal escapes
       // before the role check ever subscribes, and leg 1 answers 400 where a
-      // reader would expect 403. Verified against backend `f53dca38`.
+      // reader would expect 403. Verified against backend `f53dca38`, and
+      // unchanged on the legacy path at `d2d9a55d`.
       //
       // `confirmUpload` has no such argument and does check the role first,
       // which is why the two assertions below differ.
