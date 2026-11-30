@@ -255,6 +255,22 @@ describe("an existing account, signed in", () => {
     expect(state.accepts.every((item) => JSON.stringify(item.input) === JSON.stringify({ kind: "existing", token: TOKEN }))).toBe(true);
   });
 
+  it("a 401 the session layer could not renew is unconfirmed: the server's words, then the same key and body again (guard B1)", async () => {
+    const answers = [() => Promise.reject(new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Invalid session")), () => Promise.resolve(acceptance())];
+    state.accept = () => (answers.shift() as () => Promise<unknown>)();
+    renderJoin();
+    await screen.findByText("You’re signed in as anna@example.com.");
+    const join = press("Join company");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.");
+    expect(screen.getByText("Invalid session")).toBeInTheDocument();
+    expect(join).toHaveFocus();
+    press("Join company");
+    await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
+    expect(state.accepts).toHaveLength(2);
+    expect(state.accepts[1].key).toBe(state.accepts[0].key);
+    expect(state.accepts[1].input).toEqual(state.accepts[0].input);
+  });
+
   it("success: the heading focused, the counts, and Open company into its address", async () => {
     state.accept = () => Promise.resolve(acceptance({ skippedProjects: [{ projectId: "x", reason: "PROJECT_REMOVED" }] }));
     const { go } = renderJoin();

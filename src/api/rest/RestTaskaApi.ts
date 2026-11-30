@@ -1771,21 +1771,21 @@ export class RestTaskaApi implements TaskaApi {
       // body — only a 200 is an answer. The accept's body is the session
       // layer's, sent as given: `{token}`, or the four fields of a new identity.
       previewTenantInvitation: async (token, idempotencyKey, signal) => {
-        const { status, data } = await this.transmit<unknown>(
+        const { status, data, requestId } = await this.transmit<unknown>(
           "/tenant-invitations/preview",
           { method: "POST", body: { token }, headers: key(idempotencyKey) },
           null,
           signal,
         );
-        return { status, body: data };
+        return { status, body: data, requestId };
       },
       acceptTenantInvitation: async (bearer, body, idempotencyKey) => {
-        const { status, data } = await this.transmit<unknown>(
+        const { status, data, requestId } = await this.transmit<unknown>(
           "/tenant-invitations/accept",
           { method: "POST", body, headers: key(idempotencyKey) },
           bearer,
         );
-        return { status, body: data };
+        return { status, body: data, requestId };
       },
     };
   }
@@ -4129,7 +4129,7 @@ export class RestTaskaApi implements TaskaApi {
     options: RequestOptions,
     bearer: string | null,
     signal?: AbortSignal,
-  ): Promise<{ status: number; data: T }> {
+  ): Promise<{ status: number; data: T; requestId: string | null }> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
@@ -4149,11 +4149,14 @@ export class RestTaskaApi implements TaskaApi {
    * read (api-contract-guard B6): the gateway's `{code, message, details}`, its
    * older nested `error`, and the blueprint's `Problem` — `message ?? title`,
    * the request id from the header, then the body, then the nested `error`,
-   * and the Problem's `reasons` and `violations` when it carried them.
+   * and the Problem's `reasons` and `violations` when it carried them. An
+   * answer's own `X-Request-Id` comes back beside it (TAS-503: the company
+   * invitation's 2xx that is not an answer names it); every other caller
+   * ignores it.
    */
-  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T }> {
+  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T; requestId: string | null }> {
     if (response.status === 204) {
-      return { status: 204, data: undefined as T };
+      return { status: 204, data: undefined as T, requestId: response.headers.get("X-Request-Id") };
     }
 
     const data = (await response.json().catch(() => undefined)) as T | ApiErrorBody | undefined;
@@ -4177,7 +4180,7 @@ export class RestTaskaApi implements TaskaApi {
         retryAfter !== null && /^[1-9][0-9]{0,8}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null,
       );
     }
-    return { status: response.status, data: data as T };
+    return { status: response.status, data: data as T, requestId: response.headers.get("X-Request-Id") };
   }
 }
 

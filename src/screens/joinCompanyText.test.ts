@@ -69,6 +69,17 @@ describe("the preview's refusals", () => {
     expect(previewRefusalCard(new TypeError("Failed to fetch"), false).note?.serverWords).toBeNull();
     expect(previewRefusalCard(problem(429, "RATE_LIMITED"), false).note).toMatchObject({ text: "Too many attempts. Try again in a few minutes.", serverWords: null });
     expect(previewRefusalCard(new UnusableInvitationAnswerError(), true)).toMatchObject({ retry: false, note: { text: "This invitation could not be opened." } });
+    // The id of an answer that was not one (api-contract-guard N1), with no words.
+    expect(previewRefusalCard(new UnusableInvitationAnswerError("rid-200"), true).note).toEqual({
+      text: "This invitation could not be opened.",
+      serverWords: null,
+      requestId: "rid-200",
+    });
+    expect(previewRefusalCard(new UnconfirmedInvitationAnswerError(202, "rid-202"), true).note).toEqual({
+      text: "This invitation could not be checked.",
+      serverWords: null,
+      requestId: "rid-202",
+    });
     expect(noTokenCard(true).text).toBe(
       "A company invitation opens from the link in its email. If you already accepted it, the company is in your list.",
     );
@@ -91,7 +102,8 @@ describe("the accept's outcomes", () => {
     expect(acceptOutcomeOf(problem(403, "SCOPE_DENIED"), "existing")).toEqual({ kind: "not-allowed" });
     expect(acceptOutcomeOf(problem(403, "READ_ONLY", { reasons: ["OWNER_PAUSE"] }), "new")).toEqual({ kind: "closed", reasons: ["OWNER_PAUSE"] });
     expect(acceptOutcomeOf(problem(401, "AUTHENTICATION_REQUIRED"), "new")).toEqual({ kind: "account-exists" });
-    expect(acceptOutcomeOf(problem(401, "AUTHENTICATION_REQUIRED"), "existing")).toEqual({ kind: "refused", unknown: false });
+    // An existing identity's 401 that reached the screen is one the session layer could not renew: unconfirmed, same key.
+    expect(acceptOutcomeOf(problem(401, "AUTHENTICATION_REQUIRED"), "existing")).toEqual({ kind: "unconfirmed" });
     expect(acceptOutcomeOf(new WorkspaceClosedError(), "existing")).toEqual({ kind: "account-changed" });
     expect(acceptOutcomeOf(new WorkspaceClosedError(), "new")).toEqual({ kind: "unconfirmed" });
     expect(acceptOutcomeOf(new TypeError("Failed to fetch"), "new")).toEqual({ kind: "unconfirmed" });
@@ -136,6 +148,8 @@ describe("the accept's outcomes", () => {
     expect(refusalShowsRequestId({ kind: "details" })).toBe(true);
     expect(refusalServerWords({ kind: "refused", unknown: false }, problem(409, "IDEMPOTENCY_CONFLICT"))).toBeNull();
     expect(refusalServerWords({ kind: "refused", unknown: true }, new ApiError("Teapot", "TEAPOT", 418))).toBe("Teapot");
+    // The unrenewable 401's words are shown, as createTenant's are.
+    expect(refusalServerWords({ kind: "unconfirmed" }, new ApiError("Invalid session", "AUTHENTICATION_REQUIRED", 401))).toBe("Invalid session");
   });
 
   it("a company not taking members: by its reasons, the block before the pause, else the general sentence", () => {

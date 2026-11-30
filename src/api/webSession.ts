@@ -1171,9 +1171,9 @@ export class WebSessionClient {
   /** `POST /tenant-invitations/preview`: no credential (`call("none")`), a fresh key per send, 200 only. */
   async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
     const answer = await this.call("none", (_bearer, signal) => this.transport.previewTenantInvitation(token, this.newKey(), signal));
-    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status);
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
     const preview = toTenantInvitationPreview(answer.body);
-    if (preview === null) throw new UnusableInvitationAnswerError();
+    if (preview === null) throw new UnusableInvitationAnswerError(answer.requestId);
     this.lastPreview = preview.tenantName === null ? null : { token, tenantName: preview.tenantName };
     return preview;
   }
@@ -1218,9 +1218,9 @@ export class WebSessionClient {
   }
 
   private invitationAcceptance(answer: InvitationAnswer): TenantInvitationAcceptance {
-    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status);
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
     const acceptance = toTenantInvitationAcceptance(answer.body);
-    if (acceptance === null) throw new UnusableInvitationAnswerError();
+    if (acceptance === null) throw new UnusableInvitationAnswerError(answer.requestId);
     return acceptance;
   }
 

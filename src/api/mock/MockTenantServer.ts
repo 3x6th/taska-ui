@@ -2194,7 +2194,8 @@ export class MockTenantServer {
       };
     });
     if (this.takeLostAnswer("previewTenantInvitation")) throw new TypeError("Failed to fetch");
-    return { status: 200, body };
+    // An answer names its request, as the gateway's `X-Request-Id` does (api-contract-guard N1).
+    return { status: 200, body, requestId: uuid() };
   }
 
   /** `POST /tenant-invitations/accept`. */
@@ -2307,7 +2308,7 @@ export class MockTenantServer {
     });
     // Applied, and the answer never arrives (`loseAnswer: ["acceptTenantInvitation"]`): the same key replays it.
     if (this.takeLostAnswer("acceptTenantInvitation")) throw new TypeError("Failed to fetch");
-    return { status: 200, body };
+    return { status: 200, body, requestId: uuid() };
   }
 
   /** `InvitationTokenRequest.token`: a string of 32–512 characters, else 400 with the field. */

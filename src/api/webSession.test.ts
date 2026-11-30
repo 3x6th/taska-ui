@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../test/memoryStorage";
-import { WorkspaceClosedError, refusalReasons } from "./errors";
+import { WorkspaceClosedError, apiErrorFacts, refusalReasons } from "./errors";
+import { UnconfirmedInvitationAnswerError, UnusableInvitationAnswerError } from "./tenantInvitations";
 import { LAST_COMPANY_KEY } from "../lib/lastCompany";
 import {
   LEGACY_ACCESS_TOKEN_KEY,
@@ -140,6 +141,7 @@ function fakeTransport() {
     previewTenantInvitation: vi.fn<B2bTransport["previewTenantInvitation"]>(async () => ({
       status: 200,
       body: { tenantName: "Northwind", invitedEmailMasked: "a•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true },
+      requestId: "rid-preview",
     })),
     acceptTenantInvitation: vi.fn<B2bTransport["acceptTenantInvitation"]>(async () => ({
       status: 200,
@@ -148,6 +150,7 @@ function fakeTransport() {
         grantedProjects: [],
         skippedProjects: [],
       },
+      requestId: "rid-accept",
     })),
   };
 }
@@ -1483,5 +1486,21 @@ describe("the company's name, owner and pause (TAS-504, api-contract-guard §1)"
     expect(closed).toEqual([]);
     expect(restricted).toEqual([]);
     expect(client.currentWorkspace()?.tenantSessionId).toBe("ts-1");
+  });
+});
+
+describe("a company invitation's answers that are not one (TAS-503, api-contract-guard N1)", () => {
+  it("carry the answer's request id on the client-side error, with no status, code or words", async () => {
+    const { client, transport } = openTab({ local: new MemoryStorage() });
+    transport.previewTenantInvitation.mockResolvedValueOnce({ status: 200, body: { requiresAccount: "yes" }, requestId: "rid-unusable" });
+    const unusable = await client.previewTenantInvitation("t".repeat(43)).catch((error: unknown) => error);
+    expect(unusable).toBeInstanceOf(UnusableInvitationAnswerError);
+    expect(apiErrorFacts(unusable)).toEqual({ message: null, requestId: "rid-unusable", status: null, code: null, details: null });
+    transport.acceptTenantInvitation.mockResolvedValueOnce({ status: 202, body: {}, requestId: "rid-202" });
+    const unconfirmed = await client
+      .acceptTenantInvitation({ kind: "new", token: "t".repeat(43), displayName: "Kai", password: "a long enough password" }, crypto.randomUUID())
+      .catch((error: unknown) => error);
+    expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
+    expect(apiErrorFacts(unconfirmed).requestId).toBe("rid-202");
   });
 });

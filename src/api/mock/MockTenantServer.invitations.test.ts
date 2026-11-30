@@ -113,6 +113,11 @@ describe("the preview (Q3, Q8)", () => {
     const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
     const signal = new AbortController().signal;
     await expect(server.transport().previewTenantInvitation(T.kai, "not-a-uuid", signal)).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+    // An answer names its request, as the gateway's X-Request-Id does (parity with the REST transport).
+    await expect(server.transport().previewTenantInvitation(T.kai, key(), signal)).resolves.toMatchObject({
+      status: 200,
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
     hooks(local, { refuseNext: { previewTenantInvitation: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
     expect(facts(await caught(api.previewTenantInvitation(T.kai)))).toEqual({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
     await expect(api.previewTenantInvitation(T.kai)).resolves.toMatchObject({ tenantName: "Northwind" });

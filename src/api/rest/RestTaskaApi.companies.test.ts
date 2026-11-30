@@ -828,10 +828,12 @@ describe("accepting a company invitation on the wire (TAS-503, api-contract-guar
     expect(sent.filter((request) => request.url === "/api/v1/auth/web-sessions/refresh")).toHaveLength(1);
   });
 
-  it("only a 200 is an answer: a non-boolean requiresAccount is unusable, a 202 is not confirmed — neither prints client words", async () => {
+  it("only a 200 is an answer: a non-boolean requiresAccount is unusable, a 202 is not confirmed — no client words, the answer's request id", async () => {
     invitationGateway((request) => {
-      if (request.url === "/api/v1/tenant-invitations/preview") return json(200, { ...previewWire, requiresAccount: "false" });
-      if (request.url === "/api/v1/tenant-invitations/accept") return json(202, acceptanceWire);
+      if (request.url === "/api/v1/tenant-invitations/preview") {
+        return json(200, { ...previewWire, requiresAccount: "false" }, { "X-Request-Id": "rid-unusable" });
+      }
+      if (request.url === "/api/v1/tenant-invitations/accept") return json(202, acceptanceWire, { "X-Request-Id": "rid-202" });
       return undefined;
     });
     const { api } = companiesApi();
@@ -841,7 +843,9 @@ describe("accepting a company invitation on the wire (TAS-503, api-contract-guar
       .acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "Kai", password: "a long enough password" }, KEY)
       .catch((error: unknown) => error);
     expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
-    for (const error of [unusable, unconfirmed]) expect(apiErrorFacts(error)).toEqual({ message: null, requestId: null, status: null, code: null, details: null });
+    // api-contract-guard N1: the id of the answer that was not one, and nothing else.
+    expect(apiErrorFacts(unusable)).toEqual({ message: null, requestId: "rid-unusable", status: null, code: null, details: null });
+    expect(apiErrorFacts(unconfirmed)).toEqual({ message: null, requestId: "rid-202", status: null, code: null, details: null });
   });
 
   it("narrows the acceptance as the mock's does: unknown roles and reasons kept, a row without a role left out, a missing list null", async () => {

@@ -81,6 +81,9 @@ describe("the two client-made errors", () => {
       expect(refusalCode(error)).toBeNull();
       expect(isWorkspaceClosed(error)).toBe(false);
     }
+    // The answer's X-Request-Id, when the transport had one (api-contract-guard N1) — still no status, code or words.
+    expect(apiErrorFacts(new UnconfirmedInvitationAnswerError(202, "rid-202"))).toEqual({ message: null, requestId: "rid-202", status: null, code: null, details: null });
+    expect(apiErrorFacts(new UnusableInvitationAnswerError("rid-200")).requestId).toBe("rid-200");
     expect(isUnconfirmedInvitationAnswer(new UnconfirmedInvitationAnswerError(204))).toBe(true);
     expect(isUnusableInvitationAnswer(new UnconfirmedInvitationAnswerError(204))).toBe(false);
     expect(new UnconfirmedInvitationAnswerError(202).answeredStatus).toBe(202);

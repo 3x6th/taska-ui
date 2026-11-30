@@ -108,11 +108,16 @@ export function acceptTenantInvitationBody(input: AcceptTenantInvitationInput): 
  * answer does not say the invitation was spent, so it is «not confirmed», and
  * the reader's Try again sends the same key and body. Its message is empty on
  * purpose — no client words are printed as the server's — and it has no
- * `status`, so no gateway predicate in `src/api/errors.ts` reads it as a
- * refusal: it classifies with the answers that never came.
+ * `status` or `code`, so no gateway predicate in `src/api/errors.ts` reads it
+ * as a refusal: it classifies with the answers that never came. It does carry
+ * the answer's `X-Request-Id` as `requestId` (api-contract-guard N1), which
+ * `apiErrorFacts` reads: that answer is the one a developer looks up.
  */
 export class UnconfirmedInvitationAnswerError extends Error {
-  constructor(readonly answeredStatus: number) {
+  constructor(
+    readonly answeredStatus: number,
+    readonly requestId: string | null = null,
+  ) {
     super("");
     this.name = "UnconfirmedInvitationAnswerError";
   }
@@ -121,10 +126,11 @@ export class UnconfirmedInvitationAnswerError extends Error {
 /**
  * A 200 whose body is not usable: a preview without a boolean
  * `requiresAccount` (ask A128), or an acceptance that is not an object.
- * Empty message, no `status`, for the same reason as above.
+ * Empty message, no `status`, for the same reason as above; the answer's
+ * request id as `requestId`.
  */
 export class UnusableInvitationAnswerError extends Error {
-  constructor() {
+  constructor(readonly requestId: string | null = null) {
     super("");
     this.name = "UnusableInvitationAnswerError";
   }
@@ -180,8 +186,13 @@ export function toTenantInvitationAcceptance(wire: unknown): TenantInvitationAcc
   };
 }
 
-/** What a transport hands the session layer for these two routes: the status beside the body, since only a 200 is an answer. */
+/**
+ * What a transport hands the session layer for these two routes: the status
+ * beside the body, since only a 200 is an answer, and the answer's
+ * `X-Request-Id` (`null` when it carried none), for the errors above.
+ */
 export interface InvitationAnswer {
   status: number;
   body: unknown;
+  requestId: string | null;
 }

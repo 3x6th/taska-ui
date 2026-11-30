@@ -204,21 +204,30 @@ export type FinalRefusal = "dead" | "accepted" | "expired";
  *
  * - `final` — the link is spent or dead (404 `RESOURCE_NOT_FOUND`, 409
  *   `INVALID_STATE`, 422 `INVITATION_EXPIRED`): the form goes, the token is
- *   forgotten. A 409 `INVALID_STATE` for a company that is not ACTIVE (R8)
- *   reads the same on the wire and gets the same card, whose words cover
- *   «already in {Company}»;
+ *   forgotten. A 409 `INVALID_STATE` is read as «already accepted» whatever
+ *   caused it; the card's words also cover a current member («or you’re
+ *   already in {Company}»). A company that is not ACTIVE cannot meet a
+ *   PENDING invitation by the blueprint's lifecycle — invitations exist only
+ *   at an ACTIVE company (D208), and ACTIVE leaves only for DELETING, which
+ *   revokes them (state-machines.md:16, :130) — so that cause is unreachable
+ *   (ask A129);
  * - `mismatch` — 422 `INVITATION_EMAIL_MISMATCH`, signed in as another address;
  * - `not-allowed` — another 403 to a signed-in account;
  * - `closed` — 403 `READ_ONLY` / `CAPABILITY_DISABLED`: a pause, a block, a
  *   dispute; the form stays;
  * - `name`, `password`, `details` — a 400;
  * - `account-exists` — a new identity's 401: an account has the address;
- * - `rate-limited`, `unconfirmed` — the key is kept for the reader's retry;
+ * - `rate-limited`, `unconfirmed` — the key is kept for the reader's retry.
+ *   `unconfirmed` includes an existing identity's 401 that the session layer
+ *   could not renew because the refresh got no answer (webSession.ts re-throws
+ *   the original 401 then): it says only that this send was refused, nothing
+ *   about the key's earlier send, and the layer's one retry never ran — so the
+ *   same key asks again, as for `createTenant` (createCompanyText.ts);
  * - `account-changed` — an existing identity's accept whose account moved
  *   while it was out (R11): never «You joined» for an account that is no
  *   longer this tab's;
  * - `refused` — everything else: `IDEMPOTENCY_CONFLICT`, another 422,
- *   `QUOTA_EXCEEDED`, a 401 the session layer could not renew, an unknown code.
+ *   `QUOTA_EXCEEDED`, an unknown code.
  */
 export type AcceptOutcome =
   | { kind: "final"; refusal: FinalRefusal }
@@ -247,8 +256,9 @@ export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): Accep
   if (code === "RESOURCE_NOT_FOUND") return { kind: "final", refusal: "dead" };
   if (code === "INVALID_STATE" && status === 409) return { kind: "final", refusal: "accepted" };
   if (code === "INVITATION_EXPIRED") return { kind: "final", refusal: "expired" };
-  // An existing identity's 401 that the session layer could not renew (its refresh got no answer): refused, definite.
-  if (status === 401) return kind === "new" ? { kind: "account-exists" } : { kind: "refused", unknown: code === null };
+  // A new identity's 401: an account has the address (R5). An existing identity's: the session layer could
+  // not renew it — the refresh got no answer — so nothing is known of the key's earlier send: unconfirmed.
+  if (status === 401) return kind === "new" ? { kind: "account-exists" } : { kind: "unconfirmed" };
   if (code === "INVITATION_EMAIL_MISMATCH" && kind === "existing") return { kind: "mismatch" };
   if (code === "READ_ONLY" || code === "CAPABILITY_DISABLED") return { kind: "closed", reasons: refusalReasons(error) };
   if (status === 403 && kind === "existing") return { kind: "not-allowed" };
