@@ -126,12 +126,21 @@ export interface TenantExportRecord {
   includeAttachments: boolean;
 }
 
+const ABSENT = Symbol("absent");
+
+/** The stored value: `ABSENT` for none (or a storage that refuses), `undefined` for one that is not JSON. */
 function parse(storage: Storage, key: string): unknown {
+  let raw: string | null;
   try {
-    const raw = storage.getItem(key);
-    return raw === null ? null : (JSON.parse(raw) as unknown);
+    raw = storage.getItem(key);
   } catch {
-    return null;
+    return ABSENT;
+  }
+  if (raw === null) return ABSENT;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
   }
 }
 
@@ -151,7 +160,7 @@ function toRecord(value: unknown): TenantExportRecord | null {
 export function readTenantExportRecord(storage: Storage, tenantId: string, userId: string): TenantExportRecord | null {
   const key = tenantExportKey(tenantId);
   const stored = parse(storage, key);
-  if (stored === null) return null;
+  if (stored === ABSENT) return null;
   const record = toRecord(stored);
   if (record !== null && record.userId === userId) return record;
   forgetTenantExportRecord(storage, tenantId);
@@ -215,7 +224,11 @@ export function eitherSignal(first: AbortSignal, second: AbortSignal | undefined
 
 /** `promise`, or an `AbortError` as soon as `signal` aborts — whichever comes first. */
 export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(abortError());
+  if (signal.aborted) {
+    // Its own end — the same abort, most likely — is nobody's to hear.
+    promise.catch(() => undefined);
+    return Promise.reject(abortError());
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(abortError());
     signal.addEventListener("abort", onAbort, { once: true });

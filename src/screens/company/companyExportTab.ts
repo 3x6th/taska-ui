@@ -101,16 +101,24 @@ export type DownloadOutcome =
   /** `followUp` is `null` when the refusal needed none (closed content, 429, no answer, the rest). */
   | { kind: "refused"; error: unknown; followUp: FollowUp | null };
 
+/** A download on its way: the bytes the client really has — at most one notification per 250 ms (§4.46). */
 export interface DownloadEntry {
   companyId: string;
   exportId: string;
-  /** The bytes the client really has — at most one notification per 250 ms (§4.46). */
   received: number;
-  /** `null` while the archive is on its way; once settled, kept until a mounted section has shown it. */
-  outcome: DownloadOutcome | null;
+}
+
+/** A download that ended — handed to the company's mounted section once, or kept until one mounts. */
+export interface SettledDownload {
+  exportId: string;
+  outcome: DownloadOutcome;
 }
 
 const downloads = new Map<string, DownloadEntry>();
+/** Outcomes no section has been told of yet, by company, oldest first. */
+const settled = new Map<string, SettledDownload[]>();
+/** The mounted section of each company, told of each outcome once. */
+const audiences = new Map<string, (download: SettledDownload) => void>();
 const controllers = new Map<string, AbortController>();
 const downloadKey = (companyId: string, exportId: string) => `${companyId}:${exportId}`;
 
@@ -155,10 +163,10 @@ export function rememberedExport(companyId: string, userId: string) {
  */
 export function startExportDownload(companyId: string, exportId: string, fileName: string): void {
   const key = downloadKey(companyId, exportId);
-  if (downloads.get(key)?.outcome === null) return;
+  if (downloads.has(key)) return;
   const controller = new AbortController();
   controllers.set(key, controller);
-  put(key, { companyId, exportId, received: 0, outcome: null });
+  put(key, { companyId, exportId, received: 0 });
 
   let received = 0;
   let shownAt = 0;
@@ -167,7 +175,7 @@ export function startExportDownload(companyId: string, exportId: string, fileNam
     timer = undefined;
     shownAt = Date.now();
     const entry = downloads.get(key);
-    if (entry && entry.outcome === null && entry.received !== received) put(key, { ...entry, received });
+    if (entry && entry.received !== received) put(key, { ...entry, received });
   };
   const onProgress = (bytes: number) => {
     received = bytes;
@@ -179,11 +187,10 @@ export function startExportDownload(companyId: string, exportId: string, fileNam
   const settle = (outcome: DownloadOutcome | null) => {
     window.clearTimeout(timer);
     controllers.delete(key);
-    const entry = downloads.get(key);
-    if (entry === undefined || entry.outcome !== null) return;
+    if (!downloads.has(key)) return;
     // A moved context: the company is not the tab's any more, and nothing is said here.
-    if (outcome === null) put(key, null);
-    else put(key, { ...entry, received, outcome });
+    if (outcome !== null) tell(companyId, { exportId, outcome });
+    put(key, null);
   };
 
   void taskaApi.downloadTenantExport(companyId, exportId, { signal: controller.signal, onProgress }).then(
@@ -218,14 +225,38 @@ export function cancelExportDownload(companyId: string, exportId: string): void 
   controllers.get(downloadKey(companyId, exportId))?.abort();
 }
 
-/** The outcome has been shown: the next return to the section does not show it again — and the entry goes. */
-export function markExportDownloadSeen(companyId: string, exportId: string): void {
-  const key = downloadKey(companyId, exportId);
-  const entry = downloads.get(key);
-  if (entry !== undefined && entry.outcome !== null) put(key, null);
+/** An outcome to the company's mounted section, or kept for the next one to mount. */
+function tell(companyId: string, download: SettledDownload): void {
+  const audience = audiences.get(companyId);
+  if (audience !== undefined) {
+    audience(download);
+    return;
+  }
+  settled.set(companyId, [...(settled.get(companyId) ?? []), download]);
 }
 
-/** The download of this export, as the section draws it — in flight, or settled and not yet shown. */
+/**
+ * The company's section hears each download's outcome once (§4.46: a return
+ * shows the download in flight, or its outcome once) — those that ended while
+ * no section was mounted on its first task after subscribing, the rest as they
+ * end. One audience per company: the mounted section.
+ */
+export function onExportDownloadSettled(companyId: string, listener: (download: SettledDownload) => void): () => void {
+  audiences.set(companyId, listener);
+  let live = true;
+  queueMicrotask(() => {
+    if (!live || audiences.get(companyId) !== listener) return;
+    const waiting = settled.get(companyId) ?? [];
+    settled.delete(companyId);
+    for (const download of waiting) listener(download);
+  });
+  return () => {
+    live = false;
+    if (audiences.get(companyId) === listener) audiences.delete(companyId);
+  };
+}
+
+/** The download of this export while it is on its way, as the section draws it; `null` otherwise. */
 export function useExportDownload(companyId: string, exportId: string | null): DownloadEntry | null {
   return useSyncExternalStore(
     subscribe,
@@ -239,6 +270,8 @@ export function resetExportTab(): void {
   for (const controller of controllers.values()) controller.abort();
   controllers.clear();
   downloads.clear();
+  settled.clear();
+  audiences.clear();
   creating.clear();
   notify();
 }

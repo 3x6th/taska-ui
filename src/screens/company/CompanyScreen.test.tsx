@@ -8,7 +8,7 @@ import { App } from "../App";
 
 /**
  * The Company zone as the app routes it (TAS-522, DESIGN.md §5.10): the area,
- * its three sections and the redirect into General, the old Settings
+ * its sections (four since TAS-505's Export, §4.46) and the redirect into General, the old Settings
  * addresses that lead here, «Manage company» landing on the heading, an
  * address without a company, and the build without the flag. Against `App`
  * itself, so the routes under test are the ones that ship.
@@ -109,7 +109,7 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     // Not on arrival by address: nothing asked for it (§5.10 «Шапка»).
     expect(heading).not.toHaveFocus();
     const rail = zoneRail();
-    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Back to projects"]);
+    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
     expect(within(rail).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(within(rail).getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/projects");
     // The app shell's own bar, with the theme toggle, as on Settings — and no read-only marker.
@@ -120,10 +120,12 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     await waitFor(() => expect(document.title).toBe("Northwind — Taska"));
   });
 
-  it("names Members and Plan by their own addresses, the rail marking each", async () => {
+  it("names Members, Plan and Export by their own addresses, the rail marking each", async () => {
     for (const [path, label] of [
       ["/company/members", "Members"],
       ["/company/plan", "Plan"],
+      // TAS-505, §4.46: after Plan.
+      ["/company/export", "Export"],
     ] as const) {
       const view = render(
         <>

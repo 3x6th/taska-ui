@@ -1,4 +1,4 @@
-import { Building2, Gauge, Users } from "lucide-react";
+import { Building2, FolderDown, Gauge, Users } from "lucide-react";
 import type { AreaSection } from "../../components/SectionArea";
 
 /** The Company zone's own address (TAS-522, DESIGN.md §5.10): it only redirects into General. */
@@ -7,8 +7,9 @@ export const COMPANY_ZONE = "/company";
 /**
  * The sections of the Company zone (TAS-522, DESIGN.md §5.10), the B2B build
  * only: first the company itself («General», TAS-504, §4.39), then its people
- * («Members», TAS-502, §4.38), then its plan («Plan», TAS-512, §4.40); the
- * sections to come stand after Plan. One list feeds the rail and the heading;
+ * («Members», TAS-502, §4.38), then its plan («Plan», TAS-512, §4.40), then
+ * its data out («Export», TAS-505, §4.46 — `FolderDown`: `Download` is an
+ * attachment's, `Database` Admin › Data's). One list feeds the rail and the heading;
  * the routes in `App` name the same paths. Every role of the company sees all
  * of them — what a reader may change is each section's own business.
  */
@@ -16,6 +17,7 @@ export const companySections: readonly AreaSection[] = [
   { id: "general", label: "General", path: "/company/general", icon: Building2 },
   { id: "members", label: "Members", path: "/company/members", icon: Users },
   { id: "plan", label: "Plan", path: "/company/plan", icon: Gauge },
+  { id: "export", label: "Export", path: "/company/export", icon: FolderDown },
 ];
 
 /**

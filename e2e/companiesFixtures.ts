@@ -90,7 +90,7 @@ export async function switchCompany(page: Page, name: string, isMobile: boolean)
 }
 
 /** A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order. */
-export type ZoneSection = "General" | "Members" | "Plan";
+export type ZoneSection = "General" | "Members" | "Plan" | "Export";
 
 const zonePath = (section: ZoneSection) => `/company/${section.toLowerCase()}`;
 
@@ -112,7 +112,7 @@ export async function openCompanyZone(page: Page, companyId: string, section: Zo
   await expect(page).toHaveURL(companyPath(companyId, "/company/general"));
   await expect(page.getByRole("heading", { level: 1, name: /General/ })).toBeFocused();
   const rail = page.getByRole("navigation", { name: "Company" });
-  await expect(rail.getByRole("link")).toHaveText(["General", "Members", "Plan", "Back to projects"]);
+  await expect(rail.getByRole("link")).toHaveText(["General", "Members", "Plan", "Export", "Back to projects"]);
   if (section !== "General") await rail.getByRole("link", { name: section }).click();
   await expect(page).toHaveURL(companyPath(companyId, zonePath(section)));
   await expect(rail.getByRole("link", { name: section })).toHaveAttribute("aria-current", "page");

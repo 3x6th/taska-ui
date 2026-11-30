@@ -36,19 +36,19 @@ import {
   startRefusal,
   statusWords,
   undecidedDownloadNote,
-  type ReadRefusal,
   type RefusalNote,
   type StatusWords,
 } from "./companyExportText";
 import {
   cancelExportDownload,
   forgetExportIfCurrent,
-  markExportDownloadSeen,
+  onExportDownloadSettled,
   rememberedExport,
   startCompanyExport,
   startExportDownload,
   useCreatingExport,
   useExportDownload,
+  type SettledDownload,
 } from "./companyExportTab";
 
 /**
@@ -76,6 +76,16 @@ export function CompanyExportSection() {
 }
 
 const heading = () => document.querySelector<HTMLElement>(".settings-area .area-section-title");
+
+/** Focus on a programmatic target, its ring only when `ring` (§7) — an engine without the option decides for itself. */
+function focusTarget(node: HTMLElement | null, ring: boolean) {
+  if (!node) return;
+  try {
+    node.focus({ focusVisible: ring } as FocusOptions);
+  } catch {
+    node.focus();
+  }
+}
 
 /** What the export block shows. */
 type Phase =
@@ -106,6 +116,9 @@ interface Remembered {
 
 type ReadResult = { ok: true; export: Export } | { ok: false; error: unknown };
 
+/** How a first read ended: drawn, gone, one of the three notices, or nothing to say (the shell's). */
+type FirstReadOutcome = "answered" | "gone" | "closed" | "denied" | "failed" | "shell";
+
 /** A refusal drawn by an `ErrorNote`, remounted by `at` when the same refusal comes again. */
 type Note = RefusalNote & { at: number };
 
@@ -120,6 +133,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const meId = me.data?.id ?? null;
   const meSettled = me.isSuccess || me.isError;
   const descriptionId = useId();
+  const titleId = useId();
 
   const [phase, setPhaseState] = useState<Phase>({ kind: "waiting" });
   const [record, setRecord] = useState<Remembered | null>(null);
@@ -130,7 +144,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const [choice, setChoice] = useState<boolean | null>(null);
   const [startNote, setStartNote] = useState<Note | null>(null);
   const [waitUntil, setWaitUntil] = useState<number | null>(null);
-  const [downloadNote, setDownloadNote] = useState<Note | null>(null);
+  /** The download's refusal, for the export it was of — drawn only while that export is shown. */
+  const [downloadNote, setDownloadNote] = useState<(Note & { exportId: string }) | null>(null);
   const [said, setSaid] = useState<{ text: string; seq: number } | null>(null);
   /** Bumped to move focus after the commit that draws its target. */
   const [focusStatus, setFocusStatus] = useState(0);
@@ -140,7 +155,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const creating = useCreatingExport(companyId);
   const shown = phase.kind === "shown" ? phase.export : null;
   const download = useExportDownload(companyId, shown?.state === "READY" ? shown.id : null);
-  const inFlight = download !== null && download.outcome === null;
+  const inFlight = download !== null;
 
   const mounted = useRef(false);
   /** The export the section follows; an answer about any other is dropped. */
@@ -166,17 +181,44 @@ function CompanyExport({ companyId }: { companyId: string }) {
     };
   }, []);
 
+  /**
+   * The company's name for the sentences of a read nobody pressed for: through a
+   * ref, so the list answering mid-poll does not restart the poll or re-arm the
+   * boundary.
+   */
+  const companyName = useRef(company);
+  useEffect(() => {
+    companyName.current = company;
+  });
+
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
   const setPhase = useCallback((next: Phase) => {
     lastShown.current = next.kind === "shown" ? next.export : null;
     setPhaseState(next);
   }, []);
 
+  // §7 «Программный фокус после указателя»: focus moved to a non-control —
+  // the status line, the heading — draws its ring only after the keyboard.
+  const pointerLast = useRef(false);
   useEffect(() => {
-    if (focusStatus > 0) statusRef.current?.focus();
+    const pointer = () => {
+      pointerLast.current = true;
+    };
+    const key = () => {
+      pointerLast.current = false;
+    };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, []);
+  useEffect(() => {
+    if (focusStatus > 0) focusTarget(statusRef.current, !pointerLast.current);
   }, [focusStatus]);
   useEffect(() => {
-    if (focusHeading > 0) heading()?.focus();
+    if (focusHeading > 0) focusTarget(heading(), !pointerLast.current);
   }, [focusHeading]);
   useEffect(() => {
     if (focusDownload > 0) downloadRef.current?.focus();
@@ -241,7 +283,9 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   /** A first read's refusal (on arrival, «Try again», a return to the tab): the block's notice, or the gone line. */
   const refuseFirst = useCallback(
-    (exportId: string, refusal: ReadRefusal): "gone" | "kept" | "shell" => {
+    (exportId: string, error: unknown): FirstReadOutcome => {
+      const refusal = readRefusal(error, companyName.current);
+      const at = Date.now();
       switch (refusal.kind) {
         case "shell":
           return "shell";
@@ -250,28 +294,29 @@ function CompanyExport({ companyId }: { companyId: string }) {
           return "gone";
         case "closed":
         case "denied":
-          setPhase({ kind: "refused", reading: refusal.kind, error: refusal, note: refusal.note, at: Date.now(), waitSeconds: null });
-          return "kept";
+          setPhase({ kind: "refused", reading: refusal.kind, error, note: refusal.note, at, waitSeconds: null });
+          return refusal.kind;
         case "wait":
-          setPhase({ kind: "refused", reading: "failed", error: refusal, note: refusal.note, at: Date.now(), waitSeconds: refusal.seconds });
-          return "kept";
+          // «Could not be loaded» until the wait is over, then one more read (§4.46).
+          setPhase({ kind: "refused", reading: "failed", error, note: refusal.note, at, waitSeconds: refusal.seconds });
+          return "failed";
         default:
-          setPhase({ kind: "refused", reading: "failed", error: refusal, note: refusal.note, at: Date.now(), waitSeconds: null });
-          return "kept";
+          setPhase({ kind: "refused", reading: "failed", error, note: refusal.note, at, waitSeconds: null });
+          return "failed";
       }
     },
     [goneNow, setPhase],
   );
 
-  /** What a successful first read sets going: the poll while it is under way. */
+  /** What a successful read sets going: the poll while it is under way, nothing in the slot. */
   const follow = useCallback((next: Export) => {
     setSlot(null);
     setPoll(isUnderWay(next.state) ? { exportId: next.id, run: Date.now() } : null);
   }, []);
 
-  /** The arrival's one read, and any read a refused first read waits for. */
+  /** The arrival's one read, and every read standing in for it — «Try again», a return to the tab, the end of a 429's wait. */
   const firstRead = useCallback(
-    async (exportId: string): Promise<"answered" | "gone" | "kept" | "shell" | "busy"> => {
+    async (exportId: string): Promise<FirstReadOutcome | "busy"> => {
       const result = await read(exportId);
       if (result === null) return "busy";
       if (result.ok) {
@@ -279,15 +324,17 @@ function CompanyExport({ companyId }: { companyId: string }) {
         follow(result.export);
         return "answered";
       }
-      return refuseFirst(exportId, readRefusal(result.error, company));
+      return refuseFirst(exportId, result.error);
     },
-    [company, follow, read, refuseFirst, showAnswer],
+    [follow, read, refuseFirst, showAnswer],
   );
 
-  // The arrival's read, once the record is known.
+  // The arrival's read, once the record is known — one per arrival (StrictMode's rehearsal included).
   const arrivalId = phase.kind === "loading" ? (record?.exportId ?? null) : null;
+  const arrivalRead = useRef<string | null>(null);
   useEffect(() => {
-    if (arrivalId === null) return;
+    if (arrivalId === null || arrivalRead.current === arrivalId) return;
+    arrivalRead.current = arrivalId;
     following.current = arrivalId;
     void firstRead(arrivalId);
   }, [arrivalId, firstRead]);
@@ -351,7 +398,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
         }
         return;
       }
-      const refusal = readRefusal(result.error, company);
+      const refusal = readRefusal(result.error, companyName.current);
       switch (refusal.kind) {
         case "shell":
           live = false;
@@ -389,7 +436,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [company, goneNow, poll, read, showAnswer]);
+  }, [goneNow, poll, read, showAnswer]);
 
   /** A read nobody pressed for — the boundary's, a return to the tab after a content refusal. */
   const backgroundRead = useCallback(
@@ -401,14 +448,14 @@ function CompanyExport({ companyId }: { companyId: string }) {
         follow(result.export);
         return;
       }
-      const refusal = readRefusal(result.error, company);
+      const refusal = readRefusal(result.error, companyName.current);
       if (refusal.kind === "gone") goneNow(exportId);
       else if (refusal.kind === "closed" || refusal.kind === "denied") {
         setSlot({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
       }
       // Anything else changes nothing on screen, as one failed poll does not.
     },
-    [company, follow, goneNow, read, showAnswer],
+    [follow, goneNow, read, showAnswer],
   );
 
   // READY on an open page (§4.46): one read once the local clock passes
@@ -452,7 +499,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   // A content refusal keeps the record: one read on each return to the tab (§4.46).
   const closedAt = phase.kind === "refused" && phase.reading === "closed" ? phase.at : slot?.kind === "closed" ? slot.at : null;
-  const closedId = closedAt === null ? null : following.current;
+  const closedId = closedAt === null ? null : (record?.exportId ?? null);
   useEffect(() => {
     if (closedAt === null || closedId === null) return;
     const onVisible = () => {
@@ -492,11 +539,12 @@ function CompanyExport({ companyId }: { companyId: string }) {
     const outcome = await firstRead(exportId);
     if (!mounted.current) return;
     setRetrying(false);
-    if (outcome === "answered" || (outcome === "kept" && lastRefusalWithoutRetry())) setFocusHeading((value) => value + 1);
+    // Whole: focus on the heading (§4.39, §4.40); the notice that came back has
+    // no «Try again» of its own — the heading too; gone — the line that says so;
+    // failed again — the notice anew, focus kept on the button.
+    if (outcome === "answered" || outcome === "closed" || outcome === "denied") setFocusHeading((value) => value + 1);
     else if (outcome === "gone") setFocusStatus((value) => value + 1);
   };
-  /** The notice that came back has no «Try again» of its own (closed content, or no longer the reader's). */
-  const lastRefusalWithoutRetry = () => false;
 
   /** «Check again» (§4.46): one read per press. */
   const checkAgain = async () => {
@@ -541,7 +589,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   /** Start (§4.46 «Старт»): one key per press, the same one only after no answer and an untouched checkbox. */
   const start = async () => {
-    if (creating || waiting) return;
+    // In flight a press asks nothing more — also a second one in the same task, before the re-render.
+    if (creating || waiting || ownStart.current) return;
     // The previous refusal goes in the frame of the press.
     setStartNote(null);
     const prior = unanswered.current;
@@ -594,11 +643,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   // The download's outcome, once (§4.46 «Скачивание», «Отказ скачивания») —
   // also one that came while the section was not mounted.
-  const outcome = download?.outcome ?? null;
-  useEffect(() => {
-    if (download === null || outcome === null) return;
-    const exportId = download.exportId;
-    markExportDownloadSeen(companyId, exportId);
+  const settledDownload = (settledOne: SettledDownload) => {
+    const { exportId, outcome } = settledOne;
     const backToDownload = () => {
       if (cancelFocused.current) {
         cancelFocused.current = false;
@@ -612,10 +658,13 @@ function CompanyExport({ companyId }: { companyId: string }) {
       backToDownload();
       return;
     }
+    // A refusal of an export no longer followed — a new one took its place — is not this page's to say.
+    // Before the arrival has chosen one (`["me"]` still out) it is kept for the export it was of.
+    if (following.current !== null && following.current !== exportId) return;
     const reading = downloadRefusal(outcome.error, company);
     if (reading.kind === "shell") return;
     const keep = (text: RefusalNote) => {
-      setDownloadNote({ ...text, at: Date.now() });
+      setDownloadNote({ ...text, at: Date.now(), exportId });
       say(text.text);
       backToDownload();
     };
@@ -641,8 +690,12 @@ function CompanyExport({ companyId }: { companyId: string }) {
     }
     if (followUp?.kind === "export") showAnswer(followUp.export, false);
     keep(undecidedDownloadNote(outcome.error, company));
-    // The store's outcome is the event: once handled it is gone (`markExportDownloadSeen`).
-  }, [company, companyId, download, follow, goneNow, outcome, say, showAnswer]);
+  };
+  const onSettled = useRef(settledDownload);
+  useEffect(() => {
+    onSettled.current = settledDownload;
+  });
+  useEffect(() => onExportDownloadSettled(companyId, (settledOne) => onSettled.current(settledOne)), [companyId]);
 
   /* -------------------------------------------------------------- drawing */
 
@@ -668,10 +721,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
             ) : phase.kind === "refused" ? (
               <div className="company-export-refusal">
                 {/* Found on arrival, not announced (§5.6); without the server's words, which may say «tenant». */}
-                <ApiNotice error={phase.error instanceof Error ? phase.error : undefined} key={phase.at} live="off" words={false}>
-                  {phase.note.text}
-                </ApiNotice>
-                {phase.note.requestId !== null && !(phase.error instanceof Error) ? <RequestIdLine requestId={phase.note.requestId} /> : null}
+                <RefusalNotice error={phase.error} key={phase.at} note={phase.note} />
                 {phase.reading === "failed" ? (
                   <button
                     aria-disabled={retrying || undefined}
@@ -754,7 +804,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
                     </div>
                     {inFlight && download !== null ? (
                       <p className="company-export-progress">{downloadingText(download.received, shown.sizeBytes)}</p>
-                    ) : downloadNote !== null ? (
+                    ) : downloadNote !== null && downloadNote.exportId === shown.id ? (
                       <div className="company-export-download-failure">
                         <ErrorNote key={downloadNote.at} requestId={downloadNote.requestId} serverWords={downloadNote.words}>
                           {downloadNote.text}
@@ -775,12 +825,15 @@ function CompanyExport({ companyId }: { companyId: string }) {
               <input
                 aria-describedby={descriptionId}
                 aria-disabled={creating || undefined}
+                aria-labelledby={titleId}
                 checked={includeAttachments}
                 onChange={(event) => onChoice(event.target.checked)}
                 type="checkbox"
               />
               <span>
-                <span className="token-access-title">{ATTACHMENTS_LABEL}</span>
+                <span className="token-access-title" id={titleId}>
+                  {ATTACHMENTS_LABEL}
+                </span>
                 <span className="token-access-description" id={descriptionId}>
                   {ATTACHMENTS_DESCRIPTION}
                 </span>
@@ -829,10 +882,6 @@ function RefusalNotice({ error, note }: { error: unknown; note: RefusalNote }) {
       {note.text}
     </ApiNotice>
   );
-}
-
-function RequestIdLine({ requestId }: { requestId: string }) {
-  return <p className="error-note-detail">{requestId}</p>;
 }
 
 /** The facts (§4.46): only the rows that are known. */

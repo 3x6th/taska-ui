@@ -4210,6 +4210,207 @@ h1 {
   }
 }
 
+/* ---------- Company › Export: the company's work export (TAS-505, §4.46) ---------- */
+
+/* A 120-character company name in the lead wraps anywhere, never past the column. */
+.company-export-lead {
+  overflow-wrap: anywhere;
+}
+
+/* The export block, 22 under the lead — only while this browser remembers an
+   export. On --bg, no card. */
+.company-export-block {
+  margin-top: 22px;
+}
+
+/* The status line: §4.39's state recipe (`.company-general-state`), no box,
+   colour or icon — FAILED has no --danger either. As wide as its words, so
+   §7's ring through `[tabindex]` hugs them; one node in every state. */
+.company-export-status {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* The place under it, 8 below: a poll's or a check's refusal, then «Check again». */
+.company-export-slot,
+.company-export-refusal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.company-export-slot {
+  margin-top: 8px;
+}
+
+.company-export-slot > .error-note,
+.company-export-slot > .api-notice,
+.company-export-refusal > .api-notice {
+  align-self: stretch;
+  margin: 0;
+}
+
+/* The facts (§4.39's recipe), 8 under the status line or the slot. */
+.settings-details.company-export-facts {
+  margin-top: 8px;
+}
+
+.company-export-value {
+  display: block;
+}
+
+/* «Downloading doesn't extend it.» under the date, 11.5 --fg-2. */
+.company-export-fact-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.company-export-size {
+  font-variant-numeric: tabular-nums;
+}
+
+/* READY's row: Download, and Cancel to its right while in flight — Download
+   never moves. */
+.company-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* The bytes received, text only: no bar, no transition. Not live. */
+.company-export-progress {
+  margin: 8px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.company-export-download-failure,
+.company-export-start-failure {
+  margin-top: 8px;
+}
+
+.company-export-download-failure > .error-note,
+.company-export-start-failure > .error-note {
+  margin: 0;
+}
+
+/* The start block: under the export block, Leave's recipe (§4.38) — a
+   hairline 22 below it, 14 to the content; alone, 22 under the lead. */
+.company-export-start {
+  margin-top: 22px;
+}
+
+.company-export-start.is-ruled {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.company-export-replace {
+  margin: 0 0 8px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.company-export-start-row {
+  display: flex;
+  margin-top: 14px;
+}
+
+.company-export-note {
+  margin: 22px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* §4.1's ghost: Cancel at 29, «Check again» at 32. */
+.company-export-ghost {
+  position: relative;
+  border-radius: 8px;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.company-export-ghost:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.company-export-cancel {
+  height: 29px;
+  padding: 0 9px;
+}
+
+.company-export-check {
+  height: 32px;
+  padding: 0 11px;
+}
+
+/* The first read in flight: the status line as a bar, then two rows (§5.6). */
+.company-export-skeleton-status {
+  display: block;
+  width: 200px;
+  height: 13px;
+}
+
+.company-export-skeleton-label {
+  width: 60px;
+  height: 11px;
+}
+
+.company-export-skeleton-value {
+  width: 160px;
+  height: 13px;
+}
+
+/* In flight (§4.1): no fade, the progress cursor, the label as it was — the
+   checkbox included. A refused start's wait: no fade either, but nothing is
+   in progress. */
+.company-export [aria-disabled="true"] {
+  cursor: progress;
+}
+
+.company-export .is-waiting[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+@media (max-width: 820px) {
+  /* §7's 44: `min-height` on the compact buttons, `::before` on the ghosts (§4.38, §4.39). */
+  .company-export-download,
+  .company-export-start-button,
+  .company-export-retry {
+    min-height: 44px;
+  }
+
+  .company-export-ghost::before {
+    position: absolute;
+    content: "";
+    inset: -7.5px 0;
+  }
+
+  .company-export-check::before {
+    inset: -6px 0;
+  }
+}
+
 /* ---------- Data section ---------- */
 
 .admin-data {
