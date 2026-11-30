@@ -4741,6 +4741,51 @@ A43–A52 went to Jira as comments on TAS-319, TAS-359, TAS-460, TAS-480 and TAS
   (`GatewayErrorHandler`). Every reader is behind `VITE_TASKA_TENANTS` — the companies session's
   line (api-contract-guard, non-blocking 1).
 
+### Left by TAS-548 (catch-up to backend develop `d2d9a55d`, 2026-11-30)
+
+What the native profile changes on routes the live build already calls; nothing here bites while the stand is classic
+(api-contract-guard pre-build, `docs/ai/reviews/TAS-548/`). The companies build (TAS-537) reconciles them.
+
+- **Native `download-url` is a relative gateway path** (`/api/v1/projects/…/attachments/{id}/content`), not a presigned
+  URL. `isUsableDownloadUrl` (`objectStore.ts` ~116-123) refuses it, so every Open and Download would say «No link came
+  back». It needs resolving against the gateway origin and a Bearer token, which a new tab cannot carry — a fetch to a
+  blob, or a short-lived link from the backend.
+- **Native `/content` answers `Content-Disposition: attachment`** and supports Range / 416, so TAS-253's «no
+  Content-Disposition, Open displays inline» becomes classic-only.
+- **Native `upload-url` replays on `Idempotency-Key`** (else on `X-Request-Id`); the live client sends neither, so a retry
+  after a 503 is a new reservation. One key per chosen file, replayed with the body unchanged.
+- **Trusted-mode `upload-url` answers 503 `DEPENDENCY_UNAVAILABLE`** (problem+json) where legacy answers 504, and «timeout
+  не подтверждает отсутствие reservation» — offer a retry with the same key.
+- **`refusalCode` (`errors.ts` ~545-550) must read `details.code` before `details.reason`** on native (TAS-541).
+- **Storage quota details use dotted keys** (`quota.kind`, `quota.used`, `quota.reserved`, `quota.limit`) while
+  TASK_LIFETIME uses `quotaKind` plus a top-level `quota` object (`GatewayErrorHandler.java` ~111-125). Do not assume one shape.
+- **The native attachment limit is the plan's `max_attachment_bytes`**: `ATTACHMENT_MAX_SIZE_BYTES` and «Up to 2 MB» are
+  classic-only. Native delete really cleans S3, so `TaskaApi.ts` ~2482-2488 («the object is left in the bucket») is
+  classic-only too.
+- **Native PUT window ≤ 300 s** (`AttachmentUploadStore.java:91`): `ATTACHMENT_PRESIGNED_TTL_MS`, the mock's expiry and
+  the «fifteen-minute clock» (`TaskaApi.ts` ~2354, `attachments.ts` ~110-129) are classic-only. Removed by
+  `expiresInSeconds` on `upload-url` (TAS-549). The allowlist and the byte-identical `Content-Type` do apply on native.
+- **«No env override» on the 2 MB ceiling is too strong** (`attachments.ts` ~41-44, API-DIVERGENCE limits entry):
+  `StorageProperties` is `@ConfigurationProperties(prefix = "storage")`, so relaxed binding lets an env var
+  `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
+  In the same pass: `TaskaApi.ts` ~2371 and `attachments.ts` ~60 date the gateway's `@Max` «from backend PR #147 to
+  `d2d9a55d`» — it ran until TAS-365 `e7b85fe0` (last pinned at `a0499412`). Cosmetic (release-reviewer, TAS-548).
+- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `758f8fc6` on main; develop's copy at
+  `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
+  `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
+- **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
+  `appId` and Disconnect revokes in every company; key by `(appId, tenantId)` and send `?tenantId=` on revoke. The native
+  PAT list includes company-bound tokens with `tenantId`, shown today without a company label (TAS-509's line).
+- **`exchange()` sends `Accept: application/json` only** (`RestTaskaApi.ts` ~4058) while native answers its named
+  refusals as problem+json; parsing works either way — name both once the stand is native. Low.
+- **Token probes, not run** (need the owner's token): `POST upload-url` with `sizeBytes` 2097153 on an uploadable issue →
+  expect 400 `OUT_OF_RANGE` with the service's sentence; `GET …/download-url` → an absolute presigned URL (proves
+  issue-service is legacy — a native issue-service behind a classic gateway would break attachments outright).
+- **`MockTaskaApi.test.ts` «archiving a project › keeps every read open, to every member» sits on the 5 s limit**:
+  ~36 sequential mock calls at `wait()`'s 140 ms default latency (`MockTaskaApi.ts` ~977); 5079–5265 ms on an untouched
+  `f9980a2` copy, so it times out under load regardless of change. Zero the latency in that test or raise its timeout
+  (frontend-builder, TAS-548).
+
 ### Left by TAS-512 review (company plan and usage, build review of `994ec25`, 2026-11-05)
 
 Non-blocking notes of the three roles (`docs/ai/reviews/TAS-512/`, git-ignored); the blockers and the cheap notes went

@@ -6424,6 +6424,13 @@ entry asks for is still the removal.
 
 ### Closed by backend PR #147's head move: the over-size attachment 500 was a reading of an older head
 
+- **Superseded at develop `d2d9a55d` (TAS-548, 2026-11-30, read in the code, not
+  measured):** TAS-365 `e7b85fe0` removed `maximum` from `sizeBytes`, so the
+  gateway's `@Max(2097152)` is gone. On classic an over-size file at leg 1 now
+  reaches issue-service and gets storage-lib `validateFileParams`' **400**
+  `OUT_OF_RANGE` with the service's sentence — `RestErrorMapper` keeps the
+  `OUT_OF_RANGE` row, so it is not a 500 again. The client throws that code for
+  its size refusal since TAS-548; type and empty file stay `INVALID_ARGUMENT`.
 - **Closed 2026-09-16**, recorded in TAS-224. PR #147 shipped both conditions in
   this entry's `Removed by` line: `RestErrorMapper.java:12` maps `OUT_OF_RANGE` to
   400, and `CreateAttachmentUploadUrlRequestDto.sizeBytes` carries
@@ -6489,10 +6496,14 @@ siblings. Raised on TAS-131.
 
 ### The attachment limits are pinned from the backend's YAML, not from the contract
 
-The contract stated neither until PR #147 merged. Since develop `1cfe4d7` it
-states the ceiling — `maximum: 2097152` on `CreateAttachmentUploadUrlRequestDto.sizeBytes`
-— and still not the allowlist. `issue-service/src/main/resources/application.yml`
-does, unchanged: a **2 MB** ceiling exactly (`2097152`), as a YAML literal with **no env
+The contract stated neither until PR #147 merged, stated the ceiling from
+develop `1cfe4d7` — `maximum: 2097152` on `CreateAttachmentUploadUrlRequestDto.sizeBytes`
+— and **states neither again since develop `d2d9a55d`**: TAS-365 `e7b85fe0`
+removed the `maximum`, and the field now says only «допустимый размер
+проверяется по актуальной версии тарифа», which is the native profile, where
+the limit is the plan's `max_attachment_bytes`. The classic profile the stand
+runs is not described at all. `issue-service/src/main/resources/application.yml`
+states both, unchanged at `d2d9a55d` (line 131 for the ceiling): a **2 MB** ceiling exactly (`2097152`), as a YAML literal with **no env
 override** unlike every neighbouring storage property, and a **thirteen-entry
 MIME allowlist** matched by exact string with no wildcards and no case folding.
 
@@ -6512,16 +6523,34 @@ chosen rather than refusing one after; the ticket is requested when the file is
 chosen rather than when the panel opens; and a 403 on the PUT is read as an
 expired window rather than as a permission failure.
 
-**Removed by:** the contract stating the limits. Until then each constant is a
-snapshot of a YAML line and says so — the 2 MB becomes a lie the moment that
-line changes, and nothing here would notice. **Half removed by PR #147:** the
-ceiling is contract now, and the allowlist and the TTL are still YAML only.
+**Removed by:** the contract stating the classic limits (asked in TAS-549,
+2026-11-30, from TAS-548), or a read that serves them per profile — the service's
+values on classic, the plan's `max_attachment_bytes` on native. Until then each
+constant is a snapshot of a YAML line and says so — the 2 MB becomes a lie the
+moment that line changes, and nothing here would notice. **Half removed by PR
+#147, re-opened by TAS-365 at `d2d9a55d`:** the ceiling was contract from
+`1cfe4d7` to `a0499412` and is YAML only again; the allowlist and the TTL never
+left the YAML. On native the ceiling is the plan's `max_attachment_bytes` and
+the PUT link is signed for at most 300 s (`AttachmentUploadStore.java:91`,
+`S3UploadObjects.presign`), not 15 minutes; the allowlist is the same YAML list
+(`IssueApiConfiguration.java:79` → `AttachmentUploadStore.java:76`) and the
+`Content-Type` must still match byte for byte. The window is asked as
+`expiresInSeconds` on `upload-url` in TAS-549.
 
 ### `projectId` in the attachment paths is not an access check, and the mock is stricter
 
-`IssueAttachmentController` says so in its own comment — *«projectId в пути
+**Wording updated at develop `d2d9a55d` (TAS-548), behaviour on the stand
+unchanged.** The gateway now forwards `projectId` on every attachment RPC and
+`issueId` on download and delete, and `IssueAttachmentController`'s comment
+says «Native RPC проверяет tenant и все идентификаторы REST-иерархии». Only the
+native issue-service reads them. The legacy path the stand runs
+(`AttachmentServiceImpl`, no diff in the window) still looks up by `issueId` or
+`attachmentId` alone, so everything below still holds on classic. Removed by:
+the stand switching to native (TAS-537).
+
+Until `a0499412` the controller said so in its own comment — *«projectId в пути
 используется только для REST-иерархии/читаемости URL и не участвует в
-авторизации»* — and forwards only `issueId` and `attachmentId`. The real gate is
+авторизации»* — and forwarded only `issueId` and `attachmentId`. The real gate is
 a project-role check inside issue-service: upload and confirm are ADMIN+MEMBER,
 list and download add VIEWER, and deleting **someone else's** attachment is
 ADMIN only.
