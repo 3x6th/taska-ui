@@ -2556,8 +2556,8 @@ Everything below is the entry as it stood, in the past tense.
   `758f8fc6` and `a0499412`; TAS-537 re-pins the copy to `a0499412`; not in `openapi.yml`): `POST
   /api/v1/account/tenant-tokens` (createTenantPersonalToken, with the tab's company session and an `Idempotency-Key`).
   Reused from `openapi.yml` (`a0499412`): `GET` / `DELETE /users/me/access-tokens[/{tokenId}]` and `GET` / `DELETE
-  /users/me/connected-apps[/{appId}]` — with either web session, outside a company with the account session (§4.45
-  `/account`); `GET /tenants` (names, the account client's cache). **Not called:** `POST
+  /users/me/connected-apps[/{appId}]` — with either web session (on §4.45 `/account`, the account session or a still-held
+  company's, see below); `GET /tenants` (names, the account client's cache). **Not called:** `POST
   /api/v1/auth/tenant-oauth-consents` (approveTenantOAuthGrant — no handoff from the consent page exists, TAS-543; the
   company step is TAS-544) and `GET /tenants/{tenantId}/capabilities` (its answer never carries `pat.create`, ask K7).
   Backend: TAS-463 and TAS-498 are gRPC only and off by default; their REST routes are "separate work (TAS-316/317)"
@@ -2570,7 +2570,11 @@ Everything below is the entry as it stood, in the past tense.
   `cdaf73e2-544e-4943-b32a-04a4eca14e9d`); controls 401: access tokens `d5718dfa-8246-44f3-a597-39e20c47f7e4`,
   connected apps `4674cc4f-52e7-48aa-94c9-aa614ed1b8bf` / `45c4476d-268e-4f68-a351-68851e87b9a8`, capabilities
   `e4edddbf-6638-4b5c-8272-33d68d0b3259`.
-- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): unchanged, nothing here is called.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): none of the new routes is called and no screen
+  changes. One shared change reaches the stand's build: `RestTaskaApi.listConnectedApps` now reads the answer field by
+  field (api-contract-guard N1) — a row without a usable `appId` is dropped (nothing could disconnect it), missing dates
+  read as `null`, `available` is true only when the answer says exactly `true`, and every row gains `tenantId: null`
+  unless the answer carries one. A conforming answer reads as before.
 - **What the UI assumes where the contract is silent — each removable:**
   - REST reads an undeclared optional `tenantId` on `PersonalAccessTokenDto` and `ConnectedAppDto` — the frontend's
     proposal; absent → the row names no company («Company: Not stated»), never the tab's company and never every
@@ -2591,8 +2595,11 @@ Everything below is the entry as it stood, in the past tense.
   - Company names come from the account's company list; an id missing from a fully read list is "a company you can't
     open" (the list omits SUSPENDED and REMOVED memberships and DELETED companies), and no name is printed without a
     full read.
-  - Settings is per company (`/c/:companyId/settings`), so list and revoke also live at `/account` with the account
-    session (§4.45): a reader whose last company closed can still revoke.
+  - Settings is per company (`/c/:companyId/settings`), so list and revoke also live at `/account` (§4.45): a reader
+    whose last company closed can still revoke. Its requests follow the session layer's ordinary rule — the account
+    session in a tab without a company, the held company's session in a tab that still holds one (both routes accept
+    either); a request voided by that company closing mid-flight is sent once more with the account session (reads
+    and both `DELETE`s — the `DELETE`s answer 204 for any id), and a second void reaches the rollback.
 - **Found on develop `a0499412`, recorded, not compensated:** auth-service has no `CapabilityEvaluator.Source` bean, so
   turning `taska.b2b.tenant-tokens` on fails at startup (`TenantPersonalTokenConfiguration.java:43`); `pat.create` is
   `GLOBAL_SELF` / `ACCOUNT`, so pause, block, payment and lifecycle never refuse it; capabilities cover only TENANT and
@@ -2604,19 +2611,28 @@ Everything below is the entry as it stood, in the past tense.
   grants of a removed member are not revoked until TAS-323; credential refusals may arrive as `SCOPE_DENIED` (A127).
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `MockAccessTokens.ts`,
   `mockCompanies.ts`; shared server state `taska.mockServer.v6`) — the mock's choices, not the blueprint's behaviour:
-  - createTenantPersonalToken checks in the service's order — body shape 400 → credential (the account session 403
-    `SESSION_REQUIRED`, another company's 403 `TENANT_MISMATCH`) → ACTIVE membership 403 `MEMBERSHIP_INACTIVE` →
-    platform flags 403 `CAPABILITY_DISABLED` with empty `reasons` → name, scopes, lifetime 400 → replay → cap 422
-    `QUOTA_EXCEEDED`. The future gateway may validate the body schema before the credential.
+  - createTenantPersonalToken checks in the service's order — the `refuseNext` hook (right after the bearer resolves
+    to a session) → body shape and the `Idempotency-Key` (a canonical UUID, else 400 `VALIDATION_FAILED`) → credential
+    (the account session 403 `SESSION_REQUIRED`, another company's 403 `TENANT_MISMATCH`) → a missing or DELETED company
+    404 `TENANT_NOT_FOUND` → ACTIVE membership 403 `MEMBERSHIP_INACTIVE` → platform flags 403 `CAPABILITY_DISABLED`
+    with empty `reasons` → name, scopes, lifetime 400 → replay → cap 422 `QUOTA_EXCEEDED`. The future gateway may
+    validate the body schema before the credential.
+  - The replay digest is the tenant, the name as sent, the sorted scopes and the lifetime; after 60 s the receipt keeps
+    the key and drops the secret, so a late retry — or one for a token since revoked or expired — answers 409
+    `INVALID_STATE`.
+  - REST lowercases a `tenantId` it reads (any-case UUID accepted, anything else is `null`); a create answer without
+    `metadata.tenantId` counts as naming another company — the value is not shown (the blueprint marks it required).
   - Flags are platform-wide (`PLATFORM-FLAGS.md`): the hook `platformFlags` with `PERSONAL_API_TOKENS` (default true)
     and `FREE_PERSONAL_API_TOKENS` (default false); FREE is read from the company's plan.
   - `VALIDATION_FAILED` carries no violations; there is no rate budget, only the `refuseNext` hook (429
     `RATE_LIMITED` with `retryAfterSeconds`); the replay receipt lives in page memory for 60 s; the cap counts legacy
     and company tokens, unexpired only.
   - Token metadata and connections live in the shared server state, so a second tab sees them; never a secret or a
-    hash. Creating a company token sends no notification.
-  - Seeds: company tokens for Anna in two of her companies plus the existing unbound ones; one app connected in two
-    companies plus one unbound connection.
+    hash. Creating or revoking a company token sends no notification.
+  - `DELETE` of a connected app canonicalises the `appId`, removes every row of that app and answers 400
+    `INVALID_ARGUMENT` for a non-UUID, as the flag-off mock does.
+  - Seeds: Anna's two unbound tokens, «Northwind deploy bot» (Northwind) and «Globex weekly export» (Globex) — both
+    FREE, so Create refuses there by default; connections: Claude in Northwind and in Initech, ChatGPT with no company.
 - **TAS-542 merged and deployed after this pass started — not taken in it** (backend PR #341, `4c23a32c`; develop
   `d2d9a55d`; the pass's scope stays at develop `a0499412`, the owner's rule). What it ships, read in develop's
   `openapi.yml` and the blueprint at `d2d9a55d`:

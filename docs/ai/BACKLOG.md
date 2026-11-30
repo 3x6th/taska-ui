@@ -4875,3 +4875,6 @@ into the fix round.
   DTO has no `tenantId` until K3 (TAS-542). Mock unaffected (api-contract-guard residual).
 - **Old unbound tokens will not work in company mode** (A130 / TAS-541) and the list cannot say so; every REST row
   reads «Company: Not stated» until K3 (api-contract-guard residual).
+- **A reload of `/account` or `/companies` reached from inside the app focuses the `h1`**: the router-state flag
+  `focusHeading` survives a reload, while §4.33 / §4.45 say the first screen of a tab moves no focus. Replace the
+  history state once the flag is consumed, in both screens together (release-reviewer TAS-509 N2).
