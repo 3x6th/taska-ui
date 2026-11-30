@@ -185,6 +185,46 @@ test("a lost answer: «may or may not», and the retry — its sessions revoked 
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
+test.describe("Back from /account-deleted (release-reviewer B1): /login, never a blank page", () => {
+  /** On `/login` and drawn: the form is there, the root is not empty. */
+  async function onLogin(page: Page) {
+    await expect(page).toHaveURL(`${B2B}/login`);
+    await expect(page.getByLabel("Email")).toBeVisible();
+    expect(await page.evaluate(() => document.getElementById("root")?.childElementCount ?? 0)).toBeGreaterThan(0);
+  }
+
+  test("the Settings › Account door, reached in the app — Back stays in the document", async ({ page }) => {
+    await signIn(page, "dana@example.com");
+    await expect(page).toHaveURL(companyPath(COMPANY.piedPiper));
+    await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
+    await page.getByRole("button", { name: /Open profile/ }).click();
+    await page.getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Account" }).click();
+    await expect(page.locator(".settings-account-email")).toBeVisible();
+    await openPanel(page);
+    await sendCode(page);
+    await confirmDeletion(page, await deletionCode(page));
+    await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+    await page.goBack();
+    await onLogin(page);
+  });
+
+  test("the /delete-account door, from /companies", async ({ page }) => {
+    await signIn(page, "nina@example.com");
+    await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
+    await page.getByRole("link", { name: "Delete account" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Delete your account" })).toBeFocused();
+    await sendCode(page);
+    await confirmDeletion(page, await deletionCode(page));
+    await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+    await page.goBack();
+    await onLogin(page);
+  });
+});
+
 /** Which of `selector`'s elements answer a 44 target centred on them (§7, R14; the TAS-527 E12 probe). */
 const missingTargets = (page: Page, selector: string) =>
   page.evaluate((query) => {

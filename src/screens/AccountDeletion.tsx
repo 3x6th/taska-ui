@@ -606,7 +606,10 @@ export function AccountDeletion({
         </>
       );
     } else if (step === "code" && challenge !== null) {
-      const refusal = remove.error && !(remove.error instanceof DeletionUnconfirmedError) ? remove.error : null;
+      // Not the client's own pre-send `WorkspaceClosedError`: nothing left, so
+      // «may or may not have been deleted» would be false (release-reviewer N1b).
+      const refusal =
+        remove.error && !(remove.error instanceof DeletionUnconfirmedError) && !isWorkspaceClosed(remove.error) ? remove.error : null;
       const marked = refusal !== null && violationLines(refusal, CODE_FIELDS).some((line) => line.field === "code");
       const deleteButton = (
         <button

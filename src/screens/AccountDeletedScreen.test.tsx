@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountDeletionOperation } from "../api/accountDeletion";
 import type { TaskaApi } from "../api/TaskaApi";
-import { forgetAccountDeletion, sendAccountDeletion } from "../lib/accountDeletion";
+import { forgetAccountDeletion, heldDeletionOutcome, sendAccountDeletion } from "../lib/accountDeletion";
 import { AccountClientContext, CompanyAddressContext, type CompanyAddress } from "../lib/companyAddress";
 import { App } from "./App";
 
@@ -50,14 +50,22 @@ vi.mock("../api/client", () => ({ taskaApi: fakeApi }));
 
 function Where() {
   const location = useLocation();
-  return <p data-testid="where">{location.pathname}</p>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="where">{location.pathname}</p>
+      {/* The browser's Back, for the router in the test. */}
+      <button data-testid="back" onClick={() => navigate(-1)} type="button" />
+    </>
+  );
 }
 
-function openAt(path: string, { companies = true } = {}) {
+function openAt(path: string | string[], { companies = true } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const address: CompanyAddress = { companyId: null, go: vi.fn(), href: (to) => to };
+  const entries = typeof path === "string" ? [path] : path;
   const routed = ({ children }: { children: ReactNode }) => (
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
       {children}
       <Where />
     </MemoryRouter>
@@ -183,6 +191,63 @@ describe("the expiry while a deletion is open (B4, R12 amended)", () => {
       await deleted(async () => operation("PENDING"));
     });
     await waitFor(() => expect(where()).toHaveTextContent("/account-deleted"));
+  });
+});
+
+describe("Back from /account-deleted (release-reviewer B1)", () => {
+  for (const before of ["/companies", "/delete-account"]) {
+    it(`back to ${before}: the guard draws again once the page lets go — /login, never a blank card`, async () => {
+      await deleted(async () => operation("PENDING"));
+      openAt([before, "/account-deleted"]);
+      await screen.findByRole("heading", { level: 1, name: "Your account is being deleted" });
+      await waitFor(() => expect(state.logouts).toBe(1));
+      act(() => screen.getByTestId("back").click());
+      await waitFor(() => expect(where()).toHaveTextContent("/login"));
+      expect(heldDeletionOutcome()).toBeNull();
+      expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    });
+  }
+});
+
+describe("an expiry the deletion took, then no outcome (release-reviewer N1a)", () => {
+  async function expiredWhileOut(answer: () => Promise<unknown>) {
+    openAt("/companies/new");
+    let finish!: { resolve: (value: unknown) => void; reject: (error: unknown) => void };
+    state.deletion = () => new Promise((resolve, reject) => (finish = { resolve, reject }));
+    let pending!: Promise<unknown>;
+    act(() => {
+      pending = sendAccountDeletion(fakeApi, "d-1", "12345678", "k").catch(() => undefined);
+    });
+    // The session dies while the deletion is out — a sibling's sign-out, or a refused renewal.
+    state.session = false;
+    act(() => {
+      for (const listener of state.expired) listener();
+    });
+    // Taken: nothing moves while the answer is out.
+    expect(where()).toHaveTextContent("/companies/new");
+    await act(async () => {
+      await answer().then(finish.resolve, finish.reject);
+      await pending;
+    });
+  }
+
+  it("a 202 FAILED: the expiry is handed back — /login with «Your session expired», no deletion page", async () => {
+    await expiredWhileOut(async () => operation("FAILED"));
+    await waitFor(() => expect(where()).toHaveTextContent("/login"));
+    expect(await screen.findByText("Your session expired. Sign in to continue.")).toBeInTheDocument();
+    expect(heldDeletionOutcome()).toBeNull();
+  });
+
+  it("nothing sent (WorkspaceClosedError): handed back the same way", async () => {
+    const { WorkspaceClosedError } = await import("../api/errors");
+    await expiredWhileOut(() => Promise.reject(new WorkspaceClosedError()));
+    await waitFor(() => expect(where()).toHaveTextContent("/login"));
+  });
+
+  it("a 202 that is not FAILED: the deletion's page, as ever — the expiry is not replayed over it", async () => {
+    await expiredWhileOut(async () => operation("PENDING"));
+    await waitFor(() => expect(where()).toHaveTextContent("/account-deleted"));
+    expect(screen.queryByText("Your session expired. Sign in to continue.")).toBeNull();
   });
 });
 

@@ -7,10 +7,12 @@ import {
   forgetAccountDeletion,
   heldDeletionOutcome,
   onDeletionOutcome,
+  onExpiryHandedBack,
   releaseDeletionOutcome,
   sendAccountDeletion,
   showDeletionOutcome,
   signOutAfterDeletion,
+  subscribeAccountDeletion,
   type DeletionOutcome,
 } from "./accountDeletion";
 
@@ -123,5 +125,73 @@ describe("the page's hold and its one sign-out (N2, R11)", () => {
     signOutAfterDeletion(outcome, { logout }, cleared);
     await vi.waitFor(() => expect(cleared).toHaveBeenCalledTimes(1));
     expect(logout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("subscribable (release-reviewer B1) and the expiry handed back (N1a)", () => {
+  it("every change of the phase and the held outcome is told; nothing is told when nothing changed", async () => {
+    const told = vi.fn();
+    const off = subscribeAccountDeletion(told);
+    let finish!: (value: AccountDeletionOperation | null) => void;
+    const out = sendAccountDeletion(api(() => new Promise((resolve) => (finish = resolve))), "c", "12345678", "k");
+    expect(told).toHaveBeenCalledTimes(1); // sending
+    finish(operation("PENDING"));
+    await out;
+    expect(told).toHaveBeenCalledTimes(2); // settled, held
+    const outcome = heldDeletionOutcome() as DeletionOutcome;
+    showDeletionOutcome(outcome);
+    expect(told).toHaveBeenCalledTimes(2); // the same outcome: no change
+    releaseDeletionOutcome(outcome);
+    expect(told).toHaveBeenCalledTimes(3);
+    forgetAccountDeletion();
+    expect(told).toHaveBeenCalledTimes(3); // nothing open: no change
+    await sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k").catch(() => undefined);
+    expect(told).toHaveBeenCalledTimes(5); // sending, lost
+    forgetAccountDeletion();
+    expect(told).toHaveBeenCalledTimes(6);
+    off();
+  });
+
+  it("an expiry taken while out is handed back when the send ends with no outcome — FAILED, or nothing sent", async () => {
+    const handedBack = vi.fn();
+    onExpiryHandedBack(handedBack);
+    let times = 0;
+    for (const answer of [async () => operation("FAILED"), async () => Promise.reject(new WorkspaceClosedError())]) {
+      let finish!: () => void;
+      const gate = new Promise<void>((resolve) => (finish = resolve));
+      const out = sendAccountDeletion(api(async () => (await gate, answer())), "c", "12345678", "k").catch(() => undefined);
+      expect(deletionTakesExpiry()).toBe(true);
+      expect(handedBack).toHaveBeenCalledTimes(times);
+      finish();
+      await out;
+      times += 1;
+      expect(handedBack).toHaveBeenCalledTimes(times);
+      expect(accountDeletionOpen()).toBe(false);
+    }
+    expect(heldDeletionOutcome()).toBeNull();
+  });
+
+  it("…but not when there is an outcome, nor when no expiry was taken; a lost one open answers it as unconfirmed", async () => {
+    const handedBack = vi.fn();
+    onExpiryHandedBack(handedBack);
+    await sendAccountDeletion(api(async () => operation("FAILED")), "c", "12345678", "k");
+    let finish!: () => void;
+    let gate = new Promise<void>((resolve) => (finish = resolve));
+    let out = sendAccountDeletion(api(async () => (await gate, operation("PENDING"))), "c", "12345678", "k");
+    deletionTakesExpiry();
+    finish();
+    await out;
+    expect(heldDeletionOutcome()?.kind).toBe("started");
+    forgetAccountDeletion();
+
+    // A lost one stays open; nothing was sent on its retry, and the expiry taken meanwhile is the unconfirmed variant.
+    await sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k").catch(() => undefined);
+    gate = new Promise<void>((resolve) => (finish = resolve));
+    out = sendAccountDeletion(api(async () => (await gate, Promise.reject(new WorkspaceClosedError()))), "c", "12345678", "k").catch(() => null);
+    deletionTakesExpiry();
+    finish();
+    await out;
+    expect(heldDeletionOutcome()).toEqual({ kind: "unconfirmed" });
+    expect(handedBack).not.toHaveBeenCalled();
   });
 });

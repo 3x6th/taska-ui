@@ -22,6 +22,7 @@ import {
   deletionTakesExpiry,
   forgetAccountDeletion,
   onDeletionOutcome,
+  onExpiryHandedBack,
 } from "../lib/accountDeletion";
 import {
   FORGOT_PASSWORD_ROUTE,
@@ -152,17 +153,28 @@ export function App() {
     // error. Resubscribed on navigation so `from` is the page the user was
     // actually looking at at that moment.
     if (onAuthRoute) return;
-    return taskaApi.onSessionExpired(() => {
+    const expire = () => {
+      // Cached answers belong to a session that no longer exists.
+      queryClient.clear();
+      forgetFreeUsed();
+      navigate("/login", { replace: true, state: { from, expired: true } satisfies LoginRedirectState });
+    };
+    const offExpired = taskaApi.onSessionExpired(() => {
       // A deletion of the account is out, or its answer was lost (TAS-508,
       // api-contract-guard B4): this is not «Your session expired» — the
       // deletion's answer decides, or the unconfirmed variant of
       // `/account-deleted` is opened by the listener above.
       if (deletionTakesExpiry()) return;
-      // Cached answers belong to a session that no longer exists.
-      queryClient.clear();
-      forgetFreeUsed();
-      navigate("/login", { replace: true, state: { from, expired: true } satisfies LoginRedirectState });
+      expire();
     });
+    // An expiry the deletion took and then had no outcome for — a FAILED 202,
+    // or nothing sent — comes back here, and is the session's as ever
+    // (release-reviewer N1a). Never in today's build.
+    const offHandedBack = onExpiryHandedBack(expire);
+    return () => {
+      offExpired();
+      offHandedBack();
+    };
   }, [from, onAuthRoute, navigate, queryClient]);
 
   if (companies !== null) {

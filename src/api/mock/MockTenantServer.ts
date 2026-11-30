@@ -24,7 +24,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v5`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v6`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -33,7 +33,8 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * quota kinds it is over and every project's lifetime issue counter — read
  * and written on every operation, so a second tab — or a duplicated one —
  * meets the same server. (v1 was TAS-500's, v2 TAS-501's, v3 TAS-502's, v4
- * TAS-504's; each bump re-seeds, signing every mock account out once.)
+ * TAS-504's, v5 TAS-512's; v6 is TAS-508's, whose seed adds Pied Piper and
+ * its two members. Each bump re-seeds, signing every mock account out once.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -42,7 +43,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v5";
+export const MOCK_SERVER_KEY = "taska.mockServer.v6";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -521,7 +522,7 @@ interface StoredCreation {
 }
 
 interface ServerState {
-  v: 5;
+  v: 6;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -3492,13 +3493,13 @@ export class MockTenantServer {
       const raw = this.storage.getItem(MOCK_SERVER_KEY);
       if (raw !== null) {
         const parsed = JSON.parse(raw) as ServerState;
-        if (parsed && parsed.v === 5 && Array.isArray(parsed.tenants)) return parsed;
+        if (parsed && parsed.v === 6 && Array.isArray(parsed.tenants)) return parsed;
       }
     } catch {
       if (this.memory) return this.memory;
     }
     return {
-      v: 5,
+      v: 6,
       ...seedTenants(this.now()),
       lifetimeApplied: {},
       sessions: [],

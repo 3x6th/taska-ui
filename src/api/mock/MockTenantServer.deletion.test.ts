@@ -65,11 +65,11 @@ async function deletionCode(api: TaskaApi, local: MemoryStorage) {
 }
 
 describe("the three routes", () => {
-  it("are the session layer's, and the server's record stays at v5", () => {
+  it("are the session layer's, and the server's record is v6 — re-seeded for Pied Piper (TAS-508)", () => {
     for (const name of ["getAccountDeletionPrerequisites", "createAccountDeletionChallenge", "deleteAccount"] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v5");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v6");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
   });
 });
