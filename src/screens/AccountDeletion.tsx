@@ -136,7 +136,8 @@ export function AccountDeletion({
   const [note, setNote] = useState<TopNote | null>(null);
   /** After a 202, or an outcome this tab cannot confirm: in flight until `App` navigates (R9). */
   const [finishing, setFinishing] = useState(false);
-  const [focus, setFocus] = useState<{ target: FocusTarget; n: number } | null>({ target: "anchor-ring", n: 0 });
+  // On arrival: the panel's h2 with its ring (R3); the page's h1 as every auth page's heading is focused (§7 exception 4).
+  const [focus, setFocus] = useState<{ target: FocusTarget; n: number } | null>({ target: page ? "anchor" : "anchor-ring", n: 0 });
   const attempts = useRef(0);
   const codeRef = useRef<HTMLInputElement>(null);
   const ackRef = useRef<HTMLInputElement>(null);
@@ -145,7 +146,6 @@ export function AccountDeletion({
   const sendRef = useRef<HTMLButtonElement>(null);
   const againRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
-  const refusalRef = useRef<HTMLDivElement>(null);
   const sendKeys = usePressKeys();
   const deleteKeys = usePressKeys();
   const ids = {
@@ -161,13 +161,9 @@ export function AccountDeletion({
   };
   const moveFocus = (target: FocusTarget) => setFocus((last) => ({ target, n: (last?.n ?? 0) + 1 }));
 
-  /** One read; a later one wins, and an answer after the body went lands nowhere. */
-  const read = (mode: "first" | "again" | "retry" | "under-note") => {
+  /** One read; a later one wins. Its answer is set from the promise, never in the frame that asked. */
+  const fetchCheck = (mode: "first" | "again" | "retry" | "under-note", before: Check) => {
     const attempt = ++attempts.current;
-    if (mode === "again" || mode === "retry") setRereading(mode);
-    if (mode === "under-note") setUnderNote(true);
-    if (mode === "first") setCheck({ kind: "loading" });
-    const before = check;
     taskaApi.getAccountDeletionPrerequisites().then(
       (prerequisites) => {
         if (attempt !== attempts.current) return;
@@ -194,12 +190,20 @@ export function AccountDeletion({
     );
   };
 
+  /** A read asked by a press: the content stays, or the skeleton comes under the top note (R4e, R5, R10). */
+  const read = (mode: "again" | "retry" | "under-note") => {
+    if (mode === "under-note") setUnderNote(true);
+    else setRereading(mode);
+    fetchCheck(mode, check);
+  };
+
+  // On arrival, once per opening (R2, api-contract-guard N2) — once under
+  // StrictMode's second mount too, which keeps the first's ref and its answer.
+  const started = useRef(false);
   useEffect(() => {
-    read("first");
-    return () => {
-      attempts.current += 1;
-    };
-    // On arrival only: each opening is one read (R2, api-contract-guard N2).
+    if (started.current) return;
+    started.current = true;
+    fetchCheck("first", { kind: "loading" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -304,9 +308,7 @@ export function AccountDeletion({
       if (isPolicyNotConfigured(error)) {
         send.reset();
         notReady({ text: DELETION_CODE_NOT_SENT_TEXT, detail: message, requestId });
-        return;
       }
-      refusalRef.current?.scrollIntoView({ block: "nearest" });
     },
   });
 
@@ -334,12 +336,9 @@ export function AccountDeletion({
       const { message, requestId } = apiErrorFacts(error);
       // After a lost press only a definite refusal is drawn as one (B4): the
       // rest stay on the code step, drawn by `DeleteRefusal`.
-      if (input.afterLost && accountDeletionOpen()) {
-        refusalRef.current?.scrollIntoView({ block: "nearest" });
-        return;
-      }
+      if (input.afterLost && accountDeletionOpen()) return;
       if (isDeadCode(error)) {
-        remove.reset();
+        // The refusal stays in the mutation: its request id is the dead block's (§4.42).
         setCode("");
         setAcknowledged(false);
         setMissing(null);
@@ -366,7 +365,6 @@ export function AccountDeletion({
       if (violationLines(error, CODE_FIELDS).some((line) => line.field === "code") && document.activeElement === codeRef.current) {
         codeRef.current?.select();
       }
-      refusalRef.current?.scrollIntoView({ block: "nearest" });
     },
   });
 
@@ -468,19 +466,26 @@ export function AccountDeletion({
     </button>
   );
 
-  /** One action per state on the page, full width; a compact row with Cancel in Settings (R7, R17). */
-  const actions = (primary: ReactNode, extra: ReactNode = null) =>
+  /**
+   * One action per state on the page, full width, its refusal 8 under it and
+   * the ghost last in the card; a compact row with Cancel in Settings, the
+   * refusal 8 under the row (R7, R10, R17).
+   */
+  const actions = (primary: ReactNode, refusal: ReactNode = null) =>
     page ? (
       <>
         {primary}
-        {extra ?? back}
+        {refusal}
+        {back}
       </>
     ) : (
-      <div className="settings-account-actions">
-        {primary}
-        {extra}
-        {cancelButton}
-      </div>
+      <>
+        <div className="settings-account-actions">
+          {primary}
+          {cancelButton}
+        </div>
+        {refusal}
+      </>
     );
 
   const actionClass = page ? "secondary-button auth-retry" : "secondary-button compact-button";
@@ -661,11 +666,8 @@ export function AccountDeletion({
                   setAcknowledged(event.target.checked);
                   if (event.target.checked && missing === "ack") setMissing(null);
                 }}
-                onClick={(event) => {
-                  // In flight the box is inert, not dimmed, and keeps its Tab stop (R9).
-                  if (pending) event.preventDefault();
-                }}
                 onKeyDown={(event) => {
+                  // In flight the box is inert — a click is undone by the controlled value, Space swallowed — not dimmed, and keeps its Tab stop (R9).
                   if (pending && event.key === " ") event.preventDefault();
                 }}
                 ref={ackRef}
@@ -679,17 +681,7 @@ export function AccountDeletion({
               </p>
             ) : null}
           </div>
-          {page ? (
-            <>
-              {deleteButton}
-              <div className="auth-ghosts">
-                <button aria-disabled={pending || undefined} className="auth-ghost" onClick={startOver} type="button">
-                  Start over
-                </button>
-                {back}
-              </div>
-            </>
-          ) : (
+          {page ? deleteButton : (
             <div className="settings-account-actions">
               {deleteButton}
               <button aria-disabled={pending || undefined} className="secondary-button compact-button" onClick={startOver} type="button">
@@ -699,7 +691,20 @@ export function AccountDeletion({
             </div>
           )}
           {refusal !== null ? (
-            <DeleteRefusal afterLost={remove.variables?.afterLost === true} error={refusal} key={remove.submittedAt} lineId={ids.codeLine} ref={refusalRef} />
+            <DeleteRefusal afterLost={remove.variables?.afterLost === true} error={refusal} key={remove.submittedAt} lineId={ids.codeLine} />
+          ) : null}
+          {page ? (
+            <div className="auth-ghosts">
+              <button
+                aria-disabled={pending || undefined}
+                className="auth-ghost"
+                onClick={startOver}
+                type="button"
+              >
+                Start over
+              </button>
+              {back}
+            </div>
           ) : null}
         </form>
       );
@@ -713,8 +718,8 @@ export function AccountDeletion({
             <button aria-disabled={pending || undefined} className={actionClass} onClick={sendCode} ref={sendRef} type="button">
               Send code
             </button>,
+            refusal !== null && !isWorkspaceClosed(refusal) ? <SendRefusal error={refusal} key={send.submittedAt} /> : null,
           )}
-          {refusal !== null && !isWorkspaceClosed(refusal) ? <SendRefusal error={refusal} key={send.submittedAt} ref={refusalRef} /> : null}
         </>
       );
     }
@@ -835,7 +840,17 @@ function BlockerGroup({
 }
 
 /** Send code's refusal under the action (R7, R7 amended): an alert, remounted per press. */
-function SendRefusal({ error, ref }: { error: unknown; ref: RefObject<HTMLDivElement | null> }) {
+/** A refusal note scrolls itself into view as it lands (R10: `block: "nearest"`, its own 8px `scroll-margin-block`). */
+function useScrolledIn() {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return box;
+}
+
+function SendRefusal({ error }: { error: unknown }) {
+  const ref = useScrolledIn();
   const { message, requestId } = apiErrorFacts(error);
   const lines = violationLines(error, NO_FIELDS);
   let sentence: ReactNode;
@@ -863,32 +878,20 @@ function SendRefusal({ error, ref }: { error: unknown; ref: RefObject<HTMLDivEle
  * definite (B4), and «Your account was not deleted.» with the server's words
  * and id for the rest — `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, a 403.
  */
-function DeleteRefusal({
-  error,
-  afterLost,
-  lineId,
-  ref,
-}: {
-  error: unknown;
-  afterLost: boolean;
-  lineId: string;
-  ref: RefObject<HTMLDivElement | null>;
-}) {
+function DeleteRefusal({ error, afterLost, lineId }: { error: unknown; afterLost: boolean; lineId: string }) {
+  const ref = useScrolledIn();
   const { message, requestId } = apiErrorFacts(error);
   const lines = violationLines(error, CODE_FIELDS);
   if (lines.length > 0) {
-    let named = false;
+    // The id on the first line that names `code` only (TAS-527's N5).
+    const first = lines.findIndex((line) => line.field === "code");
     return (
       <ErrorNote live="alert" ref={ref} requestId={requestId}>
-        {lines.map((line, index) => {
-          const first = line.field === "code" && !named;
-          if (line.field === "code") named = true;
-          return (
-            <span className="error-note-line" id={first ? lineId : undefined} key={index}>
-              {line.text}
-            </span>
-          );
-        })}
+        {lines.map((line, index) => (
+          <span className="error-note-line" id={index === first ? lineId : undefined} key={index}>
+            {line.text}
+          </span>
+        ))}
       </ErrorNote>
     );
   }

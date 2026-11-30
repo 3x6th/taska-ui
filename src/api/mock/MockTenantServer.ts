@@ -859,6 +859,12 @@ export type MockRouteKind = "tenant-read" | "tenant-write" | "tenant-self" | "ac
  * days is that one — and RND at 50 on a plan without a task limit. The
  * long-named company's renewal is cancelled; `applyPlan` moving it to FREE is
  * AC2 — its LNG at 64 is then past the free limit. Initech's HLP is at 12.
+ *
+ * TAS-508 adds Pied Piper (Team, paid 40 days past the seed): Mark its owner
+ * and only admin, Dana (`MOCK_COMPANIES_ACCOUNTS`) a plain `MEMBER` with an
+ * issue assigned to her — the account that can be deleted from inside a
+ * company. Who can delete: Nina (no company) and Dana; Anna (Northwind, owner
+ * and only active admin), Sofia (Initech), Tom and Priya are blocked.
  */
 function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships" | "freeLedger" | "invitations" | "taskLifetime"> {
   const at = (day: number) => `2026-05-${String(day).padStart(2, "0")}T09:00:00Z`;

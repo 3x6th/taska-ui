@@ -4,6 +4,7 @@ import { Navigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { metaQueryOptions } from "../hooks/useMeta";
 import type { ProviderRefusal } from "../screens/authText";
+import { accountDeletionOpen } from "../lib/accountDeletion";
 import { useAppPath } from "../lib/companyAddress";
 
 /** What the login screen is told about the navigation that sent the user there. */
@@ -65,6 +66,11 @@ export function RequireSession({ children }: { children: ReactNode }) {
   useQuery({ ...metaQueryOptions, enabled: signedIn });
 
   if (!signedIn) {
+    // A deletion of the account is out, or its answer was lost (TAS-508,
+    // api-contract-guard B4): the session that just went may have gone with the
+    // account, and where the tab lands is the deletion's to say —
+    // `/account-deleted`, which `App` opens. No `/login` frame on the way.
+    if (accountDeletionOpen()) return null;
     // A bare visit to "/" lands here too, as the /projects it redirects into,
     // and needs no special case: /projects is where a visitor with nothing
     // specific in mind goes anyway, so returning them there is the same

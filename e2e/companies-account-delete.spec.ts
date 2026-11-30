@@ -1,0 +1,224 @@
+import { expect, test, type Page } from "@playwright/test";
+import { B2B, COMPANY, companyPath, inCompany, setHooks, signIn } from "./companiesFixtures";
+
+/*
+ * TAS-508 against the companies build (art-director R1–R17, api-contract-guard
+ * B1–B7): the blocked list for an owner, a plain member's deletion from
+ * Settings › Account by the emailed code to `/account-deleted` and signed out
+ * — the other tab following — the door from `/companies` for an account with
+ * no company, a wrong and a dead code, and a lost answer ending on the
+ * unconfirmed page. Today's build has none of it.
+ *
+ * The code is read from the companies mock's stand-in inbox,
+ * `taska.mockMailbox.v1`, here and only here. Each test runs in a fresh
+ * context, so a deleted fixture account is deleted for that test alone.
+ */
+
+const MAILBOX = "taska.mockMailbox.v1";
+
+interface Mail {
+  to: string;
+  kind: string;
+  code?: string;
+}
+
+async function deletionCode(page: Page): Promise<string> {
+  const read = () => page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "[]") as Mail[], MAILBOX);
+  await expect.poll(async () => (await read()).filter((mail) => mail.kind === "ACCOUNT_DELETION_CODE").length).toBeGreaterThan(0);
+  return (await read()).filter((mail) => mail.kind === "ACCOUNT_DELETION_CODE").at(-1)?.code ?? "";
+}
+
+async function openAccount(page: Page, companyId: string) {
+  await page.goto(companyPath(companyId, "/settings/account"));
+  await expect(page.getByRole("heading", { level: 1, name: /Account/ })).toBeVisible();
+  await expect(page.locator(".settings-account-email")).toBeVisible();
+}
+
+const zone = (page: Page) => page.locator(".settings-account-zone");
+
+/** Signed in, Nina lands on the picker's empty card — then the deletion page. */
+async function ninaOnDeletePage(page: Page) {
+  await signIn(page, "nina@example.com");
+  await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
+  await page.goto(`${B2B}/delete-account`);
+  await expect(page.getByRole("heading", { level: 1, name: "Delete your account" })).toBeFocused();
+}
+
+async function openPanel(page: Page) {
+  await zone(page).getByRole("button", { name: "Delete account" }).click();
+  await expect(zone(page).getByRole("heading", { level: 2, name: "Delete account" })).toBeFocused();
+}
+
+async function sendCode(page: Page) {
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByLabel("Code")).toBeFocused();
+}
+
+async function confirmDeletion(page: Page, code: string) {
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Delete account" }).click();
+}
+
+test("Anna owns Northwind and is its only admin: both groups name it, linked to where it is fixed, and nothing goes on", async ({ page }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await openAccount(page, COMPANY.northwind);
+  await expect(zone(page)).toContainText("Deleting your account removes you from every company you belong to and signs you out everywhere.");
+  await openPanel(page);
+  await expect(zone(page).locator(".deletion-lead")).toHaveText("Your account can’t be deleted yet.");
+  const owned = zone(page).locator(".deletion-group").filter({ hasText: "Companies you own" });
+  await expect(owned.getByRole("heading", { level: 3 })).toHaveText("Companies you own 1");
+  await expect(owned.getByRole("link", { name: "Northwind" })).toHaveAttribute("href", `/c/${COMPANY.northwind}/settings/company`);
+  const lastAdmin = zone(page).locator(".deletion-group").filter({ hasText: "the only active admin" });
+  await expect(lastAdmin.getByRole("link", { name: "Northwind" })).toHaveAttribute("href", `/c/${COMPANY.northwind}/settings/members`);
+  await expect(page.getByRole("button", { name: "Send code" })).toHaveCount(0);
+  // Still blocked: focus stays on Check again.
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("button", { name: "Check again" })).toBeFocused();
+  // Esc is Cancel, back to the trigger.
+  await page.keyboard.press("Escape");
+  await expect(zone(page).getByRole("button", { name: "Delete account" })).toBeFocused();
+});
+
+test("Dana, a plain member, deletes her account from Settings › Account: being deleted, signed out here and in the other tab", async ({
+  context,
+  page,
+  isMobile,
+}) => {
+  // Her one company opens by itself after signing in (§5.1).
+  await signIn(page, "dana@example.com");
+  await expect(page).toHaveURL(companyPath(COMPANY.piedPiper));
+  await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
+  const other = isMobile ? null : await context.newPage();
+  if (other) {
+    await other.goto(`${B2B}/companies`);
+    await expect(other.getByText("Signed in as dana@example.com")).toBeVisible();
+  }
+  await openAccount(page, COMPANY.piedPiper);
+  await openPanel(page);
+  await expect(page.getByText("We’ll send a code to dana@example.com.")).toBeVisible();
+  await expect(page.getByText("Anything under a legal hold is also kept separately, until the hold ends.")).toBeVisible();
+  await sendCode(page);
+  await expect(page.getByText(/^We sent a code to d•••@example\.com\. It works until /)).toBeVisible();
+  const code = await deletionCode(page);
+
+  // Nothing is sent without the tick.
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.getByRole("checkbox")).toBeFocused();
+  await expect(page.getByText("Tick this box to delete your account.")).toBeVisible();
+
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeFocused();
+  await expect(page.getByText(/^Reference [0-9a-f-]{36}$/)).toBeVisible();
+  await expect(page.getByText("Your session expired", { exact: false })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+  if (other) await expect(other).toHaveURL(`${B2B}/login`);
+
+  // The address names nobody now.
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await signIn(page, "dana@example.com");
+  await expect(page.getByRole("alert")).toContainText("Invalid credentials");
+  // A reload of the page after: nothing held, /login.
+  await page.goto(`${B2B}/account-deleted`);
+  await expect(page).toHaveURL(`${B2B}/login`);
+});
+
+test("Nina, in no company: /companies → Delete account → /delete-account → the same card shows /account-deleted", async ({ page }) => {
+  await signIn(page, "nina@example.com");
+  await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
+  await page.getByRole("link", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(`${B2B}/delete-account`);
+  await expect(page.getByRole("heading", { level: 1, name: "Delete your account" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Back to companies" })).toBeVisible();
+  // Esc does nothing on the page.
+  await page.keyboard.press("Escape");
+  await sendCode(page);
+  const code = await deletionCode(page);
+  await confirmDeletion(page, code);
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
+  // The card was not entered again: one card, the same element.
+  await expect(page.locator(".auth-card")).toHaveCount(1);
+});
+
+test("a wrong code is the server's words on Code; a dead code — past its ten minutes — is one sentence, focused; Start over goes back", async ({
+  page,
+}) => {
+  await ninaOnDeletePage(page);
+  await sendCode(page);
+  const code = await deletionCode(page);
+  await confirmDeletion(page, code === "00000000" ? "11111111" : "00000000");
+  await expect(page.getByRole("alert")).toHaveText("The code is not correct.");
+  await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("checkbox")).toBeChecked();
+
+  await setHooks(page, { clockOffsetMs: 11 * 60_000 });
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.locator(".settings-account-dead")).toBeFocused();
+  await expect(page.getByText("This code can’t be used any more. Start over to get a new one.")).toBeVisible();
+  await expect(page.getByLabel("Code")).toHaveCount(0);
+  await setHooks(page, null);
+  await page.getByRole("button", { name: "Start over" }).click();
+  await expect(page.getByRole("button", { name: "Send code" })).toBeFocused();
+});
+
+test("a lost answer: «may or may not», and the retry — its sessions revoked by the deletion — ends on the unconfirmed page", async ({ page }) => {
+  await ninaOnDeletePage(page);
+  await sendCode(page);
+  const code = await deletionCode(page);
+  await setHooks(page, { loseAnswer: ["deleteAccount"] });
+  await confirmDeletion(page, code);
+  await expect(page.getByRole("alert")).toHaveText(
+    "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.",
+  );
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toBeFocused();
+  await expect(page.getByText("You’re signed out in this browser. Your account may or may not have been deleted.")).toBeVisible();
+  await expect(page.getByText(/^Reference/)).toHaveCount(0);
+  await expect(page.getByText("Your session expired", { exact: false })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
+/** Which of `selector`'s elements answer a 44 target centred on them (§7, R14; the TAS-527 E12 probe). */
+const missingTargets = (page: Page, selector: string) =>
+  page.evaluate((query) => {
+    const hit = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      const x = box.left + Math.min(box.width / 2, 20);
+      const at = (y: number) => {
+        const found = document.elementFromPoint(x, y);
+        return found === element || element.contains(found);
+      };
+      const middle = box.top + box.height / 2;
+      return { name: element.textContent?.trim().slice(0, 40), ok: at(middle - 21.5) && at(middle + 21.5) };
+    };
+    const items = [...document.querySelectorAll(query)];
+    for (const item of items) item.scrollIntoView({ block: "center" });
+    return { count: items.length, missing: items.map((item) => { item.scrollIntoView({ block: "center" }); return hit(item); }).filter((item) => !item.ok) };
+  }, selector);
+
+test("R14: at 390 the panel's controls, the company links and the acknowledgement each answer a 44 target", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "the ≤820 rule");
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await openAccount(page, COMPANY.northwind);
+  const trigger = await missingTargets(page, ".settings-account-zone .settings-account-trigger");
+  expect(trigger).toEqual({ count: 1, missing: [] });
+  await openPanel(page);
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  const blocked = await missingTargets(page, ".deletion-company-link, .deletion-body .settings-account-actions button");
+  expect(blocked.count).toBe(4);
+  expect(blocked.missing).toEqual([]);
+});
+
+test("today's build has no entry: neither route exists", async ({ page }) => {
+  for (const path of ["/delete-account", "/account-deleted"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  }
+});

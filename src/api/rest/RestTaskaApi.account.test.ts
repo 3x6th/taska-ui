@@ -65,6 +65,15 @@ function gateway() {
     if (path === "/account/email-changes") {
       return json(201, { challengeId: "c-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "n•••@example.com" });
     }
+    if (path === "/account/deletion-prerequisites") {
+      return json(200, { allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false });
+    }
+    if (path === "/account/deletion-challenges") {
+      return json(201, { challengeId: "d-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-20T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com" });
+    }
+    if (path === "/account/deletion") {
+      return json(202, { id: "op-1", type: "ACCOUNT_DELETE", state: "PENDING", createdAt: "2026-11-20T10:00:00Z", updatedAt: "2026-11-20T10:00:00Z" });
+    }
     if (path.startsWith("/tenants")) return json(200, { items: [{ id: NORTHWIND, name: "Northwind", ownerId: ANNA, lifecycle: "ACTIVE", restrictions: [], version: "3" }] });
     return json(404, { code: "NOT_FOUND", message: `No static resource api/v1${path}` });
   });
@@ -233,5 +242,53 @@ describe("the account's credentials on the wire (TAS-527)", () => {
     expect(facts(mockCode)).toEqual(facts(restCode));
     expect(facts(restWait)).toEqual({ status: 429, code: "RATE_LIMITED", violations: [], wait: 42, id: "string" });
     expect(facts(mockWait)).toEqual(facts(restWait));
+  });
+});
+
+describe("deleting the account on the wire (TAS-508)", () => {
+  it("today's build refuses all three without a request, in both implementations", async () => {
+    const { fetch } = gateway();
+    for (const api of [new RestTaskaApi("/api/v1"), new MockTaskaApi()]) {
+      for (const call of [
+        () => api.getAccountDeletionPrerequisites(),
+        () => api.createAccountDeletionChallenge("k"),
+        () => api.deleteAccount("c", "12345678", "k"),
+      ]) {
+        await expect(call()).rejects.toBeInstanceOf(TenancyUnavailableError);
+      }
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("the exact three requests, with WEB_GLOBAL from inside a company, the key, and the bodies in the blueprint's order", async () => {
+    const { sent } = gateway();
+    const api = await inNorthwind();
+    const before = sent.length;
+    await expect(api.getAccountDeletionPrerequisites()).resolves.toMatchObject({ allowed: true, ownedTenantCount: "0" });
+    await expect(api.createAccountDeletionChallenge("k-1")).resolves.toMatchObject({ challengeId: "d-1", maskedDestination: "a•••@example.com" });
+    await expect(api.deleteAccount("d-1", "12345678", "k-2")).resolves.toMatchObject({ id: "op-1", state: "PENDING" });
+    expect(sent.slice(before)).toEqual([
+      { url: "/api/v1/account/deletion-prerequisites", method: "GET", authorization: "Bearer g0-access", key: undefined, body: undefined },
+      { url: "/api/v1/account/deletion-challenges", method: "POST", authorization: "Bearer g0-access", key: "k-1", body: '{"channel":"EMAIL"}' },
+      {
+        url: "/api/v1/account/deletion",
+        method: "POST",
+        authorization: "Bearer g0-access",
+        key: "k-2",
+        body: '{"challengeId":"d-1","code":"12345678","confirmed":true}',
+      },
+    ]);
+  });
+
+  it("the stand today: a 404 «No static resource» on the read is a refusal with its status, never an answer", async () => {
+    gateway();
+    answers["GET /account/deletion-prerequisites"] = () =>
+      new Response(JSON.stringify({ code: "NOT_FOUND", message: "No static resource api/v1/account/deletion-prerequisites." }), {
+        status: 404,
+        headers: { "Content-Type": "application/json", "X-Request-Id": "rid-404" },
+      });
+    const api = await inNorthwind();
+    const error = await api.getAccountDeletionPrerequisites().catch((failure: unknown) => failure);
+    expect(apiErrorFacts(error)).toMatchObject({ status: 404 });
   });
 });

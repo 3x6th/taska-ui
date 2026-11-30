@@ -16,6 +16,7 @@ import {
 import type { WorkspaceClosedEvent, WorkspaceLeftEvent, WorkspacePendingEvent, WorkspaceRestrictedEvent } from "./TaskaApi";
 import { TENANT_CREATION_KEY } from "./tenantCreation";
 import { ACCOUNT_REVISION_KEY, MalformedAnswerError, wasAnswered } from "./accountCredentials";
+import { DeletionUnconfirmedError } from "./accountDeletion";
 
 /*
  * The companies build's session layer (TAS-500) against a scripted transport.
@@ -1676,5 +1677,132 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
     await client.signOut();
     held.resolve(undefined);
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
+  });
+});
+
+/* ------------------------------------------- deleting the account (TAS-508) */
+
+describe("deleting the account: credentials, bodies, narrowing and the epoch rule (TAS-508, api-contract-guard B3, B4, B7)", () => {
+  async function inNorthwind(events: EventTarget | null = null, local = new MemoryStorage(), locks = createLocalLockManager(), transport = fakeTransport()) {
+    if (local.getItem(WEB_SESSION_KEY) === null) signedIn(local);
+    const tab = openTab({ local, events, locks, transport });
+    await tab.client.enterCompany(NORTHWIND);
+    return { ...tab, local };
+  }
+
+  it("from inside a company all three send WEB_GLOBAL with the caller's key and the bodies exactly", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.getAccountDeletionPrerequisites()).resolves.toMatchObject({ allowed: true, policyReady: true });
+    expect(transport.getAccountDeletionPrerequisites).toHaveBeenCalledWith("g0-access");
+    await expect(client.createAccountDeletionChallenge("key-c")).resolves.toEqual({
+      challengeId: "deletion-1",
+      expiresAt: "2026-11-20T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "a•••@example.com",
+    });
+    expect(transport.createAccountDeletionChallenge).toHaveBeenCalledWith("g0-access", { channel: "EMAIL" }, "key-c");
+    await expect(client.deleteAccount("deletion-1", "12345678", "key-d")).resolves.toMatchObject({ id: "op-delete", state: "PENDING" });
+    expect(transport.deleteAccount).toHaveBeenCalledWith("g0-access", { challengeId: "deletion-1", code: "12345678", confirmed: true }, "key-d");
+    expect(Object.keys(transport.deleteAccount.mock.calls[0][1])).toEqual(["challengeId", "code", "confirmed"]);
+    // Nobody is signed out by the session layer: the screen does that.
+    expect(client.hasSession()).toBe(true);
+  });
+
+  it("a read that does not narrow and a challenge for another purpose are malformed; a 202 that does not narrow is null, accepted", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.getAccountDeletionPrerequisites.mockResolvedValueOnce({ allowed: "yes", policyReady: true });
+    await expect(client.getAccountDeletionPrerequisites()).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.createAccountDeletionChallenge.mockResolvedValueOnce({ challengeId: "c", purpose: "CHANGE_EMAIL", delivery: "EMAIL" });
+    await expect(client.createAccountDeletionChallenge("k")).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.deleteAccount.mockResolvedValueOnce({ state: "PENDING" });
+    await expect(client.deleteAccount("c", "12345678", "k")).resolves.toBeNull();
+  });
+
+  it("the read and the challenge are ordinary account commands: a refused renewal signs every tab out", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.getAccountDeletionPrerequisites.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.getAccountDeletionPrerequisites()).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("a deletion's 401 that a renewal cannot cure, or after one that did, is unconfirmed — and nobody is expired here", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    // Renewal refused: the operation itself may have revoked every session.
+    transport.deleteAccount.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.deleteAccount("c", "12345678", "key-1")).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    expect(expired).not.toHaveBeenCalled();
+
+    // Renewed, and the retry — same key, same body — still 401 (`proof`).
+    const other = await inNorthwind();
+    other.transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(other.client.deleteAccount("c", "12345678", "key-2")).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    expect(other.transport.deleteAccount.mock.calls.map((call) => call[2])).toEqual(["key-2", "key-2"]);
+  });
+
+  it("a refusal with a status, and no answer at all, are passed on as they came", async () => {
+    const { client, transport } = await inNorthwind();
+    const wrong = refusal(400, "VALIDATION_FAILED");
+    transport.deleteAccount.mockRejectedValueOnce(wrong);
+    await expect(client.deleteAccount("c", "00000000", "k")).rejects.toBe(wrong);
+    const gone = new TypeError("Failed to fetch");
+    transport.deleteAccount.mockRejectedValueOnce(gone);
+    await expect(client.deleteAccount("c", "12345678", "k")).rejects.toBe(gone);
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+  });
+
+  it("nothing is sent once the tab has signed out", async () => {
+    const { client, transport } = await inNorthwind();
+    await client.signOut();
+    await expect(client.deleteAccount("c", "12345678", "k")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it("a sibling tab's expiry while a deletion is in flight: the 202 that arrives is honoured, never discarded (B4)", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const locks = createLocalLockManager();
+    const eventsA = new EventTarget();
+    const transport = fakeTransport();
+    const a = await inNorthwind(eventsA, local, locks, transport);
+    // Tab B: the same account, no company — the company list is its request.
+    const b = openTab({ local, locks, transport });
+    const expiredA = vi.fn();
+    a.client.onSessionExpired(expiredA);
+    const held = gate<unknown>();
+    a.transport.deleteAccount.mockReturnValueOnce(held.promise);
+    const asked = a.client.deleteAccount("c", "12345678", "key-x");
+    await vi.waitFor(() => expect(a.transport.deleteAccount).toHaveBeenCalledTimes(1));
+
+    // Tab B's request meets the revocation, its renewal is refused, and it expires the account everywhere.
+    b.transport.listTenants.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    b.transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(b.client.listTenants()).rejects.toBeInstanceOf(WorkspaceClosedError);
+    eventsA.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(expiredA).toHaveBeenCalledTimes(1);
+    expect(a.client.hasSession()).toBe(false);
+
+    held.resolve({ id: "op-delete", type: "deleteAccount", state: "PENDING", createdAt: "2026-11-20T10:00:00Z", updatedAt: "2026-11-20T10:00:00Z" });
+    await expect(asked).resolves.toMatchObject({ id: "op-delete", state: "PENDING" });
+  });
+
+  it("…and a refusal that arrives after the epoch moved is unconfirmed, never «not deleted»", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const events = new EventTarget();
+    const a = await inNorthwind(events, local);
+    const held = gate<unknown>();
+    a.transport.deleteAccount.mockReturnValueOnce(held.promise);
+    const asked = a.client.deleteAccount("c", "12345678", "key-y");
+    await vi.waitFor(() => expect(a.transport.deleteAccount).toHaveBeenCalledTimes(1));
+    local.removeItem(WEB_SESSION_KEY);
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    held.reject(refusal(409, "LAST_ADMIN"));
+    await expect(asked).rejects.toBeInstanceOf(DeletionUnconfirmedError);
   });
 });

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tenants";
+import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "./accountDeletion";
 import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "./recoveryLink";
 
 /*
@@ -35,7 +36,8 @@ export const isContinuedShell = (state: unknown): boolean =>
 /**
  * The routes that live outside `/c/{companyId}` (§5.1). Everything else in the
  * app lives inside it. Since TAS-527 the two pages of a password reset too —
- * public, with no company to be in, and reached from Settings inside one.
+ * public, with no company to be in, and reached from Settings inside one —
+ * and since TAS-508 the account's deletion page and the page after it.
  */
 export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/login",
@@ -44,6 +46,8 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   COMPANIES_ROUTE,
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  ACCOUNT_DELETED_ROUTE,
 ];
 
 /** Where a company's address opens when nothing more specific was asked for. */

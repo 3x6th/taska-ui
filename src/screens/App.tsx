@@ -17,6 +17,13 @@ import { CREATE_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "..
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { refreshAccountReads } from "../lib/accountChange";
 import {
+  ACCOUNT_DELETED_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  deletionTakesExpiry,
+  forgetAccountDeletion,
+  onDeletionOutcome,
+} from "../lib/accountDeletion";
+import {
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,
   holdRecoveryToken,
@@ -24,6 +31,7 @@ import {
   isResetPasswordPath,
   recoveryTokenOf,
 } from "../lib/recoveryLink";
+import { AccountDeletedScreen } from "./AccountDeletedScreen";
 import { AdminAuditSection } from "./admin/AdminAuditSection";
 import { AdminDataSection } from "./admin/AdminDataSection";
 import { AdminEventsProblems } from "./admin/AdminEventsProblems";
@@ -38,6 +46,7 @@ import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BoardScreen } from "./BoardScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
+import { DeleteAccountScreen } from "./DeleteAccountScreen";
 import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
 import { IssueKeyScreen } from "./IssueKeyScreen";
 import { LoginScreen } from "./LoginScreen";
@@ -76,6 +85,8 @@ export function App() {
       queryClient.clear();
       // Known only until the account signs out (DESIGN.md §4.36, TAS-501).
       forgetFreeUsed();
+      // Nor does a lost deletion of the account outlive it (TAS-508).
+      forgetAccountDeletion();
       navigate("/login", { replace: true });
     },
   });
@@ -129,6 +140,12 @@ export function App() {
   // reads it again. A company's client is the gate's to refresh.
   useEffect(() => taskaApi.onAccountChanged(() => refreshAccountReads(queryClient)), [queryClient]);
 
+  // The account's deletion has an outcome — a 202, or one this tab cannot
+  // confirm (TAS-508, art-director R11, R12): `/account-deleted`, replacing
+  // the page it was asked from, across the company prefix if need be. The
+  // page signs this browser out once it is on screen. Never in today's build.
+  useEffect(() => onDeletionOutcome(() => navigate(ACCOUNT_DELETED_ROUTE, { replace: true })), [navigate]);
+
   useEffect(() => {
     // A session dies in one place — a 401 the refresh could not repair — so it
     // is answered in one place too, instead of every screen reading its own
@@ -136,6 +153,11 @@ export function App() {
     // actually looking at at that moment.
     if (onAuthRoute) return;
     return taskaApi.onSessionExpired(() => {
+      // A deletion of the account is out, or its answer was lost (TAS-508,
+      // api-contract-guard B4): this is not «Your session expired» — the
+      // deletion's answer decides, or the unconfirmed variant of
+      // `/account-deleted` is opened by the listener above.
+      if (deletionTakesExpiry()) return;
       // Cached answers belong to a session that no longer exists.
       queryClient.clear();
       forgetFreeUsed();
@@ -181,6 +203,19 @@ export function App() {
                   works, and Settings › Account links here. */}
               <Route path={FORGOT_PASSWORD_ROUTE} element={<ForgotPasswordScreen theme={theme} toggleTheme={toggleTheme} />} />
               <Route path={RESET_PASSWORD_ROUTE} element={<ResetPasswordScreen theme={theme} toggleTheme={toggleTheme} />} />
+              {/* TAS-508: the account's deletion from outside every company
+                  (art-director R17) — behind the account session, and the page
+                  after the 202, public and drawn only from what this tab holds
+                  in memory (R11). The same card, its contents changed in place. */}
+              <Route
+                path={DELETE_ACCOUNT_ROUTE}
+                element={
+                  <RequireSession>
+                    <DeleteAccountScreen theme={theme} toggleTheme={toggleTheme} />
+                  </RequireSession>
+                }
+              />
+              <Route path={ACCOUNT_DELETED_ROUTE} element={<AccountDeletedScreen theme={theme} toggleTheme={toggleTheme} />} />
               {/* TAS-501, §4.36: the same card, its contents changed in place. */}
               <Route
                 path={CREATE_COMPANY_ROUTE}

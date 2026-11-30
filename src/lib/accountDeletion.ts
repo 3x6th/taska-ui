@@ -17,8 +17,10 @@ import type { TaskaApi } from "../api/TaskaApi";
  *   lands on `/account-deleted`'s unconfirmed variant instead.
  * - the outcome — `started` (any 202 but FAILED, an unreadable one included)
  *   or `unconfirmed` — held for `/account-deleted`, which shows it and signs
- *   this browser out. A reload finds nothing, and the page sends the reader to
- *   `/login`.
+ *   this browser out, and held for as long as that page is on screen. Leaving
+ *   it lets go; a reload finds nothing, and the page sends the reader to
+ *   `/login`. While one is held, an expiry is nothing to answer either: the
+ *   account is being signed out on purpose.
  */
 
 /** `/delete-account` — the door from `/companies` (art-director R17); a public route outside every company, guarded by the account session. */
@@ -36,8 +38,8 @@ let held: DeletionOutcome | null = null;
 const signedOut = new WeakSet<DeletionOutcome>();
 const listeners = new Set<(outcome: DeletionOutcome) => void>();
 
-/** A deletion is out, or its answer was lost and nothing definite came since. */
-export const accountDeletionOpen = (): boolean => phase !== "idle";
+/** A deletion is out, its answer was lost and nothing definite came since, or its outcome is held for `/account-deleted`. */
+export const accountDeletionOpen = (): boolean => phase !== "idle" || held !== null;
 
 /** The outcome waiting for `/account-deleted`, or `null` — after a reload, always. */
 export const heldDeletionOutcome = (): DeletionOutcome | null => held;
@@ -63,7 +65,7 @@ function settle(outcome: DeletionOutcome): void {
  * variant. Answers whether it took the expiry.
  */
 export function deletionTakesExpiry(): boolean {
-  if (phase === "sending") return true;
+  if (held !== null || phase === "sending") return true;
   if (phase === "lost") {
     settle({ kind: "unconfirmed" });
     return true;
@@ -109,6 +111,16 @@ export async function sendAccountDeletion(
   }
   settle({ kind: "started", operation });
   return null;
+}
+
+/** `/account-deleted` is on screen with `outcome` — held while it is, whatever remounts. */
+export function showDeletionOutcome(outcome: DeletionOutcome): void {
+  held = outcome;
+}
+
+/** `/account-deleted` left: the outcome goes with it, and Back to it is `/login`. */
+export function releaseDeletionOutcome(outcome: DeletionOutcome): void {
+  if (held === outcome) held = null;
 }
 
 /**
