@@ -98,7 +98,7 @@ describe("Connected apps, companies build", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Disconnect Claude from every company" })[1]);
     expect(
       screen.getByText(
-        "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so all 2 of its connections stop at once: Initech and Northwind. It will need your permission to connect again.",
+        "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Initech and Northwind. It will need your permission to connect again.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();

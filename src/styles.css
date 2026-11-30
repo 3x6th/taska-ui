@@ -12119,6 +12119,14 @@ button.attachment-open:hover:not(:disabled) {
   flex-direction: column;
 }
 
+/* The /account card is taller than a phone or a laptop window, and `.auth-screen`
+   has no block padding, so the logo and the footnote met the viewport edge.
+   18px is the theme toggle's inset; only the wrap holding this card takes it,
+   so /login, /invite, /auth/callback and the picker are drawn as before. */
+.auth-card-wrap:has(.account-card) {
+  padding-block: 18px;
+}
+
 .account-lead {
   margin: 6px 0 0;
   color: var(--fg-2);

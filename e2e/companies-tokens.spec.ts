@@ -126,7 +126,7 @@ test("Disconnect on an app connected in two companies names both and takes both 
   await list.getByRole("button", { name: "Disconnect Claude from every company" }).first().click();
   await expect(
     page.getByText(
-      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so all 2 of its connections stop at once: Initech and Northwind. It will need your permission to connect again.",
+      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Initech and Northwind. It will need your permission to connect again.",
     ),
   ).toBeVisible();
   await page.getByRole("button", { name: "Disconnect app" }).click();

@@ -105,7 +105,7 @@ describe("/account", () => {
     fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
     expect(
       screen.getByText(
-        "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so all 2 of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
+        "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
       ),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));

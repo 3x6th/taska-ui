@@ -97,6 +97,9 @@ describe("the app-wide Disconnect (addendum ruling 2)", () => {
     expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, null)])).toBe(
       "Disconnect Claude from every company? Its connection to a company whose name didn’t load stops at once, and it will need your permission to connect again.",
     );
+    expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, tenants), rowCompany(INITECH, tenants)])).toBe(
+      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Northwind and Initech. It will need your permission to connect again.",
+    );
     expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, tenants), rowCompany(INITECH, tenants), rowCompany(null, tenants)])).toBe(
       "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so all 3 of its connections stop at once: Northwind, Initech and one that names no company. It will need your permission to connect again.",
     );
@@ -158,6 +161,20 @@ describe("the create's refusals (addendum ruling 3)", () => {
     for (const code of ["SESSION_REQUIRED", "SCOPE_DENIED", "MFA_REQUIRED"]) expect(said(refusal(403, code))?.text).toBe(TOKEN_NOT_CREATED_TEXT);
     expect(said(refusal(409, "IDEMPOTENCY_CONFLICT"))?.text).toBe(TOKEN_NOT_CREATED_TEXT);
     expect(said(refusal(401, "AUTHENTICATION_REQUIRED"))).toEqual({ text: TOKEN_NOT_CREATED_TEXT, serverWords: null, open: false });
+  });
+
+  it("does not say «not created» on a retry for the refusals the server checks before its replay", () => {
+    const retry = { retry: true, maxActiveTokens: 10 };
+    for (const [status, code] of [
+      [403, "SESSION_REQUIRED"],
+      [403, "SCOPE_DENIED"],
+      [403, "MFA_REQUIRED"],
+      [401, "AUTHENTICATION_REQUIRED"],
+    ] as const) {
+      expect(said(refusal(status, code), retry)).toEqual({ text: TOKEN_UNKNOWN_TEXT, serverWords: null, open: true });
+      expect(said(refusal(status, code))?.text).toBe(TOKEN_NOT_CREATED_TEXT);
+    }
+    expect(said(refusal(403, "CAPABILITY_DISABLED"), retry)?.text).toBe(TOKEN_DISABLED_TEXT);
   });
 
   it("splits 409 INVALID_STATE by whether the send was a retry of an unanswered one", () => {

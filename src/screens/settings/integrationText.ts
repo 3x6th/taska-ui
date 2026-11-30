@@ -111,9 +111,10 @@ export function disconnectQuestion(app: string, companies: readonly RowCompany[]
   if (companies.length === 1) {
     return `Disconnect ${app} from every company? Its connection to ${oneItem(companies[0])} stops at once, and it will need your permission to connect again.`;
   }
+  const stop = companies.length === 2 ? "both of its connections" : `all ${companies.length} of its connections`;
   return (
-    `Disconnect ${app} from every company? Taska can’t disconnect it from one company at a time, so all ` +
-    `${companies.length} of its connections stop at once: ${joinItems(connectionItems(companies))}. ` +
+    `Disconnect ${app} from every company? Taska can’t disconnect it from one company at a time, so ${stop} ` +
+    `stop at once: ${joinItems(connectionItems(companies))}. ` +
     "It will need your permission to connect again."
   );
 }
@@ -174,6 +175,8 @@ export const TOKEN_FOREIGN_TEXT =
 /** The codes that close the tab's company (§4.35): the session layer says it, the dialog does not. */
 const CLOSING: ReadonlySet<string> = new Set(["MEMBERSHIP_INACTIVE", "TENANT_MISMATCH", "TENANT_REQUIRED", "TENANT_NOT_FOUND"]);
 
+const PRE_REPLAY: ReadonlySet<string> = new Set(["SESSION_REQUIRED", "SCOPE_DENIED", "MFA_REQUIRED"]);
+
 export interface TenantTokenRefusal {
   text: string;
   /** The server's words — only after a 5xx or a 408 (§4.38 precedent: a B2B title may say «tenant»). */
@@ -220,6 +223,11 @@ export function tenantTokenRefusal(
         ? "Your account has reached its limit of active tokens — every token you have counts, whatever its company. Revoke any one to create another."
         : `Your account has reached its limit of ${limit} active tokens — every token you have counts, whatever its company. Revoke any one to create another.`,
     );
+  }
+  // A retry follows an attempt whose answer never came: the refusals the server
+  // checks before its replay cannot say that attempt made nothing.
+  if (context.retry && ((code !== null && PRE_REPLAY.has(code)) || status === 401)) {
+    return { text: TOKEN_UNKNOWN_TEXT, serverWords: null, open: true };
   }
   if (code === "INVALID_STATE") return closed(context.retry ? TOKEN_UNSHOWABLE_TEXT : TOKEN_NOT_CREATED_TEXT);
   if (code === "VALIDATION_FAILED") return closed(TOKEN_INVALID_TEXT);
