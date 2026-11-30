@@ -2226,8 +2226,8 @@ Everything below is the entry as it stood, in the past tense.
   - Sign-out revokes the tab's tenant session and drops the global record locally; the global family and sibling
     tabs' families stay live until expiry. Removal: ask A4 on TAS-315.
   - Provider sign-in hidden under the flag. Removal: ask A8 on TAS-315.
-  - Access-token create hidden under the flag; list and revoke kept. Removal: TAS-509 (createTenantPersonalToken,
-    TAS-463).
+  - ~~Access-token create hidden under the flag; list and revoke kept.~~ Removed by TAS-509: a token is issued for
+    the tab's company through createTenantPersonalToken — see «TAS-509».
   - Refusals read from Problem (`code`, `requestId`, `reasons`) and from the legacy envelope's `details.reason`.
     Removal: ask A6 on TAS-316.
   - GLOBAL_ADMIN: either sign-in answer (200 `MfaChallenge`, 403 `MFA_REQUIRED`) ends in a "not in this version"
@@ -2548,6 +2548,77 @@ Everything below is the entry as it stood, in the past tense.
 - **Turning the flag on** additionally needs TAS-333, TAS-473, TAS-480 and TAS-314 on the gateway and **asks A31, A32,
   A34, A35 and A36 answered**; a platform that runs with the read flag off (default on, D82) also needs A42, or its
   owners cannot pick a transfer recipient and its members cannot reach Leave under a pause.
+- **Removal:** delete with the flag, after the probe.
+
+### TAS-509: access tokens and app connections bound to one company ship ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` — the operation and its schemas are identical at develop
+  `758f8fc6` and `a0499412`; TAS-537 re-pins the copy to `a0499412`; not in `openapi.yml`): `POST
+  /api/v1/account/tenant-tokens` (createTenantPersonalToken, with the tab's company session and an `Idempotency-Key`).
+  Reused from `openapi.yml` (`a0499412`): `GET` / `DELETE /users/me/access-tokens[/{tokenId}]` and `GET` / `DELETE
+  /users/me/connected-apps[/{appId}]` — with either web session, outside a company with the account session (§4.45
+  `/account`); `GET /tenants` (names, the account client's cache). **Not called:** `POST
+  /api/v1/auth/tenant-oauth-consents` (approveTenantOAuthGrant — no handoff from the consent page exists, TAS-543; the
+  company step is TAS-544) and `GET /tenants/{tenantId}/capabilities` (its answer never carries `pat.create`, ask K7).
+  Backend: TAS-463 and TAS-498 are gRPC only and off by default; their REST routes are "separate work (TAS-316/317)"
+  (develop `docs/b2b/tenant-personal-tokens-implementation.md`, `tenant-oauth-grants-implementation.md`); no open PR.
+  Asks K1–K7, K9, K10 in [TAS-542](https://jira.ozero.dev/browse/TAS-542), K2 and K8 in
+  [TAS-543](https://jira.ozero.dev/browse/TAS-543).
+- **Observed (2026-11-20, no token):** `POST /api/v1/account/tenant-tokens` 404 "No static resource" (rids
+  `31cc0752-a642-4b66-be30-ebca24c70369`, `c8d1cb57-d507-41d5-8c46-c26718a6ac91`); `POST
+  /api/v1/auth/tenant-oauth-consents` the same (`141b791c-d320-4dd9-8560-da3e6eb38083`,
+  `cdaf73e2-544e-4943-b32a-04a4eca14e9d`); controls 401: access tokens `d5718dfa-8246-44f3-a597-39e20c47f7e4`,
+  connected apps `4674cc4f-52e7-48aa-94c9-aa614ed1b8bf` / `45c4476d-268e-4f68-a351-68851e87b9a8`, capabilities
+  `e4edddbf-6638-4b5c-8272-33d68d0b3259`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): unchanged, nothing here is called.
+- **What the UI assumes where the contract is silent — each removable:**
+  - REST reads an undeclared optional `tenantId` on `PersonalAccessTokenDto` and `ConnectedAppDto` — the frontend's
+    proposal; absent → the row names no company («Company: Not stated»), never the tab's company and never every
+    company. On today's gateway every row is such a row; the client cannot tell an old unbound token from a company
+    token whose company the server left out. Removal: K3, K5 (TAS-542).
+  - Create token is offered to every member for the tab's company; no capability is read and the server refuses on
+    submit (`FREE_PERSONAL_API_TOKENS` defaults to false, so FREE companies refuse). The story's "new operations follow
+    capabilities" is unmet. Removal: K7 (TAS-542).
+  - Disconnect is app-wide on both implementations, as the gateway contract says; a row naming a company disconnects
+    the app in every company, and the confirmation names each connection. `?tenantId=` is never sent: the gateway
+    neither binds it nor rejects it, so it would silently widen to every company. Removal: K6 (TAS-542).
+  - The `Idempotency-Key` lives in the dialog's memory only; 409 `INVALID_STATE` on a retry with the same key reads as
+    "created, value no longer shown" (the secret replay window is 60 s, contracts §7); `QUOTA_EXCEEDED` is the
+    account-wide cap with the number taken from the list's `policy.maxActiveTokens` (`Problem` carries no details);
+    lifetimes are the policy capped at 90, or 7 / 30 / 90 without one (`expiresInDays` is required here).
+  - The created row is placed from `PersonalToken`, which has no `tokenPrefix` or `lastUsedAt` (`""` and "never used"
+    until the next read). Removal: K4 (TAS-542).
+  - Company names come from the account's company list; an id missing from a fully read list is "a company you can't
+    open" (the list omits SUSPENDED and REMOVED memberships and DELETED companies), and no name is printed without a
+    full read.
+  - Settings is per company (`/c/:companyId/settings`), so list and revoke also live at `/account` with the account
+    session (§4.45): a reader whose last company closed can still revoke.
+- **Found on develop `a0499412`, recorded, not compensated:** auth-service has no `CapabilityEvaluator.Source` bean, so
+  turning `taska.b2b.tenant-tokens` on fails at startup (`TenantPersonalTokenConfiguration.java:43`); `pat.create` is
+  `GLOBAL_SELF` / `ACCOUNT`, so pause, block, payment and lifecycle never refuse it; capabilities cover only TENANT and
+  TENANT_FINANCE actions; the blueprint's `x-policy WEB_ACCOUNT` on both operations while the RPCs require a company
+  session; approval needs `read` and accepts a client id up to 2048 characters against the blueprint's 300; the gateway
+  drops `ConnectedApp.tenant_id` and still describes one row per app; legacy `POST /users/me/access-tokens` under a B2B
+  session still issues unbound tokens (so `createAccessToken` stays withheld in this build — contracts §2); `consent.js`
+  reads neither `tenant_required` nor `tenant_grant`; approval checks no MCP availability (`FREE_MCP` false); tokens and
+  grants of a removed member are not revoked until TAS-323; credential refusals may arrive as `SCOPE_DENIED` (A127).
+- **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `MockAccessTokens.ts`,
+  `mockCompanies.ts`; shared server state `taska.mockServer.v6`) — the mock's choices, not the blueprint's behaviour:
+  - createTenantPersonalToken checks in the service's order — body shape 400 → credential (the account session 403
+    `SESSION_REQUIRED`, another company's 403 `TENANT_MISMATCH`) → ACTIVE membership 403 `MEMBERSHIP_INACTIVE` →
+    platform flags 403 `CAPABILITY_DISABLED` with empty `reasons` → name, scopes, lifetime 400 → replay → cap 422
+    `QUOTA_EXCEEDED`. The future gateway may validate the body schema before the credential.
+  - Flags are platform-wide (`PLATFORM-FLAGS.md`): the hook `platformFlags` with `PERSONAL_API_TOKENS` (default true)
+    and `FREE_PERSONAL_API_TOKENS` (default false); FREE is read from the company's plan.
+  - `VALIDATION_FAILED` carries no violations; there is no rate budget, only the `refuseNext` hook (429
+    `RATE_LIMITED` with `retryAfterSeconds`); the replay receipt lives in page memory for 60 s; the cap counts legacy
+    and company tokens, unexpired only.
+  - Token metadata and connections live in the shared server state, so a second tab sees them; never a secret or a
+    hash. Creating a company token sends no notification.
+  - Seeds: company tokens for Anna in two of her companies plus the existing unbound ones; one app connected in two
+    companies plus one unbound connection.
+- **Turning the flag on** additionally needs K1, K3, K5, K6 (K7 for the capabilities criterion), TAS-536, TAS-316/317,
+  the auth-service facts adapter, TAS-323 and A127.
 - **Removal:** delete with the flag, after the probe.
 
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
