@@ -4918,4 +4918,5 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
     see it (frontend-builder, fix round 3).
   - On «Try again» success the status line and then the h1 may both take focus in one commit (the `setPhase` bump and the
     heading bump); it ends on the h1 as §4.46 says, a screen reader may briefly start on the status line (frontend-builder,
-    fix round 3).
+    fix round 3); confirmed by art-director (`focusin`: status line, then h1). Smallest fix: `retry()` sets a ref while its
+    read is out and `setPhase` skips the read-refusal clause while it is set.
