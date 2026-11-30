@@ -2240,8 +2240,8 @@ Everything below is the entry as it stood, in the past tense.
   404, a suspended membership closes its tab. Before TAS-316 and TAS-340 the flag is **unsafe**, not merely early:
   a gateway that issues tenant sessions but does not scope data routes would show the same projects in every
   company's tab, and the UI cannot tell.
-- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v5` since
-  TAS-512; `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
+- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v6` since
+  TAS-508; `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
   narrows "The mock has a session flag but no session enforcement" for the flag-on build only.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `mockCompanies.ts`) — the
   mock's choices, not the blueprint's behaviour; each falls away with the ask named:
@@ -2525,7 +2525,9 @@ Everything below is the entry as it stood, in the past tense.
     epoch moved — a 202 that arrives is honoured. After send, a 401 the session cannot repair, a renewal refusal or an epoch
     move ends on the «couldn't confirm» variant, signed out, with no «not deleted». After a lost answer only a 202 or a
     definite refusal (400, 404, 409, 422, 503 `POLICY_NOT_CONFIGURED`) is drawn as such; the deletion stays open for the life
-    of the document until one comes, an outcome shows, or the reader logs out.
+    of the document until one comes, an outcome shows, or the reader logs out. A session expiry that arrives while the
+    deletion is in flight is held back and, when the send ends with no outcome (202 `FAILED`, a refusal, nothing sent),
+    handed back to the ordinary expiry path.
   - `policyReady: false` → «Taska can't delete accounts yet» before any blocker, and 503 `POLICY_NOT_CONFIGURED` on either
     command the same way (contracts §10).
   - Retention words follow ES_V1 literally: active copies within 30 days; backups deleted within 35 days **of being made**
@@ -2534,8 +2536,9 @@ Everything below is the entry as it stood, in the past tense.
   - The account-scope door `/delete-account` (from `/companies`) runs the same three calls with the account session, so a
     reader with no company, or only suspended or closed ones, can reach deletion (WEB_ACCOUNT has no company gate; D249).
   - Sibling tabs reach `/login` through the existing session channel and its «Your session expired» note; no signal says why.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the TAS-527 accounts store `taska.mockAccounts.v1`
-  gains `deleted` and a challenge `purpose`, tolerant of old records):
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the server record goes to `taska.mockServer.v6` for
+  the new seed; the TAS-527 accounts store `taska.mockAccounts.v1` gains `deleted` and a challenge `purpose`, tolerant of old
+  records):
   - Who blocks: the owner of a company in any lifecycle but DELETED (A156); the only ACTIVE TENANT_ADMIN of a non-DELETED
     company. Ids in (createdAt, id) order, a sample of at most 1000, `hasMore` when either list exceeds it.
   - Both commands re-check: owner → 409 `OWNER_MEMBERSHIP_PROTECTED` first, then 409 `LAST_ADMIN`; a blocker 409 leaves the
