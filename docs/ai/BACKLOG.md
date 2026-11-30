@@ -4913,3 +4913,9 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
     ring full would change all of them at once (art-director, re-verdict on `58acf7c`).
   - While a picked-up start is being read the attachments checkbox was changeable — fixed in the B2 round; the guard's
     note is kept here only as the record (api-contract-guard follow-up on `58acf7c`).
+  - Focus on a copy-id inside a closed or denied slot notice (under the status line) is still lost when a return-to-tab
+    read answers and clears the slot: the slot changes through `setSlot`, not `setPhase`, so the round-3 focus rule does not
+    see it (frontend-builder, fix round 3).
+  - On «Try again» success the status line and then the h1 may both take focus in one commit (the `setPhase` bump and the
+    heading bump); it ends on the h1 as §4.46 says, a screen reader may briefly start on the status line (frontend-builder,
+    fix round 3).
