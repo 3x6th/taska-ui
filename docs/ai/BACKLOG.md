@@ -4908,3 +4908,8 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
     into A152's answer (api-contract-guard).
   - The mock's id check accepts lowercase UUIDs only (`MockTenantServer.ts:587`), the client any case — harmless while
     the mock issues lowercase (api-contract-guard).
+  - §4.1's `.58` recipe (opacity on the whole button) also dims the focus ring on focusable `aria-disabled` controls —
+    §4.27, §5.8 «Send new link», §4.46 (ring to `--bg` 2.60 light / 2.42 dark at .58); a colour-fade alternative that keeps the
+    ring full would change all of them at once (art-director, re-verdict on `58acf7c`).
+  - While a picked-up start is being read the attachments checkbox was changeable — fixed in the B2 round; the guard's
+    note is kept here only as the record (api-contract-guard follow-up on `58acf7c`).
