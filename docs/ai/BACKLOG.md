@@ -4832,3 +4832,16 @@ Rulings in `docs/ai/reviews/TAS-527-*.md` (git-ignored); divergence in `API-DIVE
   drops `from` the same way. Fix: pass `from` into `SignupPanel` and carry it in the Link's state.
 - **Name and Email typed on Create account are lost when the link is taken** — the screen remounts on /invite
   and Back remounts /login (release-reviewer residual). Same root as «Back lands on Sign in» above.
+
+### Left by TAS-508 build (account deletion, B2B blueprint `758f8fc6` = develop `d2d9a55d` for these routes, 2026-11-30)
+
+Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-508»; design §4.47.
+
+- **Sibling tabs after a deletion** land on `/login` with «Your session expired. Sign in to continue.» — say «signed out
+  because your account is being deleted» there needs a data-carrying signal beside `taska.webSession` (art-director N2).
+- **TAS-527's email and password rows have no door outside a company**, the gap `/delete-account` closes for deletion
+  (api-contract-guard B2, art-director N5).
+- **The code step's acknowledgement row** is 44 at ≤820 in CSS but no e2e probes it; only the blocked state's targets are probed.
+- **A lost deletion stays open for the life of the document** (any later unrepairable 401 lands on «couldn't confirm»);
+  revisit when A153 or A154 is answered.
+- **Telegram for the code** waits for A152 (a channels read); **the financial-documents contact** for A158.
