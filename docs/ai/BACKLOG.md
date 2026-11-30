@@ -4849,3 +4849,10 @@ Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVE
   (api-contract-guard build note 1); add it as the page's reference line.
 - **No mock hook applies a deletion and then answers 5xx** — the «unknown but landed» branch is covered by unit tests only
   (api-contract-guard NB1, optional part).
+- **«The server could not be reached» heads answered 408/5xx too** — the cause is wrong when the gateway did answer (its words
+  and id sit under it); art-director's call on «Taska couldn't confirm the result, so…» for the answered case (guard re-verdict
+  note 1).
+- **A sibling tab signing in as another account mid-deletion** — `/account-deleted` signs out the shared record, which is then the
+  other account's; sign out only if `currentAccountId()` still names the sender (guard re-verdict note 3, rare).
+- **TAS-527's email and password commands draw a 5xx as «not changed»** — the same deadline → 503 mapping (A160) makes that
+  unknown; reversible, so lower stakes (guard re-verdict note 2).
