@@ -4385,13 +4385,16 @@ h1 {
 }
 
 /* In flight (§4.1): no fade, the progress cursor, the label as it was — the
-   checkbox included. A refused start's wait: no fade either, but nothing is
-   in progress. */
+   checkbox included. A 429's wait — Start after a refused start, «Try again»
+   after a refused read — is §4.1's other look, unavailable after a press
+   (§4.27's timed resend, §5.8's «Send new link»): `button:disabled`'s by hand.
+   Focus stays on it; when the wait ends it returns to full opacity, silently. */
 .company-export [aria-disabled="true"] {
   cursor: progress;
 }
 
 .company-export .is-waiting[aria-disabled="true"] {
+  opacity: 0.58;
   cursor: not-allowed;
 }
 

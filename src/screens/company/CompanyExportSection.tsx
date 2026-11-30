@@ -364,7 +364,12 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
   // A start that was out when this section mounted (it began before a
   // remount): when it ends, its 202 is in the record — read it as an arrival.
+  // Until that read settles the start is still in flight (guard N2): Start
+  // stays `aria-disabled` and a press sends nothing — not a second create
+  // under a new key while the first one's export is being read.
   const wasCreating = useRef(creating);
+  const [pickingUp, setPickingUp] = useState(false);
+  const pickUp = useRef(false);
   useEffect(() => {
     const was = wasCreating.current;
     wasCreating.current = creating;
@@ -373,7 +378,12 @@ function CompanyExport({ companyId }: { companyId: string }) {
     if (found === null || found.exportId === following.current) return;
     following.current = found.exportId;
     setRecord({ exportId: found.exportId, includeAttachments: found.includeAttachments });
-    void firstRead(found.exportId);
+    pickUp.current = true;
+    setPickingUp(true);
+    void firstRead(found.exportId).then(() => {
+      pickUp.current = false;
+      if (mounted.current) setPickingUp(false);
+    });
   }, [companyId, creating, firstRead, meId]);
 
   /* ------------------------------------------------------------- the poll */
@@ -430,6 +440,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
         case "gone":
           live = false;
           goneNow(exportId);
+          // Nobody pressed for it, and focus is not on the line: say it (§4.46).
+          say(GONE_STATUS);
           return;
         case "closed":
         case "denied":
@@ -459,7 +471,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [goneNow, poll, read, showAnswer]);
+  }, [goneNow, poll, read, say, showAnswer]);
 
   /** A read nobody pressed for — the boundary's, a return to the tab after a content refusal. */
   const backgroundRead = useCallback(
@@ -472,13 +484,16 @@ function CompanyExport({ companyId }: { companyId: string }) {
         return;
       }
       const refusal = readRefusal(result.error, companyName.current);
-      if (refusal.kind === "gone") goneNow(exportId);
-      else if (refusal.kind === "closed" || refusal.kind === "denied") {
+      if (refusal.kind === "gone") {
+        goneNow(exportId);
+        // Nobody pressed for it: said, as the poll's 404 is (§4.46).
+        say(GONE_STATUS);
+      } else if (refusal.kind === "closed" || refusal.kind === "denied") {
         setSlot({ kind: refusal.kind, error: result.error, note: refusal.note, at: Date.now() });
       }
       // Anything else changes nothing on screen, as one failed poll does not.
     },
-    [follow, goneNow, read, showAnswer],
+    [follow, goneNow, read, say, showAnswer],
   );
 
   // READY on an open page (§4.46): one read once the local clock passes
@@ -528,20 +543,34 @@ function CompanyExport({ companyId }: { companyId: string }) {
     const onVisible = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", onVisible);
-      void (lastShown.current === null ? firstRead(closedId) : backgroundRead(closedId));
+      if (lastShown.current !== null) {
+        void backgroundRead(closedId);
+        return;
+      }
+      // A return to the tab is a read nobody pressed for: its 404 is said (§4.46).
+      void firstRead(closedId).then((outcome) => {
+        if (outcome === "gone") say(GONE_STATUS);
+      });
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [backgroundRead, closedAt, closedId, firstRead]);
+  }, [backgroundRead, closedAt, closedId, firstRead, say]);
 
-  // A first read refused 429: «could not be loaded» until its wait is over, then one more read.
+  // A first read refused 429: «could not be loaded» until its wait is over, then
+  // one more read. «Try again» is held for the wait (guard N3): a press in it
+  // would only be refused the same way.
   const waitedAt = phase.kind === "refused" && phase.waitSeconds !== null ? phase.at : null;
   const waitSeconds = phase.kind === "refused" ? phase.waitSeconds : null;
+  /** The refusal (by its `at`) whose wait is over. */
+  const [waitedOut, setWaitedOut] = useState<number | null>(null);
+  const retryWaiting = waitedAt !== null && waitedOut !== waitedAt;
   useEffect(() => {
     if (waitedAt === null || waitSeconds === null) return;
     const exportId = following.current;
-    if (exportId === null) return;
-    const timer = window.setTimeout(() => void firstRead(exportId), waitMs(waitSeconds));
+    const timer = window.setTimeout(() => {
+      setWaitedOut(waitedAt);
+      if (exportId !== null) void firstRead(exportId);
+    }, waitMs(waitSeconds));
     return () => window.clearTimeout(timer);
   }, [firstRead, waitSeconds, waitedAt]);
 
@@ -557,7 +586,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   /** «Try again» of a first read that failed: whole — focus on the heading; failed again — the notice anew, focus kept. */
   const retry = async () => {
     const exportId = following.current;
-    if (retrying || exportId === null) return;
+    if (retrying || retryWaiting || exportId === null) return;
     setRetrying(true);
     const outcome = await firstRead(exportId);
     if (!mounted.current) return;
@@ -613,7 +642,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   /** Start (§4.46 «Старт»): one key per press, the same one only after no answer and an untouched checkbox. */
   const start = async () => {
     // In flight a press asks nothing more — also a second one in the same task, before the re-render.
-    if (creating || waiting || ownStart.current) return;
+    if (creating || waiting || ownStart.current || pickUp.current) return;
     // The previous refusal goes in the frame of the press.
     setStartNote(null);
     const prior = unanswered.current;
@@ -656,7 +685,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   const pressDownload = () => {
     if (shown === null || shown.state !== "READY" || inFlight) return;
     setDownloadNote(null);
-    startExportDownload(companyId, shown.id, exportFileName(company, shown.createdAt));
+    startExportDownload(companyId, shown.id, exportFileName(company, shown.createdAt), meId);
   };
 
   const cancel = () => {
@@ -668,10 +697,11 @@ function CompanyExport({ companyId }: { companyId: string }) {
   // also one that came while the section was not mounted.
   const settledDownload = (settledOne: SettledDownload) => {
     const { exportId, outcome } = settledOne;
-    // Only of the export this section follows, or of the record its arrival is
-    // about to read (N2): never of one a new start replaced, never of an
-    // export this account's record does not name — another account's.
-    if ((following.current ?? record?.exportId ?? null) !== exportId) return;
+    // Only this account's download (N2): another account's in the same tab is
+    // never told here. Its save or Cancel is said even after a new start took
+    // its export's place, and a refusal whose follow-up read forgot the
+    // record while nobody was here is still shown on return (N4).
+    if (settledOne.userId !== meId) return;
     const backToDownload = () => {
       if (cancelFocused.current) {
         cancelFocused.current = false;
@@ -685,6 +715,9 @@ function CompanyExport({ companyId }: { companyId: string }) {
       backToDownload();
       return;
     }
+    // A refusal of an export no longer followed — a new one took its place — is not this page's to say.
+    // With none followed (its follow-up read forgot the record), it is told for the export it was of.
+    if (following.current !== null && following.current !== exportId) return;
     const reading = downloadRefusal(outcome.error, company);
     if (reading.kind === "shell") return;
     const keep = (text: RefusalNote) => {
@@ -766,8 +799,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
                 <RefusalNotice error={phase.error} key={phase.at} note={phase.note} />
                 {phase.reading === "failed" ? (
                   <button
-                    aria-disabled={retrying || undefined}
-                    className="secondary-button compact-button company-export-retry"
+                    aria-disabled={retrying || retryWaiting || undefined}
+                    className={`secondary-button compact-button company-export-retry${retryWaiting && !retrying ? " is-waiting" : ""}`}
                     onClick={() => void retry()}
                     type="button"
                   >
@@ -883,8 +916,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
             </label>
             <div className="company-export-start-row">
               <button
-                aria-disabled={creating || waiting || undefined}
-                className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating ? " is-waiting" : ""}`}
+                aria-disabled={creating || pickingUp || waiting || undefined}
+                className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating && !pickingUp ? " is-waiting" : ""}`}
                 onClick={() => void start()}
                 type="button"
               >
@@ -901,7 +934,8 @@ function CompanyExport({ companyId }: { companyId: string }) {
           </div>
         ) : null}
 
-        <p className="company-export-note">{EXPORT_NOTE}</p>
+        {/* Not until `["me"]` has answered (§4.46): the lead alone, never a page that looks empty. */}
+        {phase.kind !== "waiting" ? <p className="company-export-note">{EXPORT_NOTE}</p> : null}
 
         {/* One persistent region, a node per sentence (§5.6): mounted with the
             section, so a screen reader is already listening when it speaks. */}

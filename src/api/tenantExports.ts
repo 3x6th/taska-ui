@@ -53,19 +53,24 @@ export interface DownloadExportOptions {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
+/** A UUID, any case — the blueprint's `Export.id`, and the only export id the record keeps (ruling 3). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isExportId = (value: string) => UUID.test(value);
+
 /**
  * One wire `Export`, or `null` for an answer that holds no export — no usable
- * `id`, or no `state` at all (a field the schema requires, and without which
- * there is nothing to say about it). A state outside the dictionary is kept as
- * its string; a `sizeBytes` that is not the shared decimal and an instant
- * `Date` cannot read are dropped.
+ * `id` (none, or not a UUID), or no `state` at all (a field the schema
+ * requires, and without which there is nothing to say about it). A state
+ * outside the dictionary is kept as its string; a `sizeBytes` that is not the
+ * shared decimal and an instant `Date` cannot read are dropped.
  */
 export function toExport(wire: unknown): Export | null {
   if (typeof wire !== "object" || wire === null) return null;
   const row = wire as Record<string, unknown>;
   const id = text(row.id);
   const state = text(row.state);
-  if (id === null || state === null) return null;
+  // An id that is not a UUID could never be remembered: not followed or polled either (api-contract-guard, build review).
+  if (id === null || !isExportId(id) || state === null) return null;
   return {
     id,
     tenantId: text(row.tenantId),
@@ -94,10 +99,6 @@ export function ofExport(answer: Export, exportId: string): Export {
   if (answer.id !== exportId) throw new ForeignExportAnswerError();
   return answer;
 }
-
-/** A UUID, any case — the only export id the record keeps of a 202 (ruling 3). */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isExportId = (value: string) => UUID.test(value);
 
 /* ---------------------------------------- the export this browser remembers */
 
@@ -213,7 +214,16 @@ export function forgetAllTenantExportRecords(storage: Storage): void {
   } catch {
     // A storage that refuses kept nothing.
   }
-  for (const listener of [...forgottenListeners]) listener();
+  // Called inside sign-out, an expired session and another account's arrival:
+  // each listener on its own, so one that throws neither stops the others nor
+  // leaves the account half signed out (api-contract-guard N1).
+  for (const listener of [...forgottenListeners]) {
+    try {
+      listener();
+    } catch {
+      // A listener's fault never stops the account boundary.
+    }
+  }
 }
 
 /* ------------------------------------------------------- the download's abort */

@@ -1552,6 +1552,43 @@ describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
     heard.stop();
   });
 
+  it("signing in as another account over a live one forgets them and tells the boundary; the same account again does not (N5)", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
+    await client.signIn({ email: "a@example.com", password: "x" });
+    expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
+    transport.startWebSession.mockResolvedValueOnce({ ...accessSession("account-session-b", "g5"), userId: "user-b" });
+    await client.signIn({ email: "b@example.com", password: "x" });
+    expect(exportKeys(local)).toEqual([]);
+    expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("a boundary listener that throws neither stops sign-out half-way nor the listeners after it (guard N1)", async () => {
+    const { client, local } = await inNorthwind();
+    const throwing = onTenantExportRecordsForgotten(() => {
+      throw new Error("a listener that throws");
+    });
+    const heard = boundary();
+    await expect(client.signOut()).resolves.toBeUndefined();
+    throwing();
+    heard.stop();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(exportKeys(local)).toEqual([]);
+    expect(client.hasSession()).toBe(false);
+    expect(heard.told()).toBe(1);
+  });
+
+  it("a 202 whose id is not a UUID holds no export, as one with no id: the create fails and nothing is followed", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.createTenantExport.mockResolvedValueOnce({ id: "export-1", tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-2")).rejects.toThrow("The answer held no export.");
+    transport.createTenantExport.mockResolvedValueOnce({ tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-3")).rejects.toThrow("The answer held no export.");
+  });
+
   it("all three go with the tab's company session; the create's body field by field, the key the caller's", async () => {
     const { client, transport } = await inNorthwind();
     await expect(client.createTenantExport(NORTHWIND, { includeAttachments: true }, "key-1")).resolves.toMatchObject({ id: EXPORT_ID, state: "QUEUED" });

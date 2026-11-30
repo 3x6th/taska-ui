@@ -67,9 +67,11 @@ describe("toExport (ruling 8)", () => {
     expect(toExport({ id: ID, state: "QUEUED" })).toMatchObject({ tenantId: null, createdAt: null, expiresAt: null, sizeBytes: null });
   });
 
-  it("is no export without an id or a state", () => {
+  it("is no export without an id or a state — or with an id that is not a UUID", () => {
     expect(toExport({ state: "READY" })).toBeNull();
     expect(toExport({ id: "", state: "READY" })).toBeNull();
+    expect(toExport({ id: "export-1", state: "READY" })).toBeNull();
+    expect(toExport({ id: ID.toUpperCase(), state: "READY" })?.id).toBe(ID.toUpperCase());
     expect(toExport({ id: ID })).toBeNull();
     expect(toExport(null)).toBeNull();
     expect(toExport("READY")).toBeNull();

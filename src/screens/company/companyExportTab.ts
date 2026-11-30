@@ -114,6 +114,8 @@ export interface DownloadEntry {
 /** A download that ended — handed to the company's mounted section once, or kept until one mounts. */
 export interface SettledDownload {
   exportId: string;
+  /** The account that pressed Download (`["me"]`'s id then): only its section is told (N2, N4). */
+  userId: string | null;
   outcome: DownloadOutcome;
 }
 
@@ -162,9 +164,10 @@ export function rememberedExport(companyId: string, userId: string) {
  * nothing. Read whole into memory (ask A158b), then saved by the browser under
  * `fileName` (`saveBlob`). A refusal that is a 403 naming no closed content,
  * or a 404, is followed by one `getTenantExport` that decides what it was; a
- * 404 there forgets the record.
+ * 404 there forgets the record. The outcome carries `userId`, the account that
+ * pressed: a section of another account is never told it.
  */
-export function startExportDownload(companyId: string, exportId: string, fileName: string): void {
+export function startExportDownload(companyId: string, exportId: string, fileName: string, userId: string | null): void {
   const key = downloadKey(companyId, exportId);
   if (downloads.has(key)) return;
   const controller = new AbortController();
@@ -196,7 +199,7 @@ export function startExportDownload(companyId: string, exportId: string, fileNam
     controllers.delete(key);
     if (!downloads.has(key)) return;
     // A moved context: the company is not the tab's any more, and nothing is said here.
-    if (outcome !== null) tell(companyId, { exportId, outcome });
+    if (outcome !== null) tell(companyId, { exportId, userId, outcome });
     put(key, null);
   };
 

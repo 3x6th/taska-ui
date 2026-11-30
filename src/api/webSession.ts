@@ -611,6 +611,9 @@ export class WebSessionClient {
         if (previous) void this.revokeQuietly(owned.record.tenantSessionId, previous, false);
       }
       this.removeTab();
+      // Another account over a live one is the account's boundary too (TAS-505, §4.46 «Память»):
+      // the exports this browser remembers were the previous account's.
+      if (previous !== null && previous.userId !== session.userId) forgetAllTenantExportRecords(this.local);
       this.removeItem(this.local, LEGACY_ACCESS_TOKEN_KEY);
       this.removeItem(this.local, LEGACY_REFRESH_TOKEN_KEY);
       this.writeAccount({
