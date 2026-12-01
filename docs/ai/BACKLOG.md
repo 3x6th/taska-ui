@@ -5476,3 +5476,5 @@ into the fix round.
 - **Two near-twin binary readers in `RestTaskaApi`:** `transmitDocument` (TAS-514 invoice PDF, no-store) and
   `transmitBinary` (TAS-505 export zip, progress). Different purposes; a possible consolidation (release-reviewer N1, #136
   merge, 2026-12-01). Cyberdyne's mock ids were changed in that merge (they collided with Pied Piper and Globex ARC).
+- **`e2e/companies-export.spec.ts` ~28 hard-codes `taska.mockServer.v15`** instead of importing `MOCK_SERVER_KEY` as the
+  billing / plan-change / wire specs now do; the next key bump breaks it (loudly). release-reviewer N1, #137 merge, 2026-12-01.

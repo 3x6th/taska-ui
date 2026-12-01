@@ -2803,7 +2803,7 @@ Everything below is the entry as it stood, in the past tense.
     supply»), created 49 days before the seed; invoices 00951 (previous period, ended) and 00952 (current, ends in ~12
     days) without moving `invoiceSeq`; a WON dispute on 00951's payment, an OPEN one on 00952's (sets
     `PAYMENT_DISPUTE`), autopay DISABLED; one SUBSCRIPTION_FULL PSP refund REJECTED BILLING_ERROR with `decidedAt`.
-    Umbrella, Stark, Cyberdyne and Northwind are not reseeded.
+    Umbrella, Stark, Cyberdyne and Northwind are not changed by the seed.
   - **Payment facts and periods**, never on the wire: one fact per settled invoice for its whole allocation, however
     many receipts made it up (seeded only for Cyberdyne 00902 and Soylent 00951/00952; other seeded PAID invoices have
     none, so the new hooks ignore them); each grants a 30-day period ending at the `paidThrough` its settlement set; a
