@@ -2322,8 +2322,8 @@ Everything below is the entry as it stood, in the past tense.
   404, a suspended membership closes its tab. Before TAS-316 and TAS-340 the flag is **unsafe**, not merely early:
   a gateway that issues tenant sessions but does not scope data routes would show the same projects in every
   company's tab, and the UI cannot tell.
-- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v7` since
-  TAS-508 (the 2026-12-01 merge train); `v6` in TAS-524, `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
+- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v8` since
+  TAS-529 and `v7` in TAS-508 (both in the 2026-12-01 merge train); `v6` in TAS-524, `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
   narrows "The mock has a session flag but no session enforcement" for the flag-on build only.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `mockCompanies.ts`) — the
   mock's choices, not the blueprint's behaviour; each falls away with the ask named:
@@ -2754,8 +2754,10 @@ Everything below is the entry as it stood, in the past tense.
   chips are `aria-pressed` with a decorative avatar (no duplicated name).
 - **Compensation: none.** The mock's marks and fixtures are behind `VITE_TASKA_TENANTS`; the reading of the mark is not
   (see above).
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts` / `MockTaskaApi.ts`, `taska.mockServer.v5`, no
-  `ServerState` change): the static tombstone `MOCK_DELETED_ACCOUNT_ID` (never in `users`, never named, its Initech membership
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts` / `MockTaskaApi.ts`; `taska.mockServer.v8` since the
+  2026-12-01 merge train, because the seed persists the tombstone's REMOVED Initech membership a v7 record lacks; an account
+  deleted through TAS-508's «Delete account» is drawn as deleted too; the company activity log keeps a name as it was
+  written — whether the backend's audit keeps it is ask A125): the static tombstone `MOCK_DELETED_ACCOUNT_ID` (never in `users`, never named, its Initech membership
   REMOVED) is the reporter, a comment and a work log author, an attachment's uploader, a history actor and an ASSIGNED
   participant on Initech's HLP-3, beside an «Unknown»; the wire is `{id, deleted: true, displayName: "Deleted user",
   avatarUrl: null}`, never an email (field name and string invented, A120, A121). The hook `deletedAccounts: [{userId,

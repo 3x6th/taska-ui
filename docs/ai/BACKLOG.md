@@ -5167,3 +5167,8 @@ Rulings in `docs/ai/reviews/TAS-529-*.md` (git-ignored); divergence in `API-DIVE
   (`BoardScreen.tsx` ~7948-7953); one unit test: a stale named member who is a marked watcher isn't offered as a chip
   (release-reviewer re-verdict note 1).
 - **The deleted company row renders an empty `<p class="company-member-line">`** (height 0) — return `null` (art-director, optional).
+- **`MockTaskaApi.ts` `tombstoneAccount` (~4425–4433) still says the mock «asserts nothing» about drawing a deleted
+  author** — since the #140 merge the companies mock draws an account deleted through TAS-508 as deleted
+  (`deletedAccountIds()`). Comment only (release-reviewer, #140 merge, 2026-12-01).
+- **The company activity log names a deleted account as it was when each record was written.** Whether it should say
+  «Deleted user» there is a product question tied to ask A125 (frontend-builder, #140 merge).
