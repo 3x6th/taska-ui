@@ -1,4 +1,4 @@
-import { Building2, Gauge, ScrollText, Users } from "lucide-react";
+import { Building2, FolderDown, Gauge, ScrollText, Users } from "lucide-react";
 import type { AreaSection } from "../../components/SectionArea";
 
 /** The Company zone's own address (TAS-522, DESIGN.md §5.10): it only redirects into General. */
@@ -6,26 +6,29 @@ export const COMPANY_ZONE = "/company";
 
 /**
  * The company's log («Activity», TAS-524, §4.41) — `ScrollText`, the Audit's
- * icon (§5.8). Always the last section: the ones to come stand between Plan
- * and it, as Audit is last in the administration's rail.
+ * icon (§5.8). Always the last section: Export and the ones to come stand
+ * between Plan and it, as Audit is last in the administration's rail.
  */
 export const ACTIVITY_SECTION: AreaSection = { id: "activity", label: "Activity", path: "/company/activity", icon: ScrollText };
 
 /**
  * The sections of the Company zone (TAS-522, DESIGN.md §5.10), the B2B build
  * only: first the company itself («General», TAS-504, §4.39), then its people
- * («Members», TAS-502, §4.38), then its plan («Plan», TAS-512, §4.40), and
- * last its log («Activity», TAS-524, §4.41); the sections to come stand
- * between Plan and Activity. One list feeds the rail and the heading; the
- * routes in `App` name the same paths. Every role of the company sees the
- * first three — what a reader may change is each section's own business —
- * and the rail draws «Activity» only for a reader the tab knows to be its
- * owner or an Admin, or while it is open (`railSections`).
+ * («Members», TAS-502, §4.38), then its plan («Plan», TAS-512, §4.40), then
+ * its data out («Export», TAS-505, §4.46 — `FolderDown`: `Download` is an
+ * attachment's, `Database` Admin › Data's), and last its log («Activity»,
+ * TAS-524, §4.41); the sections to come stand between Export and Activity.
+ * One list feeds the rail and the heading; the routes in `App` name the same
+ * paths. Every role of the company sees the first four — what a reader may
+ * change is each section's own business — and the rail draws «Activity» only
+ * for a reader the tab knows to be its owner or an Admin, or while it is open
+ * (`railSections`).
  */
 export const companySections: readonly AreaSection[] = [
   { id: "general", label: "General", path: "/company/general", icon: Building2 },
   { id: "members", label: "Members", path: "/company/members", icon: Users },
   { id: "plan", label: "Plan", path: "/company/plan", icon: Gauge },
+  { id: "export", label: "Export", path: "/company/export", icon: FolderDown },
   ACTIVITY_SECTION,
 ];
 

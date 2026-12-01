@@ -20,9 +20,9 @@ const inertClient = new QueryClient();
  * inside one company. An area with sections on the shared recipe
  * (`SectionArea`), inside the app shell with the same top bar as Settings.
  *
- * No role gate: every member of the company sees General, Members and Plan,
- * and what a reader may change is decided by each section from its own reads
- * (§4.38, §4.39, §4.40) — the server stays the authority. The one exception
+ * No role gate: every member of the company sees General, Members, Plan and
+ * Export, and what a reader may change is decided by each section from its
+ * own reads (§4.38, §4.39, §4.40, §4.46) — the server stays the authority. The one exception
  * is the rail's «Activity» (TAS-524, §4.41, api-contract-guard B6), drawn
  * only for a reader the tab already knows to be the owner or an Admin — and
  * always while its address is open; its address is never gated. A paused or

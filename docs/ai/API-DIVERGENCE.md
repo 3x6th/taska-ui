@@ -2724,6 +2724,136 @@ Everything below is the entry as it stood, in the past tense.
   company; a member gets 403; another company's session is refused; each action appears once after it is done; a filter
   without a match is an empty page.
 
+### TAS-505: the company's work export ships ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, identical for these at `a0499412` — the
+  TAS-537 re-pin changes nothing here; none in `openapi.yml`): `POST /api/v1/tenants/{tenantId}/exports`
+  (createTenantExport, `Idempotency-Key`, body `{includeAttachments, format: "JSON_ZIP"}`, 202 `Export`),
+  `GET …/exports/{exportId}` (getTenantExport), `GET …/exports/{exportId}/content` (downloadTenantExport,
+  `application/zip`). No list operation exists. Not called: `getTenantCapabilities` (gateway `openapi.yml`), which never
+  carries `export.*` (below). Backend: TAS-372 (To Do, no code — only the blueprint and `docs/b2b/contracts/b2b.proto`
+  CreateTenantExport / GetTenantExport / DownloadTenantExport → `stream DownloadChunk`); platform flag `EXPORT`, default
+  true (D101/D102), owner issue-service (`tenant-service/PLATFORM-FLAGS.md:18`). DESIGN.md §4.46.
+- **Observed (2026-11-20, no token):** all three answer 404 "No static resource" — orchestrator 20:07Z: create
+  `b3de6067-43cb-4751-82bf-c353dc052948`, get `13ffc176-1200-4e07-b928-cffa0c136d1c`, content
+  `ea39b1c0-2c53-4175-bc5c-e106c49b9d6c`; api-contract-guard 20:19Z with UUID paths: create
+  `a33de1b7-19b0-490b-b4fa-ae1a78e99d41`, get `61c95d66-3b50-4309-b2de-2f270690e217`, content
+  `323d5165-523c-4ebc-93f0-616a968bb212`; `GET …/capabilities` with a UUID 401 (`d7910ee2-99d6-4999-9609-3db9051fcc7f`,
+  deployed; 503 with a token on the classic profile, TAS-537); control `GET /api/v1/projects` 401
+  (`711aa0b0-8dcd-4e6c-990f-e8409b74f285`). Re-probed at build review, 2026-11-30 12:18Z, no token, UUID paths —
+  unchanged: create 404 `NOT_FOUND` "No static resource" (`fbf27dd8-3962-4667-aa95-66037b3b3014`), get 404
+  (`330105d9-1842-44a9-a8fb-05782edb0bcd`), content 404 (`94a2c058-0810-40a8-8aba-e49a98b367ae`); capabilities 401
+  (`d8fb654f-8adf-4ac7-80f6-53edd109e606`); control `/projects` 401 (`baf9c197-0c09-49ff-9934-cd4b84b01508`).
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): no Export section, none of these is called. On:
+  `RestTaskaApi` calls exactly the blueprint routes through the session layer; on the stand the first action fails
+  with the 404.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - «Start export» is offered to every member and nothing is read before the click; the create refusal decides. D90's
+    «unavailable when the flag is off» is unmet: `getTenantCapabilities` never carries `export.create`. Removal: ask A181.
+  - No role gate although createTenantExport says `x-policy: TENANT_ADMIN_OR_ADMIN_WRITE`: the access matrix, the
+    capability registry in code, D168/D169 and TAS-372 let every member export their permitted subset; 403
+    `SCOPE_DENIED` reads «You can't start an export in {Company}». Removal: ask A180.
+  - The export this browser started is remembered in `localStorage` `taska.tenantExport.v1:{tenantId}`
+    `{v, userId, exportId, includeAttachments}` — written after a 202 whose `tenantId` is the path's or absent
+    (`ofCompany`'s rule; a present other one is rejected) and whose `id` is a UUID, also when the section has unmounted
+    meanwhile; read only for the same account (another account's record, or one this build cannot read — a non-UUID
+    `exportId` included — is removed unread); replaced by the next 202; forgotten on a 404 that names no closing code
+    (`RESOURCE_NOT_FOUND` or any other) of the read or of the download's follow-up read, and — every key at once — on
+    sign-out, session expiry, a sign-in as another account or another account in a sibling tab, where the tab's
+    downloads in flight and their untold outcomes go too (`onTenantExportRecordsForgotten`). The section shows nothing
+    else and never says there are no exports; one started elsewhere, one whose 202 was lost before a reload, or one
+    whose 202 arrived after the tab had left the company (the session layer drops an older context's answer) is
+    invisible. While it is QUEUED or RUNNING, Start is not offered (one remembered export). Removal: ask A182.
+  - A refusal is read by its reasons, then its code: `OWNER_PAUSE` / `PLATFORM_BLOCK` (with `CAPABILITY_DISABLED` or
+    `READ_ONLY`) — content closed; `PENDING_FIRST_PAYMENT` / `PAYMENT_PENDING` — not open yet; `CAPABILITY_DISABLED`
+    without them, on create — new exports switched off (D101). Reads go `{read: true}`, so §4.35's shell rules apply;
+    their success lifts no mark.
+  - Expiry is never computed: at `expiresAt` the section re-reads once (again after 60 s if still READY); a refused
+    download re-reads `getTenantExport` once to tell expired, unavailable and failed apart. Removal: ask A183.
+  - A non-closing 403 on a read is «This export is no longer available to you.» with the record kept and polling
+    stopped; a 404 of the read forgets it. On a download, a non-closing 403 or a 404 is decided by the follow-up read
+    above; still READY, the download's own code words it (`SCOPE_DENIED`: «Your access in {Company} has changed since
+    this export was made…»). Removal: ask A184.
+  - FAILED says only that it failed; no scope is drawn — one sentence for every role (the projects and issues you can
+    open; billing documents are never included); «Attachments» is drawn from the browser's own record of the request.
+    Removal: asks A185, A186.
+  - Create's 409 `INVALID_STATE` and any 422 get the section's own sentence, never the server's words. Removal: ask A187.
+  - The archive is read whole into memory and saved as «{Company} export {UTC date of createdAt}.zip» («Taska export …»
+    without a company name; anything but letters, digits, space, «.», «-» and «_» becomes «-»; at most 80 characters) —
+    the gateway's CORS does not expose `Content-Disposition`, and `blob.type` is not read; `downloadPath` is not read —
+    the path is built from the ids. A 401 renews the company session and asks again from the first byte. Removal:
+    asks A188, A189.
+  - One `Idempotency-Key` per press, re-sent with the same body only after no answer (no status, 408, 5xx — also an
+    answer that held no export or named another company); kept in the section's memory only, so a lost answer then a
+    reload, or leaving the section and coming back, may leave a second job. Removal: ask A182.
+  - The client's own rules: an answer whose `tenantId` differs from the requested company, or whose `id` differs from
+    the requested export, is a failed read (TAS-512); one without `tenantId` is the requested company's (`ofCompany`);
+    one without `id`, with an `id` that is not a UUID, or without `state` holds no export — a failed read, and on a
+    create «couldn't confirm» with the same key on the next press; a state outside the five is drawn as it came and
+    stops the poll; polling at 1, 2, 4, 8 s then every 10 s while QUEUED or RUNNING, one read at a time, paused while
+    hidden, stopped after 5 minutes with «Check again» or after three failures in a row; a 429 waits `Retry-After`
+    (capped at the longest timer) — mid-poll it then goes on, on arrival «could not be loaded» stands with «Try again»
+    held until the wait ends and one read by itself after it; `sizeBytes` kept as a decimal string and drawn with
+    `formatBytes`.
+- **Found on develop (`a0499412`), recorded, not compensated:** no Java implements export; `getTenantCapabilities`
+  answers only TENANT / TENANT_FINANCE actions (`CapabilityEvaluator.java:101-108`, `TenantCapabilities.java:299`) and
+  the gateway answers 503 to any other (`TenantCapabilitiesClient.java`, `validate`), while `export.*` are
+  TENANT_PROJECT_SUBSET (`grpc-common-lib/…/capability/actions.json:833-858`); the shared evaluator refuses a
+  content-closed export `READ_ONLY` with the reason and a flag-off one `CAPABILITY_DISABLED`, the lower-numbered code
+  first and one reason only (`CapabilityEvaluator.java:365, 517-520`; `TenantDecisionFacts.java:309-330`;
+  `GatewayErrorHandler.java:74-88`); CORS exposes `X-Request-Id, ETag, Retry-After` only
+  (`api-gateway/src/main/resources/application.yml:79`). Still so for `export.*` at `d2d9a55d`: TAS-542 added only
+  `pat.create` to the company answer (`TenantCapabilities.companyActions()`, the gateway's `known` set) and
+  `disabledFlags` to the capability.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train —
+  Export bumps nothing: the export store is additive and absent reads as empty; a v6 record missing a required store reseeds):
+  - Order for all three: session (401), WEB_GLOBAL 400 `TENANT_REQUIRED`, `refuseNext`, a non-UUID id 400, another
+    company 403 `TENANT_MISMATCH`, missing or DELETED 404 `TENANT_NOT_FOUND`, PROVISIONING or closed 409 `INVALID_STATE`
+    (outside get/download's listed answers), caller ACTIVE 403 `MEMBERSHIP_INACTIVE`; then create — content gate,
+    receipt, flag, body; get and download — the caller's own export (else 404 `RESOURCE_NOT_FOUND`), content gate,
+    access (403 `SCOPE_DENIED`), and for download READY before `expiresAt` (else 404 `RESOURCE_NOT_FOUND`).
+  - Content gate: `PENDING_FIRST_PAYMENT` always, `OWNER_PAUSE` / `PLATFORM_BLOCK` with `contentReadUnderRestriction:
+    false` — 403 `CAPABILITY_DISABLED` with only those reasons (the mock's content code since TAS-500; develop sends
+    `READ_ONLY`, A2c).
+  - Every ACTIVE member may create (D169); a TENANT_ADMIN's export is recorded company-wide, anyone else's as their
+    projects, never on the wire; a company-wide export of someone demoted since, or one named in `exportAccessLost`,
+    answers 403 `SCOPE_DENIED`.
+  - `exportEnabled` (default true): false refuses a new create 403 `CAPABILITY_DISABLED`, reasons [], after the receipt
+    — a replay of an accepted create still answers its export (D101); reads and downloads ignore it.
+  - QUEUED for `exportStepMs` (default 1200), RUNNING as long again, then READY or `exportOutcome: "FAILED"`;
+    `expiresAt` = first READY + `exportTtlMs` (default 24 h), fixed, on the lifecycle clock; from `expiresAt` the state
+    reads EXPIRED; `sizeBytes` and `downloadPath` only on READY.
+  - Receipts per (actor, company, key): the same body replays the export as it now is; another body 409
+    `IDEMPOTENCY_CONFLICT`; a non-canonical key 400. No 422 and no concurrency limit unless `refuseNext` says so.
+  - The content is a small valid zip of one stored `manifest.json` (format, ids, `createdAt`, `includeAttachments`) as
+    `application/zip` — it lists no projects: the scope (`COMPANY` / `PERMITTED_PROJECTS`) is recorded and only decides
+    `SCOPE_DENIED`, so «a member's archive holds only their projects» is the enabling probe's to show; `sizeBytes` is
+    that zip's length, fixed at READY. `delayMs`, `refuseNext` and `loseAnswer` take `createTenantExport` (committed,
+    then answered like a dropped connection — the same key replays it), `getTenantExport` (read, then the answer
+    dropped) and `downloadTenantExport` — its `delayMs` is spent sending the archive after the checks, half the bytes
+    reported half-way, and a lost one is a body cut off with no status.
+- **Asks** (A180–A189 — first posted as A150–A159, renumbered 2026-11-30 because TAS-508 had taken A150–A160 minutes
+  earlier; posted on TAS-372, A181 also on
+  TAS-497): A180 createTenantExport's x-policy against the matrix and D168/D169 (doc-only); A181 `export.create` knowable
+  before the click (preferred inside A182's answer; or an `export.create` item in the company's capabilities answer
+  with `disabledFlags: [EXPORT]` when the flag is off — the shape TAS-542 gave `pat.create` on develop after this pass's
+  freeze, `b06d16ed`; unverified for a TENANT_PROJECT_SUBSET action without a project target; refinement posted on
+  TAS-372 and TAS-497 2026-11-30); A182 list the caller's own
+  exports (`GET …/exports` → page with optional `create` capability); A183 the code for an expired or not-ready download,
+  state computed at read time, the code for a non-ACTIVE company on get/download; A184 the code for lost access (403
+  `SCOPE_DENIED` own vs 404 another actor's; metadata still readable?); A185 a failure reason on FAILED
+  (`failureCode`, the `Operation.failureCode` precedent); A186 scope on the wire (`includeAttachments` echoed, scope,
+  project count); A187 what create's 409 and 422 mean (does a running export block a new one; replay after the flag goes
+  off); A188 download delivery — (a) `Content-Disposition` in the CORS exposed headers, (b) a single-use download ticket
+  of at most 60 s so the browser streams to disk instead of holding the archive in memory; A189 `downloadPath` defined
+  (present exactly when READY and before expiry, relative to the API origin) or dropped.
+- **Turning the flag on** additionally needs TAS-372's three routes on the gateway and asks A180, A183 and A184
+  answered. The enabling PR carries the stand probe: an admin's export → READY → the zip holds every project; a member's
+  holds only theirs; removing the member from a project refuses their ready archive; flag off → create 403
+  `CAPABILITY_DISABLED` while the ready one still downloads; after `expiresAt` the download is refused (code recorded);
+  the same key twice → the same export id; another member's export id → 404.
+- **Removal:** delete with the flag, after the probe.
+
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
 
 - **Endpoints:** `GET /api/v1/users/me` (`ValidateAccessTokenResponseDto`);

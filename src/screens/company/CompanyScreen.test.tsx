@@ -8,7 +8,7 @@ import { App } from "../App";
 
 /**
  * The Company zone as the app routes it (TAS-522, DESIGN.md §5.10): the area,
- * its three sections and the redirect into General, the old Settings
+ * its sections (four since TAS-505's Export, §4.46) and the redirect into General, the old Settings
  * addresses that lead here, «Manage company» landing on the heading, an
  * address without a company, and the build without the flag. Against `App`
  * itself, so the routes under test are the ones that ship.
@@ -134,7 +134,7 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     // Not on arrival by address: nothing asked for it (§5.10 «Шапка»).
     expect(heading).not.toHaveFocus();
     const rail = zoneRail();
-    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Back to projects"]);
+    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
     expect(within(rail).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(within(rail).getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/projects");
     // The app shell's own bar, with the theme toggle, as on Settings — and no read-only marker.
@@ -145,10 +145,12 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     await waitFor(() => expect(document.title).toBe("Northwind — Taska"));
   });
 
-  it("names Members and Plan by their own addresses, the rail marking each", async () => {
+  it("names Members, Plan and Export by their own addresses, the rail marking each", async () => {
     for (const [path, label] of [
       ["/company/members", "Members"],
       ["/company/plan", "Plan"],
+      // TAS-505, §4.46: after Plan.
+      ["/company/export", "Export"],
     ] as const) {
       const view = render(
         <>
@@ -295,10 +297,10 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
     ...extra,
   });
 
-  it("the owner by the list's ownerId: fourth, after Plan, before the exit — with the Audit's icon, and no read made for it", async () => {
+  it("the owner by the list's ownerId: fifth, after Export, before the exit — with the Audit's icon, and no read made for it", async () => {
     rail.owner = "anna";
     renderInCompany("/company/general");
-    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Activity", "Back to projects"]));
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Activity", "Back to projects"]));
     const activity = within(zoneRail()).getByRole("link", { name: "Activity" });
     expect(activity).toHaveAttribute("href", "/company/activity");
     expect(activity.querySelector("svg.lucide-scroll-text")).not.toBeNull();
@@ -310,7 +312,7 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
     cleanup();
     rail.tenantCalls = 0;
     renderInCompany("/company/plan");
-    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Activity", "Back to projects"]));
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Activity", "Back to projects"]));
     expect(rail.activityCalls).toBe(0);
     expect(rail.membersCalls).toBe(0);
     expect(rail.tenantCalls).toBe(1);
@@ -335,7 +337,7 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
       expect(await screen.findByRole("heading", { level: 1, name: /Company.*Members/ })).toBeInTheDocument();
       // Members has answered: the reader's own row (or its absence) is what the rail reads.
       await waitFor(() => expect(document.querySelector(".company-members .settings-lead")).not.toBeNull());
-      expect(railLinks()).toEqual(["General", "Members", "Plan", "Back to projects"]);
+      expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
       view.unmount();
     }
   });
@@ -352,7 +354,7 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
     renderInCompany("/company/activity");
     const heading = await screen.findByRole("heading", { level: 1, name: /Company.*Activity/ });
     expect(heading).toBeInTheDocument();
-    expect(railLinks()).toEqual(["General", "Members", "Plan", "Activity", "Back to projects"]);
+    expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Activity", "Back to projects"]);
     expect(within(zoneRail()).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
     // The address is not gated: the section reads, and the server answers.
     await waitFor(() => expect(rail.activityCalls).toBe(1));

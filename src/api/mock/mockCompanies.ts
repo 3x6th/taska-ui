@@ -104,6 +104,12 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // TAS-512: every member's plan read, with the tab's company session, picked
   // by the session layer as for the REST leg.
   getEntitlement: "session",
+  // TAS-505: the company's work export, with the tab's company session, picked
+  // by the session layer as for the REST leg — the read and the download as
+  // reads (`{read: true}`), the create as a command.
+  createTenantExport: "session",
+  getTenantExport: "session",
+  downloadTenantExport: "session",
   // TAS-524: the company's log (proposed on TAS-523), with the tab's company
   // session, picked by the session layer as for the REST leg.
   listTenantActivity: "session",
@@ -248,6 +254,9 @@ type SessionMethods = Pick<
   | "transferTenantOwnership"
   | "getSubscription"
   | "getEntitlement"
+  | "createTenantExport"
+  | "getTenantExport"
+  | "downloadTenantExport"
   | "listTenantActivity"
 >;
 
@@ -328,6 +337,9 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
       web.transferTenantOwnership(tenantId, newOwnerUserId, version, key),
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
+    createTenantExport: (tenantId, input, key) => web.createTenantExport(tenantId, input, key),
+    getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),
+    downloadTenantExport: (tenantId, exportId, options) => web.downloadTenantExport(tenantId, exportId, options),
     listTenantActivity: (tenantId, params) => web.listTenantActivity(tenantId, params),
   };
 

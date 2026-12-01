@@ -30,11 +30,14 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * the invitations, the seat limits, the membership generation and the member
  * writes' durable receipts, since TAS-504 each company's subscription, since
  * TAS-512 each company's entitlement version, its scheduled plan, the quota
- * kinds it is over and every project's lifetime issue counter, and since
- * TAS-524 each company's activity log — read and written on every operation,
- * so a second tab — or a duplicated one — meets the same server. (v1 was
- * TAS-500's, v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's; each bump
- * re-seeds, signing every mock account out once.)
+ * kinds it is over and every project's lifetime issue counter, since TAS-524
+ * each company's activity log, and since TAS-505 the work exports and their
+ * durable receipts — read and written on every operation, so a second tab —
+ * or a duplicated one — meets the same server. (v1 was TAS-500's, v2
+ * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's; each bump
+ * re-seeds, signing every mock account out once. TAS-505 did **not** bump it:
+ * its two stores are additive and a v6 record without them reads them as
+ * empty.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -140,6 +143,28 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v6";
  * - `clockOffsetMs` also applies a scheduled plan change once its
  *   `scheduledEffectiveAt` has passed.
  *
+ * The company's work export (TAS-505, api-contract-guard ruling 9;
+ * docs/ai/API-DIVERGENCE.md «TAS-505»):
+ *
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `createTenantExport`,
+ *   `getTenantExport` and `downloadTenantExport` — a lost create is committed
+ *   and then answered like a dropped connection, once (the same key replays
+ *   it); a lost download is a body cut off; `delayMs` of a download is spent
+ *   sending it, half the bytes half-way;
+ * - `exportEnabled` (default `true`): `false` is the platform's flag off
+ *   (D101) — a **new** create is 403 `CAPABILITY_DISABLED` with no reasons,
+ *   after its receipt, so a replay still answers its export; reads and
+ *   downloads ignore it;
+ * - `exportStepMs` (default 1200): an export is QUEUED this long, RUNNING as
+ *   long again, then `exportOutcome` (`READY` by default, or `FAILED`), on
+ *   the lifecycle clock;
+ * - `exportTtlMs` (default 24 h): a READY export's `expiresAt` is its first
+ *   READY plus this, fixed then; from it, it reads EXPIRED and its content is
+ *   404 — `clockOffsetMs` gets there too;
+ * - `exportAccessLost`: `[exportId]` — the export's actor has lost access to
+ *   part of it since (D169): read and download are 403 `SCOPE_DENIED`, as
+ *   they are for a company-wide export of somebody no longer an admin.
+ *
  * The company's activity (TAS-524, api-contract-guard B8 — a route proposed
  * on TAS-523, not in the blueprint):
  *
@@ -182,6 +207,11 @@ export interface MockTenantHooks {
   applyPlan?: Record<string, string>;
   taskLifetime?: Record<string, number>;
   paymentDispute?: Record<string, boolean>;
+  exportEnabled?: boolean;
+  exportStepMs?: number;
+  exportTtlMs?: number;
+  exportOutcome?: string;
+  exportAccessLost?: string[];
 }
 
 /** The fixture companies' ids (fixed, `createdAt` ascending in this order). */
@@ -456,6 +486,26 @@ interface StoredCreation {
   operationId: string;
 }
 
+/**
+ * A company's work export (TAS-505). `scope` and `includeAttachments` are
+ * never on the wire (asks A156); the outcome, its first READY and its expiry
+ * are fixed by the lifecycle clock when RUNNING ends (`evaluate`) and never
+ * move again — no read, retry or download extends them (D143).
+ */
+interface StoredExport {
+  id: string;
+  tenantId: string;
+  actorId: string;
+  /** What a TENANT_ADMIN's export holds (every project), or anyone else's (their own projects) — D168/D169. */
+  scope: "COMPANY" | "PERMITTED_PROJECTS";
+  includeAttachments: boolean;
+  createdAt: string;
+  outcome?: "READY" | "FAILED";
+  readyAt?: string;
+  expiresAt?: string;
+  sizeBytes?: string;
+}
+
 /** A record's target (TAS-524): who or what the action was about, named as it was at the write. */
 interface StoredActivityTarget {
   type: string;
@@ -520,8 +570,54 @@ interface ServerState {
   taskLifetime: Record<string, { tenantId: string; count: number }>;
   /** The `taskLifetime` hook's values already applied, by project — one value is applied once. */
   lifetimeApplied: Record<string, number>;
+  /** TAS-505: every company's work exports. Absent from a v6 record written before Export (TAS-524's v6; Export bumps nothing) — read as empty. */
+  exports: StoredExport[];
+  /**
+   * TAS-505: the creates' receipts — **durable**, `{actor}:{tenantId}:{key}`:
+   * the same key with the same body answers the export as it now is, with
+   * another body is 409 `IDEMPOTENCY_CONFLICT`. Absent before TAS-505 — empty.
+   */
+  exportReceipts: Record<string, { hash: string; exportId: string }>;
   /** TAS-524: every company's log, the newest `ACTIVITY_CAP` of each kept. */
   activity: StoredActivity[];
+}
+
+/** The record as stored: the two TAS-505 stores are additive, so a v6 record written before them (TAS-524's) lacks both. */
+type StoredState = Omit<ServerState, "exports" | "exportReceipts"> & Partial<Pick<ServerState, "exports" | "exportReceipts">>;
+
+/**
+ * Every store a v6 record must carry, by shape — all of them were in the v6
+ * record from TAS-524's first write, so a record under the same key that lacks
+ * one, or holds it in another shape, was written by another branch's build
+ * (api-contract-guard, merge train) and is read as absent: reseeded. Keyed by
+ * the type, so a store added to `ServerState` cannot be left out of the
+ * check. The two TAS-505 stores are additive and read as empty instead.
+ */
+const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "exportReceipts">, "array" | "record"> = {
+  tenants: "array",
+  memberships: "array",
+  sessions: "array",
+  access: "record",
+  refresh: "record",
+  receipts: "record",
+  freeLedger: "record",
+  operations: "array",
+  creations: "record",
+  cancels: "record",
+  invitations: "array",
+  memberReceipts: "record",
+  cleared: "array",
+  taskLifetime: "record",
+  lifetimeApplied: "record",
+  activity: "array",
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A parsed record is this version's only when it is v6 and every required store is there in its shape. */
+function isStoredState(parsed: unknown): parsed is StoredState {
+  if (!isPlainRecord(parsed) || parsed.v !== 6) return false;
+  return Object.entries(REQUIRED_STORES).every(([store, shape]) => (shape === "array" ? Array.isArray(parsed[store]) : isPlainRecord(parsed[store])));
 }
 
 /**
@@ -598,6 +694,111 @@ const BREACH_KINDS: readonly string[] = ["SEAT", "PROJECT", "STORAGE_BYTES", "TA
 
 /** How long a paid period the mock starts on a confirmed first payment lasts — its own choice (TAS-504). */
 const PAID_PERIOD_MS = 30 * DAY;
+
+/** TAS-505: how long an export is QUEUED, and RUNNING after that (the `exportStepMs` hook's default). */
+const DEFAULT_EXPORT_STEP_MS = 1200;
+/** TAS-505: a READY export's lifetime from its first READY (D143's default 24 h; the `exportTtlMs` hook's default). */
+const DEFAULT_EXPORT_TTL_MS = DAY;
+/** The one archive format the blueprint has (`ExportRequest.format`). */
+const EXPORT_FORMAT = "JSON_ZIP";
+
+/* ------------------------------------------------- the export's archive (TAS-505) */
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+/** CRC-32 (IEEE 802.3), as a zip entry carries it. */
+export function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * A zip of `files`, each **stored** (no compression), UTF-8 names, the DOS
+ * time `at` in UTC — the smallest archive every unzip opens. Deterministic: the
+ * same files and instant give the same bytes, so a READY export's `sizeBytes`
+ * is its content's length on every download.
+ */
+export function storedZip(files: ReadonlyArray<{ name: string; data: Uint8Array }>, at: Date): Uint8Array<ArrayBuffer> {
+  const encoder = new TextEncoder();
+  const time = (at.getUTCHours() << 11) | (at.getUTCMinutes() << 5) | Math.floor(at.getUTCSeconds() / 2);
+  const date = ((Math.max(at.getUTCFullYear(), 1980) - 1980) << 9) | ((at.getUTCMonth() + 1) << 5) | at.getUTCDate();
+  const entries = files.map((file) => ({ name: encoder.encode(file.name), data: file.data, crc: crc32(file.data) }));
+  const localSize = entries.reduce((sum, entry) => sum + 30 + entry.name.length + entry.data.length, 0);
+  const centralSize = entries.reduce((sum, entry) => sum + 46 + entry.name.length, 0);
+  const bytes = new Uint8Array(localSize + centralSize + 22);
+  const view = new DataView(bytes.buffer);
+  let offset = 0;
+  const offsets: number[] = [];
+  for (const entry of entries) {
+    offsets.push(offset);
+    view.setUint32(offset, 0x04034b50, true);
+    view.setUint16(offset + 4, 20, true);
+    view.setUint16(offset + 6, 0x0800, true);
+    view.setUint16(offset + 8, 0, true);
+    view.setUint16(offset + 10, time, true);
+    view.setUint16(offset + 12, date, true);
+    view.setUint32(offset + 14, entry.crc, true);
+    view.setUint32(offset + 18, entry.data.length, true);
+    view.setUint32(offset + 22, entry.data.length, true);
+    view.setUint16(offset + 26, entry.name.length, true);
+    view.setUint16(offset + 28, 0, true);
+    bytes.set(entry.name, offset + 30);
+    bytes.set(entry.data, offset + 30 + entry.name.length);
+    offset += 30 + entry.name.length + entry.data.length;
+  }
+  const centralStart = offset;
+  entries.forEach((entry, index) => {
+    view.setUint32(offset, 0x02014b50, true);
+    view.setUint16(offset + 4, 20, true);
+    view.setUint16(offset + 6, 20, true);
+    view.setUint16(offset + 8, 0x0800, true);
+    view.setUint16(offset + 10, 0, true);
+    view.setUint16(offset + 12, time, true);
+    view.setUint16(offset + 14, date, true);
+    view.setUint32(offset + 16, entry.crc, true);
+    view.setUint32(offset + 20, entry.data.length, true);
+    view.setUint32(offset + 24, entry.data.length, true);
+    view.setUint16(offset + 28, entry.name.length, true);
+    // Extra field, comment, disk, internal and external attributes: none.
+    view.setUint32(offset + 42, offsets[index], true);
+    bytes.set(entry.name, offset + 46);
+    offset += 46 + entry.name.length;
+  });
+  view.setUint32(offset, 0x06054b50, true);
+  view.setUint16(offset + 8, entries.length, true);
+  view.setUint16(offset + 10, entries.length, true);
+  view.setUint32(offset + 12, offset - centralStart, true);
+  view.setUint32(offset + 16, centralStart, true);
+  return bytes;
+}
+
+/**
+ * The mock's archive of an export: one `manifest.json`, saying what it is.
+ * The mock does not gather the company's projects — the content is the
+ * backend's (TAS-372); what the client is tested on is that a real zip
+ * arrives, whole, and is saved.
+ */
+function exportArchive(item: { id: string; tenantId: string; createdAt: string; includeAttachments: boolean }): Uint8Array<ArrayBuffer> {
+  const manifest = {
+    format: EXPORT_FORMAT,
+    exportId: item.id,
+    tenantId: item.tenantId,
+    createdAt: item.createdAt,
+    includeAttachments: item.includeAttachments,
+    note: "A mock archive: the work export is not on the gateway yet (TAS-372).",
+  };
+  const data = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);
+  return storedZip([{ name: "manifest.json", data }], new Date(item.createdAt));
+}
 
 /** How many records of a company's log the mock keeps — the newest (TAS-524, B8). */
 export const ACTIVITY_CAP = 500;
@@ -1256,6 +1457,10 @@ export class MockTenantServer {
         this.transferTenantOwnership(bearer, tenantId, newOwnerUserId, version, key),
       getSubscription: (bearer, tenantId) => this.getSubscription(bearer, tenantId),
       getEntitlement: (bearer, tenantId) => this.getEntitlement(bearer, tenantId),
+      createTenantExport: (bearer, tenantId, input, key) => this.createTenantExport(bearer, tenantId, input, key),
+      getTenantExport: (bearer, tenantId, exportId) => this.getTenantExport(bearer, tenantId, exportId),
+      downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
+        this.downloadTenantExport(bearer, tenantId, exportId, signal, onProgress),
       listTenantActivity: (bearer, tenantId, params) => this.listTenantActivity(bearer, tenantId, params),
     };
   }
@@ -2672,6 +2877,229 @@ export class MockTenantServer {
     return { ...rest, projectGrants: projectGrants.map((grant) => ({ ...grant })), version: String(version) };
   }
 
+  /* ------------------------------------------- the company's work export (TAS-505) */
+
+  /*
+   * api-contract-guard ruling 9, the order of checks for all three: (1) a
+   * bearer and its session (401), (2) a company session — WEB_GLOBAL is 400
+   * `TENANT_REQUIRED`, (3) a `refuseNext` hook, (4) the path's ids UUIDs
+   * (400), (5) the session's own company (403 `TENANT_MISMATCH`), (6) the
+   * company there (404 `TENANT_NOT_FOUND`), (7) not being set up and not
+   * closed (409 `INVALID_STATE` — an answer the blueprint does not list for
+   * the read and the download, recorded), (8) the caller ACTIVE (403
+   * `MEMBERSHIP_INACTIVE`). Every ACTIVE member may export (D169, the access
+   * matrix — not the create's `x-policy`, ask A150).
+   */
+
+  /**
+   * `POST /tenants/{t}/exports`: after (1)–(8), the content gate, the key's
+   * durable receipt (a key that is not a canonical UUID is 400; the same body
+   * replays the export as it now is, another body is 409
+   * `IDEMPOTENCY_CONFLICT`), then the platform's flag — after the receipt, so
+   * an export accepted before the flag went off still answers (D101) — then
+   * the body (400 with violations). A TENANT_ADMIN's export is the company's,
+   * anyone else's their own projects (D168/D169). QUEUED at first, on the
+   * lifecycle clock. No 422 and no limit on running exports, unless
+   * `refuseNext` says so.
+   */
+  private async createTenantExport(bearer: string | null, tenantId: string, input: { includeAttachments: unknown }, key: string): Promise<unknown> {
+    await this.delay("createTenantExport");
+    const answer = this.write((state) => {
+      const { session, tenant, actor } = this.authorizeExport(state, bearer, tenantId, "createTenantExport", null);
+      this.exportContentGate(tenant);
+      if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+      const receiptKey = `${session.userId}:${tenantId}:${key}`;
+      const hash = JSON.stringify({ includeAttachments: input.includeAttachments, format: EXPORT_FORMAT });
+      const receipt = state.exportReceipts[receiptKey];
+      if (receipt) {
+        if (receipt.hash !== hash) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        const replayed = state.exports.find((item) => item.id === receipt.exportId);
+        if (!replayed) throw problem(404, "RESOURCE_NOT_FOUND", "Export not found");
+        return this.wireExport(replayed);
+      }
+      if (this.hooks().exportEnabled === false) throw problem(403, "CAPABILITY_DISABLED", "Exports are not available");
+      if (typeof input.includeAttachments !== "boolean") {
+        throw invalid("Invalid request", [{ field: "includeAttachments", code: "INVALID", message: "includeAttachments must be a boolean" }]);
+      }
+      const item: StoredExport = {
+        id: uuid(),
+        tenantId,
+        actorId: session.userId,
+        scope: actor.role === "TENANT_ADMIN" ? "COMPANY" : "PERMITTED_PROJECTS",
+        includeAttachments: input.includeAttachments,
+        createdAt: new Date(this.lifecycleNow()).toISOString(),
+      };
+      state.exports.push(item);
+      state.exportReceipts[receiptKey] = { hash, exportId: item.id };
+      // A zero step makes it READY in the same answer.
+      this.evaluate(state);
+      return this.wireExport(item);
+    });
+    // Committed, and the answer never arrives: the same key replays it.
+    if (this.takeLostAnswer("createTenantExport")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /** `GET /tenants/{t}/exports/{e}`: after (1)–(8), the caller's own export (another's is 404), the content gate, the access. */
+  private async getTenantExport(bearer: string | null, tenantId: string, exportId: string): Promise<unknown> {
+    await this.delay("getTenantExport");
+    const answer = this.read((state) => this.wireExport(this.readableExport(state, bearer, tenantId, exportId, "getTenantExport")));
+    if (this.takeLostAnswer("getTenantExport")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /**
+   * `GET /tenants/{t}/exports/{e}/content`: the read's checks, then READY and
+   * before `expiresAt` — otherwise 404 `RESOURCE_NOT_FOUND` (the blueprint
+   * names no code for an expired or unfinished archive, ask A153). The
+   * archive as `application/zip`; `delayMs` is spent sending it, and the
+   * caller's signal stops it.
+   */
+  private async downloadTenantExport(
+    bearer: string | null,
+    tenantId: string,
+    exportId: string,
+    signal: AbortSignal,
+    onProgress?: (received: number) => void,
+  ): Promise<Blob> {
+    await this.pause(this.latencyMs, signal);
+    const bytes = this.read((state) => {
+      const item = this.readableExport(state, bearer, tenantId, exportId, "downloadTenantExport");
+      if (this.exportState(item) !== "READY") throw problem(404, "RESOURCE_NOT_FOUND", "Export content not found");
+      return exportArchive(item);
+    });
+    const extra = this.hooks().delayMs?.downloadTenantExport;
+    const sending = typeof extra === "number" && extra > 0 ? extra : 0;
+    if (sending > 0) {
+      await this.pause(sending / 2, signal);
+      onProgress?.(Math.floor(bytes.length / 2));
+      await this.pause(sending / 2, signal);
+    }
+    // The body cut off half-way: no status, as a dropped connection has none.
+    if (this.takeLostAnswer("downloadTenantExport")) throw new TypeError("network error");
+    onProgress?.(bytes.length);
+    return new Blob([bytes], { type: "application/zip" });
+  }
+
+  /** Checks (1)–(8) for the three export routes — see the block comment above. */
+  private authorizeExport(
+    state: ServerState,
+    bearer: string | null,
+    tenantId: string,
+    operation: string,
+    exportId: string | null,
+  ): { session: StoredSession; tenant: StoredTenant; actor: StoredMembership } {
+    if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+    const session = this.sessionOf(state, bearer);
+    if (session.kind === "WEB_GLOBAL") throw problem(400, "TENANT_REQUIRED", "A company session is required");
+    const refusal = this.takeRefusal(operation);
+    if (refusal) throw refusal;
+    if (!UUID_PATTERN.test(tenantId)) throw problem(400, "VALIDATION_FAILED", "tenantId must be a UUID");
+    if (exportId !== null && !UUID_PATTERN.test(exportId)) throw problem(400, "VALIDATION_FAILED", "exportId must be a UUID");
+    if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
+    const tenant = state.tenants.find((item) => item.id === tenantId);
+    if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+    if (tenant.lifecycle === "PROVISIONING" || CLOSED_LIFECYCLES.has(tenant.lifecycle)) {
+      throw problem(409, "INVALID_STATE", "The tenant is not active");
+    }
+    const actor = state.memberships.find((item) => item.tenantId === tenantId && item.userId === session.userId);
+    if (!actor || this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+      throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
+    }
+    return { session, tenant, actor };
+  }
+
+  /**
+   * The export's lifecycle rule (CONTENT_READ, access-matrix.json): before
+   * the first payment never; under a pause or a block only while the global
+   * read flag allows project reading (D174). Refused 403
+   * `CAPABILITY_DISABLED` — the mock's content code since TAS-500; develop's
+   * evaluator sends `READ_ONLY` (A2c) — with only the restrictions that deny
+   * it, never the financial ones: a read refused `CAPABILITY_DISABLED` with
+   * any other reason would close the company in the session layer.
+   */
+  private exportContentGate(tenant: StoredTenant): void {
+    if (tenant.restrictions.includes("PENDING_FIRST_PAYMENT")) {
+      throw problem(403, "CAPABILITY_DISABLED", "The tenant's content is not available", ["PENDING_FIRST_PAYMENT"]);
+    }
+    if (closesContent(tenant.restrictions) && !this.contentReadUnderRestriction()) {
+      const denying = tenant.restrictions.filter((code) => code === "OWNER_PAUSE" || code === "PLATFORM_BLOCK");
+      throw problem(403, "CAPABILITY_DISABLED", "The tenant's content is not available", orderedRestrictions(denying));
+    }
+  }
+
+  /**
+   * The read's and the download's checks after (1)–(8): the caller's own
+   * export of this company — anybody else's is the same 404 as none — then
+   * the content gate, then the access (D169, ruling 9): a company-wide export
+   * of somebody who is no longer a TENANT_ADMIN, or one `exportAccessLost`
+   * names, is 403 `SCOPE_DENIED` (ask A154).
+   */
+  private readableExport(state: ServerState, bearer: string | null, tenantId: string, exportId: string, operation: string): StoredExport {
+    const { session, tenant, actor } = this.authorizeExport(state, bearer, tenantId, operation, exportId);
+    const item = state.exports.find((entry) => entry.id === exportId && entry.tenantId === tenantId && entry.actorId === session.userId);
+    if (!item) throw problem(404, "RESOURCE_NOT_FOUND", "Export not found");
+    this.exportContentGate(tenant);
+    const lost = this.hooks().exportAccessLost;
+    if ((item.scope === "COMPANY" && actor.role !== "TENANT_ADMIN") || (Array.isArray(lost) && lost.includes(item.id))) {
+      throw problem(403, "SCOPE_DENIED", "The export holds data the caller can no longer read");
+    }
+    return item;
+  }
+
+  /** An export's state now: by the lifecycle clock until its outcome is fixed, then the outcome — READY until `expiresAt`, EXPIRED from it. */
+  private exportState(item: StoredExport): string {
+    if (item.outcome === "FAILED") return "FAILED";
+    if (item.outcome === "READY") return item.expiresAt !== undefined && Date.parse(item.expiresAt) > this.lifecycleNow() ? "READY" : "EXPIRED";
+    return this.lifecycleNow() - Date.parse(item.createdAt) < this.exportStepMs() ? "QUEUED" : "RUNNING";
+  }
+
+  /**
+   * `Export` as the blueprint has it: `expiresAt` once READY (EXPIRED keeps
+   * it), `sizeBytes` and `downloadPath` only while READY; an optional field
+   * absent, never `null`. Nothing about the scope or the attachments.
+   */
+  private wireExport(item: StoredExport): unknown {
+    const exportState = this.exportState(item);
+    const ready = exportState === "READY";
+    return {
+      id: item.id,
+      tenantId: item.tenantId,
+      state: exportState,
+      createdAt: item.createdAt,
+      ...(item.expiresAt !== undefined && (ready || exportState === "EXPIRED") ? { expiresAt: item.expiresAt } : {}),
+      ...(ready && item.sizeBytes !== undefined ? { sizeBytes: item.sizeBytes } : {}),
+      ...(ready ? { downloadPath: `/api/v1/tenants/${item.tenantId}/exports/${item.id}/content` } : {}),
+    };
+  }
+
+  private exportStepMs(): number {
+    const step = this.hooks().exportStepMs;
+    return typeof step === "number" && Number.isFinite(step) && step >= 0 ? step : DEFAULT_EXPORT_STEP_MS;
+  }
+
+  private exportTtlMs(): number {
+    const ttl = this.hooks().exportTtlMs;
+    return typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0 ? ttl : DEFAULT_EXPORT_TTL_MS;
+  }
+
+  /** `ms` of waiting that `signal` cuts short with an `AbortError`, as an aborted `fetch` rejects. */
+  private pause(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new DOMException("The download was aborted.", "AbortError"));
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException("The download was aborted.", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   /* ---------------------------------------------------------- the checks */
 
   /** The company-session commands and the list: WEB_GLOBAL only (backend PR #288's scopes; the blueprint says any web session, ask A2). */
@@ -3020,8 +3448,14 @@ export class MockTenantServer {
     try {
       const raw = this.storage.getItem(MOCK_SERVER_KEY);
       if (raw !== null) {
-        const parsed = JSON.parse(raw) as ServerState;
-        if (parsed && parsed.v === 6 && Array.isArray(parsed.tenants)) return parsed;
+        const parsed: unknown = JSON.parse(raw);
+        if (isStoredState(parsed)) {
+          return {
+            ...parsed,
+            exports: Array.isArray(parsed.exports) ? parsed.exports : [],
+            exportReceipts: isPlainRecord(parsed.exportReceipts) ? parsed.exportReceipts : {},
+          };
+        }
       }
     } catch {
       if (this.memory) return this.memory;
@@ -3041,6 +3475,8 @@ export class MockTenantServer {
       cancels: {},
       memberReceipts: {},
       cleared: [],
+      exports: [],
+      exportReceipts: {},
     };
   }
 
@@ -3180,6 +3616,24 @@ export class MockTenantServer {
         changed = true;
       }
       if (this.reconcileBreaches(state, tenant)) changed = true;
+    }
+    // TAS-505: an export whose RUNNING has ended gets its outcome, and a READY
+    // one its first READY and its expiry, fixed once (D143).
+    const exportStep = this.exportStepMs();
+    for (const item of state.exports) {
+      if (item.outcome !== undefined) continue;
+      const started = Date.parse(item.createdAt);
+      if (!Number.isFinite(started) || now - started < 2 * exportStep) continue;
+      const endedAt = started + 2 * exportStep;
+      if (hooks.exportOutcome === "FAILED") {
+        item.outcome = "FAILED";
+      } else {
+        item.outcome = "READY";
+        item.readyAt = new Date(endedAt).toISOString();
+        item.expiresAt = new Date(endedAt + this.exportTtlMs()).toISOString();
+        item.sizeBytes = String(exportArchive(item).length);
+      }
+      changed = true;
     }
     // TAS-504: the platform's block, and paid periods that have ended.
     const blocks = typeof hooks.platformBlock === "object" && hooks.platformBlock !== null ? hooks.platformBlock : {};

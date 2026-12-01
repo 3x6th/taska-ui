@@ -257,7 +257,12 @@ export interface CreateTenantResult {
   operation: TenantOperation;
 }
 
-const DECIMAL = /^(0|[1-9][0-9]{0,18})$/;
+/**
+ * The blueprint's decimal string (`^(0|[1-9][0-9]{0,18})$`) — versions, money,
+ * limits and, since TAS-505, an export's `sizeBytes`. One pattern for every
+ * reader, so a value one mapper keeps another does not drop.
+ */
+export const DECIMAL = /^(0|[1-9][0-9]{0,18})$/;
 
 /** `Money`, or `null` for one whose amount is not a decimal string or whose exponent is not a small whole number. */
 export function toMoney(wire: unknown): Money | null {
@@ -395,7 +400,11 @@ export interface Subscription {
   scheduledEffectiveAt: string | null;
 }
 
-/** An instant as sent, or `null` for one that is absent, empty or not something `Date` can read (TAS-504; TAS-524's records too). */
+/**
+ * An instant as sent, or `null` for one that is absent, empty or not something
+ * `Date` can read (TAS-504). Shared since TAS-505 (an export's `createdAt` and
+ * `expiresAt`) and TAS-524 (an activity record's `createdAt`).
+ */
 export const instant = (value: unknown): string | null => {
   const at = text(value);
   return at === null || Number.isNaN(Date.parse(at)) ? null : at;

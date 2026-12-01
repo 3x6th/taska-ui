@@ -5000,3 +5000,63 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
   (`companies !== null`), so the stand's build ships code and CSS no route reaches. Nothing a user sees changes; only the
   main chunk grows. A lazy import of the companies route tree (or a build-time `if (import.meta.env…)` around it) removes
   it. release-reviewer N1 on the #133 merge, 2026-12-01 (merge train).
+
+### Left by TAS-505 pre-build (the company work export, 2026-11-20)
+
+Non-blocking notes from the pre-build verdicts (`docs/ai/reviews/TAS-505/`, git-ignored) and the residuals the build
+accepts on purpose. Backend asks A180–A189 are on [TAS-372](https://jira.ozero.dev/browse/TAS-372) (comment 15121), A181
+also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE «TAS-505».
+
+- **The strip does not show that it scrolls, now with up to six sections** (Company after the sibling merges: 652 wide;
+  a seventh, TAS-506, 784): the current item lands flush against the strip's edge and reads as the last one. Smallest
+  fix `scroll-padding-inline:12px` on `.area-rail` in strip mode, so `scrollIntoView` leaves a peek of the next item —
+  a shared §5.8 change for Admin, Settings and Company, with the existing strip-scroll entries above (art-director N1).
+- **The archive is held whole in memory** (the download is a bearer-header fetch): an export with attachments can reach
+  gigabytes and kill the tab; the UI's only answer is «The archive didn't finish downloading.» Removal: ask A188(b), a
+  single-use download ticket so the browser streams to disk (art-director N2, api-contract-guard N1).
+- **The §4.37 poll window (5 minutes) may be short for a large company** — «Check again» covers it; the numbers may be
+  tuned without a design change (art-director N3).
+- **A lost 202 followed by a reload leaves an invisible export**, and the next press makes a second one: the
+  Idempotency-Key is deliberately not persisted (a duplicate is a wasted build, not a second company). Removal: ask A182
+  (api-contract-guard N2).
+- **Develop's content-closed refusal is `READ_ONLY` + one reason**, which the session layer does not take as the
+  «content closed» mark (A2c / A35, TAS-537's to reconcile); the export section's own lines classify it by reasons and
+  are right either way.
+- **From release-reviewer wave 1 on `b4acfdc`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into the fix round:
+  - `eitherSignal` leaves one listener per download on the epoch signal until the epoch moves.
+  - Cancel pressed during the follow-up read after a refused download is ignored: the outcome is «refused», not
+    «cancelled».
+  - The «server words» on an unanswered start or download are client strings («Failed to fetch», «The answer held no
+    export.»).
+  - «Check again» silently does nothing while another read is out.
+  - Company names with combining marks (NFD) become «-» in the archive's file name (`\p{M}` is not allowed).
+- **From the build verdicts on `d5cffa1`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into fix round 2:
+  - A download in flight when the export expires loses its Cancel and progress line (READY's row unmounts); it carries on
+    and «The archive was downloaded.» is said once, but there is no visible trace or way to cancel meanwhile
+    (art-director).
+  - The «Check again» ghost label sits 11 right of the column edge at rest — the shared ghost recipe (art-director).
+  - The Request ID breaks across two lines at 292 inside ErrorNote and ApiNotice — the shared §5.6 row (art-director).
+  - Focus moved to the status line plus the hidden status saying the same outcome may be spoken twice — revisit if
+    screen-reader testing shows one interrupting the other (art-director).
+  - The 404 that forgets the record shows no request id; undeployed routes also answer 404 `NOT_FOUND`, so the id is the
+    only trace — beside «No longer available.», placement for art-director (api-contract-guard).
+  - A new in-progress state from the backend stops polling and offers Start; no dictionary carries `ExportState` — fold
+    into A182's answer (api-contract-guard).
+  - The mock's id check accepts lowercase UUIDs only (`MockTenantServer.ts:587`), the client any case — harmless while
+    the mock issues lowercase (api-contract-guard).
+  - §4.1's `.58` recipe (opacity on the whole button) also dims the focus ring on focusable `aria-disabled` controls —
+    §4.27, §5.8 «Send new link», §4.46 (ring to `--bg` 2.60 light / 2.42 dark at .58); a colour-fade alternative that keeps the
+    ring full would change all of them at once (art-director, re-verdict on `58acf7c`).
+  - While a picked-up start is being read the attachments checkbox was changeable — fixed in the B2 round; the guard's
+    note is kept here only as the record (api-contract-guard follow-up on `58acf7c`).
+  - Focus on a copy-id inside a closed or denied slot notice (under the status line) is still lost when a return-to-tab
+    read answers and clears the slot: the slot changes through `setSlot`, not `setPhase`, so the round-3 focus rule does not
+    see it (frontend-builder, fix round 3).
+  - On «Try again» success the status line and then the h1 may both take focus in one commit (the `setPhase` bump and the
+    heading bump); it ends on the h1 as §4.46 says, a screen reader may briefly start on the status line (frontend-builder,
+    fix round 3); confirmed by art-director (`focusin`: status line, then h1). Smallest fix: `retry()` sets a ref while its
+    read is out and `setPhase` skips the read-refusal clause while it is set.
+- **The company strip's current pill stops flush at the viewport edge** when scrolled into view (Activity at 390 and 320,
+  Export at 320), its rounded corner touching the screen edge — as §5.10 already accepted for Activity alone.
+  `scroll-padding-inline: 12px` on the strip (its own inner padding) would leave a 12px gap. Optional (art-director note 1
+  on the #150 merge, 2026-12-01). With Billing the strip reaches 652 at 320.

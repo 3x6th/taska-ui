@@ -125,6 +125,7 @@ import type {
   MembershipPage,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
 import type {
@@ -1602,6 +1603,23 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getEntitlement").getEntitlement(tenantId);
   }
 
+  /*
+   * The company's work export (TAS-505): the session layer sends each with the
+   * tab's company session, for that company only. Today's build: no request.
+   */
+
+  async createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export> {
+    return this.companies("createTenantExport").createTenantExport(tenantId, input, idempotencyKey);
+  }
+
+  async getTenantExport(tenantId: string, exportId: string): Promise<Export> {
+    return this.companies("getTenantExport").getTenantExport(tenantId, exportId);
+  }
+
+  async downloadTenantExport(tenantId: string, exportId: string, options: DownloadExportOptions = {}): Promise<Blob> {
+    return this.companies("downloadTenantExport").downloadTenantExport(tenantId, exportId, options);
+  }
+
   /**
    * TAS-524: the company's log — a route proposed on TAS-523, not in the
    * blueprint; the session layer sends it with the tab's company session, for
@@ -1763,6 +1781,20 @@ export class RestTaskaApi implements TaskaApi {
       getSubscription: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/subscription`, {}, bearer, signal),
       // TAS-512.
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
+      // TAS-505. The body field by field, in the blueprint's order, so a retry
+      // with the same key sends the same bytes; `format` has one value. The
+      // content's path is built from the ids — `Export.downloadPath` is not
+      // read (ask A159).
+      createTenantExport: (bearer, tenantId, input, idempotencyKey) =>
+        send(
+          `${tenantPath(tenantId)}/exports`,
+          { method: "POST", body: { includeAttachments: input.includeAttachments, format: "JSON_ZIP" }, headers: key(idempotencyKey) },
+          bearer,
+        ),
+      getTenantExport: (bearer, tenantId, exportId, signal) =>
+        send(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}`, {}, bearer, signal),
+      downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
+        this.transmitBinary(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}/content`, bearer, signal, onProgress),
       // TAS-524 — proposed on TAS-523: `limit`, `actorUserId`, `kind` repeated
       // (sorted, de-duplicated), `cursor`, in that order.
       listTenantActivity: (bearer, tenantId, params, signal) =>
@@ -4137,28 +4169,87 @@ export class RestTaskaApi implements TaskaApi {
     }
 
     const data = (await response.json().catch(() => undefined)) as T | ApiErrorBody | undefined;
-    if (!response.ok) {
-      const body = data as ApiErrorBody | undefined;
-      const title = typeof body?.title === "string" && body.title ? body.title : undefined;
-      const message = body?.message ?? title ?? body?.error?.message ?? `Request failed with ${response.status}`;
-      const code = body?.code ?? body?.error?.code ?? "UNKNOWN";
-      const bodyRequestId = typeof body?.requestId === "string" && body.requestId ? body.requestId : undefined;
-      const requestId = response.headers.get("X-Request-Id") ?? bodyRequestId ?? body?.error?.requestId;
-      const retryAfter = response.headers.get("Retry-After");
-      throw new ApiError(
-        message,
-        code,
-        response.status,
-        requestId ?? undefined,
-        data,
-        errorDetails(body?.details),
-        toReasons(body?.reasons),
-        toFieldViolations(body?.violations),
-        retryAfter !== null && /^[1-9][0-9]{0,8}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null,
-      );
-    }
+    if (!response.ok) throw refusalOf(response, data);
     return { status: response.status, data: data as T };
   }
+
+  /**
+   * The archive of an export (TAS-505, api-contract-guard ruling 4): a binary
+   * answer through the same session hand-over as `transmit` — the bearer it
+   * chose, the context's abort signal — with `Accept` naming the zip and the
+   * Problem a refusal is. A refusal is read exactly as `readAnswer` reads one
+   * (`refusalOf`). A 200's body is read whole into memory — in parts, so
+   * `onProgress` hears the bytes as they arrive, where the engine can stream
+   * it — and a body that cannot be read to its end rejects with no status, as
+   * an answer that never came does. `Content-Disposition` is not read: the
+   * gateway's CORS does not expose it (ask A158a). Nor is `blob.type`.
+   */
+  private async transmitBinary(
+    path: string,
+    bearer: string | null,
+    signal: AbortSignal,
+    onProgress?: (received: number) => void,
+  ): Promise<Blob> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/zip, application/problem+json",
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      signal,
+    });
+    if (!response.ok) {
+      const data = (await response.json().catch(() => undefined)) as ApiErrorBody | undefined;
+      throw refusalOf(response, data);
+    }
+    try {
+      const reader = onProgress && response.body ? response.body.getReader() : null;
+      if (reader === null) return new Blob([await response.arrayBuffer()], { type: "application/zip" });
+      const parts: BlobPart[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        received += value.byteLength;
+        onProgress?.(received);
+      }
+      return new Blob(parts, { type: "application/zip" });
+    } catch (error) {
+      // The reader's own Cancel, or the context moving: the abort as it came.
+      if (signal.aborted) throw error;
+      // Anything else that stopped the body is no answer: no status, no code.
+      throw new TypeError("The archive could not be read to its end", { cause: error });
+    }
+  }
+}
+
+/**
+ * The `ApiError` of a refusal (`readAnswer`, `transmitBinary`). Both envelopes
+ * are read (api-contract-guard B6): the gateway's `{code, message, details}`,
+ * its older nested `error`, and the blueprint's `Problem` — `message ?? title`,
+ * the request id from the header, then the body, then the nested `error`, and
+ * the Problem's `reasons` and `violations` when it carried them.
+ */
+function refusalOf(response: Response, data: unknown): ApiError {
+  const body = data as ApiErrorBody | undefined;
+  const title = typeof body?.title === "string" && body.title ? body.title : undefined;
+  const message = body?.message ?? title ?? body?.error?.message ?? `Request failed with ${response.status}`;
+  const code = body?.code ?? body?.error?.code ?? "UNKNOWN";
+  const bodyRequestId = typeof body?.requestId === "string" && body.requestId ? body.requestId : undefined;
+  const requestId = response.headers.get("X-Request-Id") ?? bodyRequestId ?? body?.error?.requestId;
+  const retryAfter = response.headers.get("Retry-After");
+  return new ApiError(
+    message,
+    code,
+    response.status,
+    requestId ?? undefined,
+    data,
+    errorDetails(body?.details),
+    toReasons(body?.reasons),
+    toFieldViolations(body?.violations),
+    retryAfter !== null && /^[1-9][0-9]{0,8}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null,
+  );
 }
 
 interface RequestOptions {
