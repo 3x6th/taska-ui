@@ -5315,4 +5315,9 @@ into the fix round.
   A signs out and B signs in while A's confirm is out; the re-read answers B, the outcome reads «saved» against A's
   snapshot, and B's face goes onto A's rows in B's cache until the next read. Add `profile.id === user?.id` beside
   `written` in `useOwnPhoto.ts`. Practically unreachable; was worse before TAS-507's row gate.
-
+- **Stale comments after the #151 merge:** `MockTaskaApi.ts` above `overrideAccountStatus` (~4501) and `addCompaniesAccount`
+  (~4524) read as if each company store calls them; only the `MockTenantServer` constructor does since TAS-507 shares
+  one profile. The `adoptAccount` / `overrideAccountEmail` / `tombstoneAccount` loops in `tenantStore()` are idempotent on
+  shared rows and could go (release-reviewer N2, frontend-builder).
+- **Companies mock: an admin's status change in one company changes the shared row in every company** (`MockTaskaApi.ts`
+  ~8663) since TAS-507's one profile. Mock only (release-reviewer N3, #151 merge).
