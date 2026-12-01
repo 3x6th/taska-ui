@@ -4541,7 +4541,7 @@ A17–A25 went to Jira as comments on their owner stories.
   `VALIDATION_FAILED`, missing → 428 `VERSION_CONFLICT`.
 - **New B2B enums** (membership role and state, invitation state, quota kind) belong in `/meta` (the TAS-217 pattern).
 - **A cursor invalidated by a concurrent change** is the same 400 as a forged one.
-- **A deleted account's name is a Russian placeholder** (contracts §10); ask for a flag and draw English words.
+- **A deleted account's name is a Russian placeholder** (contracts §10); ask for a flag and draw English words. — **answered by TAS-529**: the UI reads a proposed marker; asks A120, A121 on TAS-496.
 - **Membership carries no `joinedAt` / `suspendedAt`** on the wire (the columns exist) — no «Member since» / «Suspended on».
 - **The mock's quota snapshot has only the SEAT row** (TAS-512 adds PROJECT and STORAGE) — answered in TAS-512.
 - **Members beyond 50 seats** need a filter; inviting several emails at once; the invitation row naming its projects;
@@ -4730,7 +4730,7 @@ A43–A52 went to Jira as comments on TAS-319, TAS-359, TAS-460, TAS-480 and TAS
   `GET /projects/{id}` and the context's `project` — carry no `version` (only create, `PATCH` and
   archive answers do), so a restore cannot take its `If-Match` from them there; what native's reads
   send is to be read in `TenantProjectApi` first (release-reviewer B1).
-- **`SettingsCompanySection.test.tsx` flakes at :585** («transfer … the 200 keeps the modal in
+- ~~**`SettingsCompanySection.test.tsx` flakes at :585**~~ — fixed in TAS-537 (the `routeState` assertion now waits: `reenterCompany` bumps `reentered` before the navigation's effect writes the state). («transfer … the 200 keeps the modal in
   flight…», `routeState` null): pre-existing — release-reviewer reproduced it on a `git archive` of
   `d90f12e`, 5 of 8 isolated runs under load; 1 of 5 here. Likely an unawaited `routeState`
   assertion right after a `waitFor` on `reentered`. Companies code — the companies session's line.
@@ -4738,7 +4738,7 @@ A43–A52 went to Jira as comments on TAS-319, TAS-359, TAS-460, TAS-480 and TAS
   ~30 (suite 17.9 min against 9.6) and passed alone with `--last-failed`.
 - **Token probe for the classic restore answer** — `POST /projects/{random uuid}/restore` with
   `If-Match: "0"` and a UUID `Idempotency-Key`: classic 501, native 404. Read in Java only.
-- **`ApiError.reasons` comment is false** (`RestTaskaApi.ts` ~1027-1030, «empty for every answer the
+- ~~**`ApiError.reasons` comment is false**~~ — fixed in TAS-537. (`RestTaskaApi.ts` ~1027-1030, «empty for every answer the
   stand serves»): since TAS-316 classic fills `reasons` from `details.reason`
   (`GatewayErrorHandler`). Every reader is behind `VITE_TASKA_TENANTS` — the companies session's
   line (api-contract-guard, non-blocking 1).
@@ -4772,7 +4772,7 @@ What the native profile changes on routes the live build already calls; nothing 
   `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
   In the same pass: `TaskaApi.ts` ~2371 and `attachments.ts` ~60 date the gateway's `@Max` «from backend PR #147 to
   `d2d9a55d`» — it ran until TAS-365 `e7b85fe0` (last pinned at `a0499412`). Cosmetic (release-reviewer, TAS-548).
-- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `758f8fc6` on main; develop's copy at
+- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `a0499412` on main since #145 merged 2026-12-01, `758f8fc6` before; develop's copy at
   `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
   `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
 - **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
@@ -4796,18 +4796,18 @@ into the fix round.
 - **develop moved past the pin** (`cb9a028c`: TAS-313 catalogue and TAS-314 subscriptions merged). Its
   `ListBillingPlans` lists only the latest published version of each code, so a company on an older version reads
   «This plan isn't in Taska's plan list.» and its owner sees no price — ask A43 is now required for the flag-on PR. Its
-  `PlanVersion.kind` FREE | PAID answers A16: `toPlanVersion` reads `kind`, the eligibility `isFreePlan` in
-  `CreateCompanyScreen.tsx:128-131` (TAS-501) switches to it, the mock catalogue sends `kind` and stops listing RETIRED
-  rows — in the pass that takes develop past `758f8fc6` (guard N1).
+  `PlanVersion.kind` FREE | PAID answers A16: ~~`toPlanVersion` reads `kind`, the eligibility `isFreePlan` in
+  `CreateCompanyScreen.tsx:128-131` (TAS-501) switches to it, the mock catalogue sends `kind`~~ — done in TAS-537; the
+  mock catalogue still lists RETIRED rows (guard N1).
 - **The quota and restriction sentences** on New issue, New project and attachments are not gated on a company: inert
   on the stand (`openapi.yml` has no `QUOTA_EXCEEDED`, `READ_ONLY` or `CAPABILITY_DISABLED`), but a legacy task limit
   (TAS-460) would speak of «its plan's limit» (guard N4, art-director 8).
 - **`ForeignCompanyAnswerError` leaves no trace for a developer** — a `console.warn` with the requested and answered ids
-  (guard N6).
+  (guard N6). TAS-528's `TaskQuotaAnswerError` has the same gap, and a malformed 200 also loses its `X-Request-Id`.
 - **A failed `/users/me` on Plan** (and General) shows the owner the non-owner page and lead with no ErrorNote (guard N7,
   release-reviewer L-6; TAS-504's pattern).
-- **The mock's TASK_LIFETIME breach counts archived projects' counters** (L04 says live projects), and an archived
-  project at the limit answers 422 before the archived refusal (guard N8).
+- ~~**The mock's TASK_LIFETIME breach counts archived projects' counters**~~ — answered by develop (archived projects are
+  live: `retired_at IS NULL`), and the mock now checks archived before the counter (TAS-528).
 - **A rename moves `Tenant.version`**, so the owner's subscription is re-read on General — by B4; asks A31 / A49 remove it
   (guard N9).
 - **`.company-marker` duplicates `.admin-readonly`** (§5.8) with identical tokens — one shared class (art-director 6).
@@ -4828,6 +4828,114 @@ into the fix round.
   body (scrollTop 65 at 1440×810, 381 at 320×568) — §4.40 says only when focus stays on the submit; scroll only when
   the submit has focus (release-reviewer wave 2, low 2).
 
+### Left by TAS-522 pre-build (the company admin zone, 2026-11-05)
+
+From the art-director ruling (`docs/ai/reviews/TAS-522/`, git-ignored).
+
+- ~~**Phones have no menu path into the Company zone**~~ — **closed 2026-11-05**: the owner chose «Да, добавить»; «Manage company» is the profile menu's second row below 768 (`9a7f6a3`, DESIGN.md §4.16, §5.10). Was (B7, N3): below 768 the switcher is not drawn and the story
+  forbids a profile-menu entry, so a member who is neither admin nor owner reaches Members only by address — before
+  TAS-522 it was Settings › Company. Put to the owner: keep «no profile-menu entry» on phones, or «Manage company» in
+  the profile menu below 768 only, where the switcher is missing (the reason «Switch company» lives there).
+- **Two hover fills in the switcher popover**: company rows `--surface-3`, footer rows `--surface-2` (1.14:1 light /
+  1.04:1 dark on `--surface`); §4.13 makes `-3` the hover on a `--surface` plane — fix in the shared
+  `.user-profile-link` with §4.16 and §4.34 together (art-director N1).
+- **«Back to projects» is clipped in the Company strip** (18 at 390, 88 at 320) — accepted under §5.8; the fix is the
+  strip scroll indication already listed for every strip (art-director N2).
+
+### Left by TAS-522 review (the company admin zone, build review of `ce82362`, 2026-11-05)
+
+Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
+
+- **Unprefixed addresses lose their hash**: `CompanyGate.tsx` `ResolveCompanyAddress` builds the path from pathname and
+  search only, so `/settings/plan?y=2#h` lands on `/c/…/company/plan?y=2` (also `/settings/*` before TAS-522); prefixed
+  old addresses keep it. Add `${location.hash}` and one unit case (release-reviewer 1, builder).
+- **`focusHeading` stays in the history entry**: a reload or Back/Forward into the «Manage company» entry focuses the
+  zone's h1 again; harmless (CompaniesScreen does the same) — consume the flag on arrival if it ever matters
+  (release-reviewer 2).
+- **A lost leave answer, then «Back to projects» within 20 s** draws the left company's projects from cache (Projects
+  inside `STALE_TIME_MS` reads nothing, so «no longer a member» is not met until the next read). Predates TAS-522; the
+  switcher path made it reachable in e2e (builder, release-reviewer).
+- **Profile-menu rows are 32.7 on touch widths** (§4.16, §7): Switch company, Manage company (below 768), Settings, Log
+  out — 258 × 32.7 at 390 and 820, while the switcher's rows and footer are 44 at ≤820. One rule for every row of
+  `.user-profile-actions` at ≤820 (`min-height:44`, as `.company-switcher-footer .user-profile-link`), never one row
+  alone; menu 314.1 → 359.4 at 390 (bottom 408.9, fits 320×568), 279.4 → 313.4 at 768–820. Changes the 768–820 menu the
+  owner froze — needs the owner's word (art-director, TAS-522 phone-row build review, ruling a).
+- **The cold load of the bare `/c/{id}/company` has no e2e** since the phone helper moved to the profile menu (the index
+  redirect is unit-tested at `CompanyScreen.test.tsx:103`): one `goto(companyPath(COMPANY.northwind, "/company"))` with URL
+  and heading assertions in the AC3 test of `e2e/companies-zone.spec.ts` (release-reviewer, phone-row review 3).
+- **The comment beside the 768 rule in `styles.css`** («at any width one of the two is there») is false on the board at
+  ≥768, where neither the switcher nor the menu row draws — say «in the shared bar» (release-reviewer, phone-row
+  review 2).
+
+### Left by TAS-524 pre-build (the company Activity section, a contract proposed on TAS-523, 2026-11-05)
+
+From the api-contract-guard design and the art-director ruling (`docs/ai/reviews/TAS-524/`, git-ignored). The wire
+shape went to TAS-523 as a comment («Предложение фронта, версия 2»).
+
+- **A non-owner admin sees no «Activity» in the rail** until Members has been opened in the tab (the role comes only
+  from the cached members list or `Tenant.ownerId`); the address works. No probe read — ask A26 (TAS-338) removes it
+  (art-director N2, guard residual).
+- **Keyset paging can miss a record committed late with an earlier `createdAt`**; «Start again from the newest» shows it.
+  The backend narrows it by stamping at the last statement (guard N2).
+- **Activity kinds and their English labels belong in ask A28** (B2B dictionaries in `/meta`), so a new kind gets a
+  label and a filter option without a frontend release (guard N3).
+- **A demoted admin's next Activity read could close the company** instead of drawing 403 while develop's
+  stale-membership-generation refusals stand (asks A17/A18) (guard residual).
+- **Seconds on hover**: a `title` on the record's `<time>` with the full local time to the second would separate two
+  actions in the same minute for pointer users (art-director N3, optional).
+
+### Left by TAS-524 review (the company Activity section, build review of `9974691`, 2026-11-05)
+
+Non-blocking notes of the three roles (`docs/ai/reviews/TAS-524/`, git-ignored); the blockers and the cheap notes went
+into the fix round.
+
+- **An empty appended page loses focus**: a «Show more» answered `{items: [], nextCursor: null}` replaces the focused
+  button with «No older activity.», focus falls to `<body>` and nothing is spoken (`CompanyActivitySection.tsx`); the
+  mock never hands out such a cursor, a backend that returns one for every full page would. Announce the end sentence
+  and focus the h1 (release-reviewer N3).
+- **Two ring shapes in one filter row**: the shared §5.8 `.admin-filter-chip-open` has no radius, so the kind chip's
+  open half rings square beside the author label's round ring — `.admin-filter-chip-open { border-radius: 20px 0 0
+  20px }`, `.admin-filter-chip-remove { border-radius: 0 20px 20px 0 }`, on Audit and Activity at once (art-director N2).
+- **«By Someone» / «By A Taska administrator» chips name nobody**: two nameless authors give identical chips; when the
+  {A} chain ends in a fallback word, show `shortKey` of the id in mono (art-director N3).
+- **Two scrollers at 320×568 in the Company zone** (and Settings): the document scrolls (659 on Activity, 611 General,
+  1139 Members) on top of the inner `.settings-plane` scroller (404). Pre-existing on the area recipe, found on TAS-524
+  (art-director).
+- **The mapper reads only `createdAt`**: if the backend ships the draft's `occurredAt`, every row reads «Time unknown» —
+  check the shape when TAS-523 is picked up (guard N3).
+- **A re-read that overlaps «Show more» still drops the appended pages** (R-1a): «Show more» in flight while a heal or
+  re-entry's own re-read is out (or pressed while it is) — 100 → 50, focus to body, silent; the window is one request's
+  latency. Fix: `hasPagesRef` also true while a continuation is busy, and «Show more» inert (aria-disabled + data-busy)
+  while the first page is fetching — the second half needs art-director and a §4.41 sentence (api-contract-guard
+  re-verdict 2).
+- **The Activity section's §6 focus heal is unpinned**: no test fails when the heal is narrowed to «no rows» or the
+  focus re-read is turned off; add the guard's P1 (cached rows, failed refresh, tab return → 1 read, notice gone) and P3
+  (failed first page, tab return → 1 read) as tests; the test named «re-reads a failed first page» checks only success
+  (api-contract-guard re-verdict 2).
+- **`companyActivityOptions`' `refetchOnReconnect` / `refetchOnWindowFocus` are dead for the section** (its useQuery
+  overrides both); say so in the comment or drop them (api-contract-guard re-verdict 2).
+
+### Left by TAS-527 build (account password, email and recovery, 2026-11-11)
+
+Rulings in `docs/ai/reviews/TAS-527-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-527».
+
+- **«Wrong current password» and «address in use» sentences** — not delivered until the contract names a code (A98, A100).
+- **B2B `/invite` hint** follows the legacy accept route's policy (8 + uppercase, digit, symbol) while TAS-527's forms say 12;
+  unify under A102, and switch when `acceptTenantInvitation` is built (guard Q8).
+- **Referrer** — the recovery and invitation links' tokens are in the address while `index.html` loads its assets, so they
+  go out as `Referer` to the Pages host; add `<meta name="referrer" content="strict-origin">` (guard F8).
+- **Pages landing `reset-password/`** — needed only for the flag-on deploy (precedent `scripts/callbackLanding.ts`; guard F9).
+- **An account whose companies are all closed** can't reach Settings › Account; recovery from sign-in is its only route
+  (art-director N4).
+- **`/reset-password` can't give a password manager the account name** (no preview route; art-director N5).
+- **§5.9 Name form Cancel hit area is 42, not 44** — the same `::before` inset issue TAS-527 fixed with −8.5 for its own
+  compact buttons.
+- **`/invite`'s «Forgot your password?» ghost** is not covered by e2e.
+- **The hash-mode recovery link and capture** are unit-tested only (no hash-mode B2B e2e server).
+- **A lost-answer reset retried with the same key** may meet a spent token on a real server and say the link no longer works
+  after the reset took (backend A108; optional copy for that case).
+- **`/login` flashes «Sign in | Accept invite»** until `GET /auth/methods` answers (166 ms on a cold load), and again after a
+  reset because `queryClient.removeQueries()` clears the cached methods — TAS-426's tabs (art-director, TAS-527 re-review).
 ### Left by TAS-467 (the way from Create account to the invitation token form, 2026-11-20)
 
 - **Back from /invite lands on /login's Sign in tab, not Create account**, focus on `<body>`, the 500 ms
@@ -4845,7 +4953,7 @@ into the fix round.
   2026-10-27, true as history). The stand answered `{"signupEnabled":true,"providers":[]}` on 2026-11-20
   (`7dad4ba6-a978-44e8-a339-6671b997ddb8`); TAS-467 fixed only the e2e and mock-fixture comments it touched
   (frontend-builder).
-- **`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load** in the
+- ~~**`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load**~~ — the same flake as the struck line above, fixed in TAS-537 (now `src/screens/company/CompanyGeneralSection.test.tsx:585`); in the
   TAS-467 gate (2026-11-20, an art-director run beside it): `routeState` was `null` at line 585. 36/36 three
   times alone, 3192/3192 in the full unit re-run. Watch for a repeat.
 - **Three TAS-467 paths no test pins** (release-reviewer N2): the held-link guard in LoginScreen's in-place
@@ -4858,6 +4966,245 @@ into the fix round.
   drops `from` the same way. Fix: pass `from` into `SignupPanel` and carry it in the Link's state.
 - **Name and Email typed on Create account are lost when the link is taken** — the screen remounts on /invite
   and Back remounts /login (release-reviewer residual). Same root as «Back lands on Sign in» above.
+
+### Left by TAS-537's merge of main into this branch (TAS-414's focus ring meets the company zone, 2026-11-20)
+
+- **«Manage company» focuses the zone's heading with a plain `focus()`** (the browser's own ring heuristic), while a
+  section change inside the area uses TAS-414's `focus({ focusVisible: !lastInputWasPointer })`. Using TAS-414's form for
+  the arrival too would ring after a click: its tracker lives in the area and attaches after mount, so a press made
+  before the area existed (Projects → «Manage company», the phone profile menu, the paused screen's link) is never seen
+  and reads as a key (measured in jsdom by frontend-builder). A module-scope tracker fixes both and was prototyped; it
+  changes how TAS-414's tracker works, so it is art-director's call. Pin the chosen form with a test asserting no ring
+  after a pointer press on «Manage company» from Projects; WebKit's ring needs a browser check (every Playwright
+  project is Chromium). The same plain `focus()` also serves in-zone arrivals the tracker *does* see —
+  on the stacked billing branches, Billing → invoice and invoice → replacement invoice stay in one section, so a tap
+  there rings the heading in WebKit (release-reviewer, TAS-537 round 2); a «seen a press since mount» ref, or the
+  module-scope tracker, covers those too.
+
+### Left by TAS-537 (companies build against develop `a0499412`, blueprint re-pinned, 2026-11-20)
+
+The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-ignored; the asks in
+`docs/ai/B2B-ASKS.md`). Each line waits for the switch-on pass unless it says otherwise.
+
+- **`Tenant.membership` is not read.** listTenants and a member's getTenant carry it (A1, A26 answered), but rename,
+  pause, resume, cancel and transfer answer without it, and `applyTenant` (`src/screens/company/CompanyGeneralSection.tsx`) and
+  `learnTenant` (`webSession.ts`) replace the cached company wholesale — reading it first needs a merge rule that keeps
+  the row's membership. Then General and Plan can gate on `membership.isOwner` instead of `/users/me`, which removes
+  «A failed `/users/me` on Plan» above; drawing the role in the picker is art-director's call (guard C, N2).
+- **Trusted-mode `message` is often the code itself** (`UNAVAILABLE`, `POLICY_NOT_CONFIGURED`): it is printed as the
+  server's words under «couldn't confirm», and a 503 `POLICY_NOT_CONFIGURED` — a definite refusal — reads as a lost
+  answer worth retrying (guard N1).
+- **Every 200 `Tenant` on General also re-reads `listTenants`**, though the answer is already upserted (guard N2).
+- **A content read under a pause or block with the read flag off** answers 403 `READ_ONLY` with the reason on develop
+  (`tenant-service/RESTRICTIONS.md`, A2c «answered differently»), while the «content closed» mark keys on
+  `CAPABILITY_DISABLED`. Unreachable while `READ_WHILE_RESTRICTED` keeps its default `true`; decide in the switch-on PR.
+- **The mock, where develop differs and nothing reaches it yet:** an `AWAITING_PAYMENT` company's commands answer 409
+  `INVALID_STATE` where `requireWorking` answers 409 `PAYMENT_PENDING` with `PENDING_FIRST_PAYMENT`; rename's 400 still
+  carries `violations`; credential refusals answer `TENANT_MISMATCH` / `MEMBERSHIP_INACTIVE` where trusted-mode develop
+  answers 403 `SCOPE_DENIED` (A127); pause's 422 `CONFIRMATION_REQUIRED`, 401 `TOKEN_REVOKED` and 503
+  `POLICY_NOT_CONFIGURED` are not modelled. `src/screens/company/CompanyGeneralSection.test.tsx` still drives resume-under-block with the
+  blueprint's `READ_ONLY` shape (develop's shape is covered in `companyGeneralText.test.ts`).
+- **Ask numbering:** two different asks carry «A17» (TAS-310 comment 14150, creation rate limit; TAS-312 comment 14154,
+  the one the record means); A28 and A105 exist only in branch docs (TAS-524, TAS-527), never in Jira; A117–A119 were
+  never used. `docs/ai/B2B-ASKS.md` lists them; new asks continue from A133.
+- **When the B2B PRs reach main** (release-reviewer, merge review): the TAS-513 stack carries stale «To Do» ledger rows
+  for TAS-527/528/529/530 that #138–#140 carry newer versions of elsewhere in the table — git may keep both; DESIGN.md
+  §4.41 is used by both TAS-513 (Billing) and TAS-524 (Activity), and §4.42 by TAS-527 — renumber on the meeting.
+- ~~**DESIGN.md §4.39's table names only `READ_ONLY` for the block and dispute sentences**~~ — aligned in TAS-537 under
+  the rule above the table (`READ_ONLY` or `CAPABILITY_DISABLED` with non-empty reasons → the reason's phrase); art-director
+  to confirm at its next pass over §4.39. A132 would remove the branch.
+- **If the catalogue's REST (TAS-536) ships without `PlanVersion.kind`, no plan is free** — no default, every plan with
+  the paid note: the switch-on probe checks `kind` on the wire (api-contract-guard build review).
+- **Companies mock: an upload over 2 MB gets classic's fixed `OUT_OF_RANGE` ceiling** (TAS-548's store rule, reached after
+  `MockTenantServer.meetQuota`), while on the native profile the limit is the plan's `max_attachment_bytes` (`TaskaApi.ts`
+  ~2391). Nobody reaches it today — the panel refuses an over-size file in its own words first. Settle in the switch-on
+  pass (TAS-537). release-reviewer N3 on the #145 merge, 2026-12-01.
+- **The flag-off bundle carries the companies screens.** `App.tsx` imports the Company zone's sections (General, Members,
+  Plan, Activity, and each later companies screen) statically, and `tenantsEnabled` is read at runtime
+  (`companies !== null`), so the stand's build ships code and CSS no route reaches. Nothing a user sees changes; only the
+  main chunk grows. A lazy import of the companies route tree (or a build-time `if (import.meta.env…)` around it) removes
+  it. release-reviewer N1 on the #133 merge, 2026-12-01 (merge train).
+
+### Left by TAS-505 pre-build (the company work export, 2026-11-20)
+
+Non-blocking notes from the pre-build verdicts (`docs/ai/reviews/TAS-505/`, git-ignored) and the residuals the build
+accepts on purpose. Backend asks A180–A189 are on [TAS-372](https://jira.ozero.dev/browse/TAS-372) (comment 15121), A181
+also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE «TAS-505».
+
+- **The strip does not show that it scrolls, now with up to six sections** (Company after the sibling merges: 652 wide;
+  a seventh, TAS-506, 784): the current item lands flush against the strip's edge and reads as the last one. Smallest
+  fix `scroll-padding-inline:12px` on `.area-rail` in strip mode, so `scrollIntoView` leaves a peek of the next item —
+  a shared §5.8 change for Admin, Settings and Company, with the existing strip-scroll entries above (art-director N1).
+- **The archive is held whole in memory** (the download is a bearer-header fetch): an export with attachments can reach
+  gigabytes and kill the tab; the UI's only answer is «The archive didn't finish downloading.» Removal: ask A188(b), a
+  single-use download ticket so the browser streams to disk (art-director N2, api-contract-guard N1).
+- **The §4.37 poll window (5 minutes) may be short for a large company** — «Check again» covers it; the numbers may be
+  tuned without a design change (art-director N3).
+- **A lost 202 followed by a reload leaves an invisible export**, and the next press makes a second one: the
+  Idempotency-Key is deliberately not persisted (a duplicate is a wasted build, not a second company). Removal: ask A182
+  (api-contract-guard N2).
+- **Develop's content-closed refusal is `READ_ONLY` + one reason**, which the session layer does not take as the
+  «content closed» mark (A2c / A35, TAS-537's to reconcile); the export section's own lines classify it by reasons and
+  are right either way.
+- **From release-reviewer wave 1 on `b4acfdc`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into the fix round:
+  - `eitherSignal` leaves one listener per download on the epoch signal until the epoch moves.
+  - Cancel pressed during the follow-up read after a refused download is ignored: the outcome is «refused», not
+    «cancelled».
+  - The «server words» on an unanswered start or download are client strings («Failed to fetch», «The answer held no
+    export.»).
+  - «Check again» silently does nothing while another read is out.
+  - Company names with combining marks (NFD) become «-» in the archive's file name (`\p{M}` is not allowed).
+- **From the build verdicts on `d5cffa1`** (2026-11-30, `docs/ai/reviews/TAS-505/`), not taken into fix round 2:
+  - A download in flight when the export expires loses its Cancel and progress line (READY's row unmounts); it carries on
+    and «The archive was downloaded.» is said once, but there is no visible trace or way to cancel meanwhile
+    (art-director).
+  - The «Check again» ghost label sits 11 right of the column edge at rest — the shared ghost recipe (art-director).
+  - The Request ID breaks across two lines at 292 inside ErrorNote and ApiNotice — the shared §5.6 row (art-director).
+  - Focus moved to the status line plus the hidden status saying the same outcome may be spoken twice — revisit if
+    screen-reader testing shows one interrupting the other (art-director).
+  - The 404 that forgets the record shows no request id; undeployed routes also answer 404 `NOT_FOUND`, so the id is the
+    only trace — beside «No longer available.», placement for art-director (api-contract-guard).
+  - A new in-progress state from the backend stops polling and offers Start; no dictionary carries `ExportState` — fold
+    into A182's answer (api-contract-guard).
+  - The mock's id check accepts lowercase UUIDs only (`MockTenantServer.ts:587`), the client any case — harmless while
+    the mock issues lowercase (api-contract-guard).
+  - §4.1's `.58` recipe (opacity on the whole button) also dims the focus ring on focusable `aria-disabled` controls —
+    §4.27, §5.8 «Send new link», §4.46 (ring to `--bg` 2.60 light / 2.42 dark at .58); a colour-fade alternative that keeps the
+    ring full would change all of them at once (art-director, re-verdict on `58acf7c`).
+  - While a picked-up start is being read the attachments checkbox was changeable — fixed in the B2 round; the guard's
+    note is kept here only as the record (api-contract-guard follow-up on `58acf7c`).
+  - Focus on a copy-id inside a closed or denied slot notice (under the status line) is still lost when a return-to-tab
+    read answers and clears the slot: the slot changes through `setSlot`, not `setPhase`, so the round-3 focus rule does not
+    see it (frontend-builder, fix round 3).
+  - On «Try again» success the status line and then the h1 may both take focus in one commit (the `setPhase` bump and the
+    heading bump); it ends on the h1 as §4.46 says, a screen reader may briefly start on the status line (frontend-builder,
+    fix round 3); confirmed by art-director (`focusin`: status line, then h1). Smallest fix: `retry()` sets a ref while its
+    read is out and `setPhase` skips the read-refusal clause while it is set.
+- **The company strip's current pill stops flush at the viewport edge** when scrolled into view (Activity at 390 and 320,
+  Export at 320), its rounded corner touching the screen edge — as §5.10 already accepted for Activity alone.
+  `scroll-padding-inline: 12px` on the strip (its own inner padding) would leave a 12px gap. Optional (art-director note 1
+  on the #150 merge, 2026-12-01). With Billing the strip reaches 652 at 320.
+
+### Left by TAS-508 build (account deletion, B2B blueprint `758f8fc6` = develop `d2d9a55d` for these routes, 2026-11-30)
+
+Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-508»; design §4.47.
+
+- **Sibling tabs after a deletion** land on `/login` with «Your session expired. Sign in to continue.» — say «signed out
+  because your account is being deleted» there needs a data-carrying signal beside `taska.webSession` (art-director N2).
+- **TAS-527's email and password rows have no door outside a company**, the gap `/delete-account` closes for deletion
+  (api-contract-guard B2, art-director N5).
+- **The code step's acknowledgement row** is 44 at ≤820 in CSS but no e2e probes it; only the blocked state's targets are probed.
+- **A lost deletion stays open for the life of the document** (any later unrepairable 401 lands on «couldn't confirm»);
+  revisit when A153 or A154 is answered.
+- **Telegram for the code** waits for A152 (a channels read); **the financial-documents contact** for A158.
+- **The «couldn't confirm» page carries no request id** — the deletion's last answered request id is what support would need
+  (api-contract-guard build note 1); add it as the page's reference line.
+- **No mock hook applies a deletion and then answers 5xx** — the «unknown but landed» branch is covered by unit tests only
+  (api-contract-guard NB1, optional part).
+- **«The server could not be reached» heads answered 408/5xx too** — the cause is wrong when the gateway did answer (its words
+  and id sit under it); art-director's call on «Taska couldn't confirm the result, so…» for the answered case (guard re-verdict
+  note 1).
+- **A sibling tab signing in as another account mid-deletion** — `/account-deleted` signs out the shared record, which is then the
+  other account's; sign out only if `currentAccountId()` still names the sender (guard re-verdict note 3, rare).
+- **TAS-527's email and password commands draw a 5xx as «not changed»** — the same deadline → 503 mapping (A160) makes that
+  unknown; reversible, so lower stakes (guard re-verdict note 2).
+- **Account deletion leaves no Activity entry.** The mock's deletion removes the person's memberships through
+  `removeMembership` and writes nothing to the company's activity log; the contract proposed on TAS-523 has no kind for an
+  account deleted or a member removed by it. Settle with TAS-523 / the backend (frontend-builder, TAS-508 merge, 2026-12-01).
+- **A deleted account's exports stay in the companies mock's `state.exports`** — unreachable (every route needs that
+  person's session) but never removed. Mock only (frontend-builder, TAS-508 merge).
+- **`CompanyExportSection.test.tsx` «a content refusal: §4.35's turn with the id…» flaked once in CI** (PR #139's run
+  46621148456 on 56e6b7f: `toHaveTextContent` on `null`, the test at 1038 ms — a 1 s `waitFor` under load); green in the
+  local gate on the same code and in main's run on fc150bd (same tree). Watch for a repeat; widen the wait if it recurs.
+
+### Left by TAS-528 pre-build (project issue counter, 2026-11-11)
+
+Rulings in `docs/ai/reviews/TAS-528-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-528».
+
+- **Permanent project deletion** — split to TAS-531, blocked by TAS-459 (asks A112, A113). The guard's rules for the later
+  build are in its ruling §2.
+- **The counter on the project's own reads** (A115 / A45) would remove the +1 read per dialog open.
+- **Modal padding drift** — the code's modal padding 16 and header 12 14 vs «18» and «15 18» in §2.4 / §4.11; `.modal-actions`
+  sits inside the body without §4.11's `--surface-2` footer (art-director N5, pre-existing).
+- **Unit tests for two e2e-only regressions** — the counter rendering in today's build and a stale cached number after the
+  reader's own create are caught only by Playwright; a BoardScreen unit test for each (release-reviewer 1).
+- **A lost create answer, then Cancel** leaves the cached counter; reopening within 20 s shows the pre-create number —
+  optionally re-read once in place after an indefinite failure (release-reviewer 4; the guard made it optional).
+- **The mock checks restrictions before a create's key receipt** — develop replays a succeeded key first, so a same-key
+  retry after a lost answer under a newly READ_ONLY company answers 201 on develop and 403 on the mock (guard N3, TAS-528).
+- **`TaskQuotaAnswerError` and `ForeignCompanyAnswerError` lose the request id** — see TAS-512's N6 line (guard N4, TAS-528).
+- **`AccountDeletion.test.tsx` «refused: the generic sentence…» flaked once under full-suite load** (focus on `<body>`
+  instead of the «Delete account» h2; merge-train gate on 21f42ea, 2026-12-01, while a reviewer ran vitest in parallel);
+  5/5 alone. Watch for a repeat.
+- **`e2e/companies-project-counter.spec.ts` E10 still opens `/settings/plan`** and reaches Plan only through the zone's
+  `MovedTo` redirect (`src/screens/company/sections.ts`). Point it at `/company/plan` like `companies-plan.spec.ts`
+  (release-reviewer, #138 merge).
+- **The stand's replay of `createIssue` by `Idempotency-Key` is unprobed.** Since #138 (2026-12-01) a retry of an
+  unchanged draft resends the same key in both builds; the contract requires the header. Probe it only on a disposable
+  project (no data-creating probes on the stand without the owner).
+
+### Left by TAS-529 (deleted author, 2026-11-11)
+
+Rulings in `docs/ai/reviews/TAS-529-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-529».
+
+- **Company Activity** — delivered by TAS-524 (PR #133) after rebasing onto the TAS-529 rule (Jira TAS-524 14541; A126).
+- **Reads made before a deletion** show the former name until re-read (20 s on remount; until leaving for
+  `refetchOnMount: false` reads; Transfer ownership until a re-read — its `staleTime: Infinity` lengthens the window, guard N7).
+- **«assigned someone»** — the unnamed-participant fallback contradicts §4.26's one-word rule (art-director N3).
+- **§2.7 avatar sizes** — the art-director measured the component at 24/28/34/64 against the documented row; check and correct.
+- **The vendored `openapi.yml` lags develop** (`RestErrorResponse` gains `requestId`, `reasons`, `status`, `title`; capabilities;
+  board DONE ordering, `doneSince`) — the «`requestId` lives only in a response header» divergence entry's Contract line is
+  stale (guard N6; a refresh task under the scope freeze).
+- **The mock's `deletedAccounts` header** should say that removing an entry unmarks the account only as a test
+  convenience the contract lacks, seen after the board remounts (guard re-verdict 2, note 3).
+- **Marks are remembered from board reads only** — a card drawn before any read marks the person stays named until the
+  board is read again (builder, fix round 2).
+- **Assignee filter chips** have no `aria-pressed`, and the kept «Deleted user» chip is named only by its avatar's label
+  (release-reviewer re-verdict 2, Low; predates TAS-529).
+- **An issue read's mark is not kept for the screen** — with context and board read before the deletion, opening an issue
+  that marks the person leaves their card face named, and a later panel whose read never mentions them still offers their
+  chip; fold `markedDeleted` into the board's screen-life set (an effect callback from `IssuePanel`, not a parent setState
+  during render) and make §4.4 say «любого чтения» again. Only in the window before cleanup (art-director re-verdict 4).
+- **Three sources of `deletedIdsInIssue` untested** — watchers, uploaders, history actors/participants
+  (`BoardScreen.tsx` ~7948-7953); one unit test: a stale named member who is a marked watcher isn't offered as a chip
+  (release-reviewer re-verdict note 1).
+- **The deleted company row renders an empty `<p class="company-member-line">`** (height 0) — return `null` (art-director, optional).
+- **`MockTaskaApi.ts` `tombstoneAccount` (~4425–4433) still says the mock «asserts nothing» about drawing a deleted
+  author** — since the #140 merge the companies mock draws an account deleted through TAS-508 as deleted
+  (`deletedAccountIds()`). Comment only (release-reviewer, #140 merge, 2026-12-01).
+- **The company activity log names a deleted account as it was when each record was written.** Whether it should say
+  «Deleted user» there is a product question tied to ask A125 (frontend-builder, #140 merge).
+
+### Left by TAS-503 pre-build (accepting a company invitation, B2B blueprint `758f8fc6`, 2026-11-20)
+
+From the api-contract-guard design and the art-director ruling (`docs/ai/reviews/TAS-503/`, git-ignored). Backend asks
+A127–A136 went to Jira as one comment on TAS-336 (comment 15107).
+
+- **«Invited by your team?» on the companies build's `/login`** — the Create account hint says «team», which §4.33 bans
+  in that build; suggested «Invited to a company? Use the link in your invitation email instead.» Ride with the next
+  pass on that card (TAS-467 is on it) (art-director note 3).
+- **No terms document** — the new-account checkbox agrees to plain text with no link (A136); add the link when a URL
+  exists; a release blocker for the flag, not for the build (art-director note 1).
+- **The new password is saved without a username** — the preview carries only the mask; the prefilled email on `/login`
+  after success softens it. Whether the preview may give the full address to the mailbox's owner is the backend's call
+  (art-director note 2, with A128).
+- **The sign-in prefill after a new account is empty against the real backend** until `Membership.email` is filled
+  (TAS-321, ask A19) (guard note 3).
+
+### Left by TAS-503 review (accepting a company invitation, build review of `565028f`, 2026-11-20)
+
+Non-blocking notes of the three roles (`docs/ai/reviews/TAS-503/`, git-ignored); the blockers and the cheap notes went
+into the fix round.
+
+- **No test pins the request id on an accept's unusable 200** (`webSession.ts` ~1223): dropping it leaves every test
+  green. In the N1 case of `webSession.test.ts`, answer the accept with `{status: 200, body: "x", requestId: "rid-bad"}`
+  and assert `apiErrorFacts(error).requestId` (api-contract-guard re-verdict, mutation M7).
+- **A flag-on build ahead of deployment shows the generic «could not be opened» card** on the static 404; `isUndeployedRoute`
+  (`src/api/errors.ts`) could say «not available yet» instead. Moot once the flag waits for the routes, as it must
+  (api-contract-guard N3).
+- **`AuthShell.tsx` (~123, ~126) holds the entrance only on an exact `/join`** — `/join/` skips the hold (the token itself
+  routes right since `isJoinPath`, #146 merge). Entrance animation only; use `isJoinPath` there too (frontend-builder,
+  2026-12-01).
 
 ### Left by TAS-509 pre-build (tokens and app connections of one company, B2B blueprint `a0499412`, 2026-11-20)
 

@@ -1,12 +1,16 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { ShellEntranceHoldContext, type ShellEntranceHold } from "./shellEntrance";
 import { Outlet, useLocation } from "react-router-dom";
 import type { Theme } from "../hooks/useTheme";
-import { ACCOUNT_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
+import { ACCOUNT_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
+import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "../lib/accountDeletion";
+import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "../lib/recoveryLink";
 import { TaskaLogo } from "./TaskaLogo";
 import { ThemeToggle } from "./ThemeToggle";
 
 /** Set inside `AuthShellFrame`: a screen's own `AuthShell` is then the frame's card, not a second shell. */
 const InsideFrame = createContext(false);
+
 
 /**
  * How the card enters (§3): the sign-in card's 500 ms (`login`), the token's
@@ -51,23 +55,24 @@ function AuthShellBox({
   entrance,
   theme,
   toggleTheme,
+  held = false,
   children,
 }: {
   entrance: AuthShellEntrance;
   theme: Theme;
   toggleTheme: () => void;
+  /** The card's entrance held back (§4.44): hidden, not animating — its entrance starts when this goes. */
+  held?: boolean;
   children: ReactNode;
 }) {
+  const entranceClass =
+    entrance === "app" ? "auth-card-wrap is-app-entrance" : entrance === "none" ? "auth-card-wrap is-continued" : "auth-card-wrap";
   return (
     <main className="auth-screen">
       <div className="auth-glow" />
       {/* The 500 ms entrance is the sign-in card's alone (§3); the picker,
           opened from inside the app several times a day, enters on the token. */}
-      <div
-        className={
-          entrance === "app" ? "auth-card-wrap is-app-entrance" : entrance === "none" ? "auth-card-wrap is-continued" : "auth-card-wrap"
-        }
-      >
+      <div className={held ? `${entranceClass} is-held` : entranceClass}>
         <TaskaLogo />
         <section className="auth-card">{children}</section>
         <div className="auth-footnote">Taska — issue tracking, minus the clutter.</div>
@@ -80,27 +85,56 @@ function AuthShellBox({
 }
 
 /**
- * The one frame `/login`, `/companies`, `/companies/new` and `/account`
- * (§4.45, TAS-509) share in the companies build — a layout route, so moving between them keeps the card
- * mounted and only its contents change. Its entrance is decided by the route
- * it opened on: the sign-in card's 500 ms on `/login`, the token's on the
- * others (§3, B6) — and none when it continues a card just left across the
- * company prefix (TAS-501).
+ * The routes whose card enters on the token, `tk-pop var(--dur-enter)` (§3):
+ * the picker and «Create a company» (TAS-500, TAS-501), the two pages of a
+ * password reset (TAS-527, art-director B3), the account's deletion page
+ * and the page after it (TAS-508, R11, R17), a company invitation's
+ * `/join` (TAS-503, §4.44), and the tokens and apps of every company,
+ * `/account` (TAS-509, §4.45) — never the sign-in card's 500 ms.
+ */
+const APP_ENTRANCE_ROUTES: readonly string[] = [
+  COMPANIES_ROUTE,
+  CREATE_COMPANY_ROUTE,
+  FORGOT_PASSWORD_ROUTE,
+  RESET_PASSWORD_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  ACCOUNT_DELETED_ROUTE,
+  JOIN_COMPANY_ROUTE,
+  ACCOUNT_ROUTE,
+];
+
+/**
+ * The one frame `/login`, `/companies`, `/companies/new`, since TAS-527
+ * `/forgot-password` and `/reset-password`, since TAS-503 `/join`, and since
+ * TAS-509 `/account` (§4.45) share in the companies build — a layout route,
+ * so moving between them keeps the card mounted and only its contents
+ * change. Its entrance is decided by the route it opened on: the sign-in
+ * card's 500 ms on `/login`, the token's on the others (§3, B6) — and none
+ * when it continues a card just left across the company prefix (TAS-501).
+ * Opened on `/join`, the entrance waits for the invitation's screen to
+ * release it (§4.44).
  */
 export function AuthShellFrame({ theme, toggleTheme }: { theme: Theme; toggleTheme: () => void }) {
   const location = useLocation();
   const [entrance] = useState<AuthShellEntrance>(() =>
     isContinuedShell(location.state)
       ? "none"
-      : location.pathname === COMPANIES_ROUTE || location.pathname === CREATE_COMPANY_ROUTE || location.pathname === ACCOUNT_ROUTE
+      : APP_ENTRANCE_ROUTES.includes(location.pathname)
         ? "app"
         : "login",
   );
+  const [holding, setHolding] = useState(() => entrance === "app" && location.pathname === JOIN_COMPANY_ROUTE);
+  const release = useCallback(() => setHolding(false), []);
+  // Only on `/join`: a move to `/login` before the release lets the card enter there.
+  const held = holding && location.pathname === JOIN_COMPANY_ROUTE;
+  const hold = useMemo<ShellEntranceHold>(() => ({ held, release }), [held, release]);
   return (
     <InsideFrame.Provider value={true}>
-      <AuthShellBox entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
-        <Outlet />
-      </AuthShellBox>
+      <ShellEntranceHoldContext.Provider value={hold}>
+        <AuthShellBox entrance={entrance} held={held} theme={theme} toggleTheme={toggleTheme}>
+          <Outlet />
+        </AuthShellBox>
+      </ShellEntranceHoldContext.Provider>
     </InsideFrame.Provider>
   );
 }

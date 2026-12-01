@@ -66,6 +66,8 @@ import {
   B2B_TENANCY,
   LEGACY_TENANCY,
 } from "../TaskaApi";
+import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
 import { attachmentRefusal, attachmentRefusalKind } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
@@ -124,8 +126,12 @@ import type {
   ListCompanyPageParams,
   Membership,
   MembershipPage,
+  ProjectTaskQuota,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
+import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
 import { toTenantId } from "../accessTokens";
 import type {
@@ -318,6 +324,8 @@ interface RestProjectMember {
   email?: string;
   avatar?: { downloadUrl?: string } | null;
   addedAt?: string | null;
+  /** Proposed (TAS-529, ask A120): a deleted account's row. Not in the contract yet. */
+  deleted?: unknown;
 }
 
 /**
@@ -603,6 +611,8 @@ interface RestUserSummary {
   id?: string;
   displayName?: string | null;
   avatarUrl?: string | null;
+  /** Proposed (TAS-529, ask A120): a deleted account. Not in the contract yet; only `true` is read as one. */
+  deleted?: unknown;
 }
 
 /**
@@ -713,6 +723,8 @@ interface RestBoardUser {
   id?: string;
   displayName?: string | null;
   avatarUrl?: string | null;
+  /** Proposed (TAS-529, ask A120), as on `RestUserSummary`. */
+  deleted?: unknown;
 }
 
 /**
@@ -842,6 +854,8 @@ interface RestIssueWatcher {
   /** Since backend TAS-214. Set by the gateway only when issue-service named the person. */
   displayName?: string | null;
   avatarUrl?: string | null;
+  /** Proposed (TAS-529, ask A120), as on `RestUserSummary`. */
+  deleted?: unknown;
 }
 
 /**
@@ -1028,8 +1042,9 @@ export class ApiError extends Error {
     public readonly details: ErrorDetails | null = null,
     /**
      * `Problem.reasons` (B2B blueprint, TAS-500): the restrictions behind a
-     * `READ_ONLY` or `CAPABILITY_DISABLED`, as they came. Empty for every
-     * answer that is not a `Problem` — every answer the stand serves.
+     * `READ_ONLY` or `CAPABILITY_DISABLED`, as they came. Empty for an
+     * answer that is not a `Problem`; the gateway's classic path fills it with
+     * at most one value, `details.reason` (backend TAS-316).
      */
     public readonly reasons: readonly string[] = [],
     /** `Problem.violations`, the fields a `VALIDATION_FAILED` refused. Empty otherwise. */
@@ -1503,6 +1518,10 @@ export class RestTaskaApi implements TaskaApi {
     return this.web?.lastCompanyHint() ?? null;
   }
 
+  currentAccountId(): string | null {
+    return this.web?.currentAccountId() ?? null;
+  }
+
   /*
    * Creating a company (TAS-501): the session layer chooses each route's
    * credential — none for the plans, the account's for `createTenant`, the
@@ -1622,6 +1641,104 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getEntitlement").getEntitlement(tenantId);
   }
 
+  async getProjectTaskQuota(tenantId: string, projectId: string): Promise<ProjectTaskQuota> {
+    return this.companies("getProjectTaskQuota").getProjectTaskQuota(tenantId, projectId);
+  }
+
+  /*
+   * The account's own credentials (TAS-527): the session layer picks each
+   * one's credential — none for the two recovery routes, the account session
+   * with `proof` for the three commands — and narrows the answers. Today's
+   * build: no request, and `onAccountChanged` never fires.
+   */
+
+  async requestPasswordRecovery(email: string, idempotencyKey: string): Promise<DeliveryAcknowledgement> {
+    return this.companies("requestPasswordRecovery").requestPasswordRecovery(email, idempotencyKey);
+  }
+
+  async completePasswordRecovery(token: string, newPassword: string, idempotencyKey: string): Promise<void> {
+    return this.companies("completePasswordRecovery").completePasswordRecovery(token, newPassword, idempotencyKey);
+  }
+
+  async changeAccountPassword(currentPassword: string, newPassword: string, idempotencyKey: string): Promise<void> {
+    return this.companies("changeAccountPassword").changeAccountPassword(currentPassword, newPassword, idempotencyKey);
+  }
+
+  async requestAccountEmailChange(newEmail: string, currentPassword: string | null, idempotencyKey: string): Promise<EmailChangeChallenge> {
+    return this.companies("requestAccountEmailChange").requestAccountEmailChange(newEmail, currentPassword, idempotencyKey);
+  }
+
+  async confirmAccountEmailChange(challengeId: string, code: string, idempotencyKey: string): Promise<void> {
+    return this.companies("confirmAccountEmailChange").confirmAccountEmailChange(challengeId, code, idempotencyKey);
+  }
+
+  onAccountChanged(listener: () => void): () => void {
+    return this.web ? this.web.onAccountChanged(listener) : () => {};
+  }
+
+  /*
+   * Deleting the account (TAS-508): the account session for all three, the
+   * answers narrowed and the deletion's epoch rule kept by the session layer.
+   * Today's build: no request.
+   */
+
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    return this.companies("getAccountDeletionPrerequisites").getAccountDeletionPrerequisites();
+  }
+
+  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
+    return this.companies("createAccountDeletionChallenge").createAccountDeletionChallenge(idempotencyKey);
+  }
+
+  async deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null> {
+    return this.companies("deleteAccount").deleteAccount(challengeId, code, idempotencyKey, options);
+  }
+
+  /*
+   * The company's work export (TAS-505): the session layer sends each with the
+   * tab's company session, for that company only. Today's build: no request.
+   */
+
+  async createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export> {
+    return this.companies("createTenantExport").createTenantExport(tenantId, input, idempotencyKey);
+  }
+
+  async getTenantExport(tenantId: string, exportId: string): Promise<Export> {
+    return this.companies("getTenantExport").getTenantExport(tenantId, exportId);
+  }
+
+  async downloadTenantExport(tenantId: string, exportId: string, options: DownloadExportOptions = {}): Promise<Blob> {
+    return this.companies("downloadTenantExport").downloadTenantExport(tenantId, exportId, options);
+  }
+
+  /**
+   * TAS-524: the company's log — a route proposed on TAS-523, not in the
+   * blueprint; the session layer sends it with the tab's company session, for
+   * that company only. Today's build: no request.
+   */
+  async listTenantActivity(tenantId: string, params: ListTenantActivityParams = {}): Promise<CompanyActivityPage> {
+    return this.companies("listTenantActivity").listTenantActivity(tenantId, params);
+  }
+
+  /*
+   * Accepting a company invitation (TAS-503): the session layer picks each
+   * one's credential — none for the preview and for a new identity, the
+   * account's for an existing one. Today's build: no request.
+   */
+
+  async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
+    return this.companies("previewTenantInvitation").previewTenantInvitation(token);
+  }
+
+  async acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    return this.companies("acceptTenantInvitation").acceptTenantInvitation(input, idempotencyKey);
+  }
+
   /** The session layer, or the refusal today's build gives a company operation — without a request. */
   private companies(operation: string): WebSessionClient {
     if (this.web === null) throw new TenancyUnavailableError(operation);
@@ -1629,10 +1746,10 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   /**
-   * The blueprint's five session routes (`docs/contract/b2b/b2b-openapi.yaml`
-   * at develop `758f8fc6`), sent bare: the session layer chooses each one's
-   * credential and decides what a refusal means, and the answers are narrowed
-   * there, once for both implementations.
+   * The blueprint's routes (`docs/contract/b2b/b2b-openapi.yaml` at develop
+   * `a0499412`; which of them the gateway has: src/api/tenants.ts), sent bare:
+   * the session layer chooses each one's credential and decides what a refusal
+   * means, and the answers are narrowed there, once for both implementations.
    */
   private b2bTransport(): B2bTransport {
     const send = async (path: string, options: RequestOptions, bearer: string | null, signal?: AbortSignal) =>
@@ -1774,6 +1891,104 @@ export class RestTaskaApi implements TaskaApi {
       getSubscription: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/subscription`, {}, bearer, signal),
       // TAS-512.
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
+      // TAS-528: a bare GET — no key, no `If-Match`, nothing cached by hand.
+      getProjectTaskQuota: (bearer, tenantId, projectId, signal) =>
+        send(`${tenantPath(tenantId)}/projects/${this.segment(projectId)}/task-quota`, {}, bearer, signal),
+      // TAS-527. Bodies rebuilt field by field in the blueprint's order, so a
+      // retry with the same key sends the same bytes; the optional
+      // `currentPassword` left out rather than sent empty. The two recovery
+      // routes go with no bearer (`security: []`).
+      requestPasswordRecovery: (body, idempotencyKey) =>
+        send("/auth/password-recovery", { method: "POST", body: { email: body.email }, headers: key(idempotencyKey) }, null),
+      completePasswordRecovery: async (body, idempotencyKey) => {
+        await send(
+          "/auth/password-recovery/complete",
+          { method: "POST", body: { token: body.token, newPassword: body.newPassword }, headers: key(idempotencyKey) },
+          null,
+        );
+      },
+      changeAccountPassword: async (bearer, body, idempotencyKey) => {
+        await send(
+          "/account/password",
+          {
+            method: "PUT",
+            body: { currentPassword: body.currentPassword, newPassword: body.newPassword },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        );
+      },
+      requestAccountEmailChange: (bearer, body, idempotencyKey) =>
+        send(
+          "/account/email-changes",
+          {
+            method: "POST",
+            body: body.currentPassword === undefined ? { newEmail: body.newEmail } : { newEmail: body.newEmail, currentPassword: body.currentPassword },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        ),
+      confirmAccountEmailChange: async (bearer, body, idempotencyKey) => {
+        await send(
+          "/account/email-changes/confirm",
+          { method: "POST", body: { challengeId: body.challengeId, code: body.code }, headers: key(idempotencyKey) },
+          bearer,
+        );
+      },
+      // TAS-508. The bodies rebuilt field by field in the blueprint's order, so
+      // a retry with the same key sends the same bytes; no abort signal on the
+      // two commands.
+      getAccountDeletionPrerequisites: (bearer) => send("/account/deletion-prerequisites", {}, bearer),
+      createAccountDeletionChallenge: (bearer, body, idempotencyKey) =>
+        send("/account/deletion-challenges", { method: "POST", body: { channel: body.channel }, headers: key(idempotencyKey) }, bearer),
+      deleteAccount: (bearer, body, idempotencyKey) =>
+        send(
+          "/account/deletion",
+          {
+            method: "POST",
+            body: { challengeId: body.challengeId, code: body.code, confirmed: body.confirmed },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        ),
+      // TAS-505. The body field by field, in the blueprint's order, so a retry
+      // with the same key sends the same bytes; `format` has one value. The
+      // content's path is built from the ids — `Export.downloadPath` is not
+      // read (ask A159).
+      createTenantExport: (bearer, tenantId, input, idempotencyKey) =>
+        send(
+          `${tenantPath(tenantId)}/exports`,
+          { method: "POST", body: { includeAttachments: input.includeAttachments, format: "JSON_ZIP" }, headers: key(idempotencyKey) },
+          bearer,
+        ),
+      getTenantExport: (bearer, tenantId, exportId, signal) =>
+        send(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}`, {}, bearer, signal),
+      downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
+        this.transmitBinary(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}/content`, bearer, signal, onProgress),
+      // TAS-524 — proposed on TAS-523: `limit`, `actorUserId`, `kind` repeated
+      // (sorted, de-duplicated), `cursor`, in that order.
+      listTenantActivity: (bearer, tenantId, params, signal) =>
+        send(`${tenantPath(tenantId)}/activity${this.query(activitySearch(params))}`, {}, bearer, signal),
+      // TAS-503. Both public (`security: []`); the status comes back beside the
+      // body — only a 200 is an answer. The accept's body is the session
+      // layer's, sent as given: `{token}`, or the four fields of a new identity.
+      previewTenantInvitation: async (token, idempotencyKey, signal) => {
+        const { status, data, requestId } = await this.transmit<unknown>(
+          "/tenant-invitations/preview",
+          { method: "POST", body: { token }, headers: key(idempotencyKey) },
+          null,
+          signal,
+        );
+        return { status, body: data, requestId };
+      },
+      acceptTenantInvitation: async (bearer, body, idempotencyKey) => {
+        const { status, data, requestId } = await this.transmit<unknown>(
+          "/tenant-invitations/accept",
+          { method: "POST", body, headers: key(idempotencyKey) },
+          bearer,
+        );
+        return { status, body: data, requestId };
+      },
       // TAS-509: the body field by field in the blueprint's order, so a retry
       // with the same key sends the same bytes.
       createTenantPersonalToken: (bearer, body, idempotencyKey) =>
@@ -2342,8 +2557,14 @@ export class RestTaskaApi implements TaskaApi {
    * create has nothing to resolve them against, so `null` and `undefined`
    * collapse to the same omission here. `statusKey` goes only when stated
    * (backend TAS-428): without it the server creates in `TODO`.
+   *
+   * `Idempotency-Key` is the caller's (TAS-528, api-contract-guard H1): one
+   * per draft, sent again only with the same body after an answer that never
+   * came, so a retry after a lost answer is the gateway's replay of the issue
+   * it made rather than a second issue. The body is built in one key order, so
+   * a retry is the same bytes.
    */
-  async createIssue(projectId: string, input: CreateIssueInput): Promise<Issue> {
+  async createIssue(projectId: string, input: CreateIssueInput, idempotencyKey: string): Promise<Issue> {
     refusePlanningFields(input);
     const response = await this.request<RestIssue>(`/projects/${this.segment(projectId)}/issues`, {
       method: "POST",
@@ -2356,7 +2577,7 @@ export class RestTaskaApi implements TaskaApi {
         ...planningFieldsBody(resolvePlanningFields(input, emptyPlanningFields())),
       },
       headers: {
-        "Idempotency-Key": this.createIdempotencyKey(),
+        "Idempotency-Key": idempotencyKey,
       },
     });
     return this.toIssue(response);
@@ -3621,10 +3842,6 @@ export class RestTaskaApi implements TaskaApi {
     return `/projects/${this.segment(projectId)}/issues/${this.segment(issueId)}/attachments`;
   }
 
-  private createIdempotencyKey() {
-    return globalThis.crypto?.randomUUID?.() ?? `taska-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  }
-
   /**
    * The avatar is stated rather than inferred: an absent `avatar` (a gateway
    * older than TAS-223) leaves both fields `undefined` — nobody was told — and
@@ -3805,11 +4022,15 @@ export class RestTaskaApi implements TaskaApi {
       version: issue.version,
       assignee:
         assignee && typeof assignee.id === "string" && assignee.id !== ""
-          ? {
-              id: assignee.id,
-              displayName: assignee.displayName?.trim() ? assignee.displayName : null,
-              avatarUrl: assignee.avatarUrl || null,
-            }
+          ? assignee.deleted === true
+            ? // A deleted account (TAS-529): the mark, and nothing it carried.
+              { id: assignee.id, displayName: null, avatarUrl: null, deleted: true }
+            : {
+                id: assignee.id,
+                displayName: assignee.displayName?.trim() ? assignee.displayName : null,
+                avatarUrl: assignee.avatarUrl || null,
+                deleted: false,
+              }
           : null,
       labels: (Array.isArray(issue.labels) ? issue.labels : [])
         .filter((label) => typeof label?.id === "string" && label.id !== "")
@@ -3952,8 +4173,10 @@ export class RestTaskaApi implements TaskaApi {
       userId: watcher.userId ?? "",
       createdAt: watcher.createdAt ?? "",
       createdBy: watcher.createdBy ?? "",
-      displayName: watcher.displayName?.trim() ? watcher.displayName : null,
-      avatarUrl: watcher.avatarUrl || null,
+      // A deleted subscriber (TAS-529) keeps the row and loses the name and the picture.
+      ...(watcher.deleted === true
+        ? { displayName: null, avatarUrl: null, deleted: true }
+        : { displayName: watcher.displayName?.trim() ? watcher.displayName : null, avatarUrl: watcher.avatarUrl || null, deleted: false }),
     };
   }
 
@@ -4128,7 +4351,7 @@ export class RestTaskaApi implements TaskaApi {
     options: RequestOptions,
     bearer: string | null,
     signal?: AbortSignal,
-  ): Promise<{ status: number; data: T }> {
+  ): Promise<{ status: number; data: T; requestId: string | null }> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
@@ -4148,36 +4371,98 @@ export class RestTaskaApi implements TaskaApi {
    * read (api-contract-guard B6): the gateway's `{code, message, details}`, its
    * older nested `error`, and the blueprint's `Problem` — `message ?? title`,
    * the request id from the header, then the body, then the nested `error`,
-   * and the Problem's `reasons` and `violations` when it carried them.
+   * and the Problem's `reasons` and `violations` when it carried them. An
+   * answer's own `X-Request-Id` comes back beside it (TAS-503: the company
+   * invitation's 2xx that is not an answer names it); every other caller
+   * ignores it.
    */
-  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T }> {
+  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T; requestId: string | null }> {
     if (response.status === 204) {
-      return { status: 204, data: undefined as T };
+      return { status: 204, data: undefined as T, requestId: response.headers.get("X-Request-Id") };
     }
 
     const data = (await response.json().catch(() => undefined)) as T | ApiErrorBody | undefined;
-    if (!response.ok) {
-      const body = data as ApiErrorBody | undefined;
-      const title = typeof body?.title === "string" && body.title ? body.title : undefined;
-      const message = body?.message ?? title ?? body?.error?.message ?? `Request failed with ${response.status}`;
-      const code = body?.code ?? body?.error?.code ?? "UNKNOWN";
-      const bodyRequestId = typeof body?.requestId === "string" && body.requestId ? body.requestId : undefined;
-      const requestId = response.headers.get("X-Request-Id") ?? bodyRequestId ?? body?.error?.requestId;
-      const retryAfter = response.headers.get("Retry-After");
-      throw new ApiError(
-        message,
-        code,
-        response.status,
-        requestId ?? undefined,
-        data,
-        errorDetails(body?.details),
-        toReasons(body?.reasons),
-        toFieldViolations(body?.violations),
-        retryAfter !== null && /^[1-9][0-9]{0,8}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null,
-      );
-    }
-    return { status: response.status, data: data as T };
+    if (!response.ok) throw refusalOf(response, data);
+    return { status: response.status, data: data as T, requestId: response.headers.get("X-Request-Id") };
   }
+
+  /**
+   * The archive of an export (TAS-505, api-contract-guard ruling 4): a binary
+   * answer through the same session hand-over as `transmit` — the bearer it
+   * chose, the context's abort signal — with `Accept` naming the zip and the
+   * Problem a refusal is. A refusal is read exactly as `readAnswer` reads one
+   * (`refusalOf`). A 200's body is read whole into memory — in parts, so
+   * `onProgress` hears the bytes as they arrive, where the engine can stream
+   * it — and a body that cannot be read to its end rejects with no status, as
+   * an answer that never came does. `Content-Disposition` is not read: the
+   * gateway's CORS does not expose it (ask A158a). Nor is `blob.type`.
+   */
+  private async transmitBinary(
+    path: string,
+    bearer: string | null,
+    signal: AbortSignal,
+    onProgress?: (received: number) => void,
+  ): Promise<Blob> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/zip, application/problem+json",
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      signal,
+    });
+    if (!response.ok) {
+      const data = (await response.json().catch(() => undefined)) as ApiErrorBody | undefined;
+      throw refusalOf(response, data);
+    }
+    try {
+      const reader = onProgress && response.body ? response.body.getReader() : null;
+      if (reader === null) return new Blob([await response.arrayBuffer()], { type: "application/zip" });
+      const parts: BlobPart[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        received += value.byteLength;
+        onProgress?.(received);
+      }
+      return new Blob(parts, { type: "application/zip" });
+    } catch (error) {
+      // The reader's own Cancel, or the context moving: the abort as it came.
+      if (signal.aborted) throw error;
+      // Anything else that stopped the body is no answer: no status, no code.
+      throw new TypeError("The archive could not be read to its end", { cause: error });
+    }
+  }
+}
+
+/**
+ * The `ApiError` of a refusal (`readAnswer`, `transmitBinary`). Both envelopes
+ * are read (api-contract-guard B6): the gateway's `{code, message, details}`,
+ * its older nested `error`, and the blueprint's `Problem` — `message ?? title`,
+ * the request id from the header, then the body, then the nested `error`, and
+ * the Problem's `reasons` and `violations` when it carried them.
+ */
+function refusalOf(response: Response, data: unknown): ApiError {
+  const body = data as ApiErrorBody | undefined;
+  const title = typeof body?.title === "string" && body.title ? body.title : undefined;
+  const message = body?.message ?? title ?? body?.error?.message ?? `Request failed with ${response.status}`;
+  const code = body?.code ?? body?.error?.code ?? "UNKNOWN";
+  const bodyRequestId = typeof body?.requestId === "string" && body.requestId ? body.requestId : undefined;
+  const requestId = response.headers.get("X-Request-Id") ?? bodyRequestId ?? body?.error?.requestId;
+  const retryAfter = response.headers.get("Retry-After");
+  return new ApiError(
+    message,
+    code,
+    response.status,
+    requestId ?? undefined,
+    data,
+    errorDetails(body?.details),
+    toReasons(body?.reasons),
+    toFieldViolations(body?.violations),
+    retryAfter !== null && /^[1-9][0-9]{0,8}$/.test(retryAfter.trim()) ? Number(retryAfter.trim()) : null,
+  );
 }
 
 interface RequestOptions {
@@ -4514,6 +4799,16 @@ function toDirectoryPage(value: unknown): DirectoryPage {
  * neither (TAS-227).
  */
 function toProjectMember(member: RestProjectMember): ProjectMember {
+  // A deleted account's row (TAS-529, ask A120): the role is project-service's
+  // own and stays; the name, the address and the picture go with the mark.
+  if (member.deleted === true) {
+    return {
+      userId: member.userId ?? "",
+      role: toProjectRole(member.role),
+      ...(typeof member.addedAt === "string" && member.addedAt ? { addedAt: member.addedAt } : {}),
+      deleted: true,
+    };
+  }
   const displayName = typeof member.displayName === "string" ? member.displayName.trim() : "";
   const downloadUrl = member.avatar?.downloadUrl;
   return {
@@ -4653,12 +4948,20 @@ function toLabel(label: RestLabel): Label {
  *
  * A blank `displayName` becomes `null`: the gateway answers `""` when
  * auth-service is down, and that is "not named", not a name.
+ *
+ * `deleted` is the proposed mark of a deleted account (TAS-529, ask A120):
+ * only `true` is one, and with it the name and the picture are `null`
+ * whatever came — the screen draws «Deleted user» from the mark, never from
+ * a string, and a blank name without it stays "not named".
  */
 function toUserSummary(summary: RestUserSummary, fallbackId: string | null): UserSummary {
+  const id = summary.id || fallbackId || "";
+  if (summary.deleted === true) return { id, displayName: null, avatarUrl: null, deleted: true };
   return {
-    id: summary.id || fallbackId || "",
+    id,
     displayName: summary.displayName?.trim() ? summary.displayName : null,
     avatarUrl: summary.avatarUrl || null,
+    deleted: false,
   };
 }
 
@@ -4676,7 +4979,8 @@ function wholeMinutes(value: unknown): number | null {
  * `toNullableUserSummary` with its key as the id it falls back to, and an entry
  * that is not an object is dropped, as the server leaves out an id it found no
  * profile for. A blank name stays `null`, and `personFor` then asks the member
- * list.
+ * list. An entry marked deleted (TAS-529) is kept, mark and all: it is how an
+ * «assigned a deleted user» sentence knows whom it is about.
  */
 function toParticipants(value: unknown): Record<string, UserSummary> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
@@ -4831,15 +5135,19 @@ function toInvitationPreview(response: RestInvitationPreview): InvitationPreview
  * (`actorUserId`, `authorUserId`), a name that is not a non-blank string is `null` (the gateway
  * answers `""` when auth-service is down), and so is an avatar link that is
  * not a non-empty string. Nothing here consults the member list — that is
- * `personFor`'s second step, on screen.
+ * `personFor`'s second step, on screen. A summary marked deleted (TAS-529) is
+ * read as `toUserSummary` reads one: only `true`, and nothing it carried.
  */
 function toNullableUserSummary(actor: unknown, actorUserId: unknown): UserSummary | null {
   if (typeof actor !== "object" || actor === null || Array.isArray(actor)) return null;
-  const { id, displayName, avatarUrl } = actor as Record<string, unknown>;
+  const { id, displayName, avatarUrl, deleted } = actor as Record<string, unknown>;
+  const summaryId = typeof id === "string" && id ? id : typeof actorUserId === "string" ? actorUserId : "";
+  if (deleted === true) return { id: summaryId, displayName: null, avatarUrl: null, deleted: true };
   return {
-    id: typeof id === "string" && id ? id : typeof actorUserId === "string" ? actorUserId : "",
+    id: summaryId,
     displayName: typeof displayName === "string" && displayName.trim() ? displayName : null,
     avatarUrl: typeof avatarUrl === "string" && avatarUrl ? avatarUrl : null,
+    deleted: false,
   };
 }
 

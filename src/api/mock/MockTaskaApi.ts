@@ -83,6 +83,7 @@ import type {
   TenantOperation,
   TenantPage,
 } from "../tenants";
+import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import type {
   CreateInvitationInput,
   Invitation,
@@ -91,8 +92,11 @@ import type {
   ListCompanyPageParams,
   Membership,
   MembershipPage,
+  ProjectTaskQuota,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import {
   ATTACHMENT_BUCKET,
   ATTACHMENT_MAX_SIZE_BYTES,
@@ -102,6 +106,8 @@ import {
   attachmentRefusalKind,
   attachmentSizeRefusalMessage,
 } from "../attachments";
+import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
@@ -331,6 +337,18 @@ export const MOCK_ACCOUNT_IDS = {
   nina: NINA_ID,
 } as const;
 
+/**
+ * TAS-529: the companies build's deleted account — an id the server marks
+ * deleted on every summary that names it (the proposed `deleted: true`, ask
+ * A120), and which nobody here can name: it is in no store's `users`, has no
+ * avatar and no project row, and no read ever carries a name, an address or a
+ * picture for it. Its traces are Initech's HLP-3 (`TENANT_SEEDS` in
+ * MockTenantServer.ts), where its company membership is REMOVED — the state
+ * after the deletion's cleanup. `MockTenantServer` hands it to every store it
+ * serves; today's build never sees it.
+ */
+export const MOCK_DELETED_ACCOUNT_ID = "7a3d9e51-2c4b-4f68-b0e1-5d8c3f2a6b19";
+
 export const MOCK_PROJECT_IDS = {
   taska: TASKA_PROJECT_ID,
   web: WEB_PROJECT_ID,
@@ -355,6 +373,8 @@ export interface MockTenantSeed {
     members: ReadonlyArray<readonly [string, ProjectRole]>;
     /** The first issue's number (default 1) — so a company's key can name the same issue number as another's. */
     firstNumber?: number;
+    /** Archived at this moment (TAS-503): a project an invitation's grant can name and acceptance skips. */
+    archivedAt?: string;
     issues: ReadonlyArray<{
       summary: string;
       issueType: IssueTypeCode;
@@ -362,9 +382,25 @@ export interface MockTenantSeed {
       priority: IssuePriorityCode;
       assigneeId: string | null;
       reporterId: string;
+      /** TAS-529: what happened on the issue after its creation, in order — see `MockSeedStep`. */
+      story?: ReadonlyArray<MockSeedStep>;
     }>;
   }>;
 }
+
+/**
+ * One thing that happened on a company issue after it was created (TAS-529),
+ * `minutesAfter` its creation: a history row, a comment, a work log entry or
+ * an attachment (whose `ATTACHMENT_UPLOADED` row the server writes with it, as
+ * the seed's own attachments do). Seeded as the issue stands afterwards — no
+ * version, estimate or lifetime counter moves.
+ */
+export type MockSeedStep = { minutesAfter: number } & (
+  | { kind: "history"; eventType: IssueHistoryEvent["eventType"]; actorId: string; payload: IssueHistoryEvent["payload"] }
+  | { kind: "comment"; authorId: string; body: string }
+  | { kind: "worklog"; authorId: string; minutes: number; workDate: string; comment: string | null }
+  | { kind: "attachment"; uploadedBy: string; fileName: string; contentType: string; sizeBytes: number; checksum: string }
+);
 
 /**
  * The raw invitation tokens this store seeds, by whose they are — what an
@@ -1832,7 +1868,7 @@ interface StoredIssueLink {
  * still answers without it. So the name is put on at read time, by the read
  * that carries one (`watcherView`).
  */
-type StoredIssueWatcher = Omit<IssueWatcher, "displayName" | "avatarUrl">;
+type StoredIssueWatcher = Omit<IssueWatcher, "displayName" | "avatarUrl" | "deleted">;
 
 /**
  * A worklog as stored: the entry plus the soft-delete stamp the server's row
@@ -1869,6 +1905,8 @@ type StoredIssueComment = Omit<IssueComment, "author">;
  * it either.
  */
 const FORMER_ACCOUNT_ID = "9e4c2a7d-0b1f-4c83-a6d5-7f2e8b9c1d04";
+/** `FORMER_ACCOUNT_ID`, for the companies build's fixtures: the unnamed person «Unknown» is drawn for (TAS-529's control). */
+export const MOCK_FORMER_ACCOUNT_ID = FORMER_ACCOUNT_ID;
 
 /** The transactional outbox table, in every service that has one. */
 const OUTBOX_TABLE = "outbox_events";
@@ -2336,6 +2374,14 @@ export class MockTaskaStore {
    * where the directory is everybody it lists, as the stand's is.
    */
   private directoryScope: ReadonlySet<string> | null = null;
+  /**
+   * The accounts the server marks deleted (TAS-529) — set per call by
+   * `MockTenantServer`, empty in today's build. Every summary this store
+   * builds of such an id is the mark alone (`tombstone`): no name, no address,
+   * no picture, whatever `users` and `avatars` still hold for it; the
+   * directory never lists one.
+   */
+  private deletedAccounts: ReadonlySet<string> = new Set();
   /**
    * Accounts with no password (TAS-424): made by the name step, or `INVITED`
    * ones a provider sign-in activated. `login` refuses them as the server does.
@@ -3678,6 +3724,9 @@ export class MockTaskaStore {
         (user) =>
           DIRECTORY_STATUSES.has(user.status) &&
           (scope === null || scope.has(user.id)) &&
+          // A deleted account is never found (TAS-529, ask A123) — in the
+          // window before its cleanup too, while its membership is still listed.
+          !this.isDeletedAccount(user.id) &&
           (user.displayName.toLowerCase().includes(needle) || user.email.toLowerCase().includes(needle)),
       )
       .sort(
@@ -4173,6 +4222,10 @@ export class MockTaskaStore {
         spec.members.map(([userId]) => userId),
         spec.createdAt,
       );
+      if (spec.archivedAt) {
+        project.archivedAt = spec.archivedAt;
+        project.updatedAt = spec.archivedAt;
+      }
       this.projects.push(project);
       this.membersByProject[project.id] = memberRows(project, spec.members);
       this.issueTypesByProject[project.id] = SEED_ISSUE_TYPES.map((type) => ({ ...type, generation: makeId("generation") }));
@@ -4213,13 +4266,49 @@ export class MockTaskaStore {
             payload: {},
           },
         ];
+        for (const step of item.story ?? []) this.seedStep(issue, step, Date.parse(at));
       });
+    }
+  }
+
+  /** One `MockSeedStep` on a company issue created at `createdAt` (ms). */
+  private seedStep(issue: StoredIssue, step: MockSeedStep, createdAt: number): void {
+    const at = new Date(createdAt + step.minutesAfter * 60_000).toISOString();
+    if (step.kind === "history") this.pushHistory(issue.id, step.eventType, step.actorId, step.payload, at);
+    else if (step.kind === "comment") this.comment(issue, step.authorId, step.body, at);
+    else if (step.kind === "worklog") {
+      const worklog = this.worklog(issue, step.authorId, step.minutes, step.workDate, step.comment, at);
+      this.pushHistory(issue.id, "WORKLOG_ADDED", step.authorId, this.worklogPayload(worklog), at);
+    } else {
+      this.attachments.push({
+        id: makeId("attachment"),
+        issueId: issue.id,
+        uploadedBy: step.uploadedBy,
+        objectKey: makeId("object"),
+        fileName: step.fileName,
+        contentType: step.contentType,
+        sizeBytes: step.sizeBytes,
+        checksum: step.checksum,
+        createdAt: at,
+        deletedAt: null,
+      });
+      const { uploadedBy, fileName, contentType, sizeBytes } = step;
+      this.pushHistory(issue.id, "ATTACHMENT_UPLOADED", uploadedBy, { issueId: issue.id, uploadedBy, fileName, contentType, sizeBytes }, at);
     }
   }
 
   /** The companies build's directory scope (see `directoryScope`); never called in today's build. */
   scopeDirectory(userIds: ReadonlySet<string> | null): void {
     this.directoryScope = userIds;
+  }
+
+  /** The companies build's deleted accounts (see `deletedAccounts`); never called in today's build. */
+  markDeletedAccounts(userIds: ReadonlySet<string>): void {
+    this.deletedAccounts = userIds;
+  }
+
+  private isDeletedAccount(userId: string): boolean {
+    return this.deletedAccounts.has(userId);
   }
 
   /**
@@ -4269,6 +4358,29 @@ export class MockTaskaStore {
   }
 
   /**
+   * The companies build's project ACL for a read (TAS-528): one of this
+   * store's projects, archived ones included, of which the signed-in reader is
+   * a member in any role — or any of them for a company admin, an implicit
+   * project ADMIN. Never called in today's build.
+   */
+  canReadProject(projectId: string, companyAdmin: boolean): boolean {
+    if (!this.projects.some((project) => project.id === projectId)) return false;
+    return companyAdmin || (this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId) ?? false);
+  }
+
+  /**
+   * A new issue's lifecycle check, ahead of the companies build's counter
+   * (TAS-528, api-contract-guard M2): the project's existence and the archive
+   * refusal exactly as `createIssue` makes them, so an archived project at
+   * its limit answers `PROJECT_ARCHIVED`, not `QUOTA_EXCEEDED`. Never called
+   * in today's build.
+   */
+  refuseIssueCreateLifecycle(projectId: string): void {
+    this.getProject(projectId);
+    this.refuseArchivedWrite(projectId);
+  }
+
+  /**
    * A person suspended in, removed from or leaving the company this store is
    * (TAS-502, contracts §8, L03): their project rows go and every issue they
    * were assigned to is unassigned. Reactivating restores none of it. Never
@@ -4287,6 +4399,57 @@ export class MockTaskaStore {
   }
 
   /**
+   * The account an address belongs to, compared trimmed and lower-cased,
+   * whatever its status — or `null` (TAS-503: what a company invitation's
+   * `requiresAccount` answers, api-contract-guard Q2). Never called in today's
+   * build.
+   */
+  accountIdByEmail(email: string): string | null {
+    const wanted = email.trim().toLowerCase();
+    return this.users.find((user) => user.email.trim().toLowerCase() === wanted)?.id ?? null;
+  }
+
+  /**
+   * An account a company invitation created (TAS-503), adopted by this store
+   * so it can sign in, be read and be named — `ACTIVE`, with a password the
+   * mock never keeps (its sign-in takes any). Once per id. Never called in
+   * today's build.
+   */
+  adoptAccount(account: { id: string; email: string; displayName: string }): void {
+    if (this.users.some((user) => user.id === account.id)) return;
+    this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
+  }
+
+  /**
+   * Where a company invitation's project grant stands at acceptance (TAS-503,
+   * api-contract-guard Q8): not in this store, archived, or open. Never called
+   * in today's build.
+   */
+  projectAvailability(projectId: string): "missing" | "archived" | "open" {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) return "missing";
+    return project.archivedAt ? "archived" : "open";
+  }
+
+  /**
+   * A project row an accepted company invitation grants (TAS-503): the person
+   * put on the project with the grant's role, outside the project's own ACL —
+   * the server's write, not a member's. A person already on it keeps the row
+   * they have. Never called in today's build.
+   */
+  grantCompanyProject(projectId: string, userId: string, role: ProjectRole): void {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) return;
+    const rows = this.membersByProject[projectId] ?? [];
+    if (rows.some((member) => member.userId === userId)) return;
+    this.membersByProject[projectId] = [
+      ...rows,
+      { userId, role, addedAt: now(), addedBy: userId, user: this.users.some((user) => user.id === userId) ? this.userSummary(userId) : undefined },
+    ];
+    if (!project.memberIds?.includes(userId)) project.memberIds = [...(project.memberIds ?? []), userId];
+  }
+
+  /**
    * An account's status, set by a fixture (TAS-500): the companies build's
    * account without a company is Nina, who is `BLOCKED` in today's seed and so
    * could not sign in to show it. Never called in today's build.
@@ -4294,6 +4457,58 @@ export class MockTaskaStore {
   overrideAccountStatus(userId: string, status: UserStatus): void {
     const user = this.users.find((item) => item.id === userId);
     if (user) user.status = status;
+  }
+
+  /**
+   * An account's address after a confirmed email change (TAS-527), applied by
+   * `MockTenantServer` from its shared record before every operation — so
+   * `GET /users/me`, the member rows, the notification channel and sign-in all
+   * read the new one in every tab, and the old one signs in to nothing. Never
+   * called in today's build.
+   */
+  overrideAccountEmail(userId: string, email: string): void {
+    const user = this.users.find((item) => item.id === userId);
+    if (user) user.email = email;
+  }
+
+  /**
+   * A person only the companies build's fixtures have (TAS-508): appended to
+   * this store's directory, `ACTIVE`, signing in with any password as the
+   * others do — so the seed every other spec reads is unchanged. Never called
+   * in today's build.
+   */
+  addCompaniesAccount(account: { id: string; email: string; displayName: string }): void {
+    if (this.users.some((user) => user.id === account.id)) return;
+    this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
+  }
+
+  /**
+   * An account deleted in the companies build (TAS-508), applied by
+   * `MockTenantServer` from its shared record before every operation: it signs
+   * in to nothing — its address now names nobody, so sign-in answers as for an
+   * unknown one and a sign-up may take the address again — and it leaves the
+   * directory. `BLOCKED` is the store's nearest status for that; it is never on
+   * a wire the companies build reads. The person's name stays where history
+   * holds it (TAS-529 draws a deleted author; this mock asserts nothing about
+   * it). Never called in today's build.
+   */
+  tombstoneAccount(userId: string): void {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return;
+    user.status = "BLOCKED";
+    user.email = `deleted-${userId}@tombstone.invalid`;
+  }
+
+  /**
+   * Who an address belongs to, compared trimmed and without case, with the
+   * account's status — for the companies build's recovery and email change
+   * (TAS-527); `null` for an address nobody holds. Never called in today's
+   * build.
+   */
+  accountByEmail(email: string): { userId: string; email: string; status: UserStatus } | null {
+    const wanted = email.trim().toLowerCase();
+    const user = this.users.find((item) => item.email.trim().toLowerCase() === wanted);
+    return user ? { userId: user.id, email: user.email, status: user.status } : null;
   }
 
   currentUser(): User {
@@ -4607,10 +4822,15 @@ export class MockTaskaStore {
     // stored row: an avatar can change without the membership changing, and the
     // server's own row is a join that is evaluated when it is asked for. A row
     // that named nobody still names nobody.
-    return (this.membersByProject[projectId] ?? []).map((member) => ({
-      ...member,
-      user: member.user ? this.userSummary(member.userId) : undefined,
-    }));
+    return (this.membersByProject[projectId] ?? []).map((member) => {
+      // A deleted account's row (TAS-529): its role, and the mark instead of
+      // the person — the same join, answered by an account that is gone.
+      if (this.isDeletedAccount(member.userId)) {
+        const { user: _user, ...row } = member;
+        return { ...row, deleted: true as const };
+      }
+      return { ...member, user: member.user ? this.userSummary(member.userId) : undefined };
+    });
   }
 
   /**
@@ -5899,11 +6119,14 @@ export class MockTaskaStore {
       updatedAt: issue.updatedAt,
       version: issue.version,
       assignee: issue.assigneeId
-        ? {
-            id: issue.assigneeId,
-            displayName: user?.displayName ?? null,
-            avatarUrl: avatar && this.avatarObjects.has(avatar.objectKey) ? avatar.downloadUrl : null,
-          }
+        ? this.isDeletedAccount(issue.assigneeId)
+          ? this.tombstone(issue.assigneeId)
+          : {
+              id: issue.assigneeId,
+              displayName: user?.displayName ?? null,
+              avatarUrl: avatar && this.avatarObjects.has(avatar.objectKey) ? avatar.downloadUrl : null,
+              deleted: false,
+            }
         : null,
       // By name, then id — the board's order since backend TAS-431, the same
       // as the issue read's (`labelsForIssue`).
@@ -6058,7 +6281,8 @@ export class MockTaskaStore {
     const hasAccount = this.users.some((user) => user.id === event.actorUserId);
     return {
       ...event,
-      actor: hasAccount ? this.personSummary(event.actorUserId) : null,
+      // A deleted account is named by its mark (TAS-529), never left out.
+      actor: hasAccount || this.isDeletedAccount(event.actorUserId) ? this.personSummary(event.actorUserId) : null,
       participants: this.historyParticipants(event.payload),
     };
   }
@@ -6076,7 +6300,7 @@ export class MockTaskaStore {
     const named: Record<string, UserSummary> = {};
     for (const id of [...ids, ...watchers]) {
       if (typeof id !== "string" || !UUID_PATTERN.test(id) || Object.hasOwn(named, id)) continue;
-      if (this.users.some((user) => user.id === id)) named[id] = this.personSummary(id);
+      if (this.users.some((user) => user.id === id) || this.isDeletedAccount(id)) named[id] = this.personSummary(id);
     }
     return named;
   }
@@ -7667,7 +7891,10 @@ export class MockTaskaStore {
       );
     const items = all.slice(page * pageSize, page * pageSize + pageSize).map((item) => ({
       ...this.worklogView(item),
-      author: this.users.some((user) => user.id === item.authorUserId) ? this.personSummary(item.authorUserId) : null,
+      author:
+        this.users.some((user) => user.id === item.authorUserId) || this.isDeletedAccount(item.authorUserId)
+          ? this.personSummary(item.authorUserId)
+          : null,
     }));
     return {
       items,
@@ -9393,19 +9620,37 @@ export class MockTaskaStore {
    * — `null` here, the domain's spelling of the gateway's `""`.
    */
   private personSummary(userId: string): UserSummary {
+    if (this.isDeletedAccount(userId)) return this.tombstone(userId);
     const user = this.users.find((item) => item.id === userId);
     const avatar = this.avatars.get(userId);
     return {
       id: userId,
       displayName: user?.displayName || null,
       avatarUrl: user && avatar && this.avatarObjects.has(avatar.objectKey) ? avatar.downloadUrl : null,
+      deleted: false,
     };
+  }
+
+  /**
+   * A deleted account as every summary carries it (TAS-529): the id and the
+   * mark. The wire the UI is built for says `{"id": …, "deleted": true,
+   * "displayName": "Deleted user", "avatarUrl": null}` (asks A120, A121) and
+   * the mappers drop that name to `null` with the mark — which is the domain
+   * value this answers with. Never an address, never a picture.
+   */
+  private tombstone(userId: string): UserSummary {
+    return { id: userId, displayName: null, avatarUrl: null, deleted: true };
   }
 
   /** A watcher row as a read serves it; `named` for the details read, the only one that names the subscriber. */
   private watcherView(watcher: StoredIssueWatcher, named: boolean): IssueWatcher {
     const person = named ? this.personSummary(watcher.userId) : null;
-    return { ...watcher, displayName: person?.displayName ?? null, avatarUrl: person?.avatarUrl ?? null };
+    return {
+      ...watcher,
+      displayName: person?.displayName ?? null,
+      avatarUrl: person?.avatarUrl ?? null,
+      deleted: person?.deleted ?? false,
+    };
   }
 
   /**
@@ -9416,7 +9661,7 @@ export class MockTaskaStore {
    */
   private commentView(comment: StoredIssueComment, named: boolean): IssueComment {
     const person = named ? this.personSummary(comment.authorUserId) : null;
-    return { ...comment, author: person?.displayName ? person : null };
+    return { ...comment, author: person?.deleted || person?.displayName ? person : null };
   }
 
   // The gateway rejects edits and deletes from anyone but the comment author.
@@ -9836,6 +10081,11 @@ export class MockTaskaApi implements TaskaApi {
     return null;
   }
 
+  // TAS-508: the companies build's account session; today's build has none to name.
+  currentAccountId(): string | null {
+    return null;
+  }
+
   // Creating a company (TAS-501): today's build has none, like the list above.
   async listBillingPlans(_params?: ListBillingPlansParams): Promise<PlanVersionPage> {
     throw new TenancyUnavailableError("listBillingPlans");
@@ -9941,6 +10191,86 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("getEntitlement");
   }
 
+  async getProjectTaskQuota(_tenantId: string, _projectId: string): Promise<ProjectTaskQuota> {
+    throw new TenancyUnavailableError("getProjectTaskQuota");
+  }
+
+  // TAS-527: the account's own credentials live in the companies build only
+  // (`createCompaniesMockApi`, MockTenantServer's five routes). Today's build
+  // refuses each without a request, and its account never changes beneath it.
+  async requestPasswordRecovery(_email: string, _idempotencyKey: string): Promise<DeliveryAcknowledgement> {
+    throw new TenancyUnavailableError("requestPasswordRecovery");
+  }
+
+  async completePasswordRecovery(_token: string, _newPassword: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("completePasswordRecovery");
+  }
+
+  async changeAccountPassword(_currentPassword: string, _newPassword: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("changeAccountPassword");
+  }
+
+  async requestAccountEmailChange(_newEmail: string, _currentPassword: string | null, _idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("requestAccountEmailChange");
+  }
+
+  async confirmAccountEmailChange(_challengeId: string, _code: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("confirmAccountEmailChange");
+  }
+
+  onAccountChanged(_listener: () => void): () => void {
+    return () => {};
+  }
+
+  // TAS-508: deleting the account lives in the companies build only
+  // (`createCompaniesMockApi`, MockTenantServer's three routes). Today's build
+  // refuses each without a request.
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    throw new TenancyUnavailableError("getAccountDeletionPrerequisites");
+  }
+
+  async createAccountDeletionChallenge(_idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("createAccountDeletionChallenge");
+  }
+
+  async deleteAccount(
+    _challengeId: string,
+    _code: string,
+    _idempotencyKey: string,
+    _options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null> {
+    throw new TenancyUnavailableError("deleteAccount");
+  }
+
+  // The company's work export (TAS-505): today's build has none, like the lists above.
+  async createTenantExport(_tenantId: string, _input: CreateExportInput, _idempotencyKey: string): Promise<Export> {
+    throw new TenancyUnavailableError("createTenantExport");
+  }
+
+  async getTenantExport(_tenantId: string, _exportId: string): Promise<Export> {
+    throw new TenancyUnavailableError("getTenantExport");
+  }
+
+  async downloadTenantExport(_tenantId: string, _exportId: string, _options?: DownloadExportOptions): Promise<Blob> {
+    throw new TenancyUnavailableError("downloadTenantExport");
+  }
+
+  /** TAS-524: the company's log — the companies build only; today's build refuses it without a request. */
+  async listTenantActivity(_tenantId: string, _params?: ListTenantActivityParams): Promise<CompanyActivityPage> {
+    throw new TenancyUnavailableError("listTenantActivity");
+  }
+
+  // Accepting a company invitation (TAS-503): today's build has none, like the
+  // lists above — and its platform invitation (`previewInvitation`,
+  // `acceptInvitation`) is another route that this does not touch.
+  async previewTenantInvitation(_token: string): Promise<TenantInvitationPreview> {
+    throw new TenancyUnavailableError("previewTenantInvitation");
+  }
+
+  async acceptTenantInvitation(_input: AcceptTenantInvitationInput, _idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    throw new TenancyUnavailableError("acceptTenantInvitation");
+  }
+
   async getMeta(): Promise<EnumDictionaries> {
     return wait(this.store.getMeta());
   }
@@ -10022,7 +10352,13 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.getIssueByKey(issueKey));
   }
 
-  async createIssue(projectId: string, input: CreateIssueInput): Promise<Issue> {
+  /**
+   * The key is accepted and not replayed here: this mock never loses an answer
+   * or answers 5xx, so the form never sends one key twice to it (TAS-528, H1).
+   * The companies build's server replays by key in front of this store
+   * (`MockTenantServer.serve`), as the gateway does.
+   */
+  async createIssue(projectId: string, input: CreateIssueInput, _idempotencyKey: string): Promise<Issue> {
     return wait(this.store.createIssue(projectId, input));
   }
 

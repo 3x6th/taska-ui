@@ -2,6 +2,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tenants";
+import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "./accountDeletion";
+import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "./recoveryLink";
 
 /*
  * The companies build's address and list rules (TAS-500, DESIGN.md §4.33,
@@ -15,6 +17,16 @@ export const COMPANIES_ROUTE = "/companies";
 
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
+
+/** A company invitation's landing (§4.44, TAS-503). Outside every company; the link's token never stays in the address. */
+export const JOIN_COMPANY_ROUTE = "/join";
+
+/**
+ * Whether a router path is the company invitation's landing — with its
+ * trailing slash too, which react-router matches to the same route, as
+ * `isResetPasswordPath` does (release-reviewer N2, merge train).
+ */
+export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE || pathname === `${JOIN_COMPANY_ROUTE}/`;
 
 /**
  * «Tokens and apps» (§4.45, TAS-509): the reader's tokens and connected apps
@@ -41,8 +53,26 @@ export interface ContinuedShellState {
 export const isContinuedShell = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as ContinuedShellState).continuedShell === true;
 
-/** The routes that live outside `/c/{companyId}` (§5.1). Everything else in the app lives inside it. */
-export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE, ACCOUNT_ROUTE];
+/**
+ * The routes that live outside `/c/{companyId}` (§5.1). Everything else in the
+ * app lives inside it. Since TAS-527 the two pages of a password reset too —
+ * public, with no company to be in, and reached from Settings inside one —
+ * since TAS-508 the account's deletion page and the page after it, since
+ * TAS-503 a company invitation's `/join` (§4.44), and since TAS-509 the
+ * tokens and apps of every company, `/account` (§4.45).
+ */
+export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
+  "/login",
+  "/invite",
+  "/auth/callback",
+  COMPANIES_ROUTE,
+  FORGOT_PASSWORD_ROUTE,
+  RESET_PASSWORD_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  ACCOUNT_DELETED_ROUTE,
+  JOIN_COMPANY_ROUTE,
+  ACCOUNT_ROUTE,
+];
 
 /** Where a company's address opens when nothing more specific was asked for. */
 export const COMPANY_HOME = "/projects";
@@ -87,14 +117,15 @@ export function isOutsideCompanies(path: string): boolean {
 /**
  * The path an address without a company would open inside one (§5.1:
  * «Адрес без префикса — замена на тот же путь в компании вкладки»), or `null`
- * for one that is not an in-company page: the four outside routes, `/admin`
+ * for one that is not an in-company page: the outside routes, `/admin`
  * (absent in the companies build, §4.16) and anything unknown answer for
  * themselves.
  */
 export function inCompanyRest(path: string): string | null {
   const pathname = pathnameOf(path);
   if (pathname === "/") return COMPANY_HOME;
-  const inside = ["/projects", "/browse/", "/settings"];
+  // `/company` is the Company zone (TAS-522, §5.10) — never `/companies`, the picker outside every company.
+  const inside = ["/projects", "/browse/", "/settings", "/company"];
   return inside.some((root) => pathname === root || pathname.startsWith(root.endsWith("/") ? root : `${root}/`))
     ? path
     : null;
@@ -245,7 +276,7 @@ export function closedCompanyWords(
         return {
           title: `${company} is paused`,
           text: owner
-            ? "Its projects can’t be opened while it’s paused. You can resume it in its settings."
+            ? "Its projects can’t be opened while it’s paused. You can resume it in Company › General."
             : "Its owner has paused it, so its projects can’t be opened right now.",
         };
       // PROVISIONING, AUTO_CLOSED and OWNER_CANCELLED are not this screen's

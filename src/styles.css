@@ -1107,6 +1107,61 @@ h1 {
   gap: 4px 9px;
 }
 
+/* The project's issue counter (TAS-528, DESIGN.md §4.43), companies build
+   only. Edit project's «Issues» row under Key: the count 13/400 `--fg`, then
+   `.field-note`'s «Deleted issues still count.», 2 apart. One template at,
+   below and over the limit: no colour, no `--danger`, no accent. */
+.project-issue-count {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-issue-count-value {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+/* New issue's line under Planning: 11.5/400 `--fg-2` (7.26 / 6.75 on
+   `--surface`). */
+.new-issue-count {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+/* Loading, each bar sits in the very line box its text will take — the same
+   font size and line height — so nothing below moves when the answer lands
+   (art-director B4): 160×11 in New issue's 16.67; 160×13 and 140×11 in Edit
+   project's 18.85 and 15.53. Centred by its own margin from the line box's top
+   (`1lh` is that box), not by `vertical-align: middle`, which centres on the
+   font's x-height and left the bars 3.67 / 2.00 off (art-director N1, TAS-528):
+   the margin box stays inside the line box, so its height is unchanged. */
+.new-issue-count .value-skeleton,
+.project-issue-count .value-skeleton {
+  width: 160px;
+  height: 11px;
+  margin-top: calc((1lh - 11px) / 2);
+  vertical-align: top;
+}
+
+.project-issue-count-value .value-skeleton {
+  height: 13px;
+  margin-top: calc((1lh - 13px) / 2);
+}
+
+.project-issue-count .field-note .value-skeleton {
+  width: 140px;
+}
+
 /* The locked-account refusal, and only it (TAS-237): "Account is locked until
    14:55" over "Try again later.", the second centred against the first.
 
@@ -1589,6 +1644,42 @@ h1 {
 .avatar-loading {
   background: var(--surface-3);
   animation: tk-fade 0.8s ease-in-out infinite alternate;
+}
+
+/* A deleted account (TAS-529, DESIGN.md §4.4; art-director §2): somebody was
+   here, nobody can be named. An opaque `--surface-3` disc — opaque so the
+   activity timeline and a stack's overlap do not show through — with a person
+   glyph in `--fg-2`, and no initials, no picture and no colour of the id: the
+   id is kept, so its palette colour would still say who this was. The hairline
+   is drawn inside, by a pseudo-element on the padding box, so a stack's 2px
+   `--surface` ring sits outside it rather than covering it (the photo edge's
+   precedent, §4.4). Distinct from the dashed «Unassigned» and from «Unknown»'s
+   filled id-colour circle on three channels: the glyph, the edge, the word. */
+.avatar-deleted {
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+
+.avatar-deleted::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border);
+  content: "";
+}
+
+/* A deleted person's name slot — a node that holds only the person (comment
+   and activity heads, a work log head, a watcher, a members row): «Deleted
+   user» in `--fg-2` at the slot's own size and weight, no italic, strike or
+   badge (art-director §1). In running text it takes the sentence's colour.
+   One compound per slot, each above the slot's own colour rule. */
+.comment-head .person-deleted,
+.activity-item p .person-deleted,
+.worklog-head .person-deleted,
+.watcher-name.person-deleted,
+.member-name.person-deleted,
+.company-member-name.person-deleted {
+  color: var(--fg-2);
 }
 
 /* The photograph, when there is one (§4.4, TAS-220). Over the computed fill
@@ -2149,22 +2240,6 @@ h1 {
   outline-offset: 2px;
 }
 
-/* The B2B build's «Company» group (TAS-502, §5.9): a divider with 9 above
-   and below, then the Field label, then its sections. */
-.area-rail-group {
-  margin-top: 9px;
-  border-top: 1px solid var(--border);
-  padding-top: 9px;
-}
-
-.area-rail-group-label {
-  margin: 0;
-  padding: 0 9px 4px;
-  color: var(--fg-2);
-  font-size: 11.5px;
-  font-weight: 550;
-}
-
 /* The exit sits at the bottom behind a divider: leaving the area is not one of
    its sections, and it belongs to the area rather than to whichever section
    happens to be open. */
@@ -2624,6 +2699,9 @@ h1 {
   text-wrap: pretty;
 }
 
+/* Below 900 the heading and the plane come in to the strip's 14. The Company
+   zone (TAS-522, §5.10) carries the same class, so these are its insets too —
+   one rule, not a copy of its numbers. */
 @media (max-width: 900px) {
   .settings-area .area-section-head {
     padding: 16px 14px 11px;
@@ -3373,7 +3451,7 @@ h1 {
   }
 }
 
-/* ---------- Settings › Members (TAS-502, §4.38) ---------- */
+/* ---------- Company › Members (TAS-502, §4.38) ---------- */
 
 /* Every line of meta here is `--fg-2` on `--bg` (6.73 / 7.35), never `--fg-3`
    (2.91 / 3.32). No new tokens; nothing animates in or out. */
@@ -3793,7 +3871,7 @@ h1 {
   }
 }
 
-/* ---------- Settings › General: the company (TAS-504, §4.39) ---------- */
+/* ---------- Company › General: the company (TAS-504, §4.39) ---------- */
 
 /* The state lines under the lead: the board archive row's recipe (§5.7) — no
    ground, edge, stripe or icon; the fact in `--fg` 600, its explanation in
@@ -4050,7 +4128,7 @@ h1 {
   background: var(--surface);
 }
 
-/* «Choose a company» beside the owner's «Open company settings» (§4.35): a link
+/* «Choose a company» beside the owner's «Manage company» (§4.35): a link
    on the secondary recipe, without its underline. */
 .company-closed-secondary {
   text-decoration: none;
@@ -4100,7 +4178,7 @@ h1 {
   }
 }
 
-/* ---------- Settings › Plan: the company's plan and usage (TAS-512, §4.40) ---------- */
+/* ---------- Company › Plan: the company's plan and usage (TAS-512, §4.40) ---------- */
 
 /* The facts' recipe (§4.39), 22 under the lead or the state lines; on --bg,
    no card, no accent, no colour on a number. */
@@ -4262,6 +4340,412 @@ h1 {
     position: absolute;
     content: "";
     inset: -8px -4px;
+  }
+}
+
+/* ---------- Company › Export: the company's work export (TAS-505, §4.46) ---------- */
+
+/* A 120-character company name in the lead wraps anywhere, never past the column. */
+.company-export-lead {
+  overflow-wrap: anywhere;
+}
+
+/* The export block, 22 under the lead — only while this browser remembers an
+   export. On --bg, no card. */
+.company-export-block {
+  margin-top: 22px;
+}
+
+/* The status line: §4.39's state recipe (`.company-general-state`), no box,
+   colour or icon — FAILED has no --danger either. As wide as its words, so
+   §7's ring through `[tabindex]` hugs them; one node in every state. */
+.company-export-status {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* The place under it, 8 below: a poll's or a check's refusal, then «Check again». */
+.company-export-slot,
+.company-export-refusal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.company-export-slot {
+  margin-top: 8px;
+}
+
+.company-export-slot > .error-note,
+.company-export-slot > .api-notice,
+.company-export-refusal > .api-notice {
+  align-self: stretch;
+  margin: 0;
+}
+
+/* The facts (§4.39's recipe), 8 under the status line or the slot. */
+.settings-details.company-export-facts {
+  margin-top: 8px;
+}
+
+.company-export-value {
+  display: block;
+}
+
+/* «Downloading doesn't extend it.» under the date, 11.5 --fg-2. */
+.company-export-fact-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.company-export-size {
+  font-variant-numeric: tabular-nums;
+}
+
+/* READY's row: Download, and Cancel to its right while in flight — Download
+   never moves. */
+.company-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* The bytes received, text only: no bar, no transition. Not live. */
+.company-export-progress {
+  margin: 8px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A refusal that appears is scrolled into view (§4.40's recipe): with a
+   margin, so it is not flush with the content area's edge at 320. */
+.company-export-download-failure,
+.company-export-start-failure {
+  margin-top: 8px;
+  scroll-margin-block: 8px;
+}
+
+.company-export-download-failure > .error-note,
+.company-export-start-failure > .error-note {
+  margin: 0;
+}
+
+/* The start block: under the export block, Leave's recipe (§4.38) — a
+   hairline 22 below it, 14 to the content; alone, 22 under the lead. */
+.company-export-start {
+  margin-top: 22px;
+}
+
+.company-export-start.is-ruled {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.company-export-replace {
+  margin: 0 0 8px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.company-export-start-row {
+  display: flex;
+  margin-top: 14px;
+}
+
+.company-export-note {
+  margin: 22px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* §4.1's ghost: Cancel at 29, «Check again» at 32. */
+.company-export-ghost {
+  position: relative;
+  border-radius: 8px;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.company-export-ghost:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.company-export-cancel {
+  height: 29px;
+  padding: 0 9px;
+}
+
+.company-export-check {
+  height: 32px;
+  padding: 0 11px;
+}
+
+/* The first read in flight: the status line as a bar, then two rows (§5.6). */
+.company-export-skeleton-status {
+  display: block;
+  width: 200px;
+  height: 13px;
+}
+
+.company-export-skeleton-label {
+  width: 60px;
+  height: 11px;
+}
+
+.company-export-skeleton-value {
+  width: 160px;
+  height: 13px;
+}
+
+/* In flight (§4.1): no fade, the progress cursor, the label as it was — the
+   checkbox included. A 429's wait — Start after a refused start, «Try again»
+   after a refused read — is §4.1's other look, unavailable after a press
+   (§4.27's timed resend, §5.8's «Send new link»): `button:disabled`'s by hand.
+   Focus stays on it; when the wait ends it returns to full opacity, silently. */
+.company-export [aria-disabled="true"] {
+  cursor: progress;
+}
+
+.company-export .is-waiting[aria-disabled="true"] {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+@media (max-width: 820px) {
+  /* §7's 44: `min-height` on the compact buttons, `::before` on the ghosts (§4.38, §4.39). */
+  .company-export-download,
+  .company-export-start-button,
+  .company-export-retry {
+    min-height: 44px;
+  }
+
+  .company-export-ghost::before {
+    position: absolute;
+    content: "";
+    inset: -7.5px 0;
+  }
+
+  .company-export-check::before {
+    inset: -6px 0;
+  }
+}
+
+/* ---------- Company › Activity (TAS-524, §4.41) ---------- */
+
+/* Lead → 14 → the filter row → 14 → the list → 14 → the foot, in the 560
+   column on --bg; nothing here widens it, and nothing scrolls sideways. */
+.company-activity-filters {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* §5.8's popover, anchored to the row's left edge: the row stands left, and
+   `right: 0` would put the popover on the rail at 1440 and off the left of
+   the screen at 320. */
+.company-activity-filters .admin-filter-popover {
+  right: auto;
+  left: 0;
+}
+
+/* The author chip's label is not a button — there is nothing in it to edit —
+   but it has the open half's place and type, and takes focus from script. */
+.company-activity-chip .company-activity-chip-label {
+  display: inline-block;
+  height: 28px;
+  border-radius: 20px;
+  padding: 0 4px 0 11px;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.company-activity-chip-id {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.company-activity-list {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* §4.38's row without its grid: a hairline between rows only, no hover. */
+.company-activity-row {
+  padding: 8px 0;
+}
+
+/* The ring of a scripted focus is not clipped at the scroll edge. */
+.company-activity-row[tabindex],
+.company-activity-foot > button {
+  scroll-margin-block: 8px;
+}
+
+.company-activity-row + .company-activity-row {
+  border-top: 1px solid var(--border);
+}
+
+.company-activity-sentence {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.company-activity-named {
+  color: var(--fg);
+  font-weight: 550;
+}
+
+.company-activity-not-done {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* The author: the name's own colour and weight, a quiet underline that turns
+   to the text's colour on hover and focus — never the accent, which is the
+   applied filter's (§4.41). The ring is §7's, rounded 3. */
+.company-activity-actor {
+  position: relative;
+  border-radius: 3px;
+  color: var(--fg);
+  font-weight: 550;
+  text-decoration-line: underline;
+  text-decoration-color: var(--fg-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.company-activity-actor:hover,
+.company-activity-actor:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+/* 28 high without moving the line (§1): the inline link alone is 27. */
+.company-activity-actor::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+.company-activity-meta {
+  margin: 2px 0 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.company-activity-mark {
+  color: var(--fg-2);
+  font-weight: 600;
+}
+
+.company-activity-code {
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* §5.6's skeleton in the row's shape: the sentence's bar and the meta's. */
+.company-activity-skeleton .company-activity-skeleton-sentence {
+  display: block;
+  width: 300px;
+  max-width: 100%;
+  height: 13px;
+  margin: 3px 0;
+}
+
+.company-activity-skeleton .company-activity-skeleton-meta {
+  display: block;
+  width: 100px;
+  height: 11px;
+  margin-top: 6px;
+}
+
+.company-activity-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.company-activity-foot > .error-note {
+  align-self: stretch;
+  margin: 0;
+}
+
+.company-activity-end {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.company-activity-empty {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  text-wrap: pretty;
+}
+
+.company-activity > .company-activity-empty,
+.company-activity-empty-block,
+.company-activity-failure {
+  margin-top: 14px;
+}
+
+.company-activity-empty-block,
+.company-activity-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.company-activity-failure > .api-notice {
+  align-self: stretch;
+}
+
+@media (max-width: 820px) {
+  /* 44 high, its width the name's (§7's open entry for TAS-524). */
+  .company-activity-actor::before {
+    inset: -13.5px 0;
+  }
+
+  .company-activity-state-button {
+    min-height: 44px;
   }
 }
 
@@ -6194,41 +6678,6 @@ h1 {
   .area-rail ul {
     flex-direction: row;
     gap: 4px;
-  }
-
-  /* In the strip the group's label is only the group's name (§5.9): a
-     1×18 divider stands between the groups instead. */
-  /* Positioned, so the visually hidden label below stays inside the strip's
-     scroller: placed by the page instead, it widened the document to 475 at
-     320 (§5.9: the document never gets wider than the screen). */
-  .area-rail-group {
-    position: relative;
-    display: flex;
-    flex: none;
-    align-items: center;
-    margin: 0 0 0 4px;
-    border-top: 0;
-    padding: 0;
-  }
-
-  .area-rail-group::before {
-    flex: none;
-    width: 1px;
-    height: 18px;
-    margin-right: 4px;
-    background: var(--border);
-    content: "";
-  }
-
-  .area-rail-group-label {
-    position: absolute;
-    overflow: hidden;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   .area-rail-foot {
@@ -8958,6 +9407,14 @@ button.attachment-open:hover:not(:disabled) {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Where a deleted watcher's ✕ would be (TAS-529, art-director B6): nothing to
+   press, so an empty cell out of the accessibility tree, as wide as the
+   button, so the names of the rows above and below keep their column. */
+.watcher-remove-slot {
+  width: 32px;
+  flex: none;
 }
 
 /* "(you)" is an annotation on the name, not part of it. */
@@ -12094,8 +12551,9 @@ button.attachment-open:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
-/* «Tokens and apps» and «Log out» side by side (TAS-509, §4.33): 115.2 + 8 +
-   63.3 fit one row down to 320; a narrower card wraps rather than clips. */
+/* `/companies`' foot: «Tokens and apps» (TAS-509, §4.33), «Log out», then
+   «Delete account» (TAS-508, R17), centred side by side; a card too narrow
+   for the three wraps rather than clips. */
 .companies-footer-actions {
   display: flex;
   flex-wrap: wrap;
@@ -12195,7 +12653,7 @@ button.attachment-open:hover:not(:disabled) {
 
 /* The shared bar after the logo (§4.13): a 1×18 divider and the switcher, at
    768 and wider. Below, the bar is as it was — no slack at 390 — and «Switch
-   company» in the profile menu is the way there. */
+   company» and «Manage company» in the profile menu are the way there. */
 .topbar-company {
   display: flex;
   flex: 0 1 auto;
@@ -12213,6 +12671,17 @@ button.attachment-open:hover:not(:disabled) {
 
 @media (max-width: 767px) {
   .topbar-company {
+    display: none;
+  }
+}
+
+/* The profile menu's «Manage company» (TAS-522, §4.16, §5.10) is the
+   switcher's row on the screen that has no switcher: at 768 and wider, where
+   the switcher is drawn, the menu does not repeat it — the same breakpoint, so
+   at any width one of the two is there. Two classes, so the base row's
+   `display: flex` cannot win by order. */
+@media (min-width: 768px) {
+  .user-profile-link.user-profile-manage {
     display: none;
   }
 }
@@ -12367,7 +12836,8 @@ button.attachment-open:hover:not(:disabled) {
     height: 44px;
   }
 
-  /* «All companies», 44 like the rows above it (§4.34). */
+  /* The footer's rows — «Manage company», «All companies», «Create a company» —
+     44 like the rows above them (§4.34). */
   .company-switcher-footer .user-profile-link {
     min-height: 44px;
   }
@@ -12630,4 +13100,591 @@ button.attachment-open:hover:not(:disabled) {
 .projects-none {
   font-size: 13px;
   font-weight: 400;
+}
+
+/* ---------- The account's own credentials (TAS-527) ---------- */
+
+/* The two pages of a password reset (art-director's anatomy): the lead under
+   `h1.auth-title`, 12.5/400 `--fg-2` lh 1.55, a heading's 6 below it rather
+   than the stack's 13. */
+.auth-lead {
+  margin: -7px 0 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* §4.1's ghost and the card's full-width buttons as router links (B2, B3):
+   the box a button has, without the link's underline. */
+a.auth-ghost,
+.auth-link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.primary-button.auth-link-button:hover {
+  filter: brightness(1.06);
+}
+
+.primary-button.auth-link-button:active {
+  filter: brightness(0.96);
+}
+
+/* «Use a different email» over «Back to sign in»: two ghosts stacked and
+   centred, 2 between them. */
+.auth-ghosts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The dead link (B3, B12): `ErrorNote`'s box, focusable from script
+   (`tabIndex=-1`), with §7's ring on the box's own arc. */
+.auth-refusal-block,
+.settings-account-dead {
+  border-radius: 9px;
+}
+
+.auth-refusal-block > .error-note,
+.settings-account-dead > .error-note {
+  margin: 0;
+}
+
+/* A refusal of several fields (B6): one violation per line. */
+.error-note-line {
+  display: block;
+}
+
+/* Settings › Account (B1, B9–B11). The column is the containing block of the
+   empty success region, which is out of the flow until it has a line. */
+.settings-account {
+  position: relative;
+}
+
+/* The address whole, broken anywhere (§4.16's recipe). */
+.settings-account-email {
+  overflow-wrap: anywhere;
+}
+
+/* While `GET /users/me` is out: §5.6's bar where the address will stand. */
+.settings-account-skeleton {
+  width: 140px;
+  height: 11px;
+  vertical-align: middle;
+}
+
+/* The account could not be read: a fact about the reader's own data, so
+   `--fg`, no tint (the photo's line, §5.9). */
+.settings-account-unloaded {
+  margin: 3px 0 0;
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* The open form spans the row, under its text, where the trigger stood
+   (§4.28): no wider than the page's notes. */
+.settings-account-form {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  max-width: 440px;
+  margin-top: 14px;
+}
+
+/* The action row: compact buttons left, 8 apart, wrapping at 292. */
+.settings-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* §4.1's in-flight recipe: the progress cursor and nothing dimmed. */
+.settings-account-actions [aria-disabled="true"],
+.settings-account-trigger[aria-disabled="true"] {
+  cursor: progress;
+}
+
+/* The refusal 8 under the action row (B6), not the stack's 13. */
+.settings-account-form > .error-note {
+  margin-top: -5px;
+}
+
+/* Where the code went, first in the stack: 12.5/400 `--fg`, an address
+   broken anywhere. */
+.settings-account-sent {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* The code's figures do not shift as they are typed (N3). */
+.settings-account-code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* «Forgot your current password?» under Current password: the quiet link at
+   28 tall and only as wide as its words. */
+.settings-account-forgot {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 28px;
+  font-size: 11.5px;
+}
+
+/* The persistent polite line at the end of the section (B11): 14 under the
+   rows, 12.5/400 `--fg`, no fill — and out of the flow while empty. */
+.settings-account-success {
+  margin: 14px 0 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.settings-account-success:empty {
+  position: absolute;
+  margin: 0;
+}
+
+@media (max-width: 820px) {
+  /* §7's 44 without growing anything drawn (B15): the compact buttons by 7.5
+     above and below, the toggles by 8 all round, the note link by 8 and 4. */
+  .settings-account-trigger,
+  .settings-account-actions button {
+    position: relative;
+  }
+
+  .settings-account-trigger::before,
+  .settings-account-actions button::before {
+    position: absolute;
+    content: "";
+    inset: -7.5px 0;
+  }
+
+  /* A secondary's 1px border is outside its padding box, where `::before`
+     starts: 7.5 more past the border is 8.5 from the padding box — 44 tall,
+     where 7.5 measured 42. */
+  .settings-account-trigger.secondary-button::before,
+  .settings-account-actions .secondary-button::before {
+    inset: -8.5px 0;
+  }
+
+  .settings-account-form .password-toggle::before {
+    position: absolute;
+    content: "";
+    inset: -8px;
+  }
+
+  .settings-account-forgot {
+    position: relative;
+  }
+
+  .settings-account-forgot::before {
+    position: absolute;
+    content: "";
+    inset: -8px -4px;
+  }
+}
+
+/* Below 560 the row stacks with 9 between its parts (§5.9): the form's 14
+   from the text stays 14. */
+@media (max-width: 559px) {
+  .settings-account-form {
+    margin-top: 5px;
+  }
+}
+
+/* ---------- Deleting the account (TAS-508, DESIGN.md §4.47) ----------
+   art-director's pre-build ruling R1–R17 with its addendum. No new tokens; two
+   planes at most (`--bg`, and `--surface` for the notes and the field); every
+   text node sets its colour; `--danger` only as the answer's edge and the
+   notes' stripe; nothing animates but `.value-skeleton`'s pulse (§3). */
+
+/* Settings › Account's danger zone after the rows and their status (R1): the
+   §4.38 / §4.39 recipe — a hairline, the sentence left, the trigger right. */
+.settings-account-zone {
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+/* The panel in the zone row's place (R2): the h2, the body 8 under it. */
+.deletion-title {
+  width: fit-content;
+}
+
+.deletion-panel > .deletion-body {
+  max-width: 440px;
+  margin-top: 8px;
+}
+
+/* One stack for both doors, 13 apart (§4.42). */
+.deletion-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+/* R3: three bars 11 tall, 8 apart, never wider than the column. */
+.deletion-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deletion-skeleton .value-skeleton {
+  max-width: 100%;
+  height: 11px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(1) {
+  width: 320px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(2) {
+  width: 280px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(3) {
+  width: 200px;
+}
+
+/* A lead (R4, R5, R7): 12.5/400 `--fg`. */
+.deletion-lead,
+.deletion-group-text {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* R6: what deleting does, then what happens to the data, 14 between. */
+.deletion-consequences {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.deletion-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deletion-lines p {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.deletion-lines.is-quiet p {
+  color: var(--fg-2);
+}
+
+/* A group's title and the server's count (§4.38's recipe). */
+.deletion-group-title {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* R5: a blocked group — title, instruction, rows, the rule. 14 between groups. */
+.deletion-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deletion-group + .deletion-group {
+  margin-top: 1px;
+}
+
+.deletion-group-rule {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.deletion-companies {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The whole row is the link (28; 44 at ≤820), one line, the full name in
+   `title`. The quiet link's recipe in `--fg`. */
+.deletion-company-link {
+  display: block;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deletion-more {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* The note at the top of the content area (R10): focused from script, with
+   §7's ring on the box's own arc; the refusals scroll in with 8 to spare. */
+.deletion-note {
+  border-radius: 9px;
+}
+
+.deletion-note > .error-note {
+  margin: 0;
+}
+
+.deletion-body .error-note,
+.deletion-note {
+  scroll-margin-block: 8px;
+}
+
+/* The stack's gap spaces the notes (§1), as inside a `.form-stack`. */
+.deletion-body > .error-note {
+  margin: 0;
+}
+
+/* A refusal 8 under its action, not the stack's 13 (R7, R10). */
+.deletion-body .settings-account-actions + .error-note,
+.deletion-body .auth-retry + .error-note {
+  margin-top: -5px;
+}
+
+/* R8: the acknowledgement — the whole row is the label (28; 44 at ≤820). */
+.deletion-ack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deletion-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.deletion-ack input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+/* Brought into view (after the 201, a Tab, a refusal), Code and the box keep
+   44 below them, so a phone never lands them flush on its bottom edge with
+   the hint and the sentence out of sight (art-director build note 1). */
+.deletion-step .settings-account-code,
+.deletion-ack input {
+  scroll-margin-block: 8px 44px;
+}
+
+.deletion-ack-reason {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* In flight the page's ghosts refuse: the progress cursor, nothing dimmed (§4.1). */
+.deletion-body .auth-ghost[aria-disabled="true"] {
+  cursor: progress;
+}
+
+@media (max-width: 820px) {
+  .deletion-company-link {
+    line-height: 44px;
+  }
+
+  .deletion-more,
+  .deletion-ack {
+    min-height: 44px;
+  }
+}
+
+/* `/account-deleted` (R11): the review line as the text above it, and the
+   reference in mono 11/400 `--fg-2`, selectable, broken anywhere. */
+.account-deleted-review {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.account-deleted-reference {
+  margin: 0;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ===================================================================
+   A company invitation (TAS-503, DESIGN.md §4.44, the companies build only):
+   `/join` in the sign-in card's shell. Only the existing recipes —
+   `.auth-title`, `.auth-text`, `.field`, `.password-field`,
+   `.auth-field-hint`, `.auth-submit`, `.auth-retry`, `.auth-ghost`,
+   `.auth-hint`, `ErrorNote`, `.companies-loading` — and these few rules that
+   place them. Tokens only; no new colour, every text node's colour stated.
+   =================================================================== */
+
+/* «Preview в полёте»: the card's first entrance held back — hidden and not
+   animating — until the answers are in or 600 ms have passed. Taking
+   `is-held` off applies the entrance, which then starts (tk-pop from 0.55,
+   so nothing waits on it to be read); reduced motion collapses it through
+   `--dur-enter`. The glow and the theme toggle are outside the wrap. */
+.auth-card-wrap.is-held {
+  visibility: hidden;
+  animation: none;
+}
+
+/* The hidden «Checking your invitation» status inside the held card: kept in
+   the accessibility tree by its own visibility (a child may be visible inside
+   a hidden parent), and clipped by `.visually-hidden`. */
+.auth-card-wrap.is-held .join-held-status {
+  visibility: visible;
+}
+
+/* The card's line while the answers are late: `.companies-loading`, margin 0. */
+.companies-loading.join-loading {
+  margin: 0;
+}
+
+/* The session line, and a new account's line on the success: 12.5/400 `--fg-2`. */
+.join-session {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* The expiry never breaks between «Nov» and «27». */
+.join-date {
+  white-space: nowrap;
+}
+
+/* The granted projects as counts: 13/400 `--fg`. */
+.join-projects {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+
+/* The skipped ones, one item per reason: 12.5/400 `--fg-2`, gap 4 — facts of
+   a success, so no `--danger` and no `ErrorNote`. Plain lines, flush left like
+   the rest of the card: a bullet would make the closing sentence read as one
+   more reason (art-director N3). */
+.join-skipped {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.join-skipped li {
+  color: var(--fg-2);
+}
+
+/* The terms: a native checkbox 14 in the accent's «active» role, the whole
+   label row the target — 32 high, 44 on touch widths (§7). */
+.join-terms {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.join-terms input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.join-terms input:disabled {
+  cursor: default;
+}
+
+.join-terms span {
+  color: var(--fg);
+}
+
+/* «Agree to the terms…» under the row, as a field's hint sits under its field
+   — hung under the label's text, past the checkbox and the gap (14 + 9), so
+   at the 44 row of touch widths it still reads as the row's (art-director N2). */
+.join-terms-required {
+  margin-top: -9px;
+  padding-left: 23px;
+}
+
+/* §4.3's read-only field while an attempt's answer is not definite: no fill,
+   a quiet edge, and §7's global ring on focus rather than the accent frame. */
+.join-company .field input:read-only {
+  border-color: var(--border);
+  background: transparent;
+  cursor: default;
+}
+
+@media (max-width: 820px) {
+  .join-terms {
+    min-height: 44px;
+  }
 }
