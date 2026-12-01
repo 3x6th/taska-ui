@@ -3835,7 +3835,8 @@ primary «Choose a company» ведёт обратно сюда.
 `overflow-wrap:anywhere`: «{App} is asking for read and write access to Taska.» (в `scope` есть write) или «{App} is
 asking for read access to Taska.» (только read); `offline_access` не называется. Затем «Choose the one company it will
 work in. You’ll confirm on the next page.» {App}: `client_id` — `https:` URL → «The app at » и его `hostname`
-(ASCII/punycode), моно 12/500 `--fg` в `bdi translate="no"`, без многоточия — переносится по дефису и точке; иначе
+(ASCII/punycode), моно 12/500 `--fg` в `bdi translate="no"`, без многоточия — переносится по дефису и точке (`<wbr>`
+после каждой точки; в тексте и доступном имени его нет); иначе
 «An app». Имя из адреса не показывается никогда.
 
 **Строки** — радио, не кнопки: `fieldset` со скрытой `legend` «Company», `margin-top:14; gap:2`. Строка — `label` с
@@ -3858,7 +3859,8 @@ work in. You’ll confirm on the next page.» {App}: `client_id` — `https:` UR
 остановка) → Continue → Cancel → тема.
 
 **Состояния.**
-- *Загрузка* (первым экраном вкладки): «Loading your companies», `role="status"`, без скелетона. После `/login` список
+- *Загрузка* (первым экраном вкладки): «Loading your companies», `role="status"`, без скелетона и без Cancel — загрузка
+  короткая, а Cancel, который появился бы и тут же переехал под строки, сдвигал бы цель под указателем. После `/login` список
   прочитан, пока кнопка была «Signing in» (§4.27): шаг рисуется из кэша, без кадра загрузки.
 - *Отказ чтения*: `ErrorNote` §4.33 «Your companies could not be loaded.» и secondary «Try again» во всю ширину; Cancel и
   подвал на месте; ответ на вход и на Try again — `live="alert"`.
@@ -3889,30 +3891,36 @@ work in. You’ll confirm on the next page.» {App}: `client_id` — `https:` UR
 | --- | --- | --- |
 | вход или одобрение: `MEMBERSHIP_INACTIVE` | «You no longer have access to {Company}, so the app can’t work in it. Choose another company.» | строка выключена, «You no longer have access»; фокус остаётся на Continue |
 | вход: компания не открывается (404 `TENANT_NOT_FOUND`; на моке 409 `INVALID_STATE`) | «{Company} can’t be opened, so the app can’t work in it. Choose another company.» | строка выключена, «Can’t be opened» |
+| вход: 5xx, 408, сеть | «Taska couldn’t open {Company} right now. Press Continue to try again.» (имени нет — «this company»; прецедент §4.35) + слова сервера, если он ответил, и id | не запирается: одобрения не было |
 | вход: `READ_ONLY` / `CAPABILITY_DISABLED` (на develop не приходит) | оговорка причины §4.35 + «, so no app can be connected to it right now.»; без причины — «Apps can’t be connected to {Company} right now.» | не запирается |
 | одобрение: `CAPABILITY_DISABLED`, в `details.disabledFlags` есть MCP | «Apps can’t be connected to {Company} right now.» (другая компания не поможет) | не запирается |
 | одобрение: `CAPABILITY_DISABLED`, только FREE_MCP | «Apps can’t be connected to {Company} on its free plan. Choose another company.» | не запирается |
-| одобрение: 409 `INVALID_STATE` | «This connection request can’t take a company any more: it expired, or a company was already chosen for it. Start connecting again from the app.» | запрос стёрт, Continue стойко `aria-disabled` |
+| одобрение: 409 `INVALID_STATE` | «This connection request can’t take a company any more: it expired, or a company was already chosen for it. Start connecting again from the app.» | запрос стёрт, Continue стойко `aria-disabled`; выбор заперт (радио `aria-disabled`, `cursor:not-allowed`, без затемнения) |
 | 429 | «Too many attempts. Try again in {wait}.» | ключ сохранён, не запирается |
-| 5xx (и 503 — он может прийти после фиксации), 408, сеть | «Taska couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.» + слова сервера и id | заперт до итогового ответа: радио `aria-disabled`, `cursor:not-allowed`, без затемнения; повтор — тот же ключ и тело; Cancel доступна |
+| одобрение: 5xx (и 503 — он может прийти после фиксации), 408, сеть | «Taska couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.» + слова сервера и id | заперт до итогового ответа: радио `aria-disabled`, `cursor:not-allowed`, без затемнения; повтор — тот же ключ и тело; Cancel доступна |
 | 201, не прошедший проверку ответа | «Taska’s answer didn’t match this connection request, so the app was not connected to {Company}. Start connecting again from the app.»; id — если транспорт его отдал | навигации нет, заперт, Continue стойко `aria-disabled`; фокус на Continue |
 | прочее: `SCOPE_DENIED`, `SESSION_REQUIRED`, 400, 404, 422, `IDEMPOTENCY_CONFLICT`, неизвестный код | «The app was not connected to {Company}.» | не запирается, строка не выключается |
 | 401 | слой сессий (продление и тот же запрос ещё раз, затем вход) | — |
 
 **Идемпотентность.** Один ключ на пару «запрос — компания», хранится с запросом; повтор после неизвестного исхода и
-после возврата с согласия — тот же ключ и то же тело.
+после возврата с согласия — тот же ключ и то же тело. `lockedTenantId` пишется перед отправкой одобрения: одобрение может
+состояться и при потерянном ответе. Итоговый отказ первой попытки его снимает; неизвестный исход и несовпавший 201
+оставляют, и дальше выбор заперт до 201 или 409, какой бы отказ ни пришёл между ними (повтор заново проверяет доступ до
+повтора одобрения, поэтому отказ не доказывает, что одобрения нет). Без валидного origin одобрение не запрашивается и в
+слое сессий (`TenancyUnavailableError`).
 
 **Фокус.** Первым экраном вкладки, после перезагрузки и после `pageshow` с `persisted` — не ставится. После `/login` и
 после успешного Try again — на `h1`, кольцо только после клавиатуры (§7 «Программный фокус после указателя»). Отказ —
 фокус остаётся на Continue.
 
-**Ширины** (замер art-director 2026-11-30, прототип на моке). Содержимое карточки 338 / 297 / 234 при ≥ 392 / 390 / 320
-(рамка 1px — числа §4.45 её не учитывают); текстовая колонка строки 314 / 273 / 210, с «Owner» 270 / 229 / 166; радио
-(14 + 10) занимает место шеврона выбора компании. Самая длинная строка состояния, «Read-only · paid period ended», —
-153.8: не обрезается нигде. Карточка с пятью компаниями — 543 при 1440, 1280 и 390, 563 при 320; на 320×568 экран
-прокручивается на 124, Continue в первом кадре, Cancel на сгибе; с отказом — 650 (688 на 320). Лид на 320 — 3 строки, с
-хостом из 68 знаков — 6; горизонтального переполнения нет. Новых токенов, цветов и анимаций нет; `--fg-2` на
-`--surface` 7.26 / 6.75; один акцент на экран в обеих темах.
+**Ширины** (замер art-director на сборке `f918aa4`, 2026-12-01; прототип 2026-11-30 — для пяти строк). Содержимое
+карточки 338 / 297 / 234 при ≥ 392 / 390 / 320 (рамка 1px — числа §4.45 её не учитывают); текстовая колонка строки
+314 / 273 / 210, с «Owner» 270 / 229 / 166; радио (14 + 10) занимает место шеврона выбора компании; строки 44 и 49.5.
+Самая длинная строка состояния, «Read-only · paid period ended», — 153.8: не обрезается нигде. Посев Sofia, четыре строки:
+карточка 491.4 при 1440, 1280 и 390, 511.6 при 320; на 320×568 экран прокручивается на 65, Continue (426–465) и Cancel
+(478–510) — в первом кадре; пять строк (прототип) — 543 / 563, с отказом 650 / 688. Хост из 68 знаков на 320 — 3 строки
+(55.3); горизонтального переполнения нет. Новых токенов, цветов и анимаций нет; `--fg-2` на `--surface` 7.26 / 6.75;
+один акцент на экран в обеих темах (Continue; отмеченное радио — в роли «активное»).
 
 ## 5. Patterns
 

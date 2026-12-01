@@ -2739,7 +2739,8 @@ Everything below is the entry as it stood, in the past tense.
     `details.disabledFlags` (MCP, FREE_MCP), never `reasons`; 503 may follow a commit (DEADLINE_EXCEEDED → 503
     `DEPENDENCY_UNAVAILABLE`), so it locks the choice like any 5xx and the retry reuses the key and body. The tab's
     company is closed by `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `TENANT_REQUIRED`, `TENANT_NOT_FOUND` from either call
-    — on the row, never by leaving `/connect`. The code is read from the Problem body (the path is in `COMPANY_PATHS`).
+    — on the row, never by leaving `/connect`. The code is read from the Problem body: the path is in `COMPANY_PATHS`,
+    which answers Problem in trusted mode — the mode the approval RPC itself needs.
 - **Found on develop `d2d9a55d`, recorded, not compensated:**
   - The approval does not check the pending authorization: the account of oauth-server's session, the client and the
     scopes are judged only when the consent page claims the grant, after the request is used up — a mismatch shows as
@@ -2754,8 +2755,11 @@ Everything below is the entry as it stood, in the past tense.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`; shared server state
   `taska.mockServer.v7`) — the mock's choices:
   - Order: 401 without a live session → the `refuseNext` hook → body and key (a canonical lowercase UUID, `approved`
-    true, scopes with read) else 400 `VALIDATION_FAILED` → the account session `SESSION_REQUIRED`, another company's
-    `TENANT_MISMATCH` → flags (`MCP` false, or a FREE plan with `FREE_MCP` false — the default) 403
+    true, scopes with read) else 400 `VALIDATION_FAILED` — where the body is invalid the mock refuses earlier than the
+    service, which validates the client, the state and the read rule only inside the store, after membership → the
+    account session `SESSION_REQUIRED`, another company's `TENANT_MISMATCH` → a missing or DELETED company 404
+    `TENANT_NOT_FOUND`, which closes the tab's company (TAS-509's precedent; the service has no such step — a deleted
+    company's session already fails the session check; unreachable from the UI) → flags (`MCP` false, or a FREE plan with `FREE_MCP` false — the default) 403
     `CAPABILITY_DISABLED` with `details.disabledFlags` → membership not ACTIVE `MEMBERSHIP_INACTIVE` → replay by (user,
     key): another body 409 `IDEMPOTENCY_CONFLICT`, past the window 409 `INVALID_STATE`, else the same grant → an existing
     (user, state) approval 409 `INVALID_STATE` → a new grant with a ten-minute claim window.

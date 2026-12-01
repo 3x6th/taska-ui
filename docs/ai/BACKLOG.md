@@ -4861,9 +4861,10 @@ into the fix round.
 
 ### Left by TAS-509 pre-build (tokens and app connections of one company, B2B blueprint `a0499412`, 2026-11-20)
 
-- **The OAuth consent company step is TAS-544**, blocked by the oauth-server handoff and the approval route
+- ~~**The OAuth consent company step is TAS-544**, blocked by the oauth-server handoff and the approval route
   (TAS-543); the design (art-director's ruling, verbatim) is in TAS-544's description. Until then Connect an AI
-  app in the companies build is one «can’t connect apps to a company yet» line (DESIGN.md §5.9).
+  app in the companies build is one «can’t connect apps to a company yet» line (DESIGN.md §5.9).~~ Built in TAS-544
+  (DESIGN.md §4.51, API-DIVERGENCE «TAS-544»); the line stays only while the build has no oauth-server origin.
 - **FREE companies refuse Create token by default** (Northwind and Globex on the mock): the reader fills in the
   form to find out. Accepted until `pat.create` is in the company's capabilities (K7, TAS-542). Do not remember the
   refusal on the client: the platform flag can change (art-director N1).
@@ -4895,3 +4896,29 @@ into the fix round.
 - **Adopting TAS-542** (per-company Disconnect, `pat.create` from capabilities, `details.limit`, `tokenPrefix` /
   `lastUsedAt` from the create answer) is a frontend story of its own; what changes is listed in API-DIVERGENCE
   «TAS-509» («TAS-542 merged … not taken in it»).
+
+### Left by TAS-544 (the `/connect` company step, pre-build and build review of `f918aa4`, 2026-12-01)
+
+- **The stored lock is not tied to an account** (release-reviewer N3, api-contract-guard N3, art-director: BACKLOG).
+  Session death or another tab's sign-out, then a different account signing in to this tab, shows the previous
+  account's «You chose {Company} for it» with every row disabled — a dead end left by Cancel or a restart from the app;
+  the server is safe (keys are per user; the claim needs the same principal). Fix: store `userId` beside
+  `lockedTenantId` and ignore another account's lock (`connectRequest.ts`, `ConnectScreen.tsx`).
+- **Cancel after an unknown outcome can dead-end** (release-reviewer N2): Cancel erases the request → the consent page's
+  «Choose a company» re-captures the same `state` with new keys and no lock → 409 «spent», while an unclaimed grant
+  waits ten minutes. Nothing misconnects. Decide with TAS-543's hand-off ADR: keep keys and lock on a re-capture of the
+  same `state`, and have Deny on the consent page cancel the unclaimed grant (art-director).
+- **Tenant ids are never lowercased** in the stored request (`toTenant`; api-contract-guard N2): an uppercase id would
+  store a key the next read rejects, so a reload would say «isn’t valid». Unreachable (Java `UUID.toString()`);
+  lowercase in one place when touching it.
+- **A login hint for the account mismatch** (art-director pre-build N1): when oauth-server's session and the app's are
+  different accounts, the reader learns it only as `access_denied` after Continue; «Signed in as» is the only hint. Ask
+  TAS-543 to pass the account to `/connect` — together with the pending-request check filed there (comment 15611).
+- **`admitOAuth` checks only the plan and the MCP flags** (api-contract-guard pre-build 10c, low): a paused, blocked or
+  not-yet-paid company still gets a grant that every MCP operation then refuses. Ask, not filed yet: approval refuses
+  `CAPABILITY_DISABLED` with `reasons` OWNER_PAUSE, PLATFORM_BLOCK, PENDING_FIRST_PAYMENT; §4.51's entering row already
+  has words for a reason clause.
+- **`deploy-pages.yml` passes no `VITE_TASKA_OAUTH_ORIGIN`** — like `VITE_TASKA_TENANTS`, it is wired when the B2B
+  build ships, and only once TAS-543 is deployed (release-reviewer residual).
+- **`/connect` can be framed on Pages** (no `frame-ancestors` header there; release-reviewer residual): bounded — Allow
+  lives on oauth-server, the claim needs the same principal, storage is partitioned in a frame. Revisit with hosting.
