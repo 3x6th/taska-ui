@@ -106,6 +106,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // TAS-512: every member's plan read, with the tab's company session, picked
   // by the session layer as for the REST leg.
   getEntitlement: "session",
+  // TAS-528: the project's issue counter, with the tab's company session,
+  // picked by the session layer as for the REST leg.
+  getProjectTaskQuota: "session",
   // TAS-527: the session layer picks the credential — none for the two
   // recovery routes, the account session for the three commands — as for the
   // REST leg; `MockTenantServer` answers them the blueprint's way.
@@ -271,6 +274,7 @@ type SessionMethods = Pick<
   | "transferTenantOwnership"
   | "getSubscription"
   | "getEntitlement"
+  | "getProjectTaskQuota"
   | "requestPasswordRecovery"
   | "completePasswordRecovery"
   | "changeAccountPassword"
@@ -364,6 +368,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
       web.transferTenantOwnership(tenantId, newOwnerUserId, version, key),
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
+    getProjectTaskQuota: (tenantId, projectId) => web.getProjectTaskQuota(tenantId, projectId),
     requestPasswordRecovery: (email, key) => web.requestPasswordRecovery(email, key),
     completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
     changeAccountPassword: (currentPassword, newPassword, key) => web.changeAccountPassword(currentPassword, newPassword, key),
