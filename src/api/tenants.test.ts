@@ -132,23 +132,21 @@ describe("a plan as the catalogue sends it (api-contract-guard §1, §9 parity)"
     expect(toPlanVersion(plan)).not.toHaveProperty("capabilities");
   });
 
-  it("keeps a period, state, currency or quota kind this build does not know as its string", () => {
+  it("keeps a plan kind, period, state, currency or quota kind this build does not know as its string; no kind is null", () => {
     const read = toPlanVersion({
       ...plan,
+      kind: "TRIAL",
       period: "CALENDAR_QUARTER",
       state: "SCHEDULED",
       price: { amountMinor: "100", currency: "GBP", exponent: 2 },
       limits: [{ kind: "API_CALLS", limit: "1000", unlimited: false }],
     });
-    expect(read).toMatchObject({ period: "CALENDAR_QUARTER", state: "SCHEDULED", price: { currency: "GBP" } });
+    expect(read).toMatchObject({ kind: "TRIAL", period: "CALENDAR_QUARTER", state: "SCHEDULED", price: { currency: "GBP" } });
     expect(read?.limits).toEqual([{ kind: "API_CALLS", limit: "1000", unlimited: false }]);
-  });
-
-  it("reads kind as an open string, and a plan without one has none (TAS-513 re-pin, TAS-501 A16)", () => {
-    expect(toPlanVersion({ ...plan, kind: "FREE" })?.kind).toBe("FREE");
-    expect(toPlanVersion({ ...plan, kind: "TRIAL" })?.kind).toBe("TRIAL");
-    const { kind: _kind, ...withoutKind } = plan;
-    expect(toPlanVersion(withoutKind)?.kind).toBeNull();
+    // A plan without a kind reads as none — never one guessed from its price.
+    const { kind: _kind, ...kindless } = plan;
+    expect(toPlanVersion({ ...kindless, price: { amountMinor: "0", currency: "EUR", exponent: 2 } })?.kind).toBeNull();
+    // Nor is a kind that is not a string (TAS-513 re-pin).
     expect(toPlanVersion({ ...plan, kind: 1 })?.kind).toBeNull();
   });
 

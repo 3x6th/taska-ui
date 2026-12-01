@@ -21,6 +21,7 @@ const token = (overrides: Partial<AccessToken> = {}): AccessToken => ({
   createdAt: "2026-10-01T12:00:00Z",
   expiresAt: "2026-10-31T12:00:00Z",
   lastUsedAt: "2026-10-20T12:00:00Z",
+  tenantId: null,
   ...overrides,
 });
 

@@ -36,6 +36,11 @@ interface ModalProps {
    * nor its scrim enters again.
    */
   continued?: boolean;
+  /**
+   * The id of what describes the dialog as a whole (`aria-describedby`) — the
+   * company a new token is for, in the companies build (TAS-509, §5.9).
+   */
+  describedBy?: string;
 }
 
 export function Modal({
@@ -48,6 +53,7 @@ export function Modal({
   busy = false,
   titleRef,
   continued = false,
+  describedBy,
 }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   /**
@@ -141,6 +147,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={describedBy}
         onKeyDown={trapTab}
         ref={dialogRef}
       >

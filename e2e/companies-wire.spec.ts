@@ -4,7 +4,7 @@ import { B2B, COMPANY, INVOICE, companyPath, inCompany, openCompanyZone, setHook
 
 /*
  * Bank-transfer invoices, their document and refunds in the companies build
- * (TAS-514) against the third e2e server's mock (`taska.mockServer.v8`). Every
+ * (TAS-514) against the third e2e server's mock (`taska.mockServer.v14`). Every
  * fixture is Cyberdyne Systems' — Tom's company that pays by bank transfer —
  * and the bank's side is the mock's admin hooks: a statement line recorded,
  * confirmed against an invoice, its unallocated money returned. The owner
@@ -338,7 +338,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   // The money arrives a day after its due date while the creation is still open (D238).
   const invoiceId = await page.evaluate(
     (id) =>
-      (JSON.parse(window.localStorage.getItem("taska.mockServer.v8") ?? "{}") as { invoices: Array<{ id: string; tenantId: string }> }).invoices.find(
+      (JSON.parse(window.localStorage.getItem("taska.mockServer.v14") ?? "{}") as { invoices: Array<{ id: string; tenantId: string }> }).invoices.find(
         (invoice) => invoice.tenantId === id,
       )?.id,
     tenantId,
@@ -372,7 +372,7 @@ test("a first transfer matched while the company's own read lags: «matched», T
   const tenantId = new URL(page.url()).pathname.split("/")[2];
   const invoiceId = await page.evaluate(
     (id) =>
-      (JSON.parse(window.localStorage.getItem("taska.mockServer.v8") ?? "{}") as { invoices: Array<{ id: string; tenantId: string }> }).invoices.find(
+      (JSON.parse(window.localStorage.getItem("taska.mockServer.v14") ?? "{}") as { invoices: Array<{ id: string; tenantId: string }> }).invoices.find(
         (invoice) => invoice.tenantId === id,
       )?.id,
     tenantId,

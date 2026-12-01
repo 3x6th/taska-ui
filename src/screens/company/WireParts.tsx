@@ -34,7 +34,7 @@ import {
 
 /*
  * TAS-514's parts of Company › Billing, its invoice and the never-opened card
- * (DESIGN.md §4.41 to be, art-director B4, B5, B8–B11, B14): the bank details
+ * (DESIGN.md §4.52, art-director B4, B5, B8–B11, B14): the bank details
  * with their Copy controls, the invoice's items and its billing details as
  * issued, «Download PDF», and the company's refunds. Every value is the
  * server's, drawn as it came.

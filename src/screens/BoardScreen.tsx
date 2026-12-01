@@ -17,6 +17,16 @@ import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress"
 import { companyWriteRefusalText, quotaRefusalText, writeRefusalText } from "../lib/companyRestrictions";
 import { CompanyMarkerWord } from "../components/CompanyMarkerWord";
 import { refreshAfterRefusal } from "./company/companyPlan";
+import { keyFor, type SentIntent } from "../lib/intentKey";
+import { NewIssueCount } from "../components/ProjectIssueCount";
+import {
+  ISSUE_CREATE_UNCONFIRMED,
+  createIssueSignature,
+  createLeftOpen,
+  createUnconfirmed,
+  unconfirmedServerWords,
+} from "../lib/issueCreateIntent";
+import { projectTaskQuotaKey } from "../lib/projectTaskQuota";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Eye, EyeOff, Paperclip, Pencil, Plus, Search, Shapes, Tag, Trash2, Upload, Users, Workflow as WorkflowIcon, X } from "lucide-react";
 import {
   useEffect,
@@ -31,7 +41,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import type { CreateIssueLinkInput, CreateProjectLabelInput, IssueWriteAnswer, UpdateIssueInput } from "../api/TaskaApi";
+import type { CreateIssueInput, CreateIssueLinkInput, CreateProjectLabelInput, IssueWriteAnswer, UpdateIssueInput } from "../api/TaskaApi";
 import {
   ATTACHMENT_ACCEPTED_SUMMARY,
   ATTACHMENT_ACCEPT_ATTRIBUTE,
@@ -49,6 +59,7 @@ import {
   isTransitionConflict,
   isWorkspaceClosed,
   IssueVersionConflictError,
+  refusalCode,
   reportable,
 } from "../api/errors";
 import { isDatesOutOfOrderRefusal } from "../api/issuePatch";
@@ -82,7 +93,8 @@ import { UserProfileMenu } from "../components/UserProfileMenu";
 import { useMeta } from "../hooks/useMeta";
 import { carriesFiles, closeTab, openBlankTab, saveBlob, sendTabTo } from "../lib/browserFiles";
 import { focusLost, tabbables } from "../lib/focusTrap";
-import { personFor, type NamedBy, type Person } from "../lib/people";
+import { DELETED_USER, DELETED_USER_IN_SENTENCE } from "../lib/deletedUser";
+import { deletedPerson, personFor, type NamedBy, type Person } from "../lib/people";
 import {
   BOARD_PAGE_SIZE_PER_COLUMN,
   LINK_PICKER_VIEW,
@@ -133,7 +145,6 @@ import type {
   ProjectIssueType,
   ProjectMember,
   ProjectWorkflow,
-  User,
   WorkflowStatus,
   WorkflowTransition,
 } from "../domain/types";
@@ -659,7 +670,16 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
   // nobody sent, and this is what says so.
   const workflowUnknown = workflowUnread.unanswered;
 
-  const userById = useMemo(() => toUserMap(members), [members]);
+  // Who a board read of this screen has marked deleted (TAS-529) — kept for
+  // the screen's life, because a deletion is final and the reads are not all
+  // fresh: the context's member list is read once and kept (TAS-202), and a
+  // board read under another filter may be the cached one from before. Once
+  // any read has said so, neither may draw the person again — the filter, a
+  // card, the panel's fallback (art-director's fix round 2). Ids only.
+  const [deletedOnBoard, setDeletedOnBoard] = useState<ReadonlySet<string>>(() => new Set());
+  const markedNow = deletedIdsOnBoard(board);
+  if ([...markedNow].some((id) => !deletedOnBoard.has(id))) setDeletedOnBoard(new Set([...deletedOnBoard, ...markedNow]));
+  const userById = useMemo(() => toUserMap(members, deletedOnBoard), [members, deletedOnBoard]);
   // The columns on screen: the board's own, as sent (§4.9) — or, until it has
   // answered and after it failed, the ones predicted from the context, never
   // used to place a card.
@@ -1325,32 +1345,44 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
           All
         </button>
         <div className="assignee-row">
-          {members.map((member) => (
-            <button
-              className={`avatar-filter ${assigneeFilter === member.userId ? "is-active" : ""}`}
-              key={member.userId}
-              onClick={() => setAssigneeFilter(member.userId)}
-              type="button"
-            >
-              <Avatar
-                user={
-                  member.user
-                    ? {
-                        id: member.userId,
-                        displayName: member.user.displayName,
-                        color: member.user.color,
-                        // Already on the row this filter is built from, so
-                        // carrying it costs nothing and *not* carrying it would
-                        // give one person a face on a card and initials in the
-                        // filter beside it.
-                        avatarUrl: member.user.avatarUrl,
-                      }
-                    : null
-                }
-                size="sm"
-              />
-            </button>
-          ))}
+          {/* A deleted account's row is not offered (TAS-529, art-director
+              B7): nobody can be picked out by a circle that names nobody. The
+              one exception is the filter already on — a row deleted, or marked
+              by the board read, after it was pressed (art-director, guard N1):
+              that chip stays where it was, active, as §4.4's neutral circle and
+              never the row's face, so the filter in force stays visible (§5.4)
+              and the button that may hold focus is not unmounted (§7). «All» or
+              «Clear» ends it, and the chip is gone on the next render. */}
+          {members
+            .filter((member) => (!member.deleted && !deletedOnBoard.has(member.userId)) || member.userId === assigneeFilter)
+            .map((member) => (
+              <button
+                className={`avatar-filter ${assigneeFilter === member.userId ? "is-active" : ""}`}
+                key={member.userId}
+                onClick={() => setAssigneeFilter(member.userId)}
+                type="button"
+              >
+                <Avatar
+                  user={
+                    member.deleted || deletedOnBoard.has(member.userId)
+                      ? deletedPerson(member.userId)
+                      : member.user
+                      ? {
+                          id: member.userId,
+                          displayName: member.user.displayName,
+                          color: member.user.color,
+                          // Already on the row this filter is built from, so
+                          // carrying it costs nothing and *not* carrying it would
+                          // give one person a face on a card and initials in the
+                          // filter beside it.
+                          avatarUrl: member.user.avatarUrl,
+                        }
+                      : null
+                  }
+                  size="sm"
+                />
+              </button>
+            ))}
         </div>
         {/* Right after the people it lists in full (TAS-158), for every reader:
             who is on a project is not an admin's secret, and only the controls
@@ -2232,9 +2264,14 @@ function IssueCard({
  * still somebody: a filled circle in the id's palette, no initials, called
  * "Unknown assignee" — never the dashed empty circle, which says nobody is
  * assigned. No card is ever named from anywhere but the board read.
+ *
+ * A deleted account (TAS-529) — marked so by the board read, or by the
+ * context's member row of the same id — is §4.4's neutral circle, «Deleted
+ * user», and borrows nothing: not the member row's colour, not a picture.
  */
 function CardFace({ assignee, userById }: { assignee: BoardIssue["assignee"]; userById: ReadonlyMap<string, Person> }) {
   if (!assignee) return <Avatar size="sm" />;
+  if (assignee.deleted || userById.get(assignee.id)?.deleted) return <Avatar size="sm" user={deletedPerson(assignee.id)} />;
   if (assignee.displayName === null) {
     return <Avatar hideInitials label="Unknown assignee" size="sm" user={{ id: assignee.id, displayName: "Unknown assignee", avatarUrl: null }} />;
   }
@@ -2457,7 +2494,7 @@ function IssuePanel({
    * as an answer rather than simply leaving a row bare.
    */
   membersUnknown: boolean;
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  userById: ReadonlyMap<string, Person>;
   canEdit: boolean;
   /**
    * Narrower than `canEdit`, and read by two sections, not one. The
@@ -3090,6 +3127,33 @@ function IssuePanel({
   // Named by the issue read itself since TAS-246; the member list is the
   // fallback for a summary the server could not fill (`personFor`).
   const reporter = personFor(issue.reporterId, issue.reporter, userById);
+  // Who this issue read marks deleted (TAS-529) — the assignee, the reporter,
+  // a watcher, an uploader, an actor or a participant. The member list is the
+  // context's, read once and kept (TAS-202): a person deleted since it was read
+  // is still a named row there, with their name, photo and colour, and the mark
+  // on this read is what must win (release-reviewer B1).
+  const markedDeleted = deletedIdsInIssue(issueQuery.data);
+  // The member chips (TAS-226): the people the server takes as an assignee,
+  // and the current assignee whatever their role now. Never a deleted
+  // account's row (TAS-529, art-director B7), nor a row this read marks
+  // deleted — either is nobody to assign; the current assignee is then the
+  // held chip below, drawn from the issue read.
+  // `userById` carries every mark a board read of this screen has made since
+  // the member list was read (art-director B-R2): a person marked there is no
+  // chip either, even on an issue whose own read never mentions them.
+  const assigneeChips = members.filter(
+    (member) =>
+      !member.deleted &&
+      !userById.get(member.userId)?.deleted &&
+      !markedDeleted.has(member.userId) &&
+      (canBeAssigned(member) || member.userId === issue.assigneeId),
+  );
+  // Only once the member read has answered: before that every assignee is "not
+  // a member chip", and the chip would jump into the row and out again.
+  const heldBy =
+    membersAnswered && issue.assigneeId && !assigneeChips.some((member) => member.userId === issue.assigneeId)
+      ? heldByChip(issue.assigneeId, issue.assignee, userById)
+      : null;
   // Every word the panel says about a code: the type's from the registry by
   // §6's type rule (TAS-417), the rest by the one label rule (TAS-173).
   const typeShown = shownType ?? issue.issueType;
@@ -3547,6 +3611,24 @@ function IssuePanel({
               }}
               user={null}
             />
+            {/* The current assignee when no member chip below is them
+                (TAS-529, art-director B5): somebody no longer on the
+                project, or a deleted account — whose row is never offered.
+                Drawn from the issue read itself, which names them (or marks
+                them), with no read of its own: one chip right after "None",
+                active, and a real `disabled` — pressing it would send the
+                assignment again — so it is not a Tab stop and "None" stays
+                the way to clear it. */}
+            {heldBy ? (
+              <AssigneeChip
+                active
+                disabled
+                hideInitials={heldBy.unnamed}
+                label={heldBy.label}
+                onClick={() => undefined}
+                user={heldBy.person}
+              />
+            ) : null}
             {/* Offered only to the people the server takes as an assignee
                 (`canBeAssigned`), where every member used to get a chip and a
                 VIEWER's was a request the server refuses.
@@ -3557,35 +3639,34 @@ function IssuePanel({
                 assignment, not an offer — `disabled`, because pressing an
                 active chip sends the assignment again, and for this person
                 that is the refused request. The board's assignee filter keeps
-                everyone: it asks who holds an issue, not who may. */}
-            {members
-              .filter((member) => canBeAssigned(member) || member.userId === issue.assigneeId)
-              .map((member) => {
-                const assignable = canBeAssigned(member);
-                return (
-                  <AssigneeChip
-                    active={issue.assigneeId === member.userId}
-                    disabled={!canEdit || !assignable}
-                    key={member.userId}
-                    label={member.user?.displayName.split(" ")[0] ?? "User"}
-                    onClick={() => {
-                      if (canEdit && assignable) editIssue({ assigneeId: member.userId });
-                    }}
-                    user={
-                      member.user
-                        ? {
-                            id: member.userId,
-                            displayName: member.user.displayName,
-                            color: member.user.color,
-                            // Same row, same reason as the filter above: the
-                            // picture is already in hand.
-                            avatarUrl: member.user.avatarUrl,
-                          }
-                        : null
-                    }
-                  />
-                );
-              })}
+                everyone but a deleted account: it asks who holds an issue, not
+                who may. */}
+            {assigneeChips.map((member) => {
+              const assignable = canBeAssigned(member);
+              return (
+                <AssigneeChip
+                  active={issue.assigneeId === member.userId}
+                  disabled={!canEdit || !assignable}
+                  key={member.userId}
+                  label={member.user?.displayName.split(" ")[0] ?? "User"}
+                  onClick={() => {
+                    if (canEdit && assignable) editIssue({ assigneeId: member.userId });
+                  }}
+                  user={
+                    member.user
+                      ? {
+                          id: member.userId,
+                          displayName: member.user.displayName,
+                          color: member.user.color,
+                          // Same row, same reason as the filter above: the
+                          // picture is already in hand.
+                          avatarUrl: member.user.avatarUrl,
+                        }
+                      : null
+                  }
+                />
+              );
+            })}
           </div>
           <span id={typeRowId}>Type</span>
           {canEdit ? (
@@ -3635,7 +3716,10 @@ function IssuePanel({
           </div>
           <span>Reporter</span>
           <div className="person-line">
-            <Avatar user={reporter} size="sm" />
+            {/* Labelled like the name beside it (art-director N1, TAS-529):
+                without it an unnamed reporter's circle announced
+                "Unassigned". */}
+            <Avatar label="Unknown" user={reporter} size="sm" />
             <strong>{reporter?.displayName ?? "Unknown"}</strong>
           </div>
           <span>Created</span>
@@ -3842,6 +3926,7 @@ function IssuePanel({
           members={members}
           membersAnswered={membersAnswered}
           membersUnknown={membersUnknown}
+          markedDeleted={markedDeleted}
           userById={userById}
           isProjectAdmin={isProjectAdmin}
           canWatch={canWatch}
@@ -3973,6 +4058,7 @@ function IssueWatchersSection({
   members,
   membersAnswered,
   membersUnknown,
+  markedDeleted,
   userById,
   isProjectAdmin,
   canWatch,
@@ -3986,7 +4072,9 @@ function IssueWatchersSection({
   /** The member read answered. Three states, not two — see the panel's own prop. */
   membersAnswered: boolean;
   membersUnknown: boolean;
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  /** The ids the issue read marks deleted (TAS-529): never offered to subscribe, whatever the member list still says. */
+  markedDeleted: ReadonlySet<string>;
+  userById: ReadonlyMap<string, Person>;
   /**
    * The gate on `POST …/watchers` and `DELETE …/watchers/{userId}` as this
    * section uses them: to add or remove *somebody else*, which the server allows
@@ -4074,7 +4162,16 @@ function IssueWatchersSection({
       watchers.find((watcher) => watcher.userId === userId),
     );
   const subscribed = useMemo(() => new Set(watchers.map((watcher) => watcher.userId)), [watchers]);
-  const addable = members.filter((member) => !subscribed.has(member.userId));
+  // Never a deleted account's row (TAS-529, art-director B7), nor a row the
+  // issue read marks deleted (release-reviewer L1): nobody to subscribe.
+  // Nor anybody a board read of this screen has marked (`userById`, art-director B-R2).
+  const addable = members.filter(
+    (member) =>
+      !member.deleted &&
+      !userById.get(member.userId)?.deleted &&
+      !markedDeleted.has(member.userId) &&
+      !subscribed.has(member.userId),
+  );
 
   /**
    * One write, and the issue read re-asked — which since TAS-246 is where the
@@ -4097,6 +4194,7 @@ function IssueWatchersSection({
     // re-read that settles this write.
     displayName: null,
     avatarUrl: null,
+    deleted: false,
   });
 
   /**
@@ -4237,7 +4335,11 @@ function IssueWatchersSection({
   const planFocusHandoff = (userId: string) => {
     const leaving = rowButtons.current.get(userId);
     if (!leaving || document.activeElement !== leaving) return;
-    const list = watchersCache.get()?.watchers ?? [];
+    // Among the rows that have a ✕ to land on: a deleted account's row has
+    // none (TAS-529), so the next one that does — else the heading.
+    const list = (watchersCache.get()?.watchers ?? []).filter(
+      (watcher) => watcher.userId === userId || rowButtons.current.has(watcherRowKey(watcher)),
+    );
     const index = list.findIndex((watcher) => watcher.userId === userId);
     if (index < 0) return;
     const neighbour = list[index + 1] ?? list[index - 1];
@@ -4544,7 +4646,7 @@ function IssueWatchersSection({
             // "You" also makes the "(you)" beside it a tautology, so the mark
             // goes: it exists to pick the reader out of a list of names, and
             // there is no name here to pick out of.
-            const { name, named, reader } = watcherSubject(userById, watcher.userId, currentUserId, watcher);
+            const { name, named, reader, deleted } = watcherSubject(userById, watcher.userId, currentUserId, watcher);
             const pending = watcher.id === optimisticWatcherId;
             const removing = removeWatcher.isPending && removeWatcher.variables === watcher.userId;
             const key = watcherRowKey(watcher);
@@ -4573,11 +4675,15 @@ function IssueWatchersSection({
                     the circle to exist at all, so a static capture of this row
                     is unchanged. */}
                 <Avatar user={person} label={name} size="sm" />
-                <span className="watcher-name">
+                <span className={`watcher-name${deleted ? " person-deleted" : ""}`}>
                   {name}
-                  {mine && person ? <span className="watcher-you"> (you)</span> : null}
+                  {mine && person && !deleted ? <span className="watcher-you"> (you)</span> : null}
                 </span>
-                {isProjectAdmin ? (
+                {/* A deleted account's row offers nothing (TAS-529, art-director
+                    B6): the subscription stays the server's to clear, and the
+                    ✕'s place is kept, empty, so the names keep their column. */}
+                {isProjectAdmin && deleted ? <span aria-hidden="true" className="watcher-remove-slot" /> : null}
+                {isProjectAdmin && !deleted ? (
                   <button
                     // Three arms for `watcherSubject`'s three states, in its
                     // order and on its own flags. This was the last of the
@@ -4691,21 +4797,24 @@ function IssueWatchersSection({
  * `named: true`, for the reason the lookup below gives.
  */
 function watcherSubject(
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>,
+  userById: ReadonlyMap<string, Person>,
   userId: string,
   currentUserId?: string,
   row?: NamedBy,
-): { name: string; named: boolean; reader: boolean } {
+): { name: string; named: boolean; reader: boolean; deleted: boolean } {
   // The row's own name first, since TAS-246 — the server's answer about the
   // person, carried with the read being drawn — then the member map, through
   // the one function every person on the panel is resolved by. For the map,
   // whether it *has* them, never whether the name it holds is non-empty: an
   // empty `displayName` on a member row is the server's answer about that
   // person, and this section is not the place that overrides it.
+  //
+  // A deleted account (TAS-529) is `personFor`'s first answer: «Deleted user»,
+  // and `deleted` so the row draws no ✕ and no "(you)".
   const person = personFor(userId, row, userById);
-  if (person) return { name: person.displayName, named: true, reader: false };
-  if (currentUserId && userId === currentUserId) return { name: "You", named: false, reader: true };
-  return { name: "Unknown", named: false, reader: false };
+  if (person) return { name: person.displayName, named: true, reader: false, deleted: person.deleted === true };
+  if (currentUserId && userId === currentUserId) return { name: "You", named: false, reader: true, deleted: false };
+  return { name: "Unknown", named: false, reader: false, deleted: false };
 }
 
 /**
@@ -5357,7 +5466,7 @@ function IssueAttachmentsSection({
   canEdit: boolean;
   isProjectAdmin: boolean;
   currentUserId?: string;
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  userById: ReadonlyMap<string, Person>;
 }) {
   const queryClient = useQueryClient();
   // The companies build (TAS-512): the company a refusal names, and the plan reads an upload's refusal re-reads (B4).
@@ -6104,7 +6213,7 @@ function CommentsSection({
    */
   archived: boolean;
   currentUserId?: string;
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  userById: ReadonlyMap<string, Person>;
   /**
    * The panel started this read before the section mounted, so whatever that
    * read answered — a failure too — is not asked again on mount. See
@@ -6327,7 +6436,7 @@ function CommentItem({
   onAcceptConfirm,
 }: {
   comment: IssueComment;
-  author?: Pick<User, "id" | "displayName" | "color" | "avatarUrl">;
+  author?: Person;
   canManage: boolean;
   editing: boolean;
   /** This row's Delete has asked, and its strip is open. */
@@ -6379,7 +6488,7 @@ function CommentItem({
         }}
       >
         <p className="comment-head">
-          <strong>{author?.displayName ?? "Unknown"}</strong>
+          <strong className={author?.deleted ? "person-deleted" : undefined}>{author?.displayName ?? "Unknown"}</strong>
           {via ? <span className="via-mark">{via}</span> : null}
           <time>{when}</time>
           {/* Not `comment.updatedAt &&`: the server stamps that field on insert
@@ -6487,28 +6596,55 @@ function AssigneeChip({
   active,
   disabled,
   ariaDisabled = false,
+  hideInitials = false,
   onClick,
 }: {
-  user: Pick<User, "id" | "displayName" | "color" | "avatarUrl"> | null;
+  user: Person | null;
   label: string;
   active: boolean;
   disabled: boolean;
   /** Pressable, focusable, and announced as unavailable; `onClick` has to refuse the press itself. */
   ariaDisabled?: boolean;
+  /** A person the server did not name: the id's fill, no initials (TAS-202's N3). */
+  hideInitials?: boolean;
   onClick: () => void;
 }) {
   return (
+    // `aria-pressed` and a decorative circle (art-director N2, TAS-529): the
+    // chip is a toggle among the assignees, and its label already says who —
+    // the circle's own name made every chip announce its person twice.
     <button
       aria-disabled={ariaDisabled || undefined}
+      aria-pressed={active}
       className={`assignee-chip ${active ? "is-active" : ""}`}
       disabled={disabled}
       onClick={onClick}
       type="button"
     >
-      <Avatar user={user} size="sm" />
+      <Avatar decorative hideInitials={hideInitials} user={user} size="sm" />
       <span>{label}</span>
     </button>
   );
+}
+
+/**
+ * The chip for an assignee no member chip stands for (TAS-529, art-director
+ * B5) — out of the issue read alone. A deleted account (the mark on the
+ * summary, or on the context's row of the id) is «Deleted user» on §4.4's
+ * neutral circle; somebody the read names is their name on their own circle,
+ * by the chips' first-name rule; somebody it does not name is «Unknown» on the
+ * id's fill without initials — never the dashed circle, which is "None".
+ * Neither word is ever split.
+ */
+function heldByChip(
+  assigneeId: string,
+  assignee: NamedBy | null | undefined,
+  userById: ReadonlyMap<string, Person>,
+): { person: Person; label: string; unnamed: boolean } {
+  const person = personFor(assigneeId, assignee, userById);
+  if (person?.deleted) return { person, label: DELETED_USER, unnamed: false };
+  if (person) return { person, label: person.displayName.split(" ")[0] || person.displayName, unnamed: false };
+  return { person: { id: assigneeId, displayName: "Unknown", avatarUrl: null }, label: "Unknown", unnamed: true };
 }
 
 /**
@@ -6557,7 +6693,7 @@ function ActivitySection({
   priorities,
 }: {
   history: IssueHistoryEvent[];
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  userById: ReadonlyMap<string, Person>;
   /** The issue's workflow statuses, which name a status the build has no word for. */
   statuses?: readonly WorkflowStatus[];
   /** `GET /meta`'s priorities, which name a priority the build has no word for. */
@@ -6616,8 +6752,8 @@ function ActivityItem({
   isLast,
 }: {
   event: IssueHistoryEvent;
-  user?: Pick<User, "id" | "displayName" | "color" | "avatarUrl">;
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>;
+  user?: Person;
+  userById: ReadonlyMap<string, Person>;
   names: HistoryNames;
   isLast: boolean;
 }) {
@@ -6637,7 +6773,8 @@ function ActivityItem({
       <Avatar user={user} label="Unknown" size="sm" />
       <div>
         <p>
-          <strong>{user?.displayName ?? "Unknown"}</strong> {historyText(event, userById, names)}
+          <strong className={user?.deleted ? "person-deleted" : undefined}>{user?.displayName ?? "Unknown"}</strong>{" "}
+          {historyText(event, userById, names)}
         </p>
         {via ? (
           <div className="activity-meta">
@@ -7170,7 +7307,9 @@ function CreateIssueModal({
   onCreated: (issue: Issue) => void;
 }) {
   const queryClient = useQueryClient();
-  const formCompany = useCompanyName(useCompanyAddress()?.companyId ?? null);
+  /** The companies build's company: only there is the project's issue counter read and drawn (TAS-528, B5). */
+  const formCompanyId = useCompanyAddress()?.companyId ?? null;
+  const formCompany = useCompanyName(formCompanyId);
   const [summary, setSummary] = useState("");
   const [description, setDescription] = useState("");
   const meta = useMeta();
@@ -7345,26 +7484,58 @@ function CreateIssueModal({
    * L-1): set by the submit itself, before `mutate`, and cleared when the create
    * settles. `isPending` alone is not enough — react-query tells React on a
    * timeout, so a second press inside the same task, or before that timeout,
-   * still reads the first as not sent, and there is no idempotency key on a
-   * create to make the second one harmless.
+   * still reads the first as not sent. The draft's key (below) would make that
+   * second send a replay rather than a second issue, but a press in flight asks
+   * nothing more (§4.1), so it is not sent at all.
    */
   const createOut = useRef(false);
+  /**
+   * The draft's `Idempotency-Key` (TAS-528, api-contract-guard H1) — the
+   * precedent `keyFor` / `SentIntent` of Members (TAS-502). Every press sends
+   * the draft's signature (`createIssueSignature`: the project and every sent
+   * field); the key is reused only when the same signature is sent again after
+   * an answer that never came or said nothing about it — no status, 408, 429,
+   * 5xx (`createLeftOpen`) — so a retry after a lost answer is the server's
+   * replay of the issue it made, not a second issue and a second unit of the
+   * plan's limit. Any other answer, any change to a sent field, and a success
+   * mint a new one. In flight the key counts as open: its answer is not in.
+   */
+  const sentCreate = useRef<SentIntent | null>(null);
+  /**
+   * The reader's own create went through (TAS-528, art-director B6): when the
+   * form goes, the project's cached issue counter goes with it, so the next
+   * New issue or Edit project shows the skeleton and the server's new number,
+   * never the one from before this create. Removed only once the form has
+   * unmounted — removed under the open form, its own read would be rebuilt and
+   * sent at once; the next open asks instead (guard §3: +0 at the create).
+   */
+  const created = useRef({ issue: false });
+  useEffect(() => {
+    const outcome = created.current;
+    return () => {
+      if (outcome.issue) queryClient.removeQueries({ queryKey: projectTaskQuotaKey(projectId), exact: true });
+    };
+  }, [projectId, queryClient]);
   /** Where a refusal brings the modal body's view (§4.40 «Отказы квоты»). */
   const submitRef = useRef<HTMLButtonElement>(null);
   const createIssue = useMutation({
-    // From a column's "+", in that column's status (backend TAS-428); from
-    // "New", no status — the server's `TODO`. A refusal (the type's workflow
-    // lacks the status, which the form switches off but the server decides) is
-    // the form's slot below: the server's words and the request id (§5.5).
-    mutationFn: ({ type }: { type: IssueTypeCode; label: string }) =>
-      taskaApi.createIssue(projectId, {
-        issueType: type,
-        ...(inStatus ? { statusKey: inStatus.statusKey } : {}),
-        priority,
-        summary,
-        description,
-        ...planningInput(planning),
-      }),
+    // The body the submit built, under the draft's key. A refusal (the type's
+    // workflow lacks the status, which the form switches off but the server
+    // decides) is the form's slot below: the server's words and the request id
+    // (§5.5).
+    mutationFn: async ({ input }: { type: IssueTypeCode; label: string; input: CreateIssueInput }) => {
+      const signature = createIssueSignature(projectId, input);
+      const key = keyFor(sentCreate.current, signature);
+      sentCreate.current = { signature, key, open: true };
+      try {
+        const issue = await taskaApi.createIssue(projectId, input, key);
+        sentCreate.current = null;
+        return issue;
+      } catch (error) {
+        sentCreate.current = { signature, key, open: createLeftOpen(error) };
+        throw error;
+      }
+    },
     // The panel's rule, on this form's one write: the slot holds a single line,
     // so a date refusal must not caption the answer to a create, and a create
     // that is refused must not be silent behind one (TAS-231, art-director).
@@ -7387,8 +7558,17 @@ function CreateIssueModal({
         void queryClient.invalidateQueries({ queryKey: projectContextKey(projectId) });
         typeSelectRef.current?.focus();
       }
+      // The companies build (TAS-528, art-director B6, guard B3): a refusal by
+      // the plan's limit or a restriction may mean the counter moved — the
+      // open form's line is read again once, in place, the number it holds
+      // staying until the answer. Never counted here.
+      const refused = refusalCode(error);
+      if (formCompanyId !== null && (refused === "QUOTA_EXCEEDED" || refused === "READ_ONLY" || refused === "CAPABILITY_DISABLED")) {
+        void queryClient.invalidateQueries({ queryKey: projectTaskQuotaKey(projectId), exact: true });
+      }
     },
     onSuccess: async (issue) => {
+      created.current.issue = true;
       await invalidateBoard(queryClient, projectId);
       onCreated(issue);
     },
@@ -7573,11 +7753,20 @@ function CreateIssueModal({
   // The companies build (TAS-512): a quota refusal says §4.40's sentence, a
   // restriction §4.35's — the draft stays, the form stays editable, focus stays.
   const companyRefused = createIssue.isError ? companyWriteRefusalText(createIssue.error, "issue", { company: formCompany, projectKey }) : null;
+  // Both builds (TAS-528, art-director BLK-1): the answer never came or said
+  // nothing about the create — no status, 408, 5xx; a 429 keeps its words. The
+  // draft's key makes the same press safe, and the sentence says so; the
+  // browser's «Failed to fetch» alone said neither.
+  const unconfirmed = createIssue.isError && createUnconfirmed(createIssue.error);
   const formNotice =
     dateNotice && !archived
       ? PLANNING_DATE_INCOMPLETE_CREATE_MESSAGE
       : createIssue.isError && reportable(createIssue.error)
-        ? (typeRefused ?? companyRefused ?? refusalWords(createIssue.error) ?? createIssue.error.message)
+        ? (typeRefused ??
+          companyRefused ??
+          (unconfirmed ? ISSUE_CREATE_UNCONFIRMED : null) ??
+          refusalWords(createIssue.error) ??
+          createIssue.error.message)
         : null;
   /**
    * The slot holds this form's `PROJECT_ARCHIVED` refusal, which says what the
@@ -7667,7 +7856,18 @@ function CreateIssueModal({
           if (createIssue.isPending || createOut.current) return;
           if (summary.trim() && issueType && !noTypeHasStatus) {
             createOut.current = true;
-            createIssue.mutate({ type: issueType, label: issueTypeLabel(issueType, issueTypes) });
+            // From a column's "+", in that column's status (backend TAS-428);
+            // from "New", no status — the server's `TODO`. Built here, once, so
+            // what is sent is what the draft's key is bound to.
+            const input: CreateIssueInput = {
+              issueType,
+              ...(inStatus ? { statusKey: inStatus.statusKey } : {}),
+              priority,
+              summary,
+              description,
+              ...planningInput(planning),
+            };
+            createIssue.mutate({ type: issueType, label: issueTypeLabel(issueType, issueTypes), input });
           }
         }}
       >
@@ -7891,6 +8091,10 @@ function CreateIssueModal({
             </div>
           </div>
         </fieldset>
+        {/* The project's issue counter (TAS-528, §4.43): its own row after
+            Planning and before the refusal slot, so it never stands between a
+            refusal and the buttons (art-director B1). Companies build only. */}
+        {formCompanyId ? <NewIssueCount companyId={formCompanyId} projectId={projectId} /> : null}
         {/* The `key` is the date refusal's sequence number, so the same
             sentence twice over remounts this node rather than re-rendering
             identical text: a live region that emits no mutation announces
@@ -7909,8 +8113,17 @@ function CreateIssueModal({
             // and has no id (§5.6, TAS-397). Outside the alert, under it.
             requestId={dateNotice && !archived ? null : apiErrorFacts(createIssue.error).requestId}
             // A type refusal's sentence is the form's own, so the server's words
-            // follow it on the detail line (§5.5, TAS-437).
-            serverWords={typeRefused && !(dateNotice && !archived) ? refusalWords(createIssue.error) : null}
+            // follow it on the detail line (§5.5, TAS-437); so does the
+            // unconfirmed create's, when there was an HTTP answer (TAS-528).
+            serverWords={
+              dateNotice && !archived
+                ? null
+                : typeRefused
+                  ? refusalWords(createIssue.error)
+                  : unconfirmed && companyRefused === null
+                    ? unconfirmedServerWords(createIssue.error)
+                    : null
+            }
           >
             {formNotice}
           </ErrorNote>
@@ -7956,31 +8169,68 @@ function CreateIssueModal({
   );
 }
 
-function toUserMap(members: ProjectMember[]) {
-  return new Map(
-    members
-      .filter((member) => member.user)
-      .map((member) => [
-        member.userId,
-        {
-          // The membership row carries the id, the nested summary does not —
-          // and the id is what an avatar's colour is computed from.
-          id: member.userId,
-          displayName: member.user!.displayName,
-          color: member.user!.color,
-          // Straight off the member row, which declares it inline
-          // (`ProjectMemberDetailsDto.avatar`, docs/contract/openapi.yml) — so
-          // every face this map draws costs nothing beyond the one member read
-          // the board already makes. The server fills it since TAS-225 (see
-          // `User.avatarUrl`), and the reader's own new face shows through the
-          // profile menu's cache write before the next member refetch brings
-          // it. Nothing here ever asks
-          // `GET /users/{userId}/avatar`, which would be one request per person
-          // on the board.
-          avatarUrl: member.user!.avatarUrl,
-        },
-      ]),
-  );
+/**
+ * Every id an issue read marks deleted (TAS-529): the assignee, the reporter,
+ * the watchers, the uploaders, and the actors and participants of its history.
+ * Only the server's mark is read — a blank name is never one — and only ids
+ * come out: what the read is used for is to stop offering a person, never to
+ * name one.
+ */
+function deletedIdsInIssue(read: IssueDetailsWithHistory | undefined): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const mark = (person: { id: string; deleted: boolean } | null | undefined) => {
+    if (person?.deleted === true && person.id) ids.add(person.id);
+  };
+  const issue = read?.issue;
+  mark(issue?.assignee);
+  mark(issue?.reporter);
+  for (const watcher of issue?.watchers?.watchers ?? []) if (watcher.deleted === true && watcher.userId) ids.add(watcher.userId);
+  for (const attachment of issue?.attachments ?? []) mark(attachment.uploadedByUser);
+  for (const event of read?.history ?? []) {
+    mark(event.actor);
+    for (const participant of Object.values(event.participants ?? {})) mark(participant);
+  }
+  return ids;
+}
+
+/** Every card assignee a board read marks deleted (TAS-529) — ids only, as `deletedIdsInIssue`. */
+function deletedIdsOnBoard(board: Board | undefined): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const card of [...(board?.columns ?? []).flatMap((column) => column.issues), ...(board?.unplacedIssues ?? [])]) {
+    if (card.assignee?.deleted === true) ids.add(card.assignee.id);
+  }
+  return ids;
+}
+
+function toUserMap(members: ProjectMember[], markedDeleted: ReadonlySet<string> = new Set()): Map<string, Person> {
+  const people = new Map<string, Person>();
+  for (const member of members) {
+    // A deleted account's row (TAS-529) is in the map as the mark alone, so
+    // `personFor` answers «Deleted user» for that id before it could fall back
+    // to anything older — and so is a row a board read has marked since the
+    // list was read.
+    if (member.deleted || markedDeleted.has(member.userId)) people.set(member.userId, deletedPerson(member.userId));
+    else if (member.user) {
+      people.set(member.userId, {
+        // The membership row carries the id, the nested summary does not —
+        // and the id is what an avatar's colour is computed from.
+        id: member.userId,
+        displayName: member.user.displayName,
+        color: member.user.color,
+        // Straight off the member row, which declares it inline
+        // (`ProjectMemberDetailsDto.avatar`, docs/contract/openapi.yml) — so
+        // every face this map draws costs nothing beyond the one member read
+        // the board already makes. The server fills it since TAS-225 (see
+        // `User.avatarUrl`), and the reader's own new face shows through the
+        // profile menu's cache write before the next member refetch brings
+        // it. Nothing here ever asks
+        // `GET /users/{userId}/avatar`, which would be one request per person
+        // on the board.
+        avatarUrl: member.user.avatarUrl,
+      });
+    }
+  }
+  return people;
 }
 
 /** What names a code in the activity feed beyond the build's own words (TAS-173). */
@@ -7991,7 +8241,7 @@ interface HistoryNames {
 
 function historyText(
   event: IssueHistoryEvent,
-  userById: Map<string, Pick<User, "id" | "displayName" | "color" | "avatarUrl">>,
+  userById: ReadonlyMap<string, Person>,
   names: HistoryNames = {},
 ) {
   if (event.eventType === "CREATED") return "created this issue";
@@ -8008,8 +8258,10 @@ function historyText(
     const assigneeId = event.payload.to ?? event.payload.assigneeId;
     if (!assigneeId || typeof assigneeId !== "string") return "cleared the assignee";
     // The event's own summary of the person first — a former member included
-    // (backend TAS-431, `participants`) — then the member list (§4.26).
-    return `assigned ${personFor(assigneeId, event.participants?.[assigneeId], userById)?.displayName || "someone"}`;
+    // (backend TAS-431, `participants`) — then the member list (§4.26). A
+    // deleted account is the sentence's own words, never a name (TAS-529).
+    const assigned = personFor(assigneeId, event.participants?.[assigneeId], userById);
+    return `assigned ${assigned?.deleted ? DELETED_USER_IN_SENTENCE : assigned?.displayName || "someone"}`;
   }
   if (event.eventType === "PRIORITY") {
     const to = event.payload.to;
