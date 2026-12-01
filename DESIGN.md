@@ -3819,7 +3819,7 @@ Member → Admin, Reactivate и Resend не спрашивают. Пока от�
 | New issue, без лимита | «312 issues created · no limit» | — |
 | Чтение не удалось (оба места) | «The issue count could not be loaded.» + слова сервера, если ответ был, + Request ID | — |
 
-Один шаблон ниже, на и выше лимита: ни «full», «over», «left», ни %, полосы, иконки, подсказки, цвета, `--danger` или акцента. Цифры группируются запятыми из десятичной строки (`group`, `companyPlanText.ts`), никогда через `Number`.
+Один шаблон ниже, на и выше лимита: ни «full», «over», «left», ни %, полосы, иконки, подсказки, цвета, `--danger` или акцента. Цифры группируются запятыми из десятичной строки (`group`, `src/lib/digits.ts`), никогда через `Number`.
 
 **Рецепт.** New issue — 11.5/400 `--fg-2`, lh 1.45 (16.67), `tabular-nums`, `text-wrap:pretty`, `margin:0`; одна строка на всех ширинах (тело 446 / 324 / 254 на 1440 / 390 / 320; в одну строку проверено до «1,234,567 issues created · no limit» (173); длиннее — перенос, `text-wrap:pretty`). Edit project — `dt` строки Key (`.form-static-field dt`, 11.5/550 `--fg-2`), значение 13/400 `--fg` `tabular-nums`, примечание `.field-note` (11.5 `--fg-3`, служебная мета §7, как у Key); `dd` — колонка `gap:2`, строка 59 и в загрузке, и с ответом.
 

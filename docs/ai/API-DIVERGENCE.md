@@ -2711,7 +2711,7 @@ Everything below is the entry as it stood, in the past tense.
 - **Create idempotency (both builds, a client fix, not a divergence):** the New issue form keeps one `Idempotency-Key` per
   draft (reused only after an indefinite answer for the same body; new after any definite answer, any edit, success). The
   gateway contract already requires the key (`openapi.yml` createIssue).
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v5` — no persisted change):
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, no persisted change — rides main's key, `taska.mockServer.v7` at the 2026-12-01 merge train):
   `used` is the shared lifetime counter createIssue meets; a project never created in answers `"0"`; archived projects answer;
   `version` = count + 1; a non-UUID project id 400 `VALIDATION_FAILED`; read access = a project member in any role, or the
   company's admin or owner for any project, else a concealed 404 `RESOURCE_NOT_FOUND` (also for another company's project);

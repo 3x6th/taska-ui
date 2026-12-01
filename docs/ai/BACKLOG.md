@@ -5131,3 +5131,12 @@ Rulings in `docs/ai/reviews/TAS-528-*.md` (git-ignored); divergence in `API-DIVE
 - **The mock checks restrictions before a create's key receipt** — develop replays a succeeded key first, so a same-key
   retry after a lost answer under a newly READ_ONLY company answers 201 on develop and 403 on the mock (guard N3, TAS-528).
 - **`TaskQuotaAnswerError` and `ForeignCompanyAnswerError` lose the request id** — see TAS-512's N6 line (guard N4, TAS-528).
+- **`AccountDeletion.test.tsx` «refused: the generic sentence…» flaked once under full-suite load** (focus on `<body>`
+  instead of the «Delete account» h2; merge-train gate on 21f42ea, 2026-12-01, while a reviewer ran vitest in parallel);
+  5/5 alone. Watch for a repeat.
+- **`e2e/companies-project-counter.spec.ts` E10 still opens `/settings/plan`** and reaches Plan only through the zone's
+  `MovedTo` redirect (`src/screens/company/sections.ts`). Point it at `/company/plan` like `companies-plan.spec.ts`
+  (release-reviewer, #138 merge).
+- **The stand's replay of `createIssue` by `Idempotency-Key` is unprobed.** Since #138 (2026-12-01) a retry of an
+  unchanged draft resends the same key in both builds; the contract requires the header. Probe it only on a disposable
+  project (no data-creating probes on the stand without the owner).
