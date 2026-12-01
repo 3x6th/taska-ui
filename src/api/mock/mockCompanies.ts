@@ -25,7 +25,9 @@ import { MockTenantServer, type MockRouteKind } from "./MockTenantServer";
  * - `sync`: not a request at all (the provider's start address);
  * - `account`: the account's own routes — GLOBAL_SELF, the avatar, tokens and
  *   connected apps, `/meta` — which either session may call (api-contract-guard
- *   §2); answered from the account's store;
+ *   §2); answered from the account's store — except, since TAS-509, the token
+ *   and connection lists and their revokes, which `MockTenantServer` answers
+ *   from its shared state, so a second tab sees what the first made;
  * - `tenant-self`: the reader's own notifications and their settings, Telegram
  *   with them (TENANT_SELF, TAS-325) — a company session, not stopped by a
  *   restriction;
@@ -59,6 +61,13 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   listAccessTokens: "account",
   createAccessToken: "withheld",
   revokeAccessToken: "account",
+  // TAS-509: a token for the tab's company, with its company session — picked
+  // by the session layer as for the REST leg. The list and revoke above stay
+  // the account's, answered from the server's shared state.
+  createTenantAccessToken: "session",
+  // TAS-544: an app's connection for the tab's company, with its company
+  // session — picked by the session layer as for the REST leg.
+  approveTenantOAuthGrant: "session",
   hasSession: "session",
   onSessionExpired: "session",
   getTenancy: "session",
@@ -74,6 +83,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   onWorkspaceLeft: "session",
   onWorkspaceRestricted: "session",
   lastCompanyHint: "session",
+  // TAS-508: what the tab holds, never a request.
+  currentAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -111,6 +122,36 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getInvoice: "session",
   createCheckout: "session",
   getCheckout: "session",
+  // TAS-528: the project's issue counter, with the tab's company session,
+  // picked by the session layer as for the REST leg.
+  getProjectTaskQuota: "session",
+  // TAS-527: the session layer picks the credential — none for the two
+  // recovery routes, the account session for the three commands — as for the
+  // REST leg; `MockTenantServer` answers them the blueprint's way.
+  requestPasswordRecovery: "session",
+  completePasswordRecovery: "session",
+  changeAccountPassword: "session",
+  requestAccountEmailChange: "session",
+  confirmAccountEmailChange: "session",
+  onAccountChanged: "session",
+  // TAS-508: the account session for all three, picked by the session layer
+  // as for the REST leg — the deletion's epoch rule with it.
+  getAccountDeletionPrerequisites: "session",
+  createAccountDeletionChallenge: "session",
+  deleteAccount: "session",
+  // TAS-505: the company's work export, with the tab's company session, picked
+  // by the session layer as for the REST leg — the read and the download as
+  // reads (`{read: true}`), the create as a command.
+  createTenantExport: "session",
+  getTenantExport: "session",
+  downloadTenantExport: "session",
+  // TAS-524: the company's log (proposed on TAS-523), with the tab's company
+  // session, picked by the session layer as for the REST leg.
+  listTenantActivity: "session",
+  // TAS-503: the session layer picks their credentials, as for the REST leg —
+  // none for the preview and a new identity, the account's for an existing one.
+  previewTenantInvitation: "session",
+  acceptTenantInvitation: "session",
   // TAS-515: the owner's plan change, renewal and automatic payments, with the
   // tab's company session, picked by the session layer as for the REST leg.
   changeSubscriptionPlan: "session",
@@ -236,6 +277,7 @@ type SessionMethods = Pick<
   | "onWorkspaceLeft"
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
+  | "currentAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -262,6 +304,24 @@ type SessionMethods = Pick<
   | "getInvoice"
   | "createCheckout"
   | "getCheckout"
+  | "getProjectTaskQuota"
+  | "requestPasswordRecovery"
+  | "completePasswordRecovery"
+  | "changeAccountPassword"
+  | "requestAccountEmailChange"
+  | "confirmAccountEmailChange"
+  | "onAccountChanged"
+  | "getAccountDeletionPrerequisites"
+  | "createAccountDeletionChallenge"
+  | "deleteAccount"
+  | "createTenantExport"
+  | "getTenantExport"
+  | "downloadTenantExport"
+  | "listTenantActivity"
+  | "previewTenantInvitation"
+  | "acceptTenantInvitation"
+  | "createTenantAccessToken"
+  | "approveTenantOAuthGrant"
   | "changeSubscriptionPlan"
   | "cancelSubscriptionRenewal"
   | "resumeSubscriptionRenewal"
@@ -327,6 +387,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceLeft: (listener) => web.onWorkspaceLeft(listener),
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
+    currentAccountId: () => web.currentAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -354,6 +415,24 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     getInvoice: (tenantId, invoiceId) => web.getInvoice(tenantId, invoiceId),
     createCheckout: (tenantId, invoiceId, returnTarget, key) => web.createCheckout(tenantId, invoiceId, returnTarget, key),
     getCheckout: (tenantId, checkoutId) => web.getCheckout(tenantId, checkoutId),
+    getProjectTaskQuota: (tenantId, projectId) => web.getProjectTaskQuota(tenantId, projectId),
+    requestPasswordRecovery: (email, key) => web.requestPasswordRecovery(email, key),
+    completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
+    changeAccountPassword: (currentPassword, newPassword, key) => web.changeAccountPassword(currentPassword, newPassword, key),
+    requestAccountEmailChange: (newEmail, currentPassword, key) => web.requestAccountEmailChange(newEmail, currentPassword, key),
+    confirmAccountEmailChange: (challengeId, code, key) => web.confirmAccountEmailChange(challengeId, code, key),
+    onAccountChanged: (listener) => web.onAccountChanged(listener),
+    getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
+    createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
+    deleteAccount: (challengeId, code, key, options) => web.deleteAccount(challengeId, code, key, options),
+    createTenantExport: (tenantId, input, key) => web.createTenantExport(tenantId, input, key),
+    getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),
+    downloadTenantExport: (tenantId, exportId, options) => web.downloadTenantExport(tenantId, exportId, options),
+    listTenantActivity: (tenantId, params) => web.listTenantActivity(tenantId, params),
+    previewTenantInvitation: (token) => web.previewTenantInvitation(token),
+    acceptTenantInvitation: (input, key) => web.acceptTenantInvitation(input, key),
+    createTenantAccessToken: (tenantId, input, key) => web.createTenantAccessToken(tenantId, input, key),
+    approveTenantOAuthGrant: (tenantId, input, key) => web.approveTenantOAuthGrant(tenantId, input, key),
     changeSubscriptionPlan: (tenantId, input, version, key) => web.changeSubscriptionPlan(tenantId, input, version, key),
     cancelSubscriptionRenewal: (tenantId, version, key) => web.cancelSubscriptionRenewal(tenantId, version, key),
     resumeSubscriptionRenewal: (tenantId, version, key) => web.resumeSubscriptionRenewal(tenantId, version, key),

@@ -1,4 +1,4 @@
-import { KeyRound, Link2, Palette, UserRound } from "lucide-react";
+import { KeyRound, Link2, LockKeyhole, Palette, UserRound } from "lucide-react";
 import type { AreaSection } from "../../components/SectionArea";
 import type { Theme } from "../../hooks/useTheme";
 
@@ -14,9 +14,23 @@ export const settingsSections: readonly AreaSection[] = [
   { id: "appearance", label: "Appearance", path: "/settings/appearance", icon: Palette },
 ];
 
+/**
+ * The B2B build's «Account» (TAS-527, art-director B1): the email and the
+ * password that sign the reader in to every company — a personal section,
+ * second in the rail after My profile, for every role, never in the company's
+ * own zone (TAS-522). Without the flag it is not drawn and its route does not
+ * exist.
+ */
+export const accountSettingsSection: AreaSection = { id: "account", label: "Account", path: "/settings/account", icon: LockKeyhole };
+
+/** The personal sections of the build: today's, or the B2B build's with «Account» second. */
+export function personalSettingsSections(companies: boolean): readonly AreaSection[] {
+  return companies ? [settingsSections[0], accountSettingsSection, ...settingsSections.slice(1)] : settingsSections;
+}
+
 /** The section a path inside `/settings` belongs to, or `undefined` for `/settings` itself. */
-export function settingsSectionForPath(pathname: string): AreaSection | undefined {
-  return settingsSections.find((section) => pathname === section.path || pathname.startsWith(`${section.path}/`));
+export function settingsSectionForPath(pathname: string, sections: readonly AreaSection[] = settingsSections): AreaSection | undefined {
+  return sections.find((section) => pathname === section.path || pathname.startsWith(`${section.path}/`));
 }
 
 /**

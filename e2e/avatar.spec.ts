@@ -472,3 +472,134 @@ test("comes back to initials when a link no longer loads", async ({ page }) => {
   await expect(sofia.locator("img")).toHaveCount(0);
   await expect(sofia.locator(".avatar")).toHaveText("SR");
 });
+
+/*
+ * A refused confirm (TAS-507, DESIGN.md §5.9 «Confirm отказал»). develop's
+ * confirm writes the row and deletes the old object before it presigns, so the
+ * page reads the profile once and says what the server holds now. The mock's
+ * file names reach all four answers: `presign-fails` writes and then refuses,
+ * `object-lost` beside it loses the object too, `profile-read-fails` also
+ * refuses the read after it, and `confirm-fails` refuses before writing.
+ */
+
+const HINT = "Up to 2 MB. JPEG, PNG or WebP.";
+const MAYBE = "Your photo may or may not have been saved. Choose the photo again to make sure.";
+const MAYBE_UNSHOWN =
+  "Your photo may or may not have been saved, and it cannot be shown right now. Choose the photo again to make sure.";
+
+/**
+ * From now on, every state the hint line and the live region pass through
+ * together, in order, as `hint | sentence` — so a sentence said and corrected
+ * a moment later, or a hint that comes back a frame before the sentence, is in
+ * the record.
+ */
+async function recordPhotoLines(page: Page) {
+  await profile(page)
+    .locator(".settings-photo")
+    .evaluate((column) => {
+      const log: string[] = [];
+      (window as unknown as { photoLines: string[] }).photoLines = log;
+      const note = () => {
+        const hint = column.querySelector(".settings-photo-hint")?.textContent ?? "";
+        const sentence = column.querySelector(".settings-photo-sentence")?.textContent ?? "";
+        const entry = `${hint} | ${sentence}`;
+        if (log[log.length - 1] !== entry) log.push(entry);
+      };
+      note();
+      new MutationObserver(note).observe(column, { subtree: true, childList: true, characterData: true });
+    });
+}
+
+const photoLines = (page: Page) => page.evaluate(() => (window as unknown as { photoLines: string[] }).photoLines);
+
+/** The request id line: on screen, copyable, and outside the live region. */
+async function expectRequestIdOutsideLiveRegion(page: Page) {
+  const detail = profile(page).locator(".settings-photo-detail");
+  await expect(detail.getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  expect(await detail.evaluate((element) => element.closest("[aria-live]") === null)).toBe(true);
+  await expect(profile(page).locator(".settings-photo-sentence")).toHaveAttribute("aria-live", "polite");
+}
+
+test("says nothing when a refused confirm had saved the photo after all, and draws it (TAS-507)", async ({ page }) => {
+  await signIn(page);
+  await openMyProfile(page);
+  await recordPhotoLines(page);
+
+  await choose(page, "presign-fails.png");
+
+  await expect(trigger(page).locator("img")).toHaveCount(1);
+  await expect(profile(page).locator(".settings-profile-head .avatar-xl img")).toHaveCount(1);
+  await expect(profile(page).getByRole("button", { name: "Replace photo" })).toBeVisible();
+  await expect(profile(page).getByRole("button", { name: "Remove photo" })).toBeVisible();
+  await expect(profile(page).getByText(HINT)).toBeVisible();
+  await expect(profile(page).locator(".settings-photo-sentence")).toHaveText("");
+  await expect(profile(page).locator(".settings-photo-detail")).toHaveCount(0);
+  expect(await photoLines(page)).toEqual([`${HINT} | `, "Uploading… | ", `${HINT} | `]);
+});
+
+test("says the photo was not saved, with the server's words and the confirm's id, when it kept the old one (TAS-507)", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openMyProfile(page);
+  await choose(page, "first.png");
+  await expect(trigger(page).locator("img")).toHaveCount(1);
+  const first = await trigger(page).locator("img").getAttribute("src");
+  await recordPhotoLines(page);
+
+  await choose(page, "confirm-fails.png", OTHER_PNG);
+
+  const sentence = "Your photo was not saved. The avatar could not be recorded. Please try again.";
+  await expect(profile(page).locator(".settings-photo-sentence")).toHaveText(sentence);
+  await expectRequestIdOutsideLiveRegion(page);
+  // The face and the controls the answer gives: the photo that was there.
+  await expect(trigger(page).locator("img")).toHaveAttribute("src", first ?? "");
+  await expect(profile(page).getByRole("button", { name: "Remove photo" })).toBeVisible();
+  expect(await photoLines(page)).toEqual([`${HINT} | `, "Uploading… | ", `${HINT} | ${sentence}`]);
+});
+
+test("says it may or may not have been saved and cannot be shown when the answer cannot read the photo (TAS-507)", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openMyProfile(page);
+  await recordPhotoLines(page);
+
+  await choose(page, "presign-fails-object-lost.png");
+
+  await expect(profile(page).locator(".settings-photo-sentence")).toHaveText(MAYBE_UNSHOWN);
+  await expect(profile(page).locator(".settings-photo-live")).toHaveClass(/admin-write-failure/);
+  await expectRequestIdOutsideLiveRegion(page);
+  // No server words beside "may or may not"; initials and only Upload; the
+  // quiet "could not be loaded" line gives way to the sentence.
+  await expect(profile(page)).not.toContainText("Storage service unavailable");
+  await expect(trigger(page).locator("img")).toHaveCount(0);
+  await expect(trigger(page).locator(".avatar")).toHaveText("AI");
+  await expect(profile(page).getByRole("button", { name: "Upload a photo" })).toBeVisible();
+  await expect(profile(page).getByRole("button", { name: "Remove photo" })).toHaveCount(0);
+  await expect(profile(page).getByText("Your photo could not be loaded.")).toHaveCount(0);
+  expect(await photoLines(page)).toEqual([`${HINT} | `, "Uploading… | ", `${HINT} | ${MAYBE_UNSHOWN}`]);
+});
+
+test("says it may or may not have been saved when the profile cannot be read again, and keeps the face it had (TAS-507)", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openMyProfile(page);
+  await choose(page, "first.png");
+  await expect(trigger(page).locator("img")).toHaveCount(1);
+  const first = await trigger(page).locator("img").getAttribute("src");
+  await recordPhotoLines(page);
+
+  await choose(page, "profile-read-fails.png", OTHER_PNG);
+
+  await expect(profile(page).locator(".settings-photo-sentence")).toHaveText(MAYBE);
+  await expect(profile(page).locator(".settings-photo-live")).toHaveClass(/admin-write-failure/);
+  await expectRequestIdOutsideLiveRegion(page);
+  await expect(profile(page)).not.toContainText("Storage service unavailable");
+  // What the page held: the last photo the server confirmed, and the profile.
+  await expect(trigger(page).locator("img")).toHaveAttribute("src", first ?? "");
+  await expect(profile(page).getByRole("button", { name: "Remove photo" })).toBeVisible();
+  await expect(page.getByText("Your profile could not be loaded.")).toHaveCount(0);
+  expect(await photoLines(page)).toEqual([`${HINT} | `, "Uploading… | ", `${HINT} | ${MAYBE}`]);
+});

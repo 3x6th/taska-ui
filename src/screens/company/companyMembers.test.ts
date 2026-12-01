@@ -4,8 +4,7 @@ import {
   earliestPendingExpiry,
   groupRows,
   invitationsSentBy,
-  isIndefinite,
-  keyFor,
+  inviterName,
   memberControls,
   memberSubject,
   readerAccess,
@@ -14,7 +13,8 @@ import {
 /*
  * Company › Members' rules as pure functions (TAS-502): gating from the
  * reader's own row only (api-contract-guard B3, B8; art-director B5 as
- * reconciled), the groups' order (B2), and the key of an intent (§4).
+ * reconciled) and the groups' order (B2). The key of an intent (§4) is
+ * src/lib/intentKey.test.ts.
  */
 
 const member = (userId: string, overrides: Partial<Membership> = {}): Membership => ({
@@ -28,6 +28,7 @@ const member = (userId: string, overrides: Partial<Membership> = {}): Membership
   email: `${userId}@example.com`,
   avatarPath: null,
   version: "1",
+  deleted: false,
   ...overrides,
 });
 
@@ -43,9 +44,6 @@ const invitation = (id: string, overrides: Partial<Invitation> = {}): Invitation
   version: "1",
   ...overrides,
 });
-
-const refusal = (status: number | undefined, code: string) =>
-  Object.assign(new Error(code), { ...(status === undefined ? {} : { status }), code, requestId: "rid", details: null, reasons: [] });
 
 describe("the reader's own row decides what is offered (B8)", () => {
   const list = [
@@ -90,7 +88,13 @@ describe("the reader's own row decides what is offered (B8)", () => {
   });
 
   it("an unnamed row (develop's empty profile) is the address, else the short id; one's own is «You»", () => {
-    expect(memberSubject(member("u-1", { displayName: null }), null)).toEqual({ title: "Unknown", name: "u-1@example.com", self: false, named: false });
+    expect(memberSubject(member("u-1", { displayName: null }), null)).toEqual({
+      title: "Unknown",
+      name: "u-1@example.com",
+      self: false,
+      named: false,
+      deleted: false,
+    });
     expect(memberSubject(member("u-1", { displayName: null, email: null }), "u-1")).toMatchObject({ title: "You", self: true, named: false });
     expect(memberSubject(member("0123456789abcdef", { displayName: null, email: null }), null).name).toMatch(/^The member with ID /);
   });
@@ -129,21 +133,42 @@ describe("the groups (B2)", () => {
   });
 });
 
-describe("the key of an intent (§4)", () => {
-  it("is reused only for the same intent after an answer that never came", () => {
-    const first = keyFor(null, "role:MEMBER:3");
-    expect(first).toMatch(/^[0-9a-f-]{36}$/);
-    expect(keyFor({ signature: "role:MEMBER:3", key: first, open: true }, "role:MEMBER:3")).toBe(first);
-    expect(keyFor({ signature: "role:MEMBER:3", key: first, open: false }, "role:MEMBER:3")).not.toBe(first);
-    expect(keyFor({ signature: "role:MEMBER:3", key: first, open: true }, "role:MEMBER:4")).not.toBe(first);
+/**
+ * A deleted account's membership (TAS-529, api-contract-guard N1, art-director
+ * §5): «Deleted user» on the row and in every sentence that names it, never
+ * the address; no control; after every other member, by `userId`.
+ */
+describe("a deleted account's row", () => {
+  const gone = (userId: string, overrides: Partial<Membership> = {}) =>
+    member(userId, { displayName: null, email: null, deleted: true, ...overrides });
+
+  it("is «Deleted user», never the address — even if one were there", () => {
+    expect(memberSubject(gone("sofia"), null)).toEqual({ title: "Deleted user", name: "Deleted user", self: false, named: false, deleted: true });
+    expect(memberSubject(gone("sofia", { email: "sofia@example.com" }), null).name).toBe("Deleted user");
   });
 
-  it("an answer that never came is no status, 408, 429 or 5xx — never a refusal", () => {
-    expect(isIndefinite(new TypeError("Failed to fetch"))).toBe(true);
-    expect(isIndefinite(refusal(503, "DEPENDENCY_UNAVAILABLE"))).toBe(true);
-    expect(isIndefinite(refusal(429, "RATE_LIMITED"))).toBe(true);
-    expect(isIndefinite(refusal(408, "TIMEOUT"))).toBe(true);
-    expect(isIndefinite(refusal(412, "VERSION_CONFLICT"))).toBe(false);
-    expect(isIndefinite(refusal(409, "LAST_ADMIN"))).toBe(false);
+  it("offers an admin nothing, ACTIVE or SUSPENDED", () => {
+    const list = [member("anna", { role: "TENANT_ADMIN", isOwner: true }), gone("sofia"), gone("omar", { state: "SUSPENDED" })];
+    const access = readerAccess(list, "anna");
+    expect(memberControls(list[1], access, "anna")).toEqual({ role: false, action: null, remove: false });
+    expect(memberControls(list[2], access, "anna")).toEqual({ role: false, action: null, remove: false });
+  });
+
+  it("comes after every other member, unnamed ones too, by userId", () => {
+    const groups = groupRows(
+      [gone("zz"), member("zoe", { displayName: "Zoë" }), gone("aa"), member("bea", { displayName: null }), member("adam", { displayName: "Adam" })],
+      [],
+    );
+    expect(groups.members.map((row) => row.userId)).toEqual(["adam", "bea", "zoe", "aa", "zz"]);
+  });
+
+  it("is «a deleted user» as an invitation's sender, never the address; «you» for the reader; nobody for a sender not listed", () => {
+    const list = [member("anna", { displayName: "Anna Ivanova" }), gone("sofia", { email: "sofia@example.com" }), member("bea", { displayName: null })];
+    expect(inviterName(list, "anna", "sofia")).toBe("a deleted user");
+    expect(inviterName(list, "anna", "anna")).toBe("you");
+    expect(inviterName(list, "tom", "anna")).toBe("Anna Ivanova");
+    expect(inviterName(list, "anna", "bea")).toBe("bea@example.com");
+    expect(inviterName(list, "anna", "nobody")).toBeNull();
+    expect(inviterName(list, "anna", null)).toBeNull();
   });
 });

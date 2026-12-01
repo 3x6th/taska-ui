@@ -9,7 +9,7 @@ import { planNameParts } from "./companyPlanText";
 
 /*
  * The words of a plan change, its renewal and automatic payments (TAS-515,
- * DESIGN.md §4.40 and §4.41 to be) as pure values, so every sentence is pinned
+ * DESIGN.md §4.40 and §4.52 to be) as pure values, so every sentence is pinned
  * by a unit test — art-director's pre-build B2–B12 with the orchestrator's
  * decisions over api-contract-guard's ruling.
  *

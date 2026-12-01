@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
@@ -8,7 +8,7 @@ import { App } from "../App";
 
 /**
  * The Company zone as the app routes it (TAS-522, DESIGN.md §5.10): the area,
- * its three sections and the redirect into General, the old Settings
+ * its sections (four since TAS-505's Export, §4.46) and the redirect into General, the old Settings
  * addresses that lead here, «Manage company» landing on the heading, an
  * address without a company, and the build without the flag. Against `App`
  * itself, so the routes under test are the ones that ship.
@@ -17,11 +17,21 @@ import { App } from "../App";
  * this fake does not name waits forever, so the bodies stay in their loading
  * state — their behaviour is pinned in their own files.
  */
-const { fakeApi } = vi.hoisted(() => {
+const { fakeApi, rail } = vi.hoisted(() => {
   const workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
+  /** TAS-524: who owns Northwind in the list, and the members list Members reads (`null`: never answers). */
+  const rail = {
+    owner: "priya",
+    members: null as null | Array<Record<string, unknown>>,
+    activityCalls: 0,
+    membersCalls: 0,
+    tenantCalls: 0,
+  };
   const known: Record<string, unknown> = {
     hasSession: () => true,
     onSessionExpired: () => () => {},
+    // TAS-527: the app and the gate listen for the account's own changes.
+    onAccountChanged: () => () => {},
     enterCompany: async () => undefined,
     settleWorkspace: async () => workspace,
     lastCompanyHint: () => null,
@@ -34,7 +44,7 @@ const { fakeApi } = vi.hoisted(() => {
     // Anna owns neither: the zone is every member's (§5.10 «Доступ»).
     listTenants: async () => ({
       items: [
-        { id: "n", name: "Northwind", ownerId: "priya", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" },
+        { id: "n", name: "Northwind", ownerId: rail.owner, lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" },
         { id: "g", name: "Globex", ownerId: "priya", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" },
       ],
       nextCursor: null,
@@ -51,6 +61,18 @@ const { fakeApi } = vi.hoisted(() => {
     }),
     getMeta: async () => ({ issueTypes: null, priorities: null, linkTypes: null, notificationTypes: null, userStatuses: null }),
     listNotifications: async () => ({ items: [], pageSize: 20, offset: 0, unreadCount: 0 }),
+    listTenantMembers: () => {
+      rail.membersCalls += 1;
+      return rail.members === null ? new Promise(() => {}) : Promise.resolve({ items: rail.members, nextCursor: null });
+    },
+    getTenant: () => {
+      rail.tenantCalls += 1;
+      return new Promise(() => {});
+    },
+    listTenantActivity: () => {
+      rail.activityCalls += 1;
+      return new Promise(() => {});
+    },
   };
   const api = new Proxy(known, {
     get: (target, key) => {
@@ -60,7 +82,7 @@ const { fakeApi } = vi.hoisted(() => {
       return () => new Promise(() => {});
     },
   });
-  return { fakeApi: api as unknown as TaskaApi };
+  return { fakeApi: api as unknown as TaskaApi, rail };
 });
 
 vi.mock("../../api/client", () => ({ taskaApi: fakeApi }));
@@ -96,6 +118,11 @@ const zoneRail = () => screen.getByRole("navigation", { name: "Company" });
 afterEach(() => {
   document.title = "";
   window.localStorage.clear();
+  rail.owner = "priya";
+  rail.members = null;
+  rail.activityCalls = 0;
+  rail.membersCalls = 0;
+  rail.tenantCalls = 0;
 });
 
 describe("the Company zone (TAS-522, §5.10)", () => {
@@ -109,7 +136,7 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     // Not on arrival by address: nothing asked for it (§5.10 «Шапка»).
     expect(heading).not.toHaveFocus();
     const rail = zoneRail();
-    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Back to projects"]);
+    expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
     expect(within(rail).getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     expect(within(rail).getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/projects");
     // The app shell's own bar, with the theme toggle, as on Settings — and no read-only marker.
@@ -120,10 +147,12 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     await waitFor(() => expect(document.title).toBe("Northwind — Taska"));
   });
 
-  it("names Members and Plan by their own addresses, the rail marking each", async () => {
+  it("names Members, Plan and Export by their own addresses, the rail marking each", async () => {
     for (const [path, label] of [
       ["/company/members", "Members"],
       ["/company/plan", "Plan"],
+      // TAS-505, §4.46: after Plan.
+      ["/company/export", "Export"],
     ] as const) {
       const view = render(
         <>
@@ -175,12 +204,13 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     }
   });
 
-  it("leaves Settings with the reader's four sections and no «Company» group (B2)", async () => {
+  it("leaves Settings with the reader's own sections — «Account» (TAS-527) second — and no «Company» group (B2)", async () => {
     renderInCompany("/settings/profile");
 
     const rail = await screen.findByRole("navigation", { name: "Settings" });
     expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual([
       "My profile",
+      "Account",
       "Access tokens",
       "Connected apps",
       "Appearance",
@@ -252,5 +282,87 @@ describe("the build without the flag (AC4, §5.10 «Без флага»)", () =>
       expect(screen.queryByRole("navigation", { name: "Company" })).not.toBeInTheDocument();
       view.unmount();
     }
+  });
+});
+
+describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guard B6)", () => {
+  const railLinks = () => within(zoneRail()).getAllByRole("link").map((link) => link.textContent);
+  const row = (role: string, extra: Record<string, unknown> = {}) => ({
+    id: "m-anna",
+    tenantId: "n",
+    userId: "anna",
+    role,
+    state: "ACTIVE",
+    isOwner: false,
+    displayName: "Anna Ivanova",
+    email: "anna@example.com",
+    version: "1",
+    ...extra,
+  });
+
+  it("the owner by the list's ownerId: sixth, after the owner's Billing (TAS-513) and Export, before the exit — with the Audit's icon, and no read made for it", async () => {
+    rail.owner = "anna";
+    renderInCompany("/company/general");
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
+    const activity = within(zoneRail()).getByRole("link", { name: "Activity" });
+    expect(activity).toHaveAttribute("href", "/company/activity");
+    expect(activity.querySelector("svg.lucide-scroll-text")).not.toBeNull();
+    expect(rail.activityCalls).toBe(0);
+    expect(rail.membersCalls).toBe(0);
+    // One read of the company — the screen's own (it is made with no Activity in the rail too); the rail adds none.
+    expect(rail.tenantCalls).toBe(1);
+    // The same on Plan: the rail's owner reads nothing the section did not ask for.
+    cleanup();
+    rail.tenantCalls = 0;
+    renderInCompany("/company/plan");
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
+    expect(rail.activityCalls).toBe(0);
+    expect(rail.membersCalls).toBe(0);
+    expect(rail.tenantCalls).toBe(1);
+  });
+
+  it("an Admin known from the cached members list — once Members has been read", async () => {
+    rail.members = [row("TENANT_ADMIN")];
+    renderInCompany("/company/members");
+    await waitFor(() => expect(railLinks()).toContain("Activity"));
+  });
+
+  it("a known member, a suspended admin, or a role the tab cannot read: no item — not disabled, absent", async () => {
+    for (const members of [[row("MEMBER")], [row("TENANT_ADMIN", { state: "SUSPENDED" })], [row("AUDITOR")], []]) {
+      rail.members = members;
+      const view = render(
+        <>
+          <App />
+          <Whereabouts />
+        </>,
+        { wrapper: companiesHarness({ companyId: "n", path: "/company/members" }).wrapper },
+      );
+      expect(await screen.findByRole("heading", { level: 1, name: /Company.*Members/ })).toBeInTheDocument();
+      // Members has answered: the reader's own row (or its absence) is what the rail reads.
+      await waitFor(() => expect(document.querySelector(".company-members .settings-lead")).not.toBeNull());
+      expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
+      view.unmount();
+    }
+  });
+
+  it("the row wins over the list: an owner whose row says so, and a demoted former owner whose row says MEMBER", async () => {
+    rail.owner = "anna";
+    rail.members = [row("MEMBER")];
+    renderInCompany("/company/members");
+    await waitFor(() => expect(document.querySelector(".company-members .settings-lead")).not.toBeNull());
+    await waitFor(() => expect(railLinks()).not.toContain("Activity"));
+  });
+
+  it("the open route always names itself: a reader the tab knows nothing about on /company/activity sees «Activity» as current", async () => {
+    renderInCompany("/company/activity");
+    const heading = await screen.findByRole("heading", { level: 1, name: /Company.*Activity/ });
+    expect(heading).toBeInTheDocument();
+    expect(railLinks()).toEqual(["General", "Members", "Plan", "Export", "Activity", "Back to projects"]);
+    expect(within(zoneRail()).getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    // The address is not gated: the section reads, and the server answers.
+    await waitFor(() => expect(rail.activityCalls).toBe(1));
+    // The section reads neither the members nor the company: the rail's observers stay off.
+    expect(rail.membersCalls).toBe(0);
+    expect(rail.tenantCalls).toBe(0);
   });
 });

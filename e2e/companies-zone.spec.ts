@@ -37,7 +37,7 @@ test("AC2: «Manage company» opens the tab's company's General with focus on it
   await expect(heading.locator(".area-crumb")).toHaveText("Company ›");
   await expect(page).toHaveTitle("Globex — Taska");
   const rail = page.getByRole("navigation", { name: "Company" });
-  await expect(rail.getByRole("link")).toHaveText(["General", "Members", "Plan", "Back to projects"]);
+  await expect(rail.getByRole("link")).toHaveText(["General", "Members", "Plan", "Export", "Back to projects"]);
   await expect(rail.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
 
   // Inside the zone the row says so, and nothing else about it changes; Esc hands focus to the trigger.
@@ -206,12 +206,13 @@ test("Settings keeps only the reader's own sections — no «Company» group —
   await inCompany(page, "Northwind", COMPANY.northwind);
   await page.goto(companyPath(COMPANY.northwind, "/settings/profile"));
   const rail = page.getByRole("navigation", { name: "Settings" });
-  await expect(rail.getByRole("link")).toHaveText(["My profile", "Access tokens", "Connected apps", "Appearance", "Back to projects"]);
+  // «Account» (TAS-527) is the reader's own, second, in this build only.
+  await expect(rail.getByRole("link")).toHaveText(["My profile", "Account", "Access tokens", "Connected apps", "Appearance", "Back to projects"]);
   await expect(rail.getByRole("group")).toHaveCount(0);
   await expect(rail.getByText("Company", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 
-  for (const section of ["general", "members", "plan"]) {
+  for (const section of ["general", "members", "plan", "export"]) {
     await page.goto(companyPath(COMPANY.northwind, `/company/${section}`));
     await expect(page.getByRole("navigation", { name: "Company" }).locator('[aria-current="page"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
