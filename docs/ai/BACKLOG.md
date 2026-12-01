@@ -4826,6 +4826,44 @@ into the fix round.
   body (scrollTop 65 at 1440×810, 381 at 320×568) — §4.40 says only when focus stays on the submit; scroll only when
   the submit has focus (release-reviewer wave 2, low 2).
 
+### Left by TAS-522 pre-build (the company admin zone, 2026-11-05)
+
+From the art-director ruling (`docs/ai/reviews/TAS-522/`, git-ignored).
+
+- ~~**Phones have no menu path into the Company zone**~~ — **closed 2026-11-05**: the owner chose «Да, добавить»; «Manage company» is the profile menu's second row below 768 (`9a7f6a3`, DESIGN.md §4.16, §5.10). Was (B7, N3): below 768 the switcher is not drawn and the story
+  forbids a profile-menu entry, so a member who is neither admin nor owner reaches Members only by address — before
+  TAS-522 it was Settings › Company. Put to the owner: keep «no profile-menu entry» on phones, or «Manage company» in
+  the profile menu below 768 only, where the switcher is missing (the reason «Switch company» lives there).
+- **Two hover fills in the switcher popover**: company rows `--surface-3`, footer rows `--surface-2` (1.14:1 light /
+  1.04:1 dark on `--surface`); §4.13 makes `-3` the hover on a `--surface` plane — fix in the shared
+  `.user-profile-link` with §4.16 and §4.34 together (art-director N1).
+- **«Back to projects» is clipped in the Company strip** (18 at 390, 88 at 320) — accepted under §5.8; the fix is the
+  strip scroll indication already listed for every strip (art-director N2).
+
+### Left by TAS-522 review (the company admin zone, build review of `ce82362`, 2026-11-05)
+
+Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
+
+- **Unprefixed addresses lose their hash**: `CompanyGate.tsx` `ResolveCompanyAddress` builds the path from pathname and
+  search only, so `/settings/plan?y=2#h` lands on `/c/…/company/plan?y=2` (also `/settings/*` before TAS-522); prefixed
+  old addresses keep it. Add `${location.hash}` and one unit case (release-reviewer 1, builder).
+- **`focusHeading` stays in the history entry**: a reload or Back/Forward into the «Manage company» entry focuses the
+  zone's h1 again; harmless (CompaniesScreen does the same) — consume the flag on arrival if it ever matters
+  (release-reviewer 2).
+- **A lost leave answer, then «Back to projects» within 20 s** draws the left company's projects from cache (Projects
+  inside `STALE_TIME_MS` reads nothing, so «no longer a member» is not met until the next read). Predates TAS-522; the
+  switcher path made it reachable in e2e (builder, release-reviewer).
+- **Profile-menu rows are 32.7 on touch widths** (§4.16, §7): Switch company, Manage company (below 768), Settings, Log
+  out — 258 × 32.7 at 390 and 820, while the switcher's rows and footer are 44 at ≤820. One rule for every row of
+  `.user-profile-actions` at ≤820 (`min-height:44`, as `.company-switcher-footer .user-profile-link`), never one row
+  alone; menu 314.1 → 359.4 at 390 (bottom 408.9, fits 320×568), 279.4 → 313.4 at 768–820. Changes the 768–820 menu the
+  owner froze — needs the owner's word (art-director, TAS-522 phone-row build review, ruling a).
+- **The cold load of the bare `/c/{id}/company` has no e2e** since the phone helper moved to the profile menu (the index
+  redirect is unit-tested at `CompanyScreen.test.tsx:103`): one `goto(companyPath(COMPANY.northwind, "/company"))` with URL
+  and heading assertions in the AC3 test of `e2e/companies-zone.spec.ts` (release-reviewer, phone-row review 3).
+- **The comment beside the 768 rule in `styles.css`** («at any width one of the two is there») is false on the board at
+  ≥768, where neither the switcher nor the menu row draws — say «in the shared bar» (release-reviewer, phone-row
+  review 2).
 ### Left by TAS-467 (the way from Create account to the invitation token form, 2026-11-20)
 
 - **Back from /invite lands on /login's Sign in tab, not Create account**, focus on `<body>`, the 500 ms
@@ -4843,7 +4881,7 @@ into the fix round.
   2026-10-27, true as history). The stand answered `{"signupEnabled":true,"providers":[]}` on 2026-11-20
   (`7dad4ba6-a978-44e8-a339-6671b997ddb8`); TAS-467 fixed only the e2e and mock-fixture comments it touched
   (frontend-builder).
-- **`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load** in the
+- ~~**`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load**~~ — the same flake as the struck line above, fixed in TAS-537 (now `src/screens/company/CompanyGeneralSection.test.tsx:585`); in the
   TAS-467 gate (2026-11-20, an art-director run beside it): `routeState` was `null` at line 585. 36/36 three
   times alone, 3192/3192 in the full unit re-run. Watch for a repeat.
 - **Three TAS-467 paths no test pins** (release-reviewer N2): the held-link guard in LoginScreen's in-place
@@ -4856,13 +4894,28 @@ into the fix round.
   drops `from` the same way. Fix: pass `from` into `SignupPanel` and carry it in the Link's state.
 - **Name and Email typed on Create account are lost when the link is taken** — the screen remounts on /invite
   and Back remounts /login (release-reviewer residual). Same root as «Back lands on Sign in» above.
+
+### Left by TAS-537's merge of main into this branch (TAS-414's focus ring meets the company zone, 2026-11-20)
+
+- **«Manage company» focuses the zone's heading with a plain `focus()`** (the browser's own ring heuristic), while a
+  section change inside the area uses TAS-414's `focus({ focusVisible: !lastInputWasPointer })`. Using TAS-414's form for
+  the arrival too would ring after a click: its tracker lives in the area and attaches after mount, so a press made
+  before the area existed (Projects → «Manage company», the phone profile menu, the paused screen's link) is never seen
+  and reads as a key (measured in jsdom by frontend-builder). A module-scope tracker fixes both and was prototyped; it
+  changes how TAS-414's tracker works, so it is art-director's call. Pin the chosen form with a test asserting no ring
+  after a pointer press on «Manage company» from Projects; WebKit's ring needs a browser check (every Playwright
+  project is Chromium). The same plain `focus()` also serves in-zone arrivals the tracker *does* see —
+  on the stacked billing branches, Billing → invoice and invoice → replacement invoice stay in one section, so a tap
+  there rings the heading in WebKit (release-reviewer, TAS-537 round 2); a «seen a press since mount» ref, or the
+  module-scope tracker, covers those too.
+
 ### Left by TAS-537 (companies build against develop `a0499412`, blueprint re-pinned, 2026-11-20)
 
 The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-ignored; the asks in
 `docs/ai/B2B-ASKS.md`). Each line waits for the switch-on pass unless it says otherwise.
 
 - **`Tenant.membership` is not read.** listTenants and a member's getTenant carry it (A1, A26 answered), but rename,
-  pause, resume, cancel and transfer answer without it, and `applyTenant` (`SettingsCompanySection.tsx`) and
+  pause, resume, cancel and transfer answer without it, and `applyTenant` (`src/screens/company/CompanyGeneralSection.tsx`) and
   `learnTenant` (`webSession.ts`) replace the cached company wholesale — reading it first needs a merge rule that keeps
   the row's membership. Then General and Plan can gate on `membership.isOwner` instead of `/users/me`, which removes
   «A failed `/users/me` on Plan» above; drawing the role in the picker is art-director's call (guard C, N2).
@@ -4877,7 +4930,7 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
   `INVALID_STATE` where `requireWorking` answers 409 `PAYMENT_PENDING` with `PENDING_FIRST_PAYMENT`; rename's 400 still
   carries `violations`; credential refusals answer `TENANT_MISMATCH` / `MEMBERSHIP_INACTIVE` where trusted-mode develop
   answers 403 `SCOPE_DENIED` (A127); pause's 422 `CONFIRMATION_REQUIRED`, 401 `TOKEN_REVOKED` and 503
-  `POLICY_NOT_CONFIGURED` are not modelled. `SettingsCompanySection.test.tsx` still drives resume-under-block with the
+  `POLICY_NOT_CONFIGURED` are not modelled. `src/screens/company/CompanyGeneralSection.test.tsx` still drives resume-under-block with the
   blueprint's `READ_ONLY` shape (develop's shape is covered in `companyGeneralText.test.ts`).
 - **Ask numbering:** two different asks carry «A17» (TAS-310 comment 14150, creation rate limit; TAS-312 comment 14154,
   the one the record means); A28 and A105 exist only in branch docs (TAS-524, TAS-527), never in Jira; A117–A119 were
