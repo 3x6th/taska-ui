@@ -4995,3 +4995,8 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
   `MockTenantServer.meetQuota`), while on the native profile the limit is the plan's `max_attachment_bytes` (`TaskaApi.ts`
   ~2391). Nobody reaches it today — the panel refuses an over-size file in its own words first. Settle in the switch-on
   pass (TAS-537). release-reviewer N3 on the #145 merge, 2026-12-01.
+- **The flag-off bundle carries the companies screens.** `App.tsx` imports the Company zone's sections (General, Members,
+  Plan, Activity, and each later companies screen) statically, and `tenantsEnabled` is read at runtime
+  (`companies !== null`), so the stand's build ships code and CSS no route reaches. Nothing a user sees changes; only the
+  main chunk grows. A lazy import of the companies route tree (or a build-time `if (import.meta.env…)` around it) removes
+  it. release-reviewer N1 on the #133 merge, 2026-12-01 (merge train).
