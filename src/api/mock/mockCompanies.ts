@@ -73,6 +73,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   onWorkspaceLeft: "session",
   onWorkspaceRestricted: "session",
   lastCompanyHint: "session",
+  // TAS-508: what the tab holds, never a request.
+  currentAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -113,6 +115,11 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   requestAccountEmailChange: "session",
   confirmAccountEmailChange: "session",
   onAccountChanged: "session",
+  // TAS-508: the account session for all three, picked by the session layer
+  // as for the REST leg — the deletion's epoch rule with it.
+  getAccountDeletionPrerequisites: "session",
+  createAccountDeletionChallenge: "session",
+  deleteAccount: "session",
   // TAS-505: the company's work export, with the tab's company session, picked
   // by the session layer as for the REST leg — the read and the download as
   // reads (`{read: true}`), the create as a command.
@@ -241,6 +248,7 @@ type SessionMethods = Pick<
   | "onWorkspaceLeft"
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
+  | "currentAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -269,6 +277,9 @@ type SessionMethods = Pick<
   | "requestAccountEmailChange"
   | "confirmAccountEmailChange"
   | "onAccountChanged"
+  | "getAccountDeletionPrerequisites"
+  | "createAccountDeletionChallenge"
+  | "deleteAccount"
   | "createTenantExport"
   | "getTenantExport"
   | "downloadTenantExport"
@@ -329,6 +340,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceLeft: (listener) => web.onWorkspaceLeft(listener),
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
+    currentAccountId: () => web.currentAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -358,6 +370,9 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     requestAccountEmailChange: (newEmail, currentPassword, key) => web.requestAccountEmailChange(newEmail, currentPassword, key),
     confirmAccountEmailChange: (challengeId, code, key) => web.confirmAccountEmailChange(challengeId, code, key),
     onAccountChanged: (listener) => web.onAccountChanged(listener),
+    getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
+    createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
+    deleteAccount: (challengeId, code, key, options) => web.deleteAccount(challengeId, code, key, options),
     createTenantExport: (tenantId, input, key) => web.createTenantExport(tenantId, input, key),
     getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),
     downloadTenantExport: (tenantId, exportId, options) => web.downloadTenantExport(tenantId, exportId, options),

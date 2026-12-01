@@ -13069,3 +13069,270 @@ a.auth-ghost,
     margin-top: 5px;
   }
 }
+
+/* ---------- Deleting the account (TAS-508, DESIGN.md §4.47) ----------
+   art-director's pre-build ruling R1–R17 with its addendum. No new tokens; two
+   planes at most (`--bg`, and `--surface` for the notes and the field); every
+   text node sets its colour; `--danger` only as the answer's edge and the
+   notes' stripe; nothing animates but `.value-skeleton`'s pulse (§3). */
+
+/* Settings › Account's danger zone after the rows and their status (R1): the
+   §4.38 / §4.39 recipe — a hairline, the sentence left, the trigger right. */
+.settings-account-zone {
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+/* The panel in the zone row's place (R2): the h2, the body 8 under it. */
+.deletion-title {
+  width: fit-content;
+}
+
+.deletion-panel > .deletion-body {
+  max-width: 440px;
+  margin-top: 8px;
+}
+
+/* One stack for both doors, 13 apart (§4.42). */
+.deletion-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+/* R3: three bars 11 tall, 8 apart, never wider than the column. */
+.deletion-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deletion-skeleton .value-skeleton {
+  max-width: 100%;
+  height: 11px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(1) {
+  width: 320px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(2) {
+  width: 280px;
+}
+
+.deletion-skeleton .value-skeleton:nth-child(3) {
+  width: 200px;
+}
+
+/* A lead (R4, R5, R7): 12.5/400 `--fg`. */
+.deletion-lead,
+.deletion-group-text {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* R6: what deleting does, then what happens to the data, 14 between. */
+.deletion-consequences {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.deletion-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deletion-lines p {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.deletion-lines.is-quiet p {
+  color: var(--fg-2);
+}
+
+/* A group's title and the server's count (§4.38's recipe). */
+.deletion-group-title {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* R5: a blocked group — title, instruction, rows, the rule. 14 between groups. */
+.deletion-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deletion-group + .deletion-group {
+  margin-top: 1px;
+}
+
+.deletion-group-rule {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.deletion-companies {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The whole row is the link (28; 44 at ≤820), one line, the full name in
+   `title`. The quiet link's recipe in `--fg`. */
+.deletion-company-link {
+  display: block;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deletion-more {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+/* The note at the top of the content area (R10): focused from script, with
+   §7's ring on the box's own arc; the refusals scroll in with 8 to spare. */
+.deletion-note {
+  border-radius: 9px;
+}
+
+.deletion-note > .error-note {
+  margin: 0;
+}
+
+.deletion-body .error-note,
+.deletion-note {
+  scroll-margin-block: 8px;
+}
+
+/* The stack's gap spaces the notes (§1), as inside a `.form-stack`. */
+.deletion-body > .error-note {
+  margin: 0;
+}
+
+/* A refusal 8 under its action, not the stack's 13 (R7, R10). */
+.deletion-body .settings-account-actions + .error-note,
+.deletion-body .auth-retry + .error-note {
+  margin-top: -5px;
+}
+
+/* R8: the acknowledgement — the whole row is the label (28; 44 at ≤820). */
+.deletion-ack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deletion-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.deletion-ack input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+/* Brought into view (after the 201, a Tab, a refusal), Code and the box keep
+   44 below them, so a phone never lands them flush on its bottom edge with
+   the hint and the sentence out of sight (art-director build note 1). */
+.deletion-step .settings-account-code,
+.deletion-ack input {
+  scroll-margin-block: 8px 44px;
+}
+
+.deletion-ack-reason {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* In flight the page's ghosts refuse: the progress cursor, nothing dimmed (§4.1). */
+.deletion-body .auth-ghost[aria-disabled="true"] {
+  cursor: progress;
+}
+
+@media (max-width: 820px) {
+  .deletion-company-link {
+    line-height: 44px;
+  }
+
+  .deletion-more,
+  .deletion-ack {
+    min-height: 44px;
+  }
+}
+
+/* `/companies`' foot (R17): Log out, then Delete account, centred, one row. */
+.companies-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* `/account-deleted` (R11): the review line as the text above it, and the
+   reference in mono 11/400 `--fg-2`, selectable, broken anywhere. */
+.account-deleted-review {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.account-deleted-reference {
+  margin: 0;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

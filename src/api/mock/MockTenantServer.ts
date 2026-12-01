@@ -12,6 +12,7 @@ import {
   type ListCompanyPageParams,
 } from "../tenantMembers";
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
+import type { DeleteAccountBody, DeletionChallengeBody } from "../accountDeletion";
 import type { B2bTransport } from "../webSession";
 import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed } from "./MockTaskaApi";
 
@@ -24,7 +25,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v6`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v7`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -34,10 +35,11 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * each company's activity log, and since TAS-505 the work exports and their
  * durable receipts — read and written on every operation, so a second tab —
  * or a duplicated one — meets the same server. (v1 was TAS-500's, v2
- * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's; each bump
- * re-seeds, signing every mock account out once. TAS-505 did **not** bump it:
- * its two stores are additive and a v6 record without them reads them as
- * empty.)
+ * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's; v7 is
+ * TAS-508's (merge train 2026-12-01), whose seed adds Pied Piper and its two
+ * members — a v6 record lacks them. Each bump re-seeds, signing every mock
+ * account out once. TAS-505 did **not** bump it: its two stores are additive
+ * and a record without them reads them as empty.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -46,7 +48,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v6";
+export const MOCK_SERVER_KEY = "taska.mockServer.v7";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -152,6 +154,20 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v6";
  * - `clockOffsetMs` also expires recovery links (15 minutes) and email-change
  *   codes (10 minutes).
  *
+ * Deleting the account (TAS-508, api-contract-guard §4, B5, N3):
+ *
+ * - `refuseNext`, `delayMs` and `loseAnswer` take
+ *   `getAccountDeletionPrerequisites`, `createAccountDeletionChallenge` and
+ *   `deleteAccount` — a lost deletion is applied (the account tombstoned, every
+ *   session revoked) and then answered like a dropped connection, once;
+ * - `accountDeletionPolicyReady` (default `true`): `false` answers the read
+ *   `policyReady: false, allowed: false` and refuses both commands 503
+ *   `POLICY_NOT_CONFIGURED`;
+ * - `accountDeletionAllowed` (default `true`): `false` answers the read
+ *   `allowed: false` whatever the counts — the only way to reach the blueprint's
+ *   «not allowed with nothing to name» (ask A157);
+ * - `clockOffsetMs` also expires deletion codes (10 minutes).
+ *
  * The company's work export (TAS-505, api-contract-guard ruling 9;
  * docs/ai/API-DIVERGENCE.md «TAS-505»):
  *
@@ -212,10 +228,10 @@ export const MOCK_MAILBOX_KEY = "taska.mockMailbox.v1";
 
 export interface MockMailboxEntry {
   to: string;
-  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE";
+  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE" | "ACCOUNT_DELETION_CODE";
   /** `PASSWORD_RECOVERY`: `{origin}{base}reset-password?token={token}` — the A99 shape. */
   link?: string;
-  /** `EMAIL_CHANGE_CODE`: the eight digits, and the challenge they confirm. */
+  /** `EMAIL_CHANGE_CODE` and (TAS-508) `ACCOUNT_DELETION_CODE`: the eight digits, and the challenge they confirm. */
   code?: string;
   challengeId?: string;
   at: string;
@@ -250,6 +266,8 @@ export interface MockTenantHooks {
   applyPlan?: Record<string, string>;
   taskLifetime?: Record<string, number>;
   paymentDispute?: Record<string, boolean>;
+  accountDeletionPolicyReady?: boolean;
+  accountDeletionAllowed?: boolean;
   exportEnabled?: boolean;
   exportStepMs?: number;
   exportTtlMs?: number;
@@ -272,6 +290,22 @@ export const MOCK_TENANT_IDS = {
   wayne: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b09",
   /** TAS-501: Sofia's deleted FREE company, unlisted — deletion did not give her FREE back. */
   vandelay: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0a",
+  /** TAS-508: Mark's company, where Dana is a plain member — the account that can be deleted from inside a company. */
+  piedPiper: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0b",
+} as const;
+
+/**
+ * The people only the companies build has (TAS-508), added to its account and
+ * company stores and to no other: Dana Novak, a `MEMBER` of Pied Piper and
+ * nothing else — she owns no company and is nowhere the last active admin, so
+ * her account can be deleted from Settings › Account. Every fixture account
+ * of today's seed owns a company or has none (Nina), so one more person was the
+ * way to that without changing what any other spec reads. Pied Piper's owner
+ * and only admin is Mark — the GLOBAL_ADMIN, who never gets a session here, so
+ * no picker another spec reads gains a company.
+ */
+export const MOCK_COMPANIES_ACCOUNTS = {
+  dana: { id: "a3c5e7f9-2b4d-4e6f-8a1c-3e5f7a9b1d26", email: "dana@example.com", displayName: "Dana Novak" },
 } as const;
 
 /**
@@ -367,13 +401,16 @@ export const MOCK_TENANT_PROJECT_IDS = {
   umbrellaResearch: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c04",
   hooliSearch: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c05",
   longNameProject: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c07",
+  /** TAS-508: Pied Piper's one project, with an issue assigned to Dana. */
+  piedPiperCompression: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c0b",
 } as const;
 
 /** A company name at the blueprint's maximum, 120 characters, for the layout review. */
 export const MOCK_LONG_TENANT_NAME =
   "Consolidated Intercontinental Widget Manufacturing and Logistics Holdings of Northern Europe, Asia and the Pacific Coast";
 
-const { anna, sofia, tom, priya } = MOCK_ACCOUNT_IDS;
+const { anna, sofia, tom, priya, mark } = MOCK_ACCOUNT_IDS;
+const dana = MOCK_COMPANIES_ACCOUNTS.dana.id;
 /** Omar Haddad — in today's seed the LOCKED account; here also Northwind's suspended member (TAS-502). */
 const omar = "d58f0e73-4b2c-4c9d-8e15-3f6a70b2c9d4";
 
@@ -576,7 +613,7 @@ interface StoredActivity {
 }
 
 interface ServerState {
-  v: 6;
+  v: 7;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -613,7 +650,7 @@ interface ServerState {
   taskLifetime: Record<string, { tenantId: string; count: number }>;
   /** The `taskLifetime` hook's values already applied, by project — one value is applied once. */
   lifetimeApplied: Record<string, number>;
-  /** TAS-505: every company's work exports. Absent from a v6 record written before Export (TAS-524's v6; Export bumps nothing) — read as empty. */
+  /** TAS-505: every company's work exports. Absent from a v6 record written before Export (TAS-524's v6; Export bumped nothing) — read as empty when absent. */
   exports: StoredExport[];
   /**
    * TAS-505: the creates' receipts — **durable**, `{actor}:{tenantId}:{key}`:
@@ -625,12 +662,12 @@ interface ServerState {
   activity: StoredActivity[];
 }
 
-/** The record as stored: the two TAS-505 stores are additive, so a v6 record written before them (TAS-524's) lacks both. */
+/** The record as stored: the two TAS-505 stores are additive (a v6 record written before them lacked both), so a record without them reads them as empty. */
 type StoredState = Omit<ServerState, "exports" | "exportReceipts"> & Partial<Pick<ServerState, "exports" | "exportReceipts">>;
 
 /**
- * Every store a v6 record must carry, by shape — all of them were in the v6
- * record from TAS-524's first write, so a record under the same key that lacks
+ * Every store a v7 record must carry, by shape — all of them were in the v7
+ * record from TAS-508's first write, so a record under the same key that lacks
  * one, or holds it in another shape, was written by another branch's build
  * (api-contract-guard, merge train) and is read as absent: reseeded. Keyed by
  * the type, so a store added to `ServerState` cannot be left out of the
@@ -657,9 +694,9 @@ const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "expo
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A parsed record is this version's only when it is v6 and every required store is there in its shape. */
+/** A parsed record is this version's only when it is v7 and every required store is there in its shape. */
 function isStoredState(parsed: unknown): parsed is StoredState {
-  if (!isPlainRecord(parsed) || parsed.v !== 6) return false;
+  if (!isPlainRecord(parsed) || parsed.v !== 7) return false;
   return Object.entries(REQUIRED_STORES).every(([store, shape]) => (shape === "array" ? Array.isArray(parsed[store]) : isPlainRecord(parsed[store])));
 }
 
@@ -672,20 +709,53 @@ interface AccountsState {
   emails: Record<string, string>;
   /** A recovery link, by the digest of its token: single use, 15 minutes on the lifecycle clock. */
   recoveries: Record<string, { userId: string; expiresAt: number; usedAt?: number }>;
-  /** An email-change challenge by its id: the code's digest, 10 minutes, five attempts. */
+  /**
+   * A confirmation challenge by its id: the code's digest, 10 minutes, five
+   * attempts — and, since TAS-508, its `purpose` (api-contract-guard B5e): a
+   * stored challenge without one is an email change's, as every challenge
+   * before TAS-508 was. A confirm checks the purpose (another is 404), and a new
+   * challenge supersedes only the open ones of its own purpose — so an email
+   * code never deletes the account and a deletion code never changes the email.
+   */
   challenges: Record<
     string,
-    { userId: string; newEmail: string; code: string; expiresAt: number; attempts: number; closedAt?: number; exhausted?: boolean }
+    {
+      userId: string;
+      purpose?: ChallengePurpose;
+      /** The address an email change's code confirms; none on a deletion's. */
+      newEmail?: string;
+      code: string;
+      expiresAt: number;
+      attempts: number;
+      closedAt?: number;
+      exhausted?: boolean;
+    }
   >;
-  /** The five routes' receipts, `{operation}:{actor}:{key}`: the body's digest and the answer a replay gets. */
+  /** The account routes' receipts, `{operation}:{actor}:{key}`: the body's digest and the answer a replay gets. */
   receipts: Record<string, { hash: string; answer: unknown; at: number }>;
+  /**
+   * TAS-508: the accounts deleted, with when — tombstoned in every store of
+   * every tab on its next operation (`syncAccounts`). Absent in a record
+   * written before TAS-508.
+   */
+  deleted: Record<string, number>;
 }
+
+type ChallengePurpose = "CHANGE_EMAIL" | "DELETE_ACCOUNT";
+
+/** A stored challenge's purpose: one written before TAS-508 carries none and was an email change's (B5e). */
+const purposeOf = (challenge: { purpose?: ChallengePurpose }): ChallengePurpose => challenge.purpose ?? "CHANGE_EMAIL";
+
+/** What a deletion answers `Operation.type` with — the blueprint leaves it free; the mock's precedent is the operation id. */
+const DELETE_ACCOUNT_OPERATION_TYPE = "deleteAccount";
 
 /** A recovery link's lifetime (contracts.md: 15 minutes, configurable 5–30). */
 const RECOVERY_TTL_MS = 15 * 60_000;
 /** An email-change code's lifetime and attempts (contracts.md: 10 minutes, 5 attempts). */
 const CHALLENGE_TTL_MS = 10 * 60_000;
 const CHALLENGE_ATTEMPTS = 5;
+/** The blueprint's bound on each id sample of `DeletionPrerequisites` (TAS-508). */
+const DELETION_SAMPLE = 1000;
 /** What the 202 says every time, for every address (no account enumeration). */
 const RECOVERY_RETRY_AFTER_S = 60;
 const MAILBOX_LIMIT = 50;
@@ -1048,6 +1118,12 @@ export type MockRouteKind = "tenant-read" | "tenant-write" | "tenant-self" | "ac
  * days is that one — and RND at 50 on a plan without a task limit. The
  * long-named company's renewal is cancelled; `applyPlan` moving it to FREE is
  * AC2 — its LNG at 64 is then past the free limit. Initech's HLP is at 12.
+ *
+ * TAS-508 adds Pied Piper (Team, paid 40 days past the seed): Mark its owner
+ * and only admin, Dana (`MOCK_COMPANIES_ACCOUNTS`) a plain `MEMBER` with an
+ * issue assigned to her — the account that can be deleted from inside a
+ * company. Who can delete: Nina (no company) and Dana; Anna (Northwind, owner
+ * and only active admin), Sofia (Initech), Tom and Priya are blocked.
  */
 function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships" | "freeLedger" | "invitations" | "taskLifetime"> {
   const at = (day: number) => `2026-05-${String(day).padStart(2, "0")}T09:00:00Z`;
@@ -1104,6 +1180,7 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
     [ids.stark, iso(seedAt - 20 * DAY)],
     [ids.wayne, iso(seedAt - 5 * DAY)],
     [ids.vandelay, at(10)],
+    [ids.piedPiper, at(11)],
   ]);
   const member = (
     tenantId: string,
@@ -1152,6 +1229,8 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
         version: "2",
       },
       tenant(ids.vandelay, "Vandelay Industries", sofia, 10, "DELETED", [], free, freePlan),
+      // TAS-508: Dana's only company, Mark's; paid, so nobody's FREE allowance moves.
+      tenant(ids.piedPiper, "Pied Piper", mark, 11, "ACTIVE", [], undefined, paid(40, "CONSENTED")),
     ],
     memberships: [
       member(ids.northwind, anna, "TENANT_ADMIN"),
@@ -1174,6 +1253,8 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
       member(ids.stark, tom, "TENANT_ADMIN"),
       member(ids.wayne, tom, "TENANT_ADMIN"),
       member(ids.vandelay, sofia, "TENANT_ADMIN", "REMOVED"),
+      member(ids.piedPiper, mark, "TENANT_ADMIN"),
+      member(ids.piedPiper, dana, "MEMBER"),
     ],
     freeLedger: { [anna]: ids.northwind, [priya]: ids.globex, [sofia]: ids.vandelay },
     invitations: [
@@ -1476,6 +1557,29 @@ const TENANT_SEEDS: Readonly<Record<string, MockTenantSeed>> = {
       },
     ],
   },
+  // TAS-508: an issue assigned to Dana, so a deletion's unassigning can be seen.
+  [MOCK_TENANT_IDS.piedPiper]: {
+    keep: [],
+    add: [
+      {
+        id: MOCK_TENANT_PROJECT_IDS.piedPiperCompression,
+        key: "PIP",
+        name: "Compression",
+        createdAt: "2026-06-09T09:06:00Z",
+        members: [[mark, "ADMIN"], [dana, "MEMBER"]],
+        issues: [
+          {
+            summary: "Benchmark the middle-out codec on video",
+            issueType: "TASK",
+            status: "IN_PROGRESS",
+            priority: "MEDIUM",
+            assigneeId: dana,
+            reporterId: mark,
+          },
+        ],
+      },
+    ],
+  },
   [MOCK_TENANT_IDS.longName]: {
     keep: [],
     add: [
@@ -1535,6 +1639,11 @@ export class MockTenantServer {
     // Nina is today's seed's BLOCKED account; here she is the account without
     // a company, so she has to be able to sign in.
     this.accountStore.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
+    // TAS-508: the companies build's own people, and the accounts already
+    // deleted in this browser — a sign-up, which asks the account store
+    // directly, must find a deleted address free from the first operation on.
+    for (const account of Object.values(MOCK_COMPANIES_ACCOUNTS)) this.accountStore.addCompaniesAccount(account);
+    this.syncAccounts();
   }
 
   /** The blueprint routes the session layer sends — TAS-500's five, and TAS-501's creation routes. */
@@ -1575,6 +1684,9 @@ export class MockTenantServer {
       changeAccountPassword: (bearer, body, key) => this.changeAccountPassword(bearer, body, key),
       requestAccountEmailChange: (bearer, body, key) => this.requestAccountEmailChange(bearer, body, key),
       confirmAccountEmailChange: (bearer, body, key) => this.confirmAccountEmailChange(bearer, body, key),
+      getAccountDeletionPrerequisites: (bearer) => this.getAccountDeletionPrerequisites(bearer),
+      createAccountDeletionChallenge: (bearer, body, key) => this.createAccountDeletionChallenge(bearer, body, key),
+      deleteAccount: (bearer, body, key) => this.deleteAccount(bearer, body, key),
       createTenantExport: (bearer, tenantId, input, key) => this.createTenantExport(bearer, tenantId, input, key),
       getTenantExport: (bearer, tenantId, exportId) => this.getTenantExport(bearer, tenantId, exportId),
       downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
@@ -3141,13 +3253,21 @@ export class MockTenantServer {
           throw problem(409, "INVALID_STATE", holder.userId === session.userId ? "This is already the account's email" : "This email is already in use");
         }
         const now = this.now();
+        // Only the account's open email changes: a deletion code stays as it was (B5e).
         for (const challenge of Object.values(accounts.challenges)) {
-          if (challenge.userId === session.userId) challenge.closedAt ??= now;
+          if (challenge.userId === session.userId && purposeOf(challenge) === "CHANGE_EMAIL") challenge.closedAt ??= now;
         }
         const challengeId = uuid();
         const code = confirmationCode();
         const expiresAt = this.lifecycleNow() + CHALLENGE_TTL_MS;
-        accounts.challenges[challengeId] = { userId: session.userId, newEmail: body.newEmail, code: digest(code), expiresAt, attempts: 0 };
+        accounts.challenges[challengeId] = {
+          userId: session.userId,
+          purpose: "CHANGE_EMAIL",
+          newEmail: body.newEmail,
+          code: digest(code),
+          expiresAt,
+          attempts: 0,
+        };
         this.deliver({ to: body.newEmail, kind: "EMAIL_CHANGE_CODE", code, challengeId });
         return receipt.keep({
           challengeId,
@@ -3186,31 +3306,251 @@ export class MockTenantServer {
           violations.push({ field: "code", code: "INVALID", message: "The code must be 8 digits." });
         }
         if (violations.length > 0) throw invalid("Invalid request", violations);
-        const challenge = accounts.challenges[body.challengeId];
-        if (!challenge || challenge.userId !== session.userId || (challenge.closedAt !== undefined && !challenge.exhausted)) {
-          throw problem(404, "RESOURCE_NOT_FOUND", "Challenge not found");
-        }
-        if (challenge.exhausted || challenge.expiresAt <= this.lifecycleNow()) {
-          throw problem(422, "CONFIRMATION_EXPIRED", "The confirmation has expired");
-        }
-        if (challenge.code !== digest(body.code)) {
-          challenge.attempts += 1;
-          if (challenge.attempts >= CHALLENGE_ATTEMPTS) {
-            challenge.exhausted = true;
-            challenge.closedAt = this.now();
-            throw problem(422, "CONFIRMATION_EXPIRED", "The confirmation has expired");
-          }
-          throw invalid("Invalid request", [{ field: "code", code: "MISMATCH", message: "The code is not correct." }]);
-        }
-        const holder = this.accountStore.accountByEmail(challenge.newEmail);
+        // A deletion's challenge is unknown here (B5e).
+        const challenge = this.openChallenge(accounts, body.challengeId, session.userId, "CHANGE_EMAIL");
+        this.checkCode(challenge, body.code);
+        const newEmail = challenge.newEmail ?? "";
+        const holder = this.accountStore.accountByEmail(newEmail);
         if (holder !== null && holder.userId !== session.userId) throw problem(409, "INVALID_STATE", "This email is already in use");
         challenge.closedAt = this.now();
-        accounts.emails[session.userId] = challenge.newEmail;
-        this.applyEmail(session.userId, challenge.newEmail);
+        accounts.emails[session.userId] = newEmail;
+        this.applyEmail(session.userId, newEmail);
         receipt.keep(null);
       });
     });
     if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+  }
+
+  /**
+   * A challenge of `purpose` the account may still confirm (TAS-527's order,
+   * TAS-508's purpose): unknown, another account's, another purpose's, used or
+   * superseded — 404 `RESOURCE_NOT_FOUND`; out of attempts or past its ten
+   * minutes — 422 `CONFIRMATION_EXPIRED`.
+   */
+  private openChallenge(accounts: AccountsState, challengeId: string, userId: string, purpose: ChallengePurpose) {
+    const challenge = accounts.challenges[challengeId];
+    if (
+      !challenge ||
+      challenge.userId !== userId ||
+      purposeOf(challenge) !== purpose ||
+      (challenge.closedAt !== undefined && !challenge.exhausted)
+    ) {
+      throw problem(404, "RESOURCE_NOT_FOUND", "Challenge not found");
+    }
+    if (challenge.exhausted || challenge.expiresAt <= this.lifecycleNow()) {
+      throw problem(422, "CONFIRMATION_EXPIRED", "The confirmation has expired");
+    }
+    return challenge;
+  }
+
+  /** The code: a wrong one is a 400 violation on `code` (`MISMATCH`), the fifth wrong one closes the challenge 422. */
+  private checkCode(challenge: AccountsState["challenges"][string], code: string): void {
+    if (challenge.code === digest(code)) return;
+    challenge.attempts += 1;
+    if (challenge.attempts >= CHALLENGE_ATTEMPTS) {
+      challenge.exhausted = true;
+      challenge.closedAt = this.now();
+      throw problem(422, "CONFIRMATION_EXPIRED", "The confirmation has expired");
+    }
+    throw invalid("Invalid request", [{ field: "code", code: "MISMATCH", message: "The code is not correct." }]);
+  }
+
+  /* --------------------------------------------- deleting the account (TAS-508) */
+
+  /*
+   * api-contract-guard's pre-build verdict §4 (the silences, each the mock's
+   * answer and a line of docs/ai/API-DIVERGENCE.md «TAS-508»), B5 and N3:
+   *
+   * - who blocks: an owner of a company in any lifecycle but `DELETED` (ask
+   *   A156), and the only `ACTIVE` `TENANT_ADMIN` of a company that is not
+   *   `DELETED`; the read samples both in `(createdAt, id)` order, and both
+   *   commands check them again — the owner first, 409
+   *   `OWNER_MEMBERSHIP_PROTECTED`, then 409 `LAST_ADMIN` (A151), never
+   *   `INVALID_STATE`;
+   * - the policy is provisioned unless the `accountDeletionPolicyReady` hook
+   *   says not: then both commands are 503 `POLICY_NOT_CONFIGURED`;
+   * - the channel: `EMAIL` only — `TELEGRAM` is 409 `INVALID_STATE` always
+   *   (A152); the code goes to the account's own address;
+   * - the code (A150): wrong — 400 violation on `code`, `MISMATCH`; the fifth
+   *   wrong and an expired one — 422 `CONFIRMATION_EXPIRED`; unknown, used,
+   *   superseded or another purpose's — 404 `RESOURCE_NOT_FOUND`;
+   * - the checks of a deletion, in order: the session, the key and its receipt,
+   *   the body (`challengeId`, `code`, `confirmed: true`), the policy, the
+   *   challenge, the code, then the blockers — a 409 there leaves the
+   *   challenge as it was;
+   * - the 202 (A153): `{id, type: "deleteAccount", state: "PENDING", createdAt,
+   *   updatedAt}`, and **at that moment** the account is tombstoned and every
+   *   session of it revoked — so a replay of the same key is 401
+   *   `TOKEN_REVOKED`, the session being checked before the receipt (A154), and
+   *   no later state of the operation is anywhere to be read;
+   * - what the deletion takes (N3, TAS-494): every `ACTIVE` and `SUSPENDED`
+   *   membership ends — paused, blocked and disputed companies included (D249)
+   *   — freeing its seat, with its company sessions, the invitations the account
+   *   sent and its project rows and assignments; the pending invitations
+   *   addressed to it are revoked; the address leaves the account, so signing in
+   *   with it is an unknown account's refusal and a sign-up may take it again.
+   *   Companies, projects, issues and comments stay. The FREE-used mark stays
+   *   (retention ES_V1). The name history shows is the mock's, not the
+   *   server's (TAS-529).
+   */
+
+  /** `GET /account/deletion-prerequisites` — either web session. */
+  private async getAccountDeletionPrerequisites(bearer: string): Promise<unknown> {
+    const operation = "getAccountDeletionPrerequisites";
+    await this.delay(operation);
+    const answer = this.read((state) => {
+      const session = this.accountSession(state, bearer, operation);
+      const { owned, lastAdmin } = this.deletionBlockers(state, session.userId);
+      const policyReady = this.deletionPolicyReady();
+      const allowed = policyReady && owned.length === 0 && lastAdmin.length === 0 && this.hooks().accountDeletionAllowed !== false;
+      return {
+        allowed,
+        ownedTenantIds: owned.slice(0, DELETION_SAMPLE),
+        lastAdminTenantIds: lastAdmin.slice(0, DELETION_SAMPLE),
+        policyReady,
+        ownedTenantCount: String(owned.length),
+        lastAdminTenantCount: String(lastAdmin.length),
+        hasMore: owned.length > DELETION_SAMPLE || lastAdmin.length > DELETION_SAMPLE,
+      };
+    });
+    if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /** `POST /account/deletion-challenges` — either web session. A new challenge supersedes the account's open deletion ones only. */
+  private async createAccountDeletionChallenge(bearer: string, body: DeletionChallengeBody, key: string): Promise<unknown> {
+    const operation = "createAccountDeletionChallenge";
+    await this.delay(operation);
+    const answer = this.read((state) => {
+      const session = this.accountSession(state, bearer, operation);
+      this.requireKey(key);
+      return this.accountsWrite((accounts) => {
+        const receipt = this.accountReceipt(accounts, operation, session.userId, key, body);
+        if (receipt.replay !== undefined) return receipt.replay;
+        const channel = typeof body === "object" && body !== null ? body.channel : undefined;
+        if (channel !== "EMAIL" && channel !== "TELEGRAM") {
+          throw invalid("Invalid request", [{ field: "channel", code: "INVALID", message: "The channel must be EMAIL or TELEGRAM." }]);
+        }
+        if (!this.deletionPolicyReady()) throw problem(503, "POLICY_NOT_CONFIGURED", "Account deletion is not configured");
+        this.refuseDeletionBlockers(state, session.userId);
+        if (channel === "TELEGRAM") throw problem(409, "INVALID_STATE", "No Telegram is linked to the account");
+        const email = this.accountStore.accountProfile(session.userId)?.email ?? "";
+        const now = this.now();
+        for (const challenge of Object.values(accounts.challenges)) {
+          if (challenge.userId === session.userId && purposeOf(challenge) === "DELETE_ACCOUNT") challenge.closedAt ??= now;
+        }
+        const challengeId = uuid();
+        const code = confirmationCode();
+        const expiresAt = this.lifecycleNow() + CHALLENGE_TTL_MS;
+        accounts.challenges[challengeId] = { userId: session.userId, purpose: "DELETE_ACCOUNT", code: digest(code), expiresAt, attempts: 0 };
+        this.deliver({ to: email, kind: "ACCOUNT_DELETION_CODE", code, challengeId });
+        return receipt.keep({
+          challengeId,
+          purpose: "DELETE_ACCOUNT",
+          expiresAt: new Date(expiresAt).toISOString(),
+          delivery: "EMAIL",
+          maskedDestination: maskEmail(email),
+        });
+      });
+    });
+    if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /** `POST /account/deletion` — either web session. The 202 tombstones the account and revokes every session of it. */
+  private async deleteAccount(bearer: string, body: DeleteAccountBody, key: string): Promise<unknown> {
+    const operation = "deleteAccount";
+    await this.delay(operation);
+    const answer = this.write((state) => {
+      const session = this.accountSession(state, bearer, operation);
+      this.requireKey(key);
+      return this.accountsWrite((accounts) => {
+        const receipt = this.accountReceipt(accounts, operation, session.userId, key, body);
+        if (receipt.replay !== undefined) return receipt.replay;
+        const violations: FieldViolation[] = [];
+        if (typeof body.challengeId !== "string" || !UUID_PATTERN.test(body.challengeId)) {
+          violations.push({ field: "challengeId", code: "INVALID", message: "The challenge id must be a UUID." });
+        }
+        if (typeof body.code !== "string" || !/^[0-9]{8}$/.test(body.code)) {
+          violations.push({ field: "code", code: "INVALID", message: "The code must be 8 digits." });
+        }
+        if (body.confirmed !== true) violations.push({ field: "confirmed", code: "INVALID", message: "The deletion must be confirmed." });
+        if (violations.length > 0) throw invalid("Invalid request", violations);
+        if (!this.deletionPolicyReady()) throw problem(503, "POLICY_NOT_CONFIGURED", "Account deletion is not configured");
+        const challenge = this.openChallenge(accounts, body.challengeId, session.userId, "DELETE_ACCOUNT");
+        this.checkCode(challenge, body.code);
+        this.refuseDeletionBlockers(state, session.userId);
+        challenge.closedAt = this.now();
+        this.tombstone(state, accounts, session.userId);
+        const at = new Date(this.lifecycleNow()).toISOString();
+        return receipt.keep({ id: uuid(), type: DELETE_ACCOUNT_OPERATION_TYPE, state: "PENDING", createdAt: at, updatedAt: at });
+      });
+    });
+    if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /** The companies that stop a deletion, in `(createdAt, id)` order: owned (any lifecycle but `DELETED`), and where the account is the only active admin. */
+  private deletionBlockers(state: ServerState, userId: string): { owned: string[]; lastAdmin: string[] } {
+    const ordered = [...state.tenants]
+      .filter((tenant) => tenant.lifecycle !== "DELETED")
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const owned = ordered.filter((tenant) => tenant.ownerId === userId).map((tenant) => tenant.id);
+    const lastAdmin = ordered
+      .filter((tenant) => {
+        const membership = state.memberships.find((item) => item.tenantId === tenant.id && item.userId === userId);
+        return (
+          membership?.role === "TENANT_ADMIN" &&
+          this.membershipState(state, tenant.id, userId) === "ACTIVE" &&
+          this.otherActiveAdmins(state, tenant.id, userId) === 0
+        );
+      })
+      .map((tenant) => tenant.id);
+    return { owned, lastAdmin };
+  }
+
+  /** Both commands' re-check (A151): an owner first, then the last active admin. */
+  private refuseDeletionBlockers(state: ServerState, userId: string): void {
+    const { owned, lastAdmin } = this.deletionBlockers(state, userId);
+    if (owned.length > 0) throw problem(409, "OWNER_MEMBERSHIP_PROTECTED", "The account owns a company");
+    if (lastAdmin.length > 0) throw problem(409, "LAST_ADMIN", "The account is the last active admin of a company");
+  }
+
+  private deletionPolicyReady(): boolean {
+    return this.hooks().accountDeletionPolicyReady !== false;
+  }
+
+  /**
+   * The account deleted (N3): every session revoked; every `ACTIVE` and
+   * `SUSPENDED` membership ended as a removal ends one (`removeMembership`);
+   * the pending invitations it sent anywhere, and those addressed to it,
+   * revoked; its own record — the TAS-527 password and address, its links and
+   * challenges — closed; and the tombstone, in this page's stores now and in
+   * every other's on its next operation.
+   */
+  private tombstone(state: ServerState, accounts: AccountsState, userId: string): void {
+    const now = this.now();
+    const email = this.accountStore.accountProfile(userId)?.email ?? null;
+    for (const session of state.sessions) if (session.userId === userId) session.revokedAt ??= now;
+    for (const membership of state.memberships) {
+      if (membership.userId !== userId || (membership.state !== "ACTIVE" && membership.state !== "SUSPENDED")) continue;
+      const tenant = state.tenants.find((item) => item.id === membership.tenantId);
+      if (tenant) this.removeMembership(state, tenant, membership);
+    }
+    for (const invitation of state.invitations) {
+      if (invitation.state !== "PENDING") continue;
+      if (invitation.createdBy !== userId && !sameInvitationEmail(invitation.email, email)) continue;
+      invitation.state = "REVOKED";
+      invitation.version += 1;
+      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
+      if (tenant) tenant.quotaVersion += 1;
+    }
+    for (const link of Object.values(accounts.recoveries)) if (link.userId === userId) link.usedAt ??= now;
+    for (const challenge of Object.values(accounts.challenges)) if (challenge.userId === userId) challenge.closedAt ??= now;
+    delete accounts.passwords[userId];
+    delete accounts.emails[userId];
+    accounts.deleted[userId] = now;
+    this.applyTombstone(userId);
   }
 
   /** The bearer of an account command: either web session, alive; then a `refuseNext` hook. */
@@ -3321,12 +3661,13 @@ export class MockTenantServer {
           recoveries: state.recoveries ?? {},
           challenges: state.challenges ?? {},
           receipts: state.receipts ?? {},
+          deleted: state.deleted ?? {},
         };
       }
     } catch {
       // falls through to an empty record
     }
-    return { v: 1, passwords: {}, emails: {}, recoveries: {}, challenges: {}, receipts: {} };
+    return { v: 1, passwords: {}, emails: {}, recoveries: {}, challenges: {}, receipts: {}, deleted: {} };
   }
 
   /** Read, change, write back — also when `run` throws, as `write` does: a wrong code still counts. */
@@ -3355,9 +3696,21 @@ export class MockTenantServer {
     for (const store of this.stores.values()) store.overrideAccountEmail(userId, email);
   }
 
-  /** Every confirmed address, from the shared record — another tab's change is read here on this tab's next operation. */
+  /** A deleted account, out of the account's store and every company store this page has built (TAS-508). */
+  private applyTombstone(userId: string): void {
+    this.accountStore.tombstoneAccount(userId);
+    for (const store of this.stores.values()) store.tombstoneAccount(userId);
+  }
+
+  /**
+   * Every confirmed address and (TAS-508) every deleted account, from the
+   * shared record — another tab's change is read here on this tab's next
+   * operation.
+   */
   private syncAccounts(): void {
-    for (const [userId, email] of Object.entries(this.readAccounts().emails)) this.applyEmail(userId, email);
+    const accounts = this.readAccounts();
+    for (const [userId, email] of Object.entries(accounts.emails)) this.applyEmail(userId, email);
+    for (const userId of Object.keys(accounts.deleted)) this.applyTombstone(userId);
   }
 
   /* ------------------------------------------- the company's work export (TAS-505) */
@@ -3900,8 +4253,11 @@ export class MockTenantServer {
       // Nina signs in here (the constructor's note) — and since TAS-501 she can
       // create a company and work in it, so every store knows her as ACTIVE.
       store.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
+      for (const account of Object.values(MOCK_COMPANIES_ACCOUNTS)) store.addCompaniesAccount(account);
       store.applyTenantSeed(TENANT_SEEDS[tenantId] ?? EMPTY_SEED);
-      for (const [userId, email] of Object.entries(this.readAccounts().emails)) store.overrideAccountEmail(userId, email);
+      const accounts = this.readAccounts();
+      for (const [userId, email] of Object.entries(accounts.emails)) store.overrideAccountEmail(userId, email);
+      for (const userId of Object.keys(accounts.deleted)) store.tombstoneAccount(userId);
       this.stores.set(tenantId, store);
     }
     return store;
@@ -3948,7 +4304,7 @@ export class MockTenantServer {
     }
     const seedAt = this.now();
     return {
-      v: 6,
+      v: 7,
       ...seedTenants(seedAt),
       activity: seedActivity(seedAt, (userId) => this.accountStore.accountProfile(userId)),
       lifetimeApplied: {},

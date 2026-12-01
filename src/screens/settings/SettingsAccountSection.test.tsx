@@ -52,6 +52,26 @@ const { fakeApi, state } = vi.hoisted(() => {
       state.changes.push({ currentPassword, newPassword, key });
       return next(() => Promise.resolve(undefined));
     },
+    // TAS-508: the deletion panel's read and the companies' names.
+    listTenants: async () => ({ items: [], nextCursor: null }),
+    getAccountDeletionPrerequisites: () => {
+      state.calls.push("getAccountDeletionPrerequisites");
+      return next(() =>
+        Promise.resolve({
+          allowed: true,
+          ownedTenantIds: [],
+          lastAdminTenantIds: [],
+          policyReady: true,
+          ownedTenantCount: "0",
+          lastAdminTenantCount: "0",
+          hasMore: false,
+        }),
+      );
+    },
+    createAccountDeletionChallenge: () => {
+      state.calls.push("createAccountDeletionChallenge");
+      return next(() => Promise.resolve({ challengeId: "d-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com" }));
+    },
   };
   return { fakeApi: api as unknown as TaskaApi, state };
 });
@@ -362,5 +382,56 @@ describe("the password change", () => {
     expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(screen.getByLabelText("Current password")).toHaveValue("");
+  });
+});
+
+describe("the danger zone (TAS-508, art-director R1, R2, R13)", () => {
+  const zone = () => document.querySelector(".settings-account-zone") as HTMLElement;
+
+  it("after the rows and their status: the sentence and «Delete account», with no read until it is pressed", async () => {
+    open();
+    await within(emailRow()).findByText("anna@example.com");
+    expect(within(zone()).getByText("Deleting your account removes you from every company you belong to and signs you out everywhere.")).toBeInTheDocument();
+    const status = document.querySelector(".settings-account-success") as HTMLElement;
+    // The status stays under the rows it reports on; the zone after it.
+    expect(status.compareDocumentPosition(zone()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(zone()).getByRole("button", { name: "Delete account" })).toBeInTheDocument();
+    expect(state.calls).toEqual(["getCurrentUser"]);
+  });
+
+  it("the panel replaces the zone's row, its h2 focused; Cancel gives focus back to the trigger; the other forms close it", async () => {
+    open();
+    await within(emailRow()).findByText("anna@example.com");
+    fireEvent.click(within(zone()).getByRole("button", { name: "Delete account" }));
+    const title = within(zone()).getByRole("heading", { level: 2, name: "Delete account" });
+    expect(title).toHaveFocus();
+    expect(within(zone()).queryByText(/^Deleting your account removes you/)).toBeNull();
+    expect(await within(zone()).findByRole("button", { name: "Send code" })).toBeInTheDocument();
+    expect(state.calls).toContain("getAccountDeletionPrerequisites");
+    fireEvent.click(within(zone()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(within(zone()).getByRole("button", { name: "Delete account" })).toHaveFocus());
+
+    // One form at a time: Change email closes the panel, and the panel closes Change email.
+    fireEvent.click(within(zone()).getByRole("button", { name: "Delete account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    expect(within(zone()).queryByRole("heading", { level: 2, name: "Delete account" })).toBeNull();
+    expect(screen.getByLabelText("New email")).toBeInTheDocument();
+    fireEvent.click(within(zone()).getByRole("button", { name: "Delete account" }));
+    expect(screen.queryByLabelText("New email")).toBeNull();
+  });
+
+  it("while Send code is out, the other triggers refuse — aria-disabled, nothing closes", async () => {
+    state.answers = [];
+    open();
+    await within(emailRow()).findByText("anna@example.com");
+    fireEvent.click(within(zone()).getByRole("button", { name: "Delete account" }));
+    const send = await within(zone()).findByRole("button", { name: "Send code" });
+    state.answers.push(() => new Promise(() => {}));
+    fireEvent.click(send);
+    const change = screen.getByRole("button", { name: "Change email" });
+    await waitFor(() => expect(change).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(change);
+    expect(screen.queryByLabelText("New email")).toBeNull();
+    expect(within(zone()).getByRole("heading", { level: 2, name: "Delete account" })).toBeInTheDocument();
   });
 });

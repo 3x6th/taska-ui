@@ -5082,3 +5082,35 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
   Export at 320), its rounded corner touching the screen edge — as §5.10 already accepted for Activity alone.
   `scroll-padding-inline: 12px` on the strip (its own inner padding) would leave a 12px gap. Optional (art-director note 1
   on the #150 merge, 2026-12-01). With Billing the strip reaches 652 at 320.
+
+### Left by TAS-508 build (account deletion, B2B blueprint `758f8fc6` = develop `d2d9a55d` for these routes, 2026-11-30)
+
+Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-508»; design §4.47.
+
+- **Sibling tabs after a deletion** land on `/login` with «Your session expired. Sign in to continue.» — say «signed out
+  because your account is being deleted» there needs a data-carrying signal beside `taska.webSession` (art-director N2).
+- **TAS-527's email and password rows have no door outside a company**, the gap `/delete-account` closes for deletion
+  (api-contract-guard B2, art-director N5).
+- **The code step's acknowledgement row** is 44 at ≤820 in CSS but no e2e probes it; only the blocked state's targets are probed.
+- **A lost deletion stays open for the life of the document** (any later unrepairable 401 lands on «couldn't confirm»);
+  revisit when A153 or A154 is answered.
+- **Telegram for the code** waits for A152 (a channels read); **the financial-documents contact** for A158.
+- **The «couldn't confirm» page carries no request id** — the deletion's last answered request id is what support would need
+  (api-contract-guard build note 1); add it as the page's reference line.
+- **No mock hook applies a deletion and then answers 5xx** — the «unknown but landed» branch is covered by unit tests only
+  (api-contract-guard NB1, optional part).
+- **«The server could not be reached» heads answered 408/5xx too** — the cause is wrong when the gateway did answer (its words
+  and id sit under it); art-director's call on «Taska couldn't confirm the result, so…» for the answered case (guard re-verdict
+  note 1).
+- **A sibling tab signing in as another account mid-deletion** — `/account-deleted` signs out the shared record, which is then the
+  other account's; sign out only if `currentAccountId()` still names the sender (guard re-verdict note 3, rare).
+- **TAS-527's email and password commands draw a 5xx as «not changed»** — the same deadline → 503 mapping (A160) makes that
+  unknown; reversible, so lower stakes (guard re-verdict note 2).
+- **Account deletion leaves no Activity entry.** The mock's deletion removes the person's memberships through
+  `removeMembership` and writes nothing to the company's activity log; the contract proposed on TAS-523 has no kind for an
+  account deleted or a member removed by it. Settle with TAS-523 / the backend (frontend-builder, TAS-508 merge, 2026-12-01).
+- **A deleted account's exports stay in the companies mock's `state.exports`** — unreachable (every route needs that
+  person's session) but never removed. Mock only (frontend-builder, TAS-508 merge).
+- **`CompanyExportSection.test.tsx` «a content refusal: §4.35's turn with the id…» flaked once in CI** (PR #139's run
+  46621148456 on 56e6b7f: `toHaveTextContent` on `null`, the test at 1038 ms — a 1 s `waitFor` under load); green in the
+  local gate on the same code and in main's run on fc150bd (same tree). Watch for a repeat; widen the wait if it recurs.

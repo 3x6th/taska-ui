@@ -8,6 +8,7 @@ import {
   recoveryCompleteBody,
   recoveryRequestBody,
   toAccountRevision,
+  toConfirmationChallenge,
   toDeliveryAcknowledgement,
   toEmailChangeChallenge,
   type DeliveryAcknowledgement,
@@ -18,6 +19,17 @@ import {
   type PasswordRecoveryCompleteBody,
   type PasswordRecoveryRequestBody,
 } from "./accountCredentials";
+import {
+  DeletionUnconfirmedError,
+  deleteAccountBody,
+  deletionChallengeBody,
+  toDeletionPrerequisites,
+  type AccountDeletionOperation,
+  type DeleteAccountBody,
+  type DeleteAccountOptions,
+  type DeletionChallengeBody,
+  type DeletionPrerequisites,
+} from "./accountDeletion";
 import { WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
@@ -115,6 +127,9 @@ import {
  *   switch, a closed company, a re-selected session, signing in and signing
  *   out; an answer for an older epoch — success or failure — becomes
  *   `WorkspaceClosedError`, and the older epoch's `AbortController` is aborted.
+ *   **One exception, `deleteAccount`** (TAS-508, B4): once sent, its 202 is
+ *   answered whatever the epoch did, and a refusal after a move is
+ *   `DeletionUnconfirmedError`, never `WorkspaceClosedError`.
  *   A request made while a transition is in flight waits for it, and is then
  *   refused without being sent if the epoch moved meanwhile.
  */
@@ -250,6 +265,20 @@ export interface B2bTransport {
   requestAccountEmailChange(bearer: string, body: EmailChangeStartBody, idempotencyKey: string): Promise<unknown>;
   /** `POST /account/email-changes/confirm` `{challengeId, code}` with WEB_GLOBAL; 204. */
   confirmAccountEmailChange(bearer: string, body: EmailChangeConfirmBody, idempotencyKey: string): Promise<void>;
+
+  /*
+   * Deleting the account (TAS-508), with WEB_GLOBAL: the two commands carry
+   * the caller's `Idempotency-Key`, each body the blueprint's fields exactly,
+   * in its order (`src/api/accountDeletion.ts`). No abort signal on the
+   * commands: an answer that left is never cut off by the tab moving on.
+   */
+
+  /** `GET /account/deletion-prerequisites` with WEB_GLOBAL; 200 `DeletionPrerequisites`. */
+  getAccountDeletionPrerequisites(bearer: string): Promise<unknown>;
+  /** `POST /account/deletion-challenges` `{channel}` with WEB_GLOBAL; 201 `ConfirmationChallenge`. */
+  createAccountDeletionChallenge(bearer: string, body: DeletionChallengeBody, idempotencyKey: string): Promise<unknown>;
+  /** `POST /account/deletion` `{challengeId, code, confirmed}` with WEB_GLOBAL; 202 `Operation`. */
+  deleteAccount(bearer: string, body: DeleteAccountBody, idempotencyKey: string): Promise<unknown>;
 
   /*
    * The company's work export (TAS-505), with that company's WEB_TENANT.
@@ -713,6 +742,11 @@ export class WebSessionClient {
   lastCompanyHint(): string | null {
     const account = this.readAccount();
     return account ? readLastCompany(this.local, account.userId) : null;
+  }
+
+  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
+  currentAccountId(): string | null {
+    return this.accountUserId;
   }
 
   /* -------------------------------------------------------------- companies */
@@ -1269,6 +1303,84 @@ export class WebSessionClient {
     const body = emailChangeConfirmBody(challengeId, code);
     await this.accountCommand((bearer) => this.transport.confirmAccountEmailChange(bearer, body, idempotencyKey));
     this.announceAccountChange();
+  }
+
+  /* ------------------------------------------- deleting the account (TAS-508) */
+
+  /*
+   * api-contract-guard's pre-build verdict B3, B4 and B7. The read and the
+   * challenge are ordinary account commands (`accountCommand`, `proof` as
+   * TAS-527): an account family that cannot be renewed signs every tab out.
+   * The deletion is not: from the moment it is sent, its answer is never
+   * discarded because the account's epoch moved — a 202 that arrives is
+   * answered — and whatever leaves the outcome unknown (a 401 the session
+   * cannot repair, a refused renewal, a moved epoch) rejects
+   * `DeletionUnconfirmedError`, with nobody signed out here: the screen signs
+   * this browser out on purpose, which is not an expiry.
+   */
+
+  /** `GET /account/deletion-prerequisites` with the account session; an answer that does not narrow is malformed (B7). */
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    const prerequisites = toDeletionPrerequisites(
+      await this.accountCommand((bearer) => this.transport.getAccountDeletionPrerequisites(bearer)),
+    );
+    if (prerequisites === null) throw new MalformedAnswerError();
+    return prerequisites;
+  }
+
+  /** `POST /account/deletion-challenges` `{channel: "EMAIL"}` with the account session; only a `DELETE_ACCOUNT` challenge is one. */
+  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
+    const body = deletionChallengeBody();
+    const challenge = toConfirmationChallenge(
+      await this.accountCommand((bearer) => this.transport.createAccountDeletionChallenge(bearer, body, idempotencyKey)),
+      "DELETE_ACCOUNT",
+    );
+    if (challenge === null) throw new MalformedAnswerError();
+    return challenge;
+  }
+
+  /**
+   * `POST /account/deletion` with the account session (B3, B4, build note 1).
+   * Before the send, a moved epoch or no account is `WorkspaceClosedError` —
+   * nothing left. After it: the 202's operation, or `null` for one that does
+   * not narrow — answered **whatever the epoch did meanwhile**. A refusal:
+   *
+   * - the epoch moved, or another account replaced this one —
+   *   `DeletionUnconfirmedError`;
+   * - after an unknown answer (`afterUnknown`), any 401 or a refused renewal —
+   *   `DeletionUnconfirmedError` too: the earlier press may have revoked the
+   *   very sessions this one goes with;
+   * - otherwise a 401 was a refusal at authentication, not the deletion's
+   *   outcome, and goes the account commands' way (TAS-527): a refused
+   *   renewal signs every tab out (`WorkspaceClosedError`); a 401 after a
+   *   renewal that succeeded (`proof`), or whose renewal got no answer, is
+   *   answered as it came;
+   * - anything else as it came.
+   */
+  async deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options: DeleteAccountOptions = {},
+  ): Promise<AccountDeletionOperation | null> {
+    const body = deleteAccountBody(challengeId, code);
+    const epoch = this.accountEpoch;
+    await this.settled();
+    if (epoch !== this.accountEpoch || this.readAccount() === null) throw new WorkspaceClosedError();
+    let answer: unknown;
+    try {
+      answer = await this.withAccount((bearer) => this.transport.deleteAccount(bearer, body, idempotencyKey), { proof: true });
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
+      if (error instanceof AccountGone) {
+        if (!error.refused || options.afterUnknown === true) throw new DeletionUnconfirmedError();
+        this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      if (apiErrorFacts(error).status === 401 && options.afterUnknown === true) throw new DeletionUnconfirmedError();
+      throw error;
+    }
+    return toTenantOperation(answer);
   }
 
   /**

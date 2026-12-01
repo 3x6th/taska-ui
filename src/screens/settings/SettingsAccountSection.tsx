@@ -9,9 +9,11 @@ import { useMutation } from "../../hooks/useMutation";
 import { usePressKeys } from "../../hooks/usePressKeys";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { FORGOT_PASSWORD_ROUTE } from "../../lib/recoveryLink";
+import { AccountDeletion } from "../AccountDeletion";
 import {
   CODE_HINT,
   DEAD_CODE_TEXT,
+  DELETION_ZONE_TEXT,
   EMAIL_CHANGED_TEXT,
   NEW_PASSWORD_HINT,
   PASSWORD_CHANGED_TEXT,
@@ -24,7 +26,8 @@ import {
 import { CredentialRefusal, PasswordField } from "../credentialFields";
 import type { ForgotPasswordState } from "../ForgotPasswordScreen";
 
-type Form = "email" | "password";
+/** The open form — one at a time (B10); since TAS-508 the deletion panel too (art-director R2). */
+type Form = "email" | "password" | "delete";
 
 /** Where focus goes once a form has given way to its trigger again (art-director B13). */
 interface Refocus {
@@ -59,6 +62,11 @@ const PASSWORD_FIELDS: readonly FormField[] = [
  *
  * No request of its own on first paint: the account is `["me"]`, which the
  * Settings shell has already asked for.
+ *
+ * Since TAS-508 the section ends in a danger zone (art-director R1, R2): a
+ * sentence and «Delete account», which opens the deletion panel in the zone's
+ * place — the body `/delete-account` draws too (`AccountDeletion`). Gated by
+ * nothing the company says (D249); its first read is made when it opens.
  */
 export function SettingsAccountSection() {
   const meQuery = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
@@ -70,10 +78,13 @@ export function SettingsAccountSection() {
   const [refocus, setRefocus] = useState<Refocus | null>(null);
   const emailTrigger = useRef<HTMLButtonElement>(null);
   const passwordTrigger = useRef<HTMLButtonElement>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const deleteHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     if (refocus === null) return;
-    const trigger = refocus.target === "email" ? emailTrigger.current : passwordTrigger.current;
+    const trigger =
+      refocus.target === "email" ? emailTrigger.current : refocus.target === "password" ? passwordTrigger.current : deleteTrigger.current;
     if (!trigger) return;
     if (!refocus.visible) {
       trigger.focus();
@@ -173,6 +184,30 @@ export function SettingsAccountSection() {
         <p className="settings-account-success" role="status">
           {success ? <span key={success.key}>{success.text}</span> : null}
         </p>
+        {/* The danger zone after the rows and their status (R1). */}
+        <div className="settings-account-zone">
+          {open !== "delete" ? (
+            <div className="company-leave-row">
+              <p className="company-leave-text">{DELETION_ZONE_TEXT}</p>
+              <button
+                aria-disabled={busy || undefined}
+                className="secondary-button compact-button settings-account-trigger"
+                onClick={() => openForm("delete")}
+                ref={deleteTrigger}
+                type="button"
+              >
+                Delete account
+              </button>
+            </div>
+          ) : (
+            <section aria-labelledby="settings-account-delete-title" className="deletion-panel">
+              <h2 className="settings-row-title deletion-title" id="settings-account-delete-title" ref={deleteHeading} tabIndex={-1}>
+                Delete account
+              </h2>
+              <AccountDeletion anchor={deleteHeading} onCancel={() => closeForm("delete", false)} onPending={setBusy} variant="panel" />
+            </section>
+          )}
+        </div>
       </div>
     </div>
   );

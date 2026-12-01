@@ -2322,8 +2322,8 @@ Everything below is the entry as it stood, in the past tense.
   404, a suspended membership closes its tab. Before TAS-316 and TAS-340 the flag is **unsafe**, not merely early:
   a gateway that issues tenant sessions but does not scope data routes would show the same projects in every
   company's tab, and the UI cannot tell.
-- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v6` since
-  TAS-524; `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
+- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v7` since
+  TAS-508 (the 2026-12-01 merge train); `v6` in TAS-524, `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
   narrows "The mock has a session flag but no session enforcement" for the flag-on build only.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `mockCompanies.ts`) — the
   mock's choices, not the blueprint's behaviour; each falls away with the ask named:
@@ -2585,6 +2585,103 @@ Everything below is the entry as it stood, in the past tense.
   password is not 401; an email change shows in a second tab.
 - **Removal:** delete with the flag, after the probe. Asks A98–A107 on TAS-327 (14534), TAS-477 (14535), TAS-479 (14536).
 
+### TAS-508: account deletion ships ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; the three routes and their schemas are
+  byte-identical at `a0499412` and at `d2d9a55d`, whose only change nearby is an optional `Problem.details` map this build does
+  not read; TAS-537 owns the re-pin; none in `openapi.yml`): `GET /api/v1/account/deletion-prerequisites`
+  (getAccountDeletionPrerequisites), `POST /api/v1/account/deletion-challenges` (createAccountDeletionChallenge),
+  `POST /api/v1/account/deletion` (deleteAccount) — TAS-461 and TAS-494, both To Do. Backend: proto messages only
+  (`docs/b2b/contracts/b2b.proto` 446, 1279–1291, 1614–1616) and the `ACCOUNT_DELETE` capability in `CapabilityEvaluator`; no
+  controller or service.
+- **Observed (2026-11-20, no token):** all three 404 «No static resource» — prerequisites
+  `433c3ef0-7207-48fb-b68f-604f9fa84e6b`, challenges `5ff4f84e-370b-4230-9ae4-0ebec5579b63`, deletion
+  `aa920ad7-2b6a-4645-881b-8b0a95b93916`; control `GET /users/me` 401 `05e778be-9694-4400-b7ac-c12cce599ee7`. api-contract-guard's
+  own probe the same evening: `40c56b4b-f939-4f99-b984-2d5b7e0f2f30`, `5da6819e-21d6-4fa1-a9c7-b0539f6d64da`,
+  `68f1df22-b716-477e-aa52-1db4576ce372`; control `d0fc3fa8-031f-4266-922c-ad0c86072dbe`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off: no zone in Settings › Account, no link on `/companies`,
+  `/delete-account` and `/account-deleted` fall to `*`, no request; both implementations refuse the three methods without one.
+- **Not delivered, because the blueprint has no way to it:** the code by Telegram (A152 — no read says which channels exist,
+  and the only Telegram link the product has is a company's notification setting; the body is always `{channel: "EMAIL"}`);
+  the story's «agreed path to financial documents» (A158 — contracts §10 names only the internal operator CLI of TAS-482;
+  the UI states the facts and names no contact); the operation's later states (no route reads an account operation, and the
+  session is gone); «Deleted user» in history is TAS-529 (PR #140), not this branch.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - The read is narrowed whole: `allowed` and `policyReady` booleans, both id lists arrays, both counts decimal strings;
+    anything else is a failed read. The client never computes `allowed`: it continues only on `allowed === true`,
+    `policyReady === true` and both counts `"0"`; zero counts beside a non-empty sample are a refusal. `hasMore` is one flag
+    for both lists and is not used to say which was cut.
+  - Company names are a join of two published reads (TAS-512 precedent): the account's companies list (`useCompanies`), read
+    in parallel with the prerequisites; never a read per id; «and N more» = the count − the rows shown (A157). No owned
+    company is called FREE: the rule is stated once, statically (A156).
+  - Blocker refusals on either command: 409 `OWNER_MEMBERSHIP_PROTECTED` (access-control.md:113, `CapabilityEvaluator`
+    558–561) and 409 `LAST_ADMIN` → «something changed since Taska checked» and a fresh read (A151); 409 `INVALID_STATE` →
+    neutral words and a fresh read, never «not deleted» (it may mean a deletion under way, A155); 409 `IDEMPOTENCY_CONFLICT` →
+    the generic refusal, a new key next press.
+  - Codes (A150): violations by exact field name; 422 `CONFIRMATION_EXPIRED` and 404 → dead code, start over; any other 422
+    (`CONFIRMATION_REQUIRED` may be the wrong-code answer, access-control.md:115) → the generic refusal with the step live.
+    A 201 whose `purpose` is not `DELETE_ACCOUNT` is malformed: «couldn't be read», never «no code was sent», a new key next.
+  - The 202 (A153): any state but `FAILED`, an unknown one, and a body that does not narrow → this tab signs out locally and
+    shows `/account-deleted` from a module-level holder (not router state, which survives a reload); the words are «being
+    deleted / started», never «deleted»; `FAILED` → not deleted, no sign-out, a fresh read. `Operation.type` is never read.
+  - Unknown outcomes (A154, A160): on Delete account an answer with no HTTP status, a 408, or any 5xx but 503
+    `POLICY_NOT_CONFIGURED` is unknown — the gateway maps a gRPC deadline to 503 `DEPENDENCY_UNAVAILABLE`
+    (`RestErrorMapper.java:25-26`), so it may come after the command was accepted (README §7). It is drawn «may or may not
+    have been deleted» with the server's words and id when there was an answer, never «not deleted»; the code step stays and
+    the next press sends the same key and body. After an unknown answer only 400, 404, 409, 422 and 503
+    `POLICY_NOT_CONFIGURED` are definite; 403, 408, 429 and 5xx keep it unknown. Send code follows the same unknown rule
+    («may or may not have been sent», same key). From send until the page shows, a deleteAccount answer is never discarded
+    because the account epoch moved — a 202 that arrives is honoured. The «couldn't confirm» variant comes only after an
+    epoch move, an account replaced, any 401 or refused renewal after an unknown answer, or an expiry while an unknown
+    deletion of the same account is open. A first-press 401 (nothing unknown before it, epoch unchanged) was refused at
+    authentication and takes the account commands' path: a refused renewal signs every tab out, a 401 after a good renewal
+    is «not deleted» with its id. The unknown deletion stays open until a definite answer, an outcome, a deliberate log out
+    or the tab's account changing to another; an expiry that arrives while the deletion is in flight is held back and, when
+    the send ends with no outcome (202 `FAILED`, a definite refusal, nothing sent), handed back to the ordinary expiry path.
+  - `policyReady: false` → «Taska can't delete accounts yet» before any blocker, and 503 `POLICY_NOT_CONFIGURED` on either
+    command the same way (contracts §10).
+  - Retention words follow ES_V1 literally: active copies within 30 days; backups deleted within 35 days **of being made**
+    (A159: a backup taken late still holds the profile); invoices and payment records and anything under a legal hold are
+    kept separately and are not deleted with the account; they are released only after Taska verifies who is asking.
+  - The account-scope door `/delete-account` (from `/companies`) runs the same three calls with the account session, so a
+    reader with no company, or only suspended or closed ones, can reach deletion (WEB_ACCOUNT has no company gate; D249).
+  - Sibling tabs reach `/login` through the existing session channel and its «Your session expired» note; no signal says why.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the server record goes to `taska.mockServer.v7` for
+  the new seed (v6 on its own branch; main had reached v6 with TAS-524 by the 2026-12-01 merge train); the TAS-527 accounts store `taska.mockAccounts.v1` gains `deleted` and a challenge `purpose`, tolerant of old
+  records):
+  - Who blocks: the owner of a company in any lifecycle but DELETED (A156); the only ACTIVE TENANT_ADMIN of a non-DELETED
+    company. Ids in (createdAt, id) order, a sample of at most 1000, `hasMore` when either list exceeds it.
+  - Both commands re-check: owner → 409 `OWNER_MEMBERSHIP_PROTECTED` first, then 409 `LAST_ADMIN`; a blocker 409 leaves the
+    challenge open.
+  - Policy: provisioned unless the hook `accountDeletionPolicyReady: false` (then `policyReady: false` and 503
+    `POLICY_NOT_CONFIGURED` on both commands); `accountDeletionAllowed: false` gives `allowed: false` with zero counts — the
+    only way to reach that state.
+  - Channel: EMAIL to the account's own address (mailbox kind `ACCOUNT_DELETION_CODE`); TELEGRAM → 409 `INVALID_STATE`
+    always; any other value → 400 violation on `channel`.
+  - Codes: wrong → 400 violation `code` `MISMATCH`; the fifth wrong code or one past 10 minutes → 422 `CONFIRMATION_EXPIRED`;
+    unknown, used, superseded or another purpose's challenge → 404 `RESOURCE_NOT_FOUND`; `confirmed !== true` → 400 violation
+    on `confirmed`. A challenge stores its purpose; one without a purpose reads as `CHANGE_EMAIL`; a new challenge
+    supersedes only its own purpose — a TAS-527 email code never deletes, a deletion code never changes the email.
+  - Order on deleteAccount: session (with `refuseNext`), key and receipt, body, policy, challenge, code, blockers. On the
+    challenge: body, policy, blockers, then the channel.
+  - 202 `{id, type: "deleteAccount", state: "PENDING", createdAt = updatedAt}`; no later state anywhere. At the 202 the
+    account is tombstoned and every session revoked, so a same-key replay is 401 `TOKEN_REVOKED` (the session is checked
+    before the receipt).
+  - The tombstone: ACTIVE and SUSPENDED memberships end as a removal does (seat freed, company sessions, invitations sent,
+    project rows, assignments); pending invitations sent by or to the account revoked; TAS-527's password, links and
+    challenges closed; the store user turns `BLOCKED` (out of the directory) and its address becomes
+    `deleted-{id}@tombstone.invalid`, so the old address signs in as an unknown one and sign-up may reuse it; companies,
+    projects, issues and comments stay; the old name in history is the mock's, not the server's (TAS-529).
+  - Fixtures: Dana Novak (`dana@example.com`, companies build only), a MEMBER of Pied Piper (paid Team plan, owner and only
+    admin Mark, one project PIP with one issue assigned to Dana) — the one seeded account that can delete with a company;
+    Nina (no companies) deletes from `/delete-account`; Anna stays blocked. `refuseNext`, `delayMs`, `loseAnswer` on all three.
+- **Turning the flag on** needs TAS-461 and TAS-494 deployed, A151, A153, A154 and A160 answered, and TAS-529 (PR #140)
+  merged for «shown as from a deleted user». Probe: the read for an owner, a
+  last admin and a plain member; a wrong, an expired and an email-change code refused; a same-key replay after a lost answer;
+  sessions dead in every tab and company after the 202; the address reusable for sign-up.
+- **Removal:** delete with the flag, after the probe. Asks A150–A153 and A155–A159 on TAS-461 (comment 15119), A154 on TAS-494
+  (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
+
 ### TAS-512: the company plan, usage and the explanation of restrictions ship ahead of the gateway, on the B2B blueprint
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; none of its B2B routes is in the gateway contract at `a0499412`):
@@ -2771,7 +2868,7 @@ Everything below is the entry as it stood, in the past tense.
   failed (`refetchFailedOnFocus`) and only while no «Show more» page is appended, never when it loaded, so the pages
   «Show more» added are dropped only by an entry,
   «Try again», «Start again» or a change of filter.
-- **Mock answers** (`MockTenantServer.ts`, `taska.mockServer.v6`) — the mock's choices; each falls away with TAS-523:
+- **Mock answers** (`MockTenantServer.ts`, `taska.mockServer.v6` when it landed; v7 since TAS-508) — the mock's choices; each falls away with TAS-523:
   the invitations list's check order (TAS-502 `ADMIN_READ`; no restriction refuses it; PROVISIONING 409); a keyset
   cursor on (`createdAt`, the mock's sequence) bound to the reader, the company and the filters, without the 15-minute
   expiry; ties broken by that sequence, not by `id`; names snapshotted at write; Mark (GLOBAL_ADMIN, not a member)
@@ -2867,8 +2964,8 @@ Everything below is the entry as it stood, in the past tense.
   (`api-gateway/src/main/resources/application.yml:79`). Still so for `export.*` at `d2d9a55d`: TAS-542 added only
   `pat.create` to the company answer (`TenantCapabilities.companyActions()`, the gateway's `known` set) and
   `disabledFlags` to the capability.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train —
-  Export bumps nothing: the export store is additive and absent reads as empty; a v6 record missing a required store reseeds):
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train, v7 since TAS-508 —
+  Export bumps nothing: the export store is additive and absent reads as empty; a record missing a required store reseeds):
   - Order for all three: session (401), WEB_GLOBAL 400 `TENANT_REQUIRED`, `refuseNext`, a non-UUID id 400, another
     company 403 `TENANT_MISMATCH`, missing or DELETED 404 `TENANT_NOT_FOUND`, PROVISIONING or closed 409 `INVALID_STATE`
     (outside get/download's listed answers), caller ACTIVE 403 `MEMBERSHIP_INACTIVE`; then create — content gate,
