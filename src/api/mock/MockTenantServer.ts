@@ -570,7 +570,7 @@ interface ServerState {
   taskLifetime: Record<string, { tenantId: string; count: number }>;
   /** The `taskLifetime` hook's values already applied, by project — one value is applied once. */
   lifetimeApplied: Record<string, number>;
-  /** TAS-505: every company's work exports. Absent from a v5 record written before it — read as empty. */
+  /** TAS-505: every company's work exports. Absent from a v6 record written before Export (TAS-524's v6; Export bumps nothing) — read as empty. */
   exports: StoredExport[];
   /**
    * TAS-505: the creates' receipts — **durable**, `{actor}:{tenantId}:{key}`:
@@ -584,6 +584,41 @@ interface ServerState {
 
 /** The record as stored: the two TAS-505 stores are additive, so a v6 record written before them (TAS-524's) lacks both. */
 type StoredState = Omit<ServerState, "exports" | "exportReceipts"> & Partial<Pick<ServerState, "exports" | "exportReceipts">>;
+
+/**
+ * Every store a v6 record must carry, by shape — all of them were in the v6
+ * record from TAS-524's first write, so a record under the same key that lacks
+ * one, or holds it in another shape, was written by another branch's build
+ * (api-contract-guard, merge train) and is read as absent: reseeded. Keyed by
+ * the type, so a store added to `ServerState` cannot be left out of the
+ * check. The two TAS-505 stores are additive and read as empty instead.
+ */
+const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "exportReceipts">, "array" | "record"> = {
+  tenants: "array",
+  memberships: "array",
+  sessions: "array",
+  access: "record",
+  refresh: "record",
+  receipts: "record",
+  freeLedger: "record",
+  operations: "array",
+  creations: "record",
+  cancels: "record",
+  invitations: "array",
+  memberReceipts: "record",
+  cleared: "array",
+  taskLifetime: "record",
+  lifetimeApplied: "record",
+  activity: "array",
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A parsed record is this version's only when it is v6 and every required store is there in its shape. */
+function isStoredState(parsed: unknown): parsed is StoredState {
+  if (!isPlainRecord(parsed) || parsed.v !== 6) return false;
+  return Object.entries(REQUIRED_STORES).every(([store, shape]) => (shape === "array" ? Array.isArray(parsed[store]) : isPlainRecord(parsed[store])));
+}
 
 /**
  * A refusal as the blueprint's gateway answers one: an HTTP status and a
@@ -3413,12 +3448,12 @@ export class MockTenantServer {
     try {
       const raw = this.storage.getItem(MOCK_SERVER_KEY);
       if (raw !== null) {
-        const parsed = JSON.parse(raw) as StoredState;
-        if (parsed && parsed.v === 6 && Array.isArray(parsed.tenants)) {
+        const parsed: unknown = JSON.parse(raw);
+        if (isStoredState(parsed)) {
           return {
             ...parsed,
             exports: Array.isArray(parsed.exports) ? parsed.exports : [],
-            exportReceipts: typeof parsed.exportReceipts === "object" && parsed.exportReceipts !== null ? parsed.exportReceipts : {},
+            exportReceipts: isPlainRecord(parsed.exportReceipts) ? parsed.exportReceipts : {},
           };
         }
       }

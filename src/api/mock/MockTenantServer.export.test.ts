@@ -94,6 +94,42 @@ describe("the routes", () => {
     expect(storedExports(local)).toHaveLength(1);
     expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(6);
   });
+
+  it("a v6 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
+    const cases: ReadonlyArray<readonly [string | null, unknown]> = [
+      [null, undefined],
+      ["activity", undefined],
+      ["activity", {}],
+      ["memberships", undefined],
+      ["access", []],
+      ["lifetimeApplied", null],
+    ];
+    for (const [store, value] of cases) {
+      const { local } = browser();
+      await raw(local, "anna@example.com");
+      // A record in every other respect this version's — marked by a renamed company and a stray export — so only `store` decides; the control (`null`) changes none and is kept.
+      edit(local, (state) => {
+        const record = state as unknown as Record<string, unknown> & { tenants: Array<{ id: string; name: string }> };
+        record.tenants.find((tenant) => tenant.id === NW)!.name = "Foreign";
+        record.exports = [{ id: "foreign-export" }];
+        if (store === null) return;
+        if (value === undefined) delete record[store];
+        else record[store] = value;
+      });
+      const label = store ?? "control";
+      await raw(local, "anna@example.com");
+      const saved = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
+      const name = (saved.tenants as Array<{ id: string; name: string }>).find((tenant) => tenant.id === NW)?.name;
+      if (store === null) {
+        expect(name, label).toBe("Foreign");
+        expect(saved.exports, label).toEqual([{ id: "foreign-export" }]);
+        continue;
+      }
+      expect(name, label).not.toBe("Foreign");
+      expect(Array.isArray(saved.activity) && saved.activity.length > 0, label).toBe(true);
+      expect(saved.exports, label).toEqual([]);
+    }
+  });
 });
 
 describe("the order of checks (ruling 9)", () => {
