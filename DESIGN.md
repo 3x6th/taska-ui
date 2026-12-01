@@ -3106,9 +3106,10 @@ recognize»; `?logout` — своя карточка «You’re signed out of Ta
 Список `ul`, `aria-label="Companies"`, `margin-top:14; gap:2`. Подвал — линия `1px --border`,
 `margin-top:16; padding-top:14` (рецепт §4.11, без второй поверхности); по центру `.auth-hint` 11.5
 `--fg-2` «Signed in as {email}» (адрес целиком, `overflow-wrap:anywhere`) и под ним ряд ghost-кнопок
-(32, 12.5/550 `--fg-2` — рецепт «Use a different email» §4.31, `.auth-ghost`), `gap:8`: ссылка «Tokens
-and apps» (`/account`, §4.45) и «Log out» — на всех состояниях экрана (TAS-509; 115.2 + 63.3 в один ряд
-и на 320). Строка «Signed in as» занимает своё
+(32, 12.5/550 `--fg-2` — рецепт «Use a different email» §4.31, `.auth-ghost`), ряд `display:flex; flex-wrap:wrap;
+justify-content:center; gap:8`: ссылка «Tokens and apps» (`/account`, §4.45) · «Log out» · ссылка «Delete account»
+(§4.47) — на всех состояниях экрана (TAS-509, TAS-508; 115.2 + 63.3 + 106.3 + 16 = 300.8 — один ряд при 1440, при 390
+и 320 «Delete account» уходит вторым рядом по центру; решение art-director 2026-12-01, поезд слияния). Строка «Signed in as» занимает своё
 место с первого кадра (пустая, пока адрес не известен), чтобы карточка не подпрыгивала после входа.
 
 **Строка** — `<a href="/c/{companyId}/projects">` у **каждой** компании списка: входить или нет,
@@ -3160,7 +3161,7 @@ inside a company. Create one, or ask a company admin to invite you.» Подва
 `Plus` 15 `--fg-2` и 13/550 `--fg-2`, на hover — `--fg`. Вне `ul`: это не компания, и счёт списка её
 не включает; `margin-top:2`. Первая группа пуста (только закрытые) — вместо строки primary «Create a
 company» во всю ширину, 39, `margin-top:14`, как в «Нет компаний». Tab: строки → Create a company →
-Tokens and apps → Log out → тема.
+Tokens and apps → Log out → Delete account → тема.
 
 **Загрузка** (экран открыт первым — перезагрузка `/companies`, чистая вкладка): одна строка 13/400
 `--fg-2` по центру, `role="status"`, «Loading your companies»; без спиннера и скелетона — число
@@ -3174,7 +3175,7 @@ Tokens and apps → Log out → тема.
 никогда не «нет компаний».
 
 **Фокус.** После входа и изнутри приложения — на `h1` (исключение 4 §7); первым экраном вкладки —
-не ставится. Tab: строки → «Tokens and apps» → «Log out» → тема.
+не ставится. Tab: строки → «Tokens and apps» → «Log out» → «Delete account» → тема.
 
 **Что ещё меняет сборка B2B** (api-contract-guard §2, B8): на `/login` нет кнопок провайдеров (§4.31)
 — вход через провайдера в B2B контракт ещё не описал; в Settings → Access tokens (§5.9) «Create token»
@@ -4159,7 +4160,7 @@ B1). Settings внутри компании не повторяют: там де
 
 **Как попасть.** На `/companies` во всех состояниях (список, нет компаний, первая группа пуста, отказ
 чтения) — ряд ghost-кнопок подвала: «Tokens and apps» (`<a href="/account">`, клик с модификатором —
-новая вкладка) и «Log out» (§4.33). Из Settings и меню профиля ссылки нет: внутри компании Settings и
+новая вкладка), «Log out» и «Delete account» (§4.47) — порядок по §4.33. Из Settings и меню профиля ссылки нет: внутри компании Settings и
 так перечисляют все токены и подключения.
 
 **Анатомия.** `h1.auth-title` «Tokens and apps» 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access

@@ -5242,3 +5242,16 @@ into the fix round.
 - **Adopting TAS-542** (per-company Disconnect, `pat.create` from capabilities, `details.limit`, `tokenPrefix` /
   `lastUsedAt` from the create answer) is a frontend story of its own; what changes is listed in API-DIVERGENCE
   «TAS-509» («TAS-542 merged … not taken in it»).
+- **Outside-company account surface: two doors.** `/companies` has «Tokens and apps» (`/account`, TAS-509) and «Delete
+  account» (`/delete-account`, TAS-508). art-director 2026-12-01 (#148 merge): keep both for now; fold `/delete-account`
+  into `/account` as an «Account» hub (Tokens and apps rows + the §4.47 zone, recipe 1), footer back to two ghosts
+  «Account» · «Log out», when a third account-scope item (e.g. email/password outside a company) appears.
+- **`MockTenantServer.listTenants` never calls `takeRefusal`**, so `/companies`' read failure is reachable only in unit
+  tests. Honour `refuseNext` / `loseAnswer` there so the browser and e2e reach it (art-director, #148 merge).
+- **Stale `tenantId` comments:** `RestTaskaApi.ts` ~1395 and the `AccessToken.tenantId` doc in `src/domain/types.ts`
+  ~2178 say neither DTO declares `tenantId`; the vendored `openapi.yml` (d2d9a55d) declares a nullable `tenantId` on
+  `ConnectedAppDto` and `PersonalAccessTokenDto` and `?tenantId` on DELETE (TAS-542, not taken; release-reviewer, #148).
+- **Connected apps: a non-array `items` with `available: true` reads as a confident «No apps are connected yet.»** The
+  contract requires `items`; acceptable, noted (release-reviewer, #148 merge).
+- **Legacy connected-apps list keys:** if the d2d9a55d gateway sends one row per (app, company) to a flag-off build, the
+  list has duplicate React keys — as on main before #148 (release-reviewer).
