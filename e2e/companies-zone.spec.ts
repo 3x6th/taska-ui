@@ -206,7 +206,8 @@ test("Settings keeps only the reader's own sections — no «Company» group —
   await inCompany(page, "Northwind", COMPANY.northwind);
   await page.goto(companyPath(COMPANY.northwind, "/settings/profile"));
   const rail = page.getByRole("navigation", { name: "Settings" });
-  await expect(rail.getByRole("link")).toHaveText(["My profile", "Access tokens", "Connected apps", "Appearance", "Back to projects"]);
+  // «Account» (TAS-527) is the reader's own, second, in this build only.
+  await expect(rail.getByRole("link")).toHaveText(["My profile", "Account", "Access tokens", "Connected apps", "Appearance", "Back to projects"]);
   await expect(rail.getByRole("group")).toHaveCount(0);
   await expect(rail.getByText("Company", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);

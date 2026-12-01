@@ -30,6 +30,8 @@ const { fakeApi, rail } = vi.hoisted(() => {
   const known: Record<string, unknown> = {
     hasSession: () => true,
     onSessionExpired: () => () => {},
+    // TAS-527: the app and the gate listen for the account's own changes.
+    onAccountChanged: () => () => {},
     enterCompany: async () => undefined,
     settleWorkspace: async () => workspace,
     lastCompanyHint: () => null,
@@ -202,12 +204,13 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     }
   });
 
-  it("leaves Settings with the reader's four sections and no «Company» group (B2)", async () => {
+  it("leaves Settings with the reader's own sections — «Account» (TAS-527) second — and no «Company» group (B2)", async () => {
     renderInCompany("/settings/profile");
 
     const rail = await screen.findByRole("navigation", { name: "Settings" });
     expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual([
       "My profile",
+      "Account",
       "Access tokens",
       "Connected apps",
       "Appearance",
