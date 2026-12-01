@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MismatchedApprovalError } from "../lib/connectRequest";
 import { MemoryStorage } from "../test/memoryStorage";
-import { WorkspaceClosedError, refusalReasons } from "./errors";
+import { TenancyUnavailableError, WorkspaceClosedError, refusalReasons } from "./errors";
 import { LAST_COMPANY_KEY } from "../lib/lastCompany";
 import {
   LEGACY_ACCESS_TOKEN_KEY,
@@ -25,6 +26,7 @@ import { TENANT_CREATION_KEY } from "./tenantCreation";
 const USER = "user-a";
 const NORTHWIND = "tenant-northwind";
 const GLOBEX = "tenant-globex";
+const GRANT = "3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
 
 /** A refusal shaped as both implementations throw one: an HTTP status and the Problem's fields. */
 const refusal = (status: number, code: string, reasons: string[] = []) =>
@@ -140,6 +142,15 @@ function fakeTransport() {
     createTenantPersonalToken: vi.fn<B2bTransport["createTenantPersonalToken"]>(async (_bearer, body) => ({
       metadata: { id: "pat-1", tenantId: body.tenantId, name: body.name, scopes: body.scopes, createdAt: "2026-11-20T10:00:00Z", expiresAt: "2026-12-20T10:00:00Z", revoked: false },
       secret: "tsk_pat_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG",
+    })),
+    // TAS-544: the service's answer — the state as Java's URLEncoder writes it, `~` as `%7E`.
+    approveTenantOAuthGrant: vi.fn<B2bTransport["approveTenantOAuthGrant"]>(async (_bearer, body) => ({
+      body: {
+        grantId: GRANT,
+        redirectPath: `/consent?state=${encodeURIComponent(body.authorizationRequestId).replace(/~/g, "%7E")}&tenant_grant=${GRANT}`,
+        tenantId: body.tenantId,
+      },
+      requestId: "rid-201",
     })),
   };
 }
@@ -1475,5 +1486,94 @@ describe("the company's name, owner and pause (TAS-504, api-contract-guard §1)"
     expect(closed).toEqual([]);
     expect(restricted).toEqual([]);
     expect(client.currentWorkspace()?.tenantSessionId).toBe("ts-1");
+  });
+});
+
+describe("an app's connection approved for one company (TAS-544, api-contract-guard ruling 1)", () => {
+  const ORIGIN = "https://oauth.example";
+  const STATE = "Kx7~state";
+  const input = { clientId: "https://claude.ai/oauth/client", scopes: ["read", "write"] as const, authorizationRequestId: STATE };
+  const KEY = "8c3e2a10-5b4d-4f6e-9a7b-1c2d3e4f5a6b";
+
+  async function inNorthwind() {
+    vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", ORIGIN);
+    const local = new MemoryStorage();
+    signedIn(local);
+    const tab = openTab({ local });
+    await tab.client.enterCompany(NORTHWIND);
+    return tab;
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends the body in the blueprint's order with approved true, the key, and the company session; the checked answer back", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).resolves.toEqual({
+      grantId: GRANT,
+      tenantId: NORTHWIND,
+      redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`,
+    });
+    const [bearer, body, key] = transport.approveTenantOAuthGrant.mock.calls[0];
+    expect(bearer).toBe("t1-access");
+    expect(key).toBe(KEY);
+    expect(JSON.stringify(body)).toBe(
+      `{"clientId":"https://claude.ai/oauth/client","tenantId":"${NORTHWIND}","scopes":["read","write"],"authorizationRequestId":"${STATE}","approved":true}`,
+    );
+  });
+
+  it("a 401 renews the company session and sends the same key and bytes again", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.approveTenantOAuthGrant.mockImplementationOnce(async () => {
+      throw refusal(401, "AUTHENTICATION_REQUIRED");
+    });
+    await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).resolves.toMatchObject({ grantId: GRANT });
+    const calls = transport.approveTenantOAuthGrant.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls.map(([bearer]) => bearer)).toEqual(["t1-access", "rts-1-access"]);
+    expect(calls.map(([, , key]) => key)).toEqual([KEY, KEY]);
+    expect(JSON.stringify(calls[1][1])).toBe(JSON.stringify(calls[0][1]));
+  });
+
+  it("a tab not holding that company, and a build without the origin, send nothing", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.approveTenantOAuthGrant(GLOBEX, input, KEY)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", "https://oauth.example/consent");
+    await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    expect(transport.approveTenantOAuthGrant).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another company", { tenantId: GLOBEX }],
+    ["another state", { redirectPath: `/consent?state=other&tenant_grant=${GRANT}` }],
+    ["another origin", { redirectPath: `//evil.example/consent?state=${STATE}&tenant_grant=${GRANT}` }],
+    ["a grant that is not a UUID", { grantId: "g-1", redirectPath: `/consent?state=${STATE}&tenant_grant=g-1` }],
+  ])("a 201 naming %s rejects MismatchedApprovalError with its request id, and nothing of the answer", async (_name, change) => {
+    const { client, transport } = await inNorthwind();
+    transport.approveTenantOAuthGrant.mockImplementationOnce(async (_bearer, body) => ({
+      body: { grantId: GRANT, redirectPath: `/consent?state=${body.authorizationRequestId}&tenant_grant=${GRANT}`, tenantId: body.tenantId, ...change },
+      requestId: "rid-201",
+    }));
+    const error = await client.approveTenantOAuthGrant(NORTHWIND, input, KEY).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(MismatchedApprovalError);
+    expect((error as MismatchedApprovalError).requestId).toBe("rid-201");
+    expect(JSON.stringify(error)).not.toContain(STATE);
+    // A write: the company stays the tab's.
+    expect(client.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+
+  it("CAPABILITY_DISABLED rejects the call only; MEMBERSHIP_INACTIVE closes the company and says so", async () => {
+    const { client, transport } = await inNorthwind();
+    const closed: WorkspaceClosedEvent[] = [];
+    client.onWorkspaceClosed((event) => closed.push(event));
+    transport.approveTenantOAuthGrant.mockImplementationOnce(async () => {
+      throw Object.assign(refusal(403, "CAPABILITY_DISABLED"), { details: { disabledFlags: "FREE_MCP" } });
+    });
+    await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toMatchObject({ code: "CAPABILITY_DISABLED" });
+    expect(closed).toEqual([]);
+    transport.approveTenantOAuthGrant.mockImplementationOnce(async () => {
+      throw refusal(403, "MEMBERSHIP_INACTIVE");
+    });
+    await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(closed.map((event) => [event.reason, event.requestId])).toEqual([["MEMBERSHIP_INACTIVE", "rid-MEMBERSHIP_INACTIVE"]]);
   });
 });

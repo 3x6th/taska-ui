@@ -15,6 +15,8 @@ import { ProviderChoices } from "../components/ProviderChoices";
 import { useAuthMethods } from "../hooks/useAuthMethods";
 import { formatLockDeadline, lockedUntilOf } from "../lib/accountLock";
 import { COMPANIES_ROUTE, chooseCompanyRoute, refusedThisVisit, tenantsQueryOptions } from "../lib/companies";
+import { CONNECT_ROUTE } from "../lib/connectRequest";
+import type { ConnectRouteState } from "./ConnectScreen";
 import type { Tenant } from "../api/tenants";
 import { displayNameProblem, trimDisplayName } from "../lib/displayName";
 import {
@@ -467,6 +469,9 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
           queryClient.fetchQuery(tenantsQueryOptions(taskaApi)).catch(() => null),
         ]);
         queryClient.setQueryData(["me"], me);
+        // `/connect` first, whatever the list did (§4.33 «Когда», TAS-544): a
+        // failed read is the step's own to say.
+        if (from === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
         if (tenants === null) return { picker: from ?? null };
         const choice = chooseCompanyRoute({
           remembered: from ?? null,
@@ -515,8 +520,14 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
       }
       if (outcome === "adminCode") return;
       if (typeof outcome === "object") {
-        // A company that has never opened continues in this card (TAS-501, §3).
-        if ("route" in outcome) companies?.go(outcome.route, { replace: true, state: { continuedShell: true } });
+        // A company that has never opened continues in this card (TAS-501, §3);
+        // so does the step choosing an app's company, told it follows a sign-in (§4.51).
+        if ("route" in outcome) {
+          companies?.go(outcome.route, {
+            replace: true,
+            state: outcome.route === CONNECT_ROUTE ? ({ continuedShell: true, afterSignIn: true } satisfies ConnectRouteState) : { continuedShell: true },
+          });
+        }
         else navigate(COMPANIES_ROUTE, { replace: true, state: { from: outcome.picker, afterSignIn: true } });
         return;
       }

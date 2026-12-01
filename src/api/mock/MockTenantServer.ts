@@ -1,5 +1,5 @@
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
-import { apiErrorFacts, type FieldViolation } from "../errors";
+import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import {
   isKnownMembershipRole,
@@ -12,7 +12,7 @@ import {
   type ListCompanyPageParams,
 } from "../tenantMembers";
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
-import type { B2bTransport, TenantPersonalTokenBody } from "../webSession";
+import type { B2bTransport, TenantOAuthConsentBody, TenantPersonalTokenBody } from "../webSession";
 import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed } from "./MockTaskaApi";
 
 /*
@@ -24,7 +24,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v6`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v7`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -33,10 +33,13 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * kinds it is over and every project's lifetime issue counter, and since
  * TAS-509 every account's personal access tokens (metadata only — the
  * company each names and its shown prefix, **never the secret or a hash of
- * it**) and app connections — read and written on every operation, so a
- * second tab — or a duplicated one — meets the same server. (v1 was TAS-500's,
- * v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's; each bump re-seeds,
- * signing every mock account out once.)
+ * it**) and app connections, and since TAS-544 the approvals of apps'
+ * connections for one company (one per account and authorization request,
+ * the request's `state` kept only as its SHA-256 digest) — read and written on
+ * every operation, so a second tab — or a duplicated one — meets the same
+ * server. (v1 was TAS-500's, v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5
+ * TAS-512's, v6 TAS-509's; each bump re-seeds, signing every mock account out
+ * once.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -45,7 +48,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v6";
+export const MOCK_SERVER_KEY = "taska.mockServer.v7";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -153,6 +156,19 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v6";
  *   — a lost create is made and then answered like a dropped connection, once;
  *   the same key within 60 s replays it.
  *
+ * An app's connection for one company (TAS-544, api-contract-guard ruling 8):
+ *
+ * - `platformFlags` also takes `MCP` and `FREE_MCP` — defaults `true` and
+ *   `false`, so a FREE company (Northwind, Globex) refuses an approval 403
+ *   `CAPABILITY_DISABLED` with `details.disabledFlags` `FREE_MCP`, and `MCP`
+ *   off refuses every company with `MCP` (both, comma-joined, when both apply);
+ * - `consentClaimWindowMs`: how long an approval waits for the consent page's
+ *   claim (default 10 minutes) — past it, a replay of the same key is 409
+ *   `INVALID_STATE`;
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `approveTenantOAuthGrant` —
+ *   a lost approval is made and then answered like a dropped connection, once;
+ *   the same key replays the same grant.
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -187,7 +203,8 @@ export interface MockTenantHooks {
   applyPlan?: Record<string, string>;
   taskLifetime?: Record<string, number>;
   paymentDispute?: Record<string, boolean>;
-  platformFlags?: { PERSONAL_API_TOKENS?: boolean; FREE_PERSONAL_API_TOKENS?: boolean };
+  platformFlags?: { PERSONAL_API_TOKENS?: boolean; FREE_PERSONAL_API_TOKENS?: boolean; MCP?: boolean; FREE_MCP?: boolean };
+  consentClaimWindowMs?: number;
 }
 
 /** The fixture companies' ids (fixed, `createdAt` ascending in this order). */
@@ -485,8 +502,26 @@ interface TokenReceipt {
   answer: { metadata: unknown; secret: string } | null;
 }
 
+/**
+ * An app's connection approved for one company (TAS-544, ruling 8) — never the
+ * request's `state`, only its SHA-256 digest. One per account and request:
+ * a second approval of the same request, for any company, is 409
+ * `INVALID_STATE`. `bodyDigest` is the company, client, access and state
+ * digest a replay of the same key must repeat.
+ */
+interface StoredOAuthGrant {
+  userId: string;
+  stateDigest: string;
+  key: string;
+  bodyDigest: string;
+  tenantId: string;
+  grantId: string;
+  level: "read" | "read,write";
+  claimExpiresAt: number;
+}
+
 interface ServerState {
-  v: 6;
+  v: 7;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -527,6 +562,8 @@ interface ServerState {
   personalTokens: StoredPersonalToken[];
   /** TAS-509: every account's app connections, one per app and company. */
   connections: StoredConnection[];
+  /** TAS-544: apps' connections approved for one company, waiting for the consent page's claim. */
+  oauthGrants: StoredOAuthGrant[];
 }
 
 /**
@@ -537,7 +574,8 @@ interface ServerState {
  * the point. `details` is always `null`: a Problem has none.
  */
 export class MockProblemError extends Error {
-  readonly details = null;
+  /** A Problem's `details`: `null` but for the few refusals that carry one (TAS-544's `disabledFlags`). */
+  readonly details: ErrorDetails | null;
   readonly requestId: string;
 
   constructor(
@@ -548,9 +586,11 @@ export class MockProblemError extends Error {
     /** The wait a 429 names — `Retry-After` on the wire (api-contract-guard N1). */
     readonly retryAfterSeconds: number | null = null,
     violations: readonly FieldViolation[] = [],
+    details: ErrorDetails | null = null,
   ) {
     super(title);
     this.name = "MockProblemError";
+    this.details = details;
     this.requestId = uuid();
     // Only on a refusal that names fields (TAS-502): a Problem without
     // `violations` carries none, as TAS-501's refusals are pinned to.
@@ -579,6 +619,8 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const FAMILY_LIFETIME_MS = 7 * DAY;
 const SECRET_RECEIPT_MS = 60_000;
+/** How long an approved connection waits for the consent page's claim (TAS-544; the service's 10 minutes). */
+const CONSENT_CLAIM_WINDOW_MS = 10 * MINUTE;
 const DEFAULT_ACCESS_TTL_S = 900;
 /** The window a paid creation has for its first payment — develop's default (the blueprint allows 1–90 days). */
 const CREATION_WINDOW_MS = 30 * DAY;
@@ -948,6 +990,28 @@ function tokenSecret(): string {
   return TOKEN_SECRET_PREFIX + base64;
 }
 
+/** SHA-256 of a string, lowercase hex — how the mock keeps a request's `state` (TAS-544). */
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `java.net.URLEncoder.encode(value, UTF_8)`: `*`, `-`, `.`, `_` and alphanumerics kept, a space as `+`, `~` as `%7E`. */
+export function javaUrlEncode(value: string): string {
+  return encodeURIComponent(value)
+    .replace(/[!'()~]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replace(/%20/g, "+");
+}
+
+/** `OAuthConsentResult` for a grant: the consent page's path with the request's state and the grant (`TenantOAuthGrantGrpcService`). */
+function consentAnswer(grant: { grantId: string; tenantId: string }, state: string): unknown {
+  return {
+    grantId: grant.grantId,
+    redirectPath: `/consent?state=${javaUrlEncode(state)}&tenant_grant=${grant.grantId}`,
+    tenantId: grant.tenantId,
+  };
+}
+
 /** Code-unit order, as the database compares. */
 const byUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -1289,6 +1353,7 @@ export class MockTenantServer {
       getSubscription: (bearer, tenantId) => this.getSubscription(bearer, tenantId),
       getEntitlement: (bearer, tenantId) => this.getEntitlement(bearer, tenantId),
       createTenantPersonalToken: (bearer, body, key) => this.createTenantPersonalToken(bearer, body, key),
+      approveTenantOAuthGrant: (bearer, body, key) => this.approveTenantOAuthGrant(bearer, body, key),
     };
   }
 
@@ -2236,6 +2301,120 @@ export class MockTenantServer {
     return answer;
   }
 
+  /* ----------------------------------- an app's connection for one company (TAS-544) */
+
+  /**
+   * `POST /auth/tenant-oauth-consents` (`approveTenantOAuthGrant`, TAS-544) in
+   * api-contract-guard ruling 8's order — the service's
+   * (`TenantOAuthGrantGrpcService`, develop `d2d9a55d`), where the blueprint is
+   * silent the mock's own (docs/ai/API-DIVERGENCE.md «TAS-544»):
+   *
+   * 1. a bearer and a live session (401), then a `refuseNext` hook;
+   * 2. the body's shape and the key — `clientId` 1–2048, `tenantId` and the
+   *    key lowercase canonical UUIDs, `scopes` one or two unique of `read` /
+   *    `write` with `read` among them, `authorizationRequestId` 1–256,
+   *    `approved` `true`, nothing else — 400 `VALIDATION_FAILED`;
+   * 3. the credential: the account session is 403 `SESSION_REQUIRED`, another
+   *    company's session 403 `TENANT_MISMATCH`;
+   * 4. the platform's flags: `MCP` off, or a FREE company without `FREE_MCP`,
+   *    is 403 `CAPABILITY_DISABLED` with `details.disabledFlags` naming them,
+   *    comma-joined — never `reasons`;
+   * 5. the caller ACTIVE in the company — 403 `MEMBERSHIP_INACTIVE`;
+   * 6. the key's replay, by account: another body 409 `IDEMPOTENCY_CONFLICT`,
+   *    past the claim window 409 `INVALID_STATE`, else the same grant;
+   * 7. an approval of the same request by the account, for any company — 409
+   *    `INVALID_STATE`;
+   * 8. a new grant, waiting `consentClaimWindowMs` for the claim.
+   *
+   * **Any well-formed state counts as pending, and the client and the account
+   * as matching** — only oauth-server could judge them (the gap recorded for
+   * TAS-543). The state is stored only as its SHA-256 digest; the answer's
+   * `redirectPath` encodes it as Java's `URLEncoder` does (`~` → `%7E`). No
+   * connected-app row is created: only the consent page's claim makes one.
+   */
+  private async approveTenantOAuthGrant(
+    bearer: string | null,
+    body: TenantOAuthConsentBody,
+    key: string,
+  ): Promise<{ body: unknown; requestId: string | null }> {
+    await this.delay("approveTenantOAuthGrant");
+    const wire = (typeof body === "object" && body !== null ? body : {}) as unknown as Record<string, unknown>;
+    const { clientId, tenantId, scopes, authorizationRequestId, approved } = wire;
+    // Before the state is read: only its digest is ever kept.
+    const stateDigest = typeof authorizationRequestId === "string" ? await sha256Hex(authorizationRequestId) : "";
+    const answer = this.write((state) => {
+      if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+      const session = this.sessionOf(state, bearer);
+      const refusal = this.takeRefusal("approveTenantOAuthGrant");
+      if (refusal) throw refusal;
+      const shaped =
+        Object.keys(wire).every((field) => ["clientId", "tenantId", "scopes", "authorizationRequestId", "approved"].includes(field)) &&
+        typeof clientId === "string" &&
+        clientId.length >= 1 &&
+        clientId.length <= 2048 &&
+        typeof tenantId === "string" &&
+        CANONICAL_KEY.test(tenantId) &&
+        Array.isArray(scopes) &&
+        scopes.length >= 1 &&
+        scopes.length <= 2 &&
+        new Set(scopes).size === scopes.length &&
+        scopes.every((scope) => scope === "read" || scope === "write") &&
+        scopes.includes("read") &&
+        typeof authorizationRequestId === "string" &&
+        authorizationRequestId.length >= 1 &&
+        authorizationRequestId.length <= 256 &&
+        approved === true;
+      if (!shaped || !CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Invalid request");
+      if (session.kind === "WEB_GLOBAL") throw problem(403, "SESSION_REQUIRED", "A company session is required");
+      if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
+      const tenant = state.tenants.find((item) => item.id === tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+      const flags = this.hooks().platformFlags ?? {};
+      const disabled = [
+        ...(flags.MCP === false ? ["MCP"] : []),
+        ...(isFreePlan(tenant.subscription.planVersionId) && flags.FREE_MCP !== true ? ["FREE_MCP"] : []),
+      ];
+      if (disabled.length > 0) {
+        throw new MockProblemError(403, "CAPABILITY_DISABLED", "MCP is not available", [], null, [], {
+          disabledFlags: disabled.join(","),
+        });
+      }
+      if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+        throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
+      }
+      const now = this.now();
+      const level = scopes.includes("write") ? "read,write" : "read";
+      const bodyDigest = JSON.stringify({ tenantId, clientId, level, stateDigest });
+      const replay = state.oauthGrants.find((grant) => grant.userId === session.userId && grant.key === key);
+      if (replay) {
+        if (replay.bodyDigest !== bodyDigest) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        if (replay.claimExpiresAt <= now) throw problem(409, "INVALID_STATE", "The approval is no longer pending");
+        return consentAnswer(replay, authorizationRequestId);
+      }
+      if (state.oauthGrants.some((grant) => grant.userId === session.userId && grant.stateDigest === stateDigest)) {
+        throw problem(409, "INVALID_STATE", "The authorization request was already approved");
+      }
+      const window = this.hooks().consentClaimWindowMs;
+      const grant: StoredOAuthGrant = {
+        userId: session.userId,
+        stateDigest,
+        key,
+        bodyDigest,
+        tenantId,
+        grantId: uuid(),
+        level,
+        claimExpiresAt: now + (typeof window === "number" && Number.isFinite(window) && window >= 0 ? window : CONSENT_CLAIM_WINDOW_MS),
+      };
+      // Long past their window, nobody can replay or claim them.
+      state.oauthGrants = state.oauthGrants.filter((item) => item.claimExpiresAt > now - DAY);
+      state.oauthGrants.push(grant);
+      return consentAnswer(grant, authorizationRequestId);
+    });
+    // Approved, and the answer never arrives: the same key replays the same grant.
+    if (this.takeLostAnswer("approveTenantOAuthGrant")) throw new TypeError("Failed to fetch");
+    return { body: answer, requestId: uuid() };
+  }
+
   /**
    * The account's own four routes over the shared state (TAS-509), after
    * `serve` checked the session — either web session, as today:
@@ -3045,13 +3224,13 @@ export class MockTenantServer {
       const raw = this.storage.getItem(MOCK_SERVER_KEY);
       if (raw !== null) {
         const parsed = JSON.parse(raw) as ServerState;
-        if (parsed && parsed.v === 6 && Array.isArray(parsed.tenants)) return parsed;
+        if (parsed && parsed.v === 7 && Array.isArray(parsed.tenants)) return parsed;
       }
     } catch {
       if (this.memory) return this.memory;
     }
     return {
-      v: 6,
+      v: 7,
       ...seedTenants(this.now()),
       ...seedIntegrations(this.now()),
       lifetimeApplied: {},
@@ -3064,6 +3243,7 @@ export class MockTenantServer {
       cancels: {},
       memberReceipts: {},
       cleared: [],
+      oauthGrants: [],
     };
   }
 

@@ -14,6 +14,7 @@ import { DEFAULT_SIGNED_IN_ROUTE, RequireSession } from "../components/RequireSe
 import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
 import { ACCOUNT_ROUTE, CREATE_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "../lib/companies";
+import { CONNECT_ROUTE, forgetConnectRequest } from "../lib/connectRequest";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { AdminAuditSection } from "./admin/AdminAuditSection";
 import { AdminDataSection } from "./admin/AdminDataSection";
@@ -29,6 +30,7 @@ import { AppFailureScreen } from "./AppFailureScreen";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BoardScreen } from "./BoardScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
+import { ConnectScreen } from "./ConnectScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
 import { IssueKeyScreen } from "./IssueKeyScreen";
 import { LoginScreen } from "./LoginScreen";
@@ -65,6 +67,9 @@ export function App() {
       queryClient.clear();
       // Known only until the account signs out (DESIGN.md §4.36, TAS-501).
       forgetFreeUsed();
+      // An app's request to choose a company goes with a deliberate sign-out
+      // (§4.51) — not with a session that died, which comes back to it.
+      if (companies !== null) forgetConnectRequest();
       navigate("/login", { replace: true });
     },
   });
@@ -162,6 +167,11 @@ export function App() {
                   </RequireSession>
                 }
               />
+              {/* TAS-544, §4.51: an app's connection chooses its one company —
+                  the same card. No session guard here: the step checks the
+                  origin and the request first, which are about the address,
+                  and sends a reader without a session to sign in itself. */}
+              <Route path={CONNECT_ROUTE} element={<ConnectScreen theme={theme} toggleTheme={toggleTheme} />} />
             </Route>
             <Route path="/invite" element={<LoginScreen {...screenProps} initialMode="invite" />} />
             <Route path="/auth/callback" element={<AuthCallbackScreen theme={theme} toggleTheme={toggleTheme} />} />

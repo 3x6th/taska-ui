@@ -106,6 +106,9 @@ export default defineConfig({
         VITE_ROUTER_MODE: "browser",
         VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
         VITE_TASKA_TENANTS: "true",
+        // TAS-544: the authorization server's origin, a stub nobody serves —
+        // `e2e/companies-connect.spec.ts` intercepts every navigation to it.
+        VITE_TASKA_OAUTH_ORIGIN: "http://localhost:8099",
       },
     },
   ],

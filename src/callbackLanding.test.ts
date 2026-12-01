@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CALLBACK_LANDING_PATH, writeCallbackLanding } from "../scripts/callbackLanding";
+import { CALLBACK_LANDING_PATH, CONNECT_LANDING_PATH, landingPaths, writeCallbackLanding, writeLanding } from "../scripts/callbackLanding";
 
 /**
  * The provider sign-in's landing on Pages (TAS-426): `auth/callback/index.html`
@@ -36,5 +36,18 @@ describe("the callback landing build step", () => {
   it("stops the build when there is no built page to copy", () => {
     outDir = mkdtempSync(join(tmpdir(), "taska-landing-"));
     expect(() => writeCallbackLanding(outDir)).toThrow();
+  });
+
+  it("writes /connect's landing, byte-equal, and only the companies build asks for it (TAS-544)", () => {
+    outDir = mkdtempSync(join(tmpdir(), "taska-landing-"));
+    const built = Buffer.from('<!doctype html><script type="module" src="/assets/index-def.js"></script>\n');
+    writeFileSync(join(outDir, "index.html"), built);
+
+    expect(landingPaths({ companies: false })).toEqual([CALLBACK_LANDING_PATH]);
+    expect(landingPaths({ companies: true })).toEqual([CALLBACK_LANDING_PATH, CONNECT_LANDING_PATH]);
+    for (const path of landingPaths({ companies: true })) writeLanding(outDir, path);
+
+    expect(readFileSync(join(outDir, "connect/index.html")).equals(built)).toBe(true);
+    expect(readFileSync(join(outDir, CALLBACK_LANDING_PATH)).equals(built)).toBe(true);
   });
 });

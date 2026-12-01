@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tenants";
+import { CONNECT_ROUTE } from "./connectRequest";
 
 /*
  * The companies build's address and list rules (TAS-500, DESIGN.md §4.33,
@@ -41,8 +42,19 @@ export interface ContinuedShellState {
 export const isContinuedShell = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as ContinuedShellState).continuedShell === true;
 
-/** The routes that live outside `/c/{companyId}` (§5.1). Everything else in the app lives inside it. */
-export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE, ACCOUNT_ROUTE];
+/**
+ * The routes that live outside `/c/{companyId}` (§5.1). Everything else in the
+ * app lives inside it. `/connect` (§4.51, TAS-544): choosing one company for an
+ * app's connection — the step itself enters the company.
+ */
+export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
+  "/login",
+  "/invite",
+  "/auth/callback",
+  COMPANIES_ROUTE,
+  ACCOUNT_ROUTE,
+  CONNECT_ROUTE,
+];
 
 /** Where a company's address opens when nothing more specific was asked for. */
 export const COMPANY_HOME = "/projects";
@@ -167,6 +179,9 @@ export function orderTenants(tenants: readonly Tenant[], refusedThisVisit: Reado
  * Where a tab goes once the reader is signed in, or once it meets an address
  * without a company (§4.33 «Когда», §5.1), the first that applies:
  *
+ * 0. the remembered address is `/connect` (§4.51, TAS-544) — there, before
+ *    every other rule: the step chooses the company itself, and neither
+ *    `taska.lastCompany` nor a single working company passes it by;
  * 1. the remembered address names a company — there;
  * 2. the `taska.lastCompany` hint names a company in the list — there;
  * 3. exactly one company in the first group — there, even with others in the
@@ -183,6 +198,7 @@ export function chooseCompanyRoute(input: {
   refusedThisVisit: ReadonlySet<string>;
 }): { route: string } | { picker: true; from: string | null } {
   const { remembered, hint, tenants, refusedThisVisit } = input;
+  if (remembered === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
   if (remembered !== null && splitCompanyRoute(remembered) !== null) return { route: remembered };
   const rest = remembered === null ? null : inCompanyRest(remembered);
   if (hint !== null && tenants.some((tenant) => tenant.id === hint)) return { route: companyRoute(hint, rest ?? COMPANY_HOME) };

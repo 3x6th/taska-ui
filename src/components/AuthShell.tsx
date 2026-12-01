@@ -2,6 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import type { Theme } from "../hooks/useTheme";
 import { ACCOUNT_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
+import { CONNECT_ROUTE } from "../lib/connectRequest";
 import { TaskaLogo } from "./TaskaLogo";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -80,8 +81,9 @@ function AuthShellBox({
 }
 
 /**
- * The one frame `/login`, `/companies`, `/companies/new` and `/account`
- * (§4.45, TAS-509) share in the companies build — a layout route, so moving between them keeps the card
+ * The one frame `/login`, `/companies`, `/companies/new`, `/account`
+ * (§4.45, TAS-509) and `/connect` (§4.51, TAS-544) share in the companies
+ * build — a layout route, so moving between them keeps the card
  * mounted and only its contents change. Its entrance is decided by the route
  * it opened on: the sign-in card's 500 ms on `/login`, the token's on the
  * others (§3, B6) — and none when it continues a card just left across the
@@ -92,7 +94,7 @@ export function AuthShellFrame({ theme, toggleTheme }: { theme: Theme; toggleThe
   const [entrance] = useState<AuthShellEntrance>(() =>
     isContinuedShell(location.state)
       ? "none"
-      : location.pathname === COMPANIES_ROUTE || location.pathname === CREATE_COMPANY_ROUTE || location.pathname === ACCOUNT_ROUTE
+      : [COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, ACCOUNT_ROUTE, CONNECT_ROUTE].includes(location.pathname)
         ? "app"
         : "login",
   );

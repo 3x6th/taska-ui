@@ -121,8 +121,9 @@ test("Disconnect on an app connected in two companies names both and takes both 
   const list = page.getByRole("list", { name: "Your connected apps" });
   await expect(list.getByRole("listitem")).toHaveCount(3);
   await expect(list.getByRole("listitem").filter({ hasText: "Claude" })).toHaveCount(2);
+  // The B2B server has the authorization server's origin (TAS-544): the steps, the company chosen on the way.
   const guide = page.getByRole("region", { name: "Connect an AI app" });
-  await expect(guide.getByText("This version of Taska can’t connect apps to a company yet.")).toBeVisible();
+  await expect(guide.getByText("Choose Connect, sign in to Taska, choose a company and allow access.")).toBeVisible();
   await list.getByRole("button", { name: "Disconnect Claude from every company" }).first().click();
   await expect(
     page.getByText(

@@ -12122,8 +12122,11 @@ button.attachment-open:hover:not(:disabled) {
 /* The /account card is taller than a phone or a laptop window, and `.auth-screen`
    has no block padding, so the logo and the footnote met the viewport edge.
    18px is the theme toggle's inset; only the wrap holding this card takes it,
-   so /login, /invite, /auth/callback and the picker are drawn as before. */
-.auth-card-wrap:has(.account-card) {
+   so /login, /invite, /auth/callback and the picker are drawn as before.
+   /connect's card (TAS-544, §4.51) takes it too: with five companies and a
+   refusal it is 650 tall. */
+.auth-card-wrap:has(.account-card),
+.auth-card-wrap:has(.connect-card) {
   padding-block: 18px;
 }
 
@@ -12182,6 +12185,149 @@ button.attachment-open:hover:not(:disabled) {
     justify-self: start;
     margin-top: 8px;
   }
+}
+
+/* ---------- Choosing a company for an app (TAS-544, §4.51) ----------
+   The picker's card with radio rows: the §4.33 row box, the radio in the
+   chevron's place, the accent only on Continue and on the checked radio in
+   its «active» role (§4.36). No new token, colour or animation. */
+.connect-card {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 13/400 `--fg`, lh 1.55; the host is one long word, so the line may break anywhere. */
+.connect-lead,
+.connect-text {
+  margin: 6px 0 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* The app's host: mono 12/500, never ellipsised (`<wbr>` after each dot). */
+.connect-host {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.connect-empty {
+  margin: 14px 0 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.connect-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.connect-companies {
+  min-width: 0;
+  margin: 14px 0 0;
+  border: 0;
+  padding: 0;
+}
+
+.connect-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* §4.33's row box; the whole label is the target, 44 at every width. */
+.connect-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-inline: -11px;
+  border-radius: 9px;
+  padding: 7px 11px;
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease);
+}
+
+.connect-row:hover {
+  background: var(--surface-3);
+}
+
+.connect-row input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* A row that can't be chosen: the radio alone at §4.1's .58, the name in
+   `--fg-2` — never opacity on text (§2.2) — and no hover fill. */
+.connect-row.is-disabled,
+.connect-row.is-disabled input {
+  cursor: not-allowed;
+}
+
+.connect-row.is-disabled:hover {
+  background: none;
+}
+
+.connect-row.is-disabled input {
+  opacity: 0.58;
+}
+
+.connect-row.is-disabled .company-row-name {
+  color: var(--fg-2);
+}
+
+/* In flight (§4.1): the radios `aria-disabled` without dimming, the rows
+   `progress`; a choice locked by an unknown outcome or a mismatched answer:
+   `not-allowed`, still without dimming. Neither invites a hover. */
+.connect-companies.is-busy .connect-row,
+.connect-companies.is-busy .connect-row input {
+  cursor: progress;
+}
+
+.connect-companies.is-locked .connect-row,
+.connect-companies.is-locked .connect-row input {
+  cursor: not-allowed;
+}
+
+.connect-companies.is-busy .connect-row:hover,
+.connect-companies.is-locked .connect-row:hover {
+  background: none;
+}
+
+/* §4.36's action stack: Continue, the refusal, Cancel. */
+.connect-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin-top: 14px;
+}
+
+.connect-actions .auth-submit {
+  margin-top: 0;
+}
+
+.connect-actions .error-note {
+  margin: 0;
+}
+
+/* Cancel in flight keeps its words (§4.1). */
+.connect-cancel[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.connect-cancel[aria-disabled="true"]:hover {
+  background: none;
+  color: var(--fg-2);
 }
 
 /* §4.33 «Вход администратора»: a note in the refusal slot, not a refusal. */

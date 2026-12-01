@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, HashRouter } from "react-router-dom";
 import { AccountClientProvider, CompanyRouter } from "./components/CompanyRouter";
 import { ROUTER_MODE } from "./lib/appLinks";
+import { captureConnectRequest } from "./lib/connectRequest";
 import { captureInviteLink } from "./lib/inviteLink";
 import { captureOAuthCallback } from "./lib/oauthCallback";
 import { createQueryClient } from "./lib/queryClient";
@@ -24,6 +25,13 @@ const Router = ROUTER_MODE === "hash" ? HashRouter : BrowserRouter;
 // with a one-time code, which is taken out here, held in memory, and the
 // address becomes the app's own callback route. Only on that path.
 captureOAuthCallback(window, import.meta.env.BASE_URL, ROUTER_MODE);
+
+// The companies build only (TAS-544, DESIGN.md §4.51): oauth-server's consent
+// page hands an app's connection to `{base}connect?state=…&client_id=…&scope=…`
+// to choose its one company. The query is validated, kept in the tab's
+// sessionStorage and taken out of the address before the router reads it;
+// without the flag there is no such route, and nothing is read.
+if (tenantsEnabled) captureConnectRequest(window, import.meta.env.BASE_URL, ROUTER_MODE);
 
 // Before the router reads the address (TAS-208, DESIGN.md §4.27): the invitation
 // email's `?token=` is a query the hash build's router never sees, so it is

@@ -64,6 +64,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // by the session layer as for the REST leg. The list and revoke above stay
   // the account's, answered from the server's shared state.
   createTenantAccessToken: "session",
+  // TAS-544: an app's connection for the tab's company, with its company
+  // session — picked by the session layer as for the REST leg.
+  approveTenantOAuthGrant: "session",
   hasSession: "session",
   onSessionExpired: "session",
   getTenancy: "session",
@@ -252,6 +255,7 @@ type SessionMethods = Pick<
   | "getSubscription"
   | "getEntitlement"
   | "createTenantAccessToken"
+  | "approveTenantOAuthGrant"
 >;
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -332,6 +336,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
     createTenantAccessToken: (tenantId, input, key) => web.createTenantAccessToken(tenantId, input, key),
+    approveTenantOAuthGrant: (tenantId, input, key) => web.approveTenantOAuthGrant(tenantId, input, key),
   };
 
   const api: Record<string, unknown> = {};

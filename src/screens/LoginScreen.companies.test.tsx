@@ -15,6 +15,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     calls: [] as string[],
     release: [] as (() => void)[],
     admin: false,
+    listFails: false,
+    hint: null as string | null,
   };
   const held = <T,>(name: string, value: T) => {
     state.calls.push(name);
@@ -23,7 +25,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   const api = {
     getAuthMethods: async () => ({ signupEnabled: false, providers: ["GOOGLE"] }),
     hasSession: () => false,
-    lastCompanyHint: () => null,
+    lastCompanyHint: () => state.hint,
     oauthStartUrl: () => "https://api.example/start",
     signIn: async () => {
       state.calls.push("signIn");
@@ -31,7 +33,9 @@ const { fakeApi, state } = vi.hoisted(() => {
     },
     getCurrentUser: () => held("getCurrentUser", { id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" }),
     listTenants: () =>
-      held("listTenants", {
+      state.listFails
+        ? Promise.reject(Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE" }))
+        : held("listTenants", {
         items: [{ id: "n", name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" }],
         nextCursor: null,
       }),
@@ -47,6 +51,8 @@ beforeEach(() => {
   state.calls = [];
   state.release = [];
   state.admin = false;
+  state.listFails = false;
+  state.hint = null;
 });
 
 async function submit() {
@@ -84,5 +90,31 @@ describe("signing in to the companies build", () => {
     expect(state.calls).toEqual(["signIn"]);
     expect(go).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Email")).toHaveValue("anna@example.com");
+  });
+
+  it("a remembered /connect wins over the hint and the one company, and goes on telling the step it follows a sign-in (TAS-544)", async () => {
+    state.hint = "n";
+    const { wrapper, go } = companiesHarness({ path: "/login", state: { from: "/connect" } });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    await waitFor(() => expect(state.release).toHaveLength(2));
+    for (const release of state.release) release();
+    await waitFor(() =>
+      expect(go).toHaveBeenCalledWith("/connect", { replace: true, state: { continuedShell: true, afterSignIn: true } }),
+    );
+  });
+
+  it("goes back to /connect even when the list could not be read — the step says that itself", async () => {
+    state.listFails = true;
+    const { wrapper, go } = companiesHarness({ path: "/login", state: { from: "/connect" } });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    await waitFor(() => expect(state.release).toHaveLength(1));
+    for (const release of state.release) release();
+    await waitFor(() =>
+      expect(go).toHaveBeenCalledWith("/connect", { replace: true, state: { continuedShell: true, afterSignIn: true } }),
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MismatchedApprovalError } from "../../lib/connectRequest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import {
   TenancyUnavailableError,
@@ -837,5 +838,70 @@ describe("a token for one company on the wire (TAS-509, api-contract-guard rulin
     await api.revokeConnectedApp("4c7dd987-4192-4b58-a16c-55bb07c01a28");
     const revoke = sent.find((request) => request.method === "DELETE" && request.url.includes("/connected-apps/"));
     expect(revoke?.url).toBe("/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28");
+  });
+});
+
+describe("an app's connection approved for one company on the wire (TAS-544, api-contract-guard ruling 1 parity)", () => {
+  const ORIGIN = "https://oauth.example";
+  const STATE = "Kx7~state";
+  const GRANT = "3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
+  const input = { clientId: "https://claude.ai/oauth/client", scopes: ["read"] as const, authorizationRequestId: STATE };
+  const consentRoute = (request: Sent) => request.url === "/api/v1/auth/tenant-oauth-consents";
+  const approved = (overrides: Record<string, unknown> = {}) =>
+    json(201, { grantId: GRANT, redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`, tenantId: NORTHWIND, ...overrides }, { "X-Request-Id": "rid-201" });
+
+  beforeEach(() => vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", ORIGIN));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("today's build refuses it without a request", async () => {
+    const { fetch } = blueprintGateway();
+    await expect(new RestTaskaApi("/api/v1").approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("POST /auth/tenant-oauth-consents with the company session, the key and the body byte for byte; the checked answer", async () => {
+    const { sent } = blueprintGateway((request) => (consentRoute(request) ? approved() : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.approveTenantOAuthGrant(NORTHWIND, input, KEY)).resolves.toEqual({
+      grantId: GRANT,
+      tenantId: NORTHWIND,
+      redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`,
+    });
+    const post = sent.find(consentRoute);
+    expect(post?.method).toBe("POST");
+    expect(post?.headers).toMatchObject({ Authorization: "Bearer t1-access", "Idempotency-Key": KEY, "Content-Type": "application/json" });
+    expect(JSON.stringify(post?.body)).toBe(
+      `{"clientId":"https://claude.ai/oauth/client","tenantId":"${NORTHWIND}","scopes":["read"],"authorizationRequestId":"${STATE}","approved":true}`,
+    );
+  });
+
+  it("a 201 that fails the check rejects MismatchedApprovalError carrying its X-Request-Id", async () => {
+    blueprintGateway((request) => (consentRoute(request) ? approved({ tenantId: GLOBEX }) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    const error = await api.approveTenantOAuthGrant(NORTHWIND, input, KEY).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(MismatchedApprovalError);
+    expect(apiErrorFacts(error).requestId).toBe("rid-201");
+  });
+
+  it("reads the Problem's code and details.disabledFlags; today's undeployed route is a plain 404", async () => {
+    const answers = [
+      problem(403, "CAPABILITY_DISABLED", { details: { disabledFlags: "MCP,FREE_MCP" } }),
+      problem(409, "INVALID_STATE"),
+      json(404, { code: "NOT_FOUND", message: "No static resource api/v1/auth/tenant-oauth-consents" }, { "X-Request-Id": "rid-404" }),
+    ];
+    blueprintGateway((request) => (consentRoute(request) ? (answers.shift() as Response) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    const send = () => api.approveTenantOAuthGrant(NORTHWIND, input, KEY).catch((error: unknown) => error);
+    const disabled = await send();
+    expect([refusalCode(disabled), apiErrorFacts(disabled).details]).toEqual(["CAPABILITY_DISABLED", { disabledFlags: "MCP,FREE_MCP" }]);
+    expect(refusalCode(await send())).toBe("INVALID_STATE");
+    expect(apiErrorFacts(await send())).toMatchObject({ status: 404, requestId: "rid-404" });
+    expect(api.currentWorkspace()?.tenantId).toBe(NORTHWIND);
   });
 });
