@@ -16,6 +16,7 @@ import {
 import type { WorkspaceClosedEvent, WorkspaceLeftEvent, WorkspacePendingEvent, WorkspaceRestrictedEvent } from "./TaskaApi";
 import { TENANT_CREATION_KEY } from "./tenantCreation";
 import { ACCOUNT_REVISION_KEY, MalformedAnswerError, wasAnswered } from "./accountCredentials";
+import { onTenantExportRecordsForgotten, tenantExportKey } from "./tenantExports";
 
 /*
  * The companies build's session layer (TAS-500) against a scripted transport.
@@ -145,8 +146,22 @@ function fakeTransport() {
       challengeId: "challenge-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
     })),
     confirmAccountEmailChange: vi.fn<B2bTransport["confirmAccountEmailChange"]>(async () => undefined),
+    // TAS-505.
+    createTenantExport: vi.fn<B2bTransport["createTenantExport"]>(async (_bearer, tenantId) => ({
+      id: EXPORT_ID, tenantId, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z",
+    })),
+    getTenantExport: vi.fn<B2bTransport["getTenantExport"]>(async (_bearer, tenantId, exportId) => ({
+      id: exportId, tenantId, state: "READY", createdAt: "2026-11-20T21:04:00Z", expiresAt: "2026-11-21T21:04:02Z", sizeBytes: "1234",
+    })),
+    downloadTenantExport: vi.fn<B2bTransport["downloadTenantExport"]>(async () => new Blob(["PK"], { type: "application/zip" })),
+    // TAS-524.
+    listTenantActivity: vi.fn<B2bTransport["listTenantActivity"]>(async (_bearer, tenantId) => ({
+      items: [{ id: "record-1", tenantId, createdAt: "2026-11-05T10:00:00Z", actor: { userId: USER, platformAdmin: false }, kind: "TENANT_PAUSED", target: { type: "TENANT", id: tenantId }, outcome: "SUCCEEDED" }],
+    })),
   };
 }
+
+const EXPORT_ID = "6f1b8c2a-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
 
 type FakeTransport = ReturnType<typeof fakeTransport>;
 
@@ -1666,5 +1681,156 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
     await client.signOut();
     held.resolve(undefined);
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
+  });
+});
+
+/* ------------------------------------------ the company's work export (TAS-505) */
+
+describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
+  const remember = (local: MemoryStorage, tenantId: string) =>
+    local.setItem(tenantExportKey(tenantId), JSON.stringify({ v: 1, userId: USER, exportId: EXPORT_ID, includeAttachments: false }));
+
+  async function inNorthwind(events: EventTarget | null = null) {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const tab = openTab({ local, events });
+    await tab.client.enterCompany(NORTHWIND);
+    remember(local, NORTHWIND);
+    remember(local, GLOBEX);
+    local.setItem("taska.unrelated", "kept");
+    return { ...tab, local };
+  }
+
+  const exportKeys = (local: MemoryStorage) => local.keys().filter((key) => key.startsWith("taska.tenantExport.v1:"));
+
+  /** How often the account's boundary was told (the tab's downloads go with it, N2). */
+  function boundary() {
+    let told = 0;
+    const stop = onTenantExportRecordsForgotten(() => {
+      told += 1;
+    });
+    return { told: () => told, stop };
+  }
+
+  it("signing out forgets every company's remembered export, and tells the boundary", async () => {
+    const { client, local } = await inNorthwind();
+    const heard = boundary();
+    await client.signOut();
+    expect(exportKeys(local)).toEqual([]);
+    expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("an account session that dies forgets them too", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
+    transport.refreshWebSession.mockRejectedValue(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.createTenantSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    await expect(
+      client.call("session", async () => {
+        throw refusal(401, "AUTHENTICATION_REQUIRED");
+      }),
+    ).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("another account in a sibling tab forgets them; the same account's rotation does not", async () => {
+    const events = new EventTarget();
+    const { local } = await inNorthwind(events);
+    const heard = boundary();
+    signedIn(local, "g9");
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("g9"), userId: "user-b" }));
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("signing in as another account over a live one forgets them and tells the boundary; the same account again does not (N5)", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
+    await client.signIn({ email: "a@example.com", password: "x" });
+    expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
+    transport.startWebSession.mockResolvedValueOnce({ ...accessSession("account-session-b", "g5"), userId: "user-b" });
+    await client.signIn({ email: "b@example.com", password: "x" });
+    expect(exportKeys(local)).toEqual([]);
+    expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("a boundary listener that throws neither stops sign-out half-way nor the listeners after it (guard N1)", async () => {
+    const { client, local } = await inNorthwind();
+    const throwing = onTenantExportRecordsForgotten(() => {
+      throw new Error("a listener that throws");
+    });
+    const heard = boundary();
+    await expect(client.signOut()).resolves.toBeUndefined();
+    throwing();
+    heard.stop();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(exportKeys(local)).toEqual([]);
+    expect(client.hasSession()).toBe(false);
+    expect(heard.told()).toBe(1);
+  });
+
+  it("a 202 whose id is not a UUID holds no export, as one with no id: the create fails and nothing is followed", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.createTenantExport.mockResolvedValueOnce({ id: "export-1", tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-2")).rejects.toThrow("The answer held no export.");
+    transport.createTenantExport.mockResolvedValueOnce({ tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-3")).rejects.toThrow("The answer held no export.");
+  });
+
+  it("all three go with the tab's company session; the create's body field by field, the key the caller's", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: true }, "key-1")).resolves.toMatchObject({ id: EXPORT_ID, state: "QUEUED" });
+    expect(transport.createTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, { includeAttachments: true }, "key-1");
+    await expect(client.getTenantExport(NORTHWIND, EXPORT_ID)).resolves.toMatchObject({ state: "READY", sizeBytes: "1234" });
+    expect(transport.getTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, EXPORT_ID, expect.any(AbortSignal));
+    await expect(client.downloadTenantExport(NORTHWIND, EXPORT_ID)).resolves.toBeInstanceOf(Blob);
+    expect(transport.downloadTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, EXPORT_ID, expect.any(AbortSignal), undefined);
+  });
+
+  it("the download is a read: CAPABILITY_DISABLED with a pause marks the company, closes nothing", async () => {
+    const { client, transport } = await inNorthwind();
+    const restricted: WorkspaceRestrictedEvent[] = [];
+    const closed: WorkspaceClosedEvent[] = [];
+    client.onWorkspaceRestricted((event) => restricted.push(event));
+    client.onWorkspaceClosed((event) => closed.push(event));
+    const refused = refusal(403, "CAPABILITY_DISABLED", ["OWNER_PAUSE"]);
+    transport.downloadTenantExport.mockRejectedValueOnce(refused);
+    await expect(client.downloadTenantExport(NORTHWIND, EXPORT_ID)).rejects.toBe(refused);
+    expect(restricted).toEqual([expect.objectContaining({ tenantId: NORTHWIND, restricted: true })]);
+    expect(closed).toEqual([]);
+  });
+
+  it("the caller's Cancel and the context's move both reach the transport's signal", async () => {
+    const { client, transport } = await inNorthwind();
+    let heard: AbortSignal | null = null;
+    transport.downloadTenantExport.mockImplementation((_bearer, _tenantId, _exportId, signal) => {
+      heard = signal;
+      return new Promise<Blob>(() => {});
+    });
+    const cancel = new AbortController();
+    const cancelled = client.downloadTenantExport(NORTHWIND, EXPORT_ID, { signal: cancel.signal });
+    await vi.waitFor(() => expect(heard).not.toBeNull());
+    cancel.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect((heard as AbortSignal | null)?.aborted).toBe(true);
+
+    heard = null;
+    const left = client.downloadTenantExport(NORTHWIND, EXPORT_ID);
+    await vi.waitFor(() => expect(heard).not.toBeNull());
+    await client.leaveCompany();
+    await expect(left).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect((heard as AbortSignal | null)?.aborted).toBe(true);
   });
 });

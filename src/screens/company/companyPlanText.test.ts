@@ -4,7 +4,7 @@ import type { Entitlement, PlanVersion } from "../../api/tenants";
 import { announcedTail, autopayWord, planById, planLeadText, renewalNote, usageLines } from "./companyPlanText";
 
 /*
- * Settings › Plan's words (TAS-512, DESIGN.md §4.40; art-director B3, B4,
+ * Company › Plan's words (TAS-512, DESIGN.md §4.40; art-director B3, B4,
  * B10): the lead by role, the one usage template below, at and over a limit,
  * the owner's rows, and nothing computed — no «left», no percentage.
  */
@@ -13,6 +13,7 @@ const snapshot = (quotas: QuotaSnapshot["quotas"]): QuotaSnapshot => ({ tenantId
 const entitlement = (limits: Entitlement["limits"]): Entitlement => ({ tenantId: "t", version: "1", planVersionId: "p", limits });
 const plan = (overrides: Partial<PlanVersion> = {}): PlanVersion => ({
   id: "team-2",
+  kind: "PAID",
   code: "mock-team",
   name: "Team",
   version: "2",
