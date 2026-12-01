@@ -125,3 +125,17 @@ describe("the request id in styles.css", () => {
     expect(rules(styles).find(({ selector }) => selector === ".request-id")?.body).toMatch(/text-align:\s*left/);
   });
 });
+
+/**
+ * Company › Export's 429 wait (DESIGN.md §4.46, TAS-505, art-director B1):
+ * Start after a refused start and «Try again» after a refused read take §4.1's
+ * «unavailable after a press» look — not the in-flight one, which keeps full
+ * opacity. The opacity itself is measured in the browser evidence.
+ */
+describe("Company › Export's wait in styles.css", () => {
+  it("dims a waiting button to §4.1's .58 with the not-allowed cursor", () => {
+    const wait = rules(styles).find(({ selector }) => selector === '.company-export .is-waiting[aria-disabled="true"]');
+    expect(wait?.body).toMatch(/opacity:\s*0?\.58\s*;/);
+    expect(wait?.body).toMatch(/cursor:\s*not-allowed\s*;/);
+  });
+});

@@ -1,5 +1,5 @@
-import { Building2, Gauge, KeyRound, Link2, Palette, UserRound, Users } from "lucide-react";
-import type { AreaSection, AreaSectionGroup } from "../../components/SectionArea";
+import { KeyRound, Link2, LockKeyhole, Palette, UserRound } from "lucide-react";
+import type { AreaSection } from "../../components/SectionArea";
 import type { Theme } from "../../hooks/useTheme";
 
 /**
@@ -15,30 +15,22 @@ export const settingsSections: readonly AreaSection[] = [
 ];
 
 /**
- * The B2B build's «Company» group (TAS-502, DESIGN.md §5.9): sections about the
- * tab's company rather than the reader — first the company itself («General»,
- * TAS-504, §4.39), then its people («Members», TAS-502), then its plan
- * («Plan», TAS-512, §4.40). Every role of the company sees it; without the flag
- * it is not drawn and its routes do not exist.
+ * The B2B build's «Account» (TAS-527, art-director B1): the email and the
+ * password that sign the reader in to every company — a personal section,
+ * second in the rail after My profile, for every role, never in the company's
+ * own zone (TAS-522). Without the flag it is not drawn and its route does not
+ * exist.
  */
-export const companySettingsGroup: AreaSectionGroup = {
-  id: "company",
-  label: "Company",
-  sections: [
-    { id: "company", label: "General", path: "/settings/company", icon: Building2 },
-    { id: "members", label: "Members", path: "/settings/members", icon: Users },
-    { id: "plan", label: "Plan", path: "/settings/plan", icon: Gauge },
-  ],
-};
+export const accountSettingsSection: AreaSection = { id: "account", label: "Account", path: "/settings/account", icon: LockKeyhole };
+
+/** The personal sections of the build: today's, or the B2B build's with «Account» second. */
+export function personalSettingsSections(companies: boolean): readonly AreaSection[] {
+  return companies ? [settingsSections[0], accountSettingsSection, ...settingsSections.slice(1)] : settingsSections;
+}
 
 /** The section a path inside `/settings` belongs to, or `undefined` for `/settings` itself. */
-export function settingsSectionForPath(
-  pathname: string,
-  groups: readonly AreaSectionGroup[] = [],
-): AreaSection | undefined {
-  return [...settingsSections, ...groups.flatMap((group) => group.sections)].find(
-    (section) => pathname === section.path || pathname.startsWith(`${section.path}/`),
-  );
+export function settingsSectionForPath(pathname: string, sections: readonly AreaSection[] = settingsSections): AreaSection | undefined {
+  return sections.find((section) => pathname === section.path || pathname.startsWith(`${section.path}/`));
 }
 
 /**

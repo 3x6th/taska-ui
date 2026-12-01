@@ -4,9 +4,9 @@ import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
  * The key of an intent (TAS-502, api-contract-guard §4; since TAS-528 also
  * New issue's key per draft, H1): one `Idempotency-Key` per intent, sent
  * again only when the same intent is retried after an answer that never came
- * or said nothing about the request. Moved here from Settings › Members'
- * rules (TAS-528, art-director N2) so the board and `src/lib` do not import a
- * settings screen.
+ * or said nothing about the request. Moved here from Members' rules
+ * (TAS-528, art-director N2) so the board and `src/lib` do not import a
+ * company screen.
  */
 
 /**

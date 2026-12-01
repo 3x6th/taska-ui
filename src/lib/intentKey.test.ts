@@ -3,7 +3,7 @@ import { isIndefinite, keyFor } from "./intentKey";
 
 /*
  * The key of an intent (TAS-502, api-contract-guard §4) — moved with the code
- * from Settings › Members' rules in TAS-528 (art-director N2).
+ * from Members' rules in TAS-528 (art-director N2).
  */
 
 const refusal = (status: number | undefined, code: string) =>
