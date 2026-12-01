@@ -5454,3 +5454,6 @@ into the fix round.
   `AccountDeletedScreen.tsx` ~51, `JoinCompanyScreen.tsx` ~222 (`signOutHere`), `ResetPasswordScreen.tsx` ~83. The intents
   are in memory, keyed by account and filtered by session, so nothing leaks — they live until a reload. Call
   `forgetSubscriptionIntents()` beside `forgetFreeUsed()` there (release-reviewer N1, #135 merge, 2026-12-01).
+- **Two near-twin binary readers in `RestTaskaApi`:** `transmitDocument` (TAS-514 invoice PDF, no-store) and
+  `transmitBinary` (TAS-505 export zip, progress). Different purposes; a possible consolidation (release-reviewer N1, #136
+  merge, 2026-12-01). Cyberdyne's mock ids were changed in that merge (they collided with Pied Piper and Globex ARC).
