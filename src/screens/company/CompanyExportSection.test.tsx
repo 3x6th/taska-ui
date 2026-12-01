@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
 import { forgetAllTenantExportRecords, tenantExportKey } from "../../api/tenantExports";
 import { companiesHarness } from "../../test/companiesHarness";
@@ -270,6 +270,8 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
       },
       () => READY(),
     ];
+    const listening = vi.spyOn(document, "addEventListener");
+    onTestFinished(() => listening.mockRestore());
     renderExport();
     expect(await screen.findByText("Northwind is paused, so this export can’t be shown right now.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy request id rid-CAPABILITY_DISABLED/ })).toBeInTheDocument();
@@ -277,6 +279,9 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
     expect(stored()).not.toBeNull();
     expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    // The return-to-tab listener is attached in a passive effect after the notice is drawn: under load the notice can be
+    // found before it runs, and a return dispatched then is missed. Return only once the section is listening.
+    await waitFor(() => expect(listening).toHaveBeenCalledWith("visibilitychange", expect.any(Function)));
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     await waitFor(() => expect(statusLine()).toHaveTextContent("Ready to download."));
     expect(state.readCount).toBe(2);
