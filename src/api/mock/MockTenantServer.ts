@@ -2617,11 +2617,10 @@ export class MockTenantServer {
     if (!store) {
       store = new MockTaskaStore();
       // One profile per account (TAS-507): the company's people and their
-      // photos are the account store's, never a copy of its own.
+      // photos are the account store's, never a copy of its own — Nina's
+      // ACTIVE status (the constructor's note) included, so no company store
+      // sets it again.
       store.shareAccountProfiles(this.accountStore);
-      // Nina signs in here (the constructor's note) — and since TAS-501 she can
-      // create a company and work in it, so every store knows her as ACTIVE.
-      store.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
       store.applyTenantSeed(TENANT_SEEDS[tenantId] ?? EMPTY_SEED);
       this.stores.set(tenantId, store);
     }

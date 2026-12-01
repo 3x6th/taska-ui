@@ -4696,7 +4696,12 @@ export class MockTaskaStore {
       addedBy: this.currentUserId,
       // Whether a summary exists is decided once, here, and `listMembers`
       // rebuilds it on every read only for a row that has one — which is how an
-      // unknown id stays unnamed. Nothing in this store creates a user later.
+      // unknown id stays unnamed. In today's build nothing in this store
+      // creates a user later. In the companies build a company store shares the
+      // account store's people (`shareAccountProfiles`, TAS-507), so an account
+      // that signs up there afterwards is known here from then on; the
+      // directory scope still limits whom the company's search finds
+      // (`searchUsers`), not this check.
       user: this.users.some((user) => user.id === id) ? this.userSummary(id) : undefined,
     });
     const project = this.projects.find((item) => item.id === projectId);

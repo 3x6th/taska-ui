@@ -283,14 +283,28 @@ export function useOwnPhoto(user: User | undefined) {
    * would put `["me"]` itself in an error state. A failed read here leaves the
    * cache exactly as it was — no skeleton, no "could not be loaded".
    *
-   * The answer is written to `["me"]` only when it states the photo (every
-   * case but `unknown`), through the key's own link rule; the member rows are
-   * rewritten only when the photo was saved, exactly as a confirm that
-   * answered would have rewritten them. Cases 2 to 4 leave them, and a link
-   * there to an object since deleted falls back to initials (§4.4). The
-   * request id is the confirm's, in every case that says anything; the two
-   * "may or may not" sentences quote no server words, which describe a step
-   * after the write and would read as a verdict beside them.
+   * The answer is written to `["me"]` whenever it carries the avatar field —
+   * every case but a failed read and a field-less answer. That includes an
+   * `unknown` whose snapshot had nothing to compare with (the photo did not
+   * read when the file was chosen, and now does): the sentence stays "may or
+   * may not", and the face it draws lets the reader see whether it is the
+   * photo they chose. A failed read or a field-less answer writes nothing, and
+   * the face and the buttons stay the last ones the server confirmed. Case 3's
+   * answer is written as before, even one that carries only the flag.
+   *
+   * Only the three avatar fields go onto the cached profile, as the success
+   * path below writes them, and through the key's own link rule — so a rename
+   * that landed while this read was out keeps its name. Only onto the same
+   * account, as the remove's rollback: an answer that lands after a sign-out
+   * (`queryClient.clear()`) or under another account writes nobody's face,
+   * neither `["me"]` nor the member rows.
+   *
+   * The member rows are rewritten only when the photo was saved, exactly as a
+   * confirm that answered would have rewritten them. Cases 2 to 4 leave them,
+   * and a link there to an object since deleted falls back to initials
+   * (§4.4). The request id is the confirm's, in every case that says
+   * anything; the two "may or may not" sentences quote no server words, which
+   * describe a step after the write and would read as a verdict beside them.
    */
   const afterFailedConfirm = async (before: User | undefined, error: unknown): Promise<PhotoNotice | null> => {
     let answer: User | null;
@@ -300,13 +314,22 @@ export function useOwnPhoto(user: User | undefined) {
       answer = null;
     }
     const outcome = failedConfirmOutcome(before, answer);
-    if (answer && outcome !== "unknown") {
+    if (answer && (outcome !== "unknown" || answer.avatarId !== undefined)) {
       const profile = answer;
       await queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
-      // Only onto the same account, as the remove's rollback: an answer that
-      // lands after a sign-out does not write anybody's face back.
-      queryClient.setQueryData<User>(ME_QUERY_KEY, (me) => (me?.id === profile.id ? profile : undefined));
-      if (outcome === "saved" && user) await writeOwnFace(queryClient, user.id, profile.avatarUrl ?? null);
+      // The answer's own values, `undefined` included: a flag an older read
+      // left on the cache does not outlive an answer that sent none.
+      const written = queryClient.setQueryData<User>(ME_QUERY_KEY, (me) =>
+        me?.id === profile.id
+          ? {
+              ...me,
+              avatarUrl: profile.avatarUrl,
+              avatarId: profile.avatarId,
+              avatarUnavailable: profile.avatarUnavailable,
+            }
+          : undefined,
+      );
+      if (written && outcome === "saved" && user) await writeOwnFace(queryClient, user.id, profile.avatarUrl ?? null);
     }
     if (outcome === "saved") return null;
     if (outcome === "not-saved") return { text: writeFailureText(error, "saved"), error };

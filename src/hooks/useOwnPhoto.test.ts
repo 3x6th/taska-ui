@@ -75,12 +75,14 @@ describe("failedConfirmOutcome", () => {
       expect(failedConfirmOutcome(none, fieldless)).toBe("unknown");
       expect(failedConfirmOutcome(none, { avatarUnavailable: false })).toBe("unknown");
     });
+  });
 
-    it("the snapshot's own read had failed, so a photo in the answer has nothing to be compared with", () => {
+  describe("unknown — the cache takes the answer's photo, which has nothing to be compared with", () => {
+    it("the snapshot's own read had failed", () => {
       expect(failedConfirmOutcome(unreadable, photo("new"))).toBe("unknown");
     });
 
-    it("the snapshot carried no avatar field, or there was none, so a photo cannot be compared either", () => {
+    it("the snapshot carried no avatar field, or there was none", () => {
       expect(failedConfirmOutcome(fieldless, photo("new"))).toBe("unknown");
       expect(failedConfirmOutcome(undefined, photo("new"))).toBe("unknown");
     });

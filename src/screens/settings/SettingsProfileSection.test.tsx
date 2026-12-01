@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
 import { UserProfileMenu } from "../../components/UserProfileMenu";
 import type { Board, BoardIssue, ProjectMember, ProjectStats, User } from "../../domain/types";
+import { PHOTO_MAYBE_SAVED } from "../../hooks/useOwnPhoto";
 import { keepSignedAvatarLink, ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { createQueryClient } from "../../lib/queryClient";
 import { SettingsProfileSection } from "./SettingsProfileSection";
@@ -964,6 +965,24 @@ describe("Settings → My profile", () => {
         expect(screen.queryByText("Your photo could not be loaded.")).not.toBeInTheDocument();
       });
 
+      it("draws initials and only Upload for an answer that carries the flag without the avatar field, as for any that cannot read the photo", async () => {
+        state.avatarUrl = FACE;
+        state.confirmFailureAfterWrite = storageFailure();
+        const client = appClient();
+        renderOnProfile({ client });
+        const trigger = await openOnProfile();
+        await waitFor(() => expect(trigger.querySelector("img")).toHaveAttribute("src", FACE));
+        vi.spyOn(fakeApi, "getCurrentUser").mockResolvedValueOnce({ ...anna, avatarUnavailable: true });
+
+        pick(imageFile());
+
+        await screen.findByText(MAYBE_UNSHOWN);
+        expect(trigger.querySelector("img")).toBeNull();
+        expect(screen.getByRole("button", { name: "Upload a photo" })).toBeEnabled();
+        expect(screen.queryByRole("button", { name: "Remove photo" })).not.toBeInTheDocument();
+        expect(client.getQueryData<User>(["me"])?.avatarUnavailable).toBe(true);
+      });
+
       it("says it may or may not have been saved when the re-read fails, keeps the cached face and the profile, and does not retry", async () => {
         state.avatarUrl = FACE;
         state.confirmFailureAfterWrite = storageFailure();
@@ -1012,6 +1031,143 @@ describe("Settings → My profile", () => {
         await screen.findByText(MAYBE);
         expect(trigger.querySelector("img")).toHaveAttribute("src", FACE);
         expect(client.getQueryData<User>(["me"])).toMatchObject({ avatarUrl: FACE, avatarId: "avatar-1" });
+      });
+
+      it("draws the answer's photo and still says it may or may not have been saved, when the photo did not read before the file was chosen", async () => {
+        // The snapshot has nothing to compare with, so the sentence cannot say
+        // more than "may or may not" — but the answer reads, and its face is
+        // what lets the reader see whether it is the photo they chose.
+        state.avatarUnavailable = true;
+        state.confirmFailureAfterWrite = storageFailure();
+        const client = seededClient(null);
+        renderOnProfile({ client, children: <MemberFaceHolders /> });
+        const trigger = await openOnProfile();
+        expect(await screen.findByText("Your photo could not be loaded.")).toBeVisible();
+        expect(document.querySelector(".settings-profile-head img")).toBeNull();
+
+        pick(imageFile());
+
+        await waitFor(() => expect(sentence()?.textContent).toBe(PHOTO_MAYBE_SAVED));
+        expect(sentence()).toHaveAttribute("aria-live", "polite");
+        expect(sentence()?.parentElement).toHaveClass("admin-write-failure");
+        // The confirm's id, outside the announcement, and no server words.
+        expect(within(detail() as HTMLElement).getByRole("button", { name: `Copy request id ${REQUEST_ID}` })).toBeVisible();
+        expect(detail()!.closest("[aria-live]")).toBeNull();
+        expect(screen.queryByText(/Storage service unavailable/)).not.toBeInTheDocument();
+        // The answer's face, in the header and on the menu, and both buttons.
+        expect(document.querySelector(".settings-profile-head img")).toHaveAttribute("src", state.confirmedUrl);
+        expect(trigger.querySelector("img")).toHaveAttribute("src", state.confirmedUrl);
+        expect(screen.getByRole("button", { name: "Replace photo" })).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Remove photo" })).toBeVisible();
+        expect(screen.queryByText("Your photo could not be loaded.")).not.toBeInTheDocument();
+        expect(client.getQueryData<User>(["me"])).toMatchObject({
+          avatarUrl: state.confirmedUrl,
+          avatarId: "avatar-2",
+          avatarUnavailable: false,
+        });
+        // The people rows keep what they had: only a saved photo rewrites them.
+        expect(faceIn(client, anna.id)).toEqual({ members: null, summary: null, board: null });
+        await settle();
+        expect(state.reads).toEqual(["me", "me"]);
+        expect(state.memberReads).toBe(0);
+      });
+
+      it("keeps a rename that landed while the re-read was out, and takes only the photo from the re-read", async () => {
+        state.avatarUrl = FACE;
+        state.confirmFailureAfterWrite = storageFailure();
+        const client = appClient();
+        renderOnProfile({ client });
+        const trigger = await openOnProfile();
+        await waitFor(() => expect(trigger.querySelector("img")).toHaveAttribute("src", FACE));
+        // The re-read leaves before the rename commits, so it answers with the
+        // profile as it stood then — the photo the confirm wrote, the name from
+        // before — and lands after the rename's own answer.
+        let land = () => {};
+        vi.spyOn(fakeApi, "getCurrentUser").mockImplementationOnce(async () => {
+          state.reads.push("me");
+          const answer: User = { ...anna, avatarUrl: state.confirmedUrl, avatarId: state.avatarId, avatarUnavailable: false };
+          await new Promise<void>((resolve) => (land = resolve));
+          return answer;
+        });
+
+        pick(imageFile());
+        await waitFor(() => expect(state.reads).toEqual(["me", "me"]));
+
+        fireEvent.click(screen.getByRole("button", { name: "Edit name" }));
+        const field = await screen.findByLabelText("Name");
+        fireEvent.change(field, { target: { value: "Anna Smith" } });
+        fireEvent.keyDown(field, { key: "Enter" });
+        await waitFor(() => expect(client.getQueryData<User>(["me"])?.displayName).toBe("Anna Smith"));
+        expect(screen.getByText("Uploading…")).toBeVisible();
+
+        act(() => land());
+
+        await waitFor(() => expect(screen.queryByText("Uploading…")).not.toBeInTheDocument());
+        expect(document.querySelector(".settings-profile-name")).toHaveTextContent("Anna Smith");
+        const menu = screen.getByRole("button", { name: "Open profile for Anna Smith" });
+        expect(client.getQueryData<User>(["me"])).toMatchObject({ displayName: "Anna Smith", avatarId: "avatar-2" });
+        expect(document.querySelector(".settings-profile-head img")?.getAttribute("src")).toContain(state.confirmedUrl);
+        expect(menu.querySelector("img")?.getAttribute("src")).toContain(state.confirmedUrl);
+        // Saved after all: nothing to say.
+        expect(sentence()).toHaveTextContent("");
+      });
+
+      it("writes nothing back when the account signed out while the re-read was out", async () => {
+        state.avatarUrl = FACE;
+        state.confirmFailureAfterWrite = storageFailure();
+        const client = seededClient(FACE);
+        const { unmount } = renderOnProfile({ client, children: <MemberFaceHolders /> });
+        await openOnProfile();
+        state.holdProfile = true;
+
+        pick(imageFile());
+        await waitFor(() => expect(state.reads).toEqual(["me", "me"]));
+        // Sign-out, as `App` does it: every cached answer goes, and the page with them.
+        client.clear();
+        unmount();
+
+        release();
+        await settle();
+
+        // A saved photo, read by a session that is over: neither the profile
+        // nor any member row comes back into the cache.
+        expect(client.getQueryData(["me"])).toBeUndefined();
+        expect(client.getQueryCache().getAll()).toHaveLength(0);
+        expect(state.memberReads).toBe(0);
+      });
+
+      it("writes nothing onto another account that is in the cache by the time the re-read lands", async () => {
+        const other: User = {
+          id: "3f1f5a2e-0000-4000-8000-000000000002",
+          email: "sofia@example.com",
+          displayName: "Sofia Romero",
+          status: "ACTIVE",
+          avatarUrl: null,
+          avatarId: null,
+          avatarUnavailable: false,
+        };
+        state.avatarUrl = FACE;
+        state.confirmFailureAfterWrite = storageFailure();
+        const client = seededClient(FACE);
+        renderOnProfile({ client, children: <MemberFaceHolders /> });
+        await openOnProfile();
+        state.holdProfile = true;
+
+        pick(imageFile());
+        await waitFor(() => expect(state.reads).toEqual(["me", "me"]));
+        act(() => {
+          client.setQueryData(["me"], other);
+        });
+
+        release();
+        await waitFor(() => expect(screen.queryByText("Uploading…")).not.toBeInTheDocument());
+        await settle();
+
+        // The answer is the first account's saved photo; the cache is the
+        // other account's now, and keeps exactly what it holds.
+        expect(client.getQueryData(["me"])).toEqual(other);
+        expect(faceIn(client, anna.id)).toEqual({ members: FACE, summary: FACE, board: FACE });
+        expect(state.memberReads).toBe(0);
       });
     });
 
