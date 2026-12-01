@@ -29,6 +29,16 @@ export const JOIN_COMPANY_ROUTE = "/join";
 export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE || pathname === `${JOIN_COMPANY_ROUTE}/`;
 
 /**
+ * «Tokens and apps» (§4.45, TAS-509): the reader's tokens and connected apps
+ * outside every company — revoke and disconnect with the account session, so a
+ * reader who lost their last company can still end them.
+ */
+export const ACCOUNT_ROUTE = "/account";
+
+/** `/account`'s document title (§4.34, §4.45). */
+export const ACCOUNT_DOCUMENT_TITLE = "Tokens and apps — Taska";
+
+/**
  * Router state of a move from one card of the sign-in shell to another across
  * the company prefix (TAS-501, §3): the form's 202 to the company's address,
  * the never-opened card to the picker or the form, a picker row to a company.
@@ -47,8 +57,9 @@ export const isContinuedShell = (state: unknown): boolean =>
  * The routes that live outside `/c/{companyId}` (§5.1). Everything else in the
  * app lives inside it. Since TAS-527 the two pages of a password reset too —
  * public, with no company to be in, and reached from Settings inside one —
- * since TAS-508 the account's deletion page and the page after it, and since
- * TAS-503 a company invitation's `/join` (§4.44).
+ * since TAS-508 the account's deletion page and the page after it, since
+ * TAS-503 a company invitation's `/join` (§4.44), and since TAS-509 the
+ * tokens and apps of every company, `/account` (§4.45).
  */
 export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/login",
@@ -60,6 +71,7 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   DELETE_ACCOUNT_ROUTE,
   ACCOUNT_DELETED_ROUTE,
   JOIN_COMPANY_ROUTE,
+  ACCOUNT_ROUTE,
 ];
 
 /** Where a company's address opens when nothing more specific was asked for. */

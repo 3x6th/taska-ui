@@ -1076,6 +1076,18 @@ export interface CreateAccessTokenInput {
   expiresInDays?: number;
 }
 
+/**
+ * `PersonalTokenRequest` without its `tenantId`, which is the call's own first
+ * argument (TAS-509, the B2B blueprint at develop `a0499412`). Every field is
+ * required there — a lifetime too, 1 to 90 days (`tenantTokenLifetimes`).
+ */
+export interface CreateTenantAccessTokenInput {
+  /** Trimmed, 1 to `ACCESS_TOKEN_NAME_MAX_LENGTH` characters. */
+  name: string;
+  scopes: AccessTokenScopes;
+  expiresInDays: number;
+}
+
 export interface ListNotificationsParams {
   unreadOnly?: boolean;
   pageSize?: number;
@@ -1090,8 +1102,10 @@ export interface ListNotificationsParams {
  * companies build (`VITE_TASKA_TENANTS`) `companies` is `true`, and three
  * things are not offered until the blueprint describes them
  * (api-contract-guard §2): the provider sign-in (ask A8), issuing an access
- * token — list and revoke stay — (TAS-509), and the administration console with
- * inviting by email (a GLOBAL_ADMIN session needs the emailed code, TAS-510).
+ * token **unbound to a company** (`createAccessToken`) — list and revoke stay,
+ * and since TAS-509 a token for the tab's company is `createTenantAccessToken`
+ * —, and the administration console with inviting by email (a GLOBAL_ADMIN
+ * session needs the emailed code, TAS-510).
  * Calling one anyway is refused without a request (`TenancyUnavailableError`).
  */
 export interface TenancyCapabilities {
@@ -1437,6 +1451,34 @@ export interface TaskaApi {
   listAccessTokens(): Promise<AccessTokenList>;
   createAccessToken(input: CreateAccessTokenInput): Promise<IssuedAccessToken>;
   revokeAccessToken(tokenId: string): Promise<void>;
+  /**
+   * A token for one company (TAS-509): `POST /account/tenant-tokens` on the B2B
+   * blueprint (develop `a0499412`), not on the gateway yet
+   * (docs/ai/API-DIVERGENCE.md «TAS-509»). Sent with the tab's company session
+   * of `tenantId` only — a tab not holding that company is refused without a
+   * request (`WorkspaceClosedError`); today's build refuses it without a
+   * request (`TenancyUnavailableError`). The body is `{tenantId, name, scopes,
+   * expiresInDays}` in that order; `idempotencyKey` is the caller's, one per
+   * submitted body and the same on every retry of it — the session layer's
+   * automatic 401 renewal included — so a retry within the server's 60 s
+   * replay answers the same token and the same secret.
+   *
+   * The answer is narrowed once (`toIssuedTenantToken`): its `metadata` naming
+   * any company but `tenantId` rejects with `ForeignCompanyAnswerError` and
+   * nothing of it, the secret included. Like `createAccessToken`'s, the secret
+   * is the caller's to show once and let go. `MEMBERSHIP_INACTIVE`,
+   * `TENANT_MISMATCH`, `TENANT_REQUIRED` and 404 `TENANT_NOT_FOUND` close the
+   * tab's company (DESIGN.md §4.35); every other refusal — `SESSION_REQUIRED`,
+   * `SCOPE_DENIED`, `MFA_REQUIRED`, `CAPABILITY_DISABLED`, `VALIDATION_FAILED`,
+   * `IDEMPOTENCY_CONFLICT`, `INVALID_STATE`, `QUOTA_EXCEEDED`, 429, 503 —
+   * rejects this call only. The list and revoke stay the account's
+   * `listAccessTokens` / `revokeAccessToken`.
+   */
+  createTenantAccessToken(
+    tenantId: string,
+    input: CreateTenantAccessTokenInput,
+    idempotencyKey: string,
+  ): Promise<IssuedAccessToken>;
 
   /**
    * Synchronous by design: the route guard reads it during render, so it cannot

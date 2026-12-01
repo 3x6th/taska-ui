@@ -425,7 +425,8 @@ Slide-over — единственная поверхность с горизон
   `tk-pop var(--dur-enter)`, а из `/login` только меняют содержимое карточки. Переход между ними — смена содержимого той же
   карточки: оболочка не перемонтируется, второго входа нет. Переход `/login` → `/invite` по ссылке
   подсказки Create account (TAS-467) — продолжение той же карточки: `entrance="none"`, второго
-  входа нет. Так же входит приглашение в компанию `/join` (§4.44, TAS-503), когда оно — первый
+  входа нет. Так же входит и меняет содержимое той же карточки `/account` — токены и подключения вне
+  компании (§4.45, TAS-509). Так же входит приглашение в компанию `/join` (§4.44, TAS-503), когда оно — первый
   маршрут оболочки; `/join` ↔ `/login` второго входа не даёт.
 
 ---
@@ -3104,8 +3105,11 @@ recognize»; `?logout` — своя карточка «You’re signed out of Ta
 запомненном адресе без компании под ним 12.5/400 `--fg-2` «Choose a company to open the link.»
 Список `ul`, `aria-label="Companies"`, `margin-top:14; gap:2`. Подвал — линия `1px --border`,
 `margin-top:16; padding-top:14` (рецепт §4.11, без второй поверхности); по центру `.auth-hint` 11.5
-`--fg-2` «Signed in as {email}» (адрес целиком, `overflow-wrap:anywhere`) и ghost «Log out» (32,
-12.5/550 `--fg-2` — рецепт «Use a different email» §4.31), `gap:8`. Строка «Signed in as» занимает своё
+`--fg-2` «Signed in as {email}» (адрес целиком, `overflow-wrap:anywhere`) и под ним ряд ghost-кнопок
+(32, 12.5/550 `--fg-2` — рецепт «Use a different email» §4.31, `.auth-ghost`), ряд `display:flex; flex-wrap:wrap;
+justify-content:center; gap:8`: ссылка «Tokens and apps» (`/account`, §4.45) · «Log out» · ссылка «Delete account»
+(§4.47) — на всех состояниях экрана (TAS-509, TAS-508; 115.2 + 63.3 + 106.3 + 16 = 300.8 — один ряд при 1440, при 390
+и 320 «Delete account» уходит вторым рядом по центру; решение art-director 2026-12-01, поезд слияния). Строка «Signed in as» занимает своё
 место с первого кадра (пустая, пока адрес не известен), чтобы карточка не подпрыгивала после входа.
 
 **Строка** — `<a href="/c/{companyId}/projects">` у **каждой** компании списка: входить или нет,
@@ -3157,7 +3161,7 @@ inside a company. Create one, or ask a company admin to invite you.» Подва
 `Plus` 15 `--fg-2` и 13/550 `--fg-2`, на hover — `--fg`. Вне `ul`: это не компания, и счёт списка её
 не включает; `margin-top:2`. Первая группа пуста (только закрытые) — вместо строки primary «Create a
 company» во всю ширину, 39, `margin-top:14`, как в «Нет компаний». Tab: строки → Create a company →
-Log out → тема.
+Tokens and apps → Log out → Delete account → тема.
 
 **Загрузка** (экран открыт первым — перезагрузка `/companies`, чистая вкладка): одна строка 13/400
 `--fg-2` по центру, `role="status"`, «Loading your companies»; без спиннера и скелетона — число
@@ -3171,12 +3175,14 @@ Log out → тема.
 никогда не «нет компаний».
 
 **Фокус.** После входа и изнутри приложения — на `h1` (исключение 4 §7); первым экраном вкладки —
-не ставится. Tab: строки → «Log out» → тема.
+не ставится. Tab: строки → «Tokens and apps» → «Log out» → «Delete account» → тема.
 
 **Что ещё меняет сборка B2B** (api-contract-guard §2, B8): на `/login` нет кнопок провайдеров (§4.31)
-— вход через провайдера в B2B контракт ещё не описал; в Settings → Access tokens (§5.9) нет выпуска
-токена — список и отзыв остаются (выпуск на компанию — TAS-509), а на месте кнопки одна строка 12.5/400
-`--fg-2`: «This version of Taska can’t create tokens yet.»; Administration и `/admin` нет (§4.16).
+— вход через провайдера в B2B контракт ещё не описал; в Settings → Access tokens (§5.9) «Create token»
+— всегда, только для компании вкладки (TAS-509, §5.9 «Сборка B2B»), capabilities не читаются; список и
+отзыв — все токены читателя, у строки — её компания; блок Connect an AI app на Connected apps — одна
+строка «This version of Taska can’t connect apps to a company yet.» (шаг выбора компании для OAuth —
+отдельная история, TAS-544); Administration и `/admin` нет (§4.16).
 
 **Вход администратора (до TAS-510).** Аккаунт `GLOBAL_ADMIN` по контракту получает после пароля
 только запрос кода из почты. Экрана кода в этой сборке нет, поэтому форма входа показывает в слоте
@@ -3220,7 +3226,8 @@ Platform access (вход в компанию без членства) — не 
   тоста; содержимого, точки непрочитанного и поиска прежней компании под новым именем нет ни на
   кадр. Без перезагрузки фокус — на триггер: его имя и есть объявление.
 - **Заголовок документа** — «{Company} — Taska» на всём под адресом компании; имя неизвестно (компании
-  нет в списке читателя) — «Taska»; `/companies` — «Choose a company — Taska»; прочее — «Taska».
+  нет в списке читателя) — «Taska»; `/companies` — «Choose a company — Taska»; `/account` — «Tokens and
+  apps — Taska» (§4.45); прочее — «Taska».
 - **Platform access** (для TAS-510, в TAS-500 не строится): маркер по рецепту `read-only` §5.8
   (10.5 моно `--fg-2`, `1px --border`, radius 6, padding 2 7), текст `platform access` — в триггере
   после имени, в баре доски после «Board», в меню профиля после имени в «Company». Имя триггера —
@@ -4124,6 +4131,67 @@ center`, `/invite` прокручивается на 148. Заголовок и 
 `.field`, `.password-field`, `.auth-field-hint`, `.auth-submit`, `.auth-retry`, `.auth-ghost`,
 `.auth-hint`, `.auth-notice`, `ErrorNote`, `.companies-loading`.
 
+### 4.45 Токены и подключения вне компании (TAS-509)
+
+Решение art-director 2026-11-20, сведённое с api-contract-guard (B3, API-DIVERGENCE «TAS-509»). Только
+сборка B2B. **Зачем.** Отзыв токена и отключение приложения остаются доступны и без открытой компании:
+потеря членства закрывает компанию (§4.35), Settings живут только под `/c/:companyId`, и читатель, у
+которого не осталось ни одной открытой компании, иначе не увидел бы и не отозвал бы токены и подключения
+потерянной (на сервере они живут до TAS-323). Оба списка и оба `DELETE` принимают сессию аккаунта.
+Самая маленькая честная поверхность: оболочка выбора компании и строки двух списков §5.9 как есть — без
+новой оболочки, топбара и рельса; выпуска здесь нет.
+
+**Какой сессией.** Как всё вне компании — обычным правилом слоя сессий: вкладка без компании шлёт сессию
+аккаунта; вкладка, ещё держащая компанию (пришли изнутри неё — `/companies` и `/account` компанию не
+отпускают), шлёт сессию этой компании, её принимают оба маршрута. Если компания закрылась, пока запрос в
+пути, ответ приходит `WorkspaceClosedError`: чтение повторяется один раз, а отзыв и отключение
+отправляются ещё раз — той сессией, что у вкладки к этому моменту: сессией аккаунта, если компания
+закрылась, или новой сессией той же компании, если слой сессий её выбрал заново после отказанного
+обновления (оба маршрута принимают обе; оба `DELETE` отвечают 204 на любой id). Если и повтор аннулирован,
+отказ доходит до отката: строки возвращаются, говорится отказ, список перечитывается (release-reviewer
+B1). Settings внутри компании не повторяют: там дерево компании уходит вместе с ней. Пока A127 не отвечен,
+гейтвей отказывает приостановленному участнику в удержанной сессии компании 403 без кода — компания не
+закрывается, повтора нет, отзыв откатывается; это предусловие включения флага (API-DIVERGENCE «TAS-509»).
+
+**Маршрут и оболочка.** `/account`, по сессии аккаунта (выше — какой именно), рамка `AuthShell` экрана `/companies` (свечение,
+логотип, карточка 392, сноска, тема); в `OUTSIDE_COMPANY_ROUTES`, поэтому `/c/{id}/account` уходит из
+префикса компании. Заголовок документа «Tokens and apps — Taska». Из `/companies` — смена содержимого той
+же карточки, второго входа нет (§3); первым экраном вкладки — `tk-pop var(--dur-enter)`.
+
+**Как попасть.** На `/companies` во всех состояниях (список, нет компаний, первая группа пуста, отказ
+чтения) — ряд ghost-кнопок подвала: «Tokens and apps» (`<a href="/account">`, клик с модификатором —
+новая вкладка), «Log out» и «Delete account» (§4.47) — порядок по §4.33. Из Settings и меню профиля ссылки нет: внутри компании Settings и
+так перечисляют все токены и подключения.
+
+**Анатомия.** `h1.auth-title` «Tokens and apps» 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access
+tokens and connected apps in every company. You can revoke and disconnect them here; to create a token,
+open a company.» Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
+`h2` «Access tokens» — 14 под лидом, `h2` «Connected apps» — 22 под первой секцией; строки — 4 под своим
+`h2`. Счёт у `h2` — только когда список прочитан и не пуст. Строки — компоненты §5.9 без изменений, на `--surface`: имя, строка компании, мета, даты; Revoke и
+Disconnect 32 (44 при ≤820); полоса §4.22; `ErrorNote`; скрытый status секции; вопросы и отключение на
+всё приложение — ровно как в §5.9 «Connected apps — сборка B2B». Полоса `--surface-2` с рамкой на
+`--surface` — модальный случай, для которого §4.22 и делалась, так что уровней фона по-прежнему два.
+**Здесь нет:** Create token, Connect an AI agent, Connect an AI app, строки «Its value was never shown»,
+лидов Settings. Внизу — ghost «All companies» (32, по центру, рецепт §4.37) на `/companies`.
+
+**Состояния.** У каждой секции свой скелетон из двух строк (`--surface-3` на `--surface`, §5.6) и свой
+`ApiNotice` + «Try again». Пусто — «No access tokens.» и «No connected apps.» 12.5/400 `--fg-2` (без
+«yet»: здесь ничего не добавить). OAuth выключен — строка §5.9 как есть.
+
+**Фокус.** По ссылке из выбора — на `h1`, кольцо только после клавиатуры (§7 «Программный фокус после
+указателя»); первым экраном вкладки — не ставится. После перезагрузки фокус не ставится (сейчас ставится —
+BACKLOG вместе с `/companies`). Ушла последняя строка секции — на `h2` секции (`tabIndex=-1`), то же
+правило §7. Tab: Revoke → Disconnect → All companies → тема.
+
+**Ширины** (замер art-director на сборке, 2026-11-30). Содержимое карточки 340 при ≥392, 299 при 390, 236
+при 320. При ширине экрана ≤359 действие строки уходит под текст (`grid-column:1; justify-self:start;
+margin-top:8`): CSS строки не считает, а колонка 236 читается лучше, чем 157 рядом с кнопкой; на 320
+Revoke 56.8×44 у края колонки текста, кольцо §7 внутри карточки. С посевом Anna (4 токена, 3 подключения)
+карточка 1138 при 1440 и 1280, 1154 при 390, 1520 при 320 — экран прокручивается (`safe center`).
+Карточка, которая не помещается, не касается края экрана: у обёртки карточки `/account` — `padding-block:18px`
+(отступ переключателя темы; общий `.auth-screen` не меняется — вход, выбор и создание компании те же).
+Новых токенов и анимаций нет; `--fg-2` на `--surface` 7.26 / 6.75.
+
 ### 4.46 Экспорт компании (TAS-505)
 Только сборка B2B. Решение art-director 2026-11-20 до сборки (`docs/ai/reviews/TAS-505/art-director-prebuild.md`), сведённое оркестратором с вердиктом api-contract-guard того же дня (`docs/ai/reviews/TAS-505/api-contract-guard-prebuild.md`, `docs/ai/API-DIVERGENCE.md` «TAS-505»). Из двух вариантов art-director взяты те, что выбрал контракт: экспорт запускает **каждый** участник (вариант A: D168/D169, access matrix; `x-policy` блюпринта говорит «только админы» — ask A180); **capabilities не читаются** (ответ компании не несёт `export.*`, guard B1) — ветки «экспорт выключен, известно заранее» нет; отказ читается сначала по `reasons`, потом по `code` (guard B5). Места, где оркестратор свёл два вердикта и текст отличается от ruling art-director, помечены «(сведение)». Числа — только сервера; прогресса нет (B3).
 
@@ -4311,11 +4379,12 @@ Safari 16.2) *новее* базы `dvh` (Chrome 108 / Safari 15.4) — брау
 | Delete account (сборка B2B, TAS-508) | `/delete-account` — дверь без компании, из подвала `/companies` (§4.47) | по сессии аккаунта (без неё — `/login`); не `RedirectSignedIn` |
 | Account deleted (сборка B2B, TAS-508) | `/account-deleted` — исход удаления из памяти вкладки; без него — замена на `/login` (§4.47) | публичный; страница сама выходит из аккаунта после показа |
 | Company (сборка B2B) | `/c/:companyId/company/*` (§5.10); `/company` → `/company/general`; прежние `/settings/company`, `/settings/members`, `/settings/plan` → `/company/general`, `/company/members`, `/company/plan` | по сессии аккаунта и сессии компании, любая роль компании; пауза и блокировка не закрывают (§4.35) |
+| Токены и подключения вне компании (сборка B2B) | `/account` (§4.45) | по сессии аккаунта (запросы — сессией компании, если вкладка её ещё держит; §4.45 «Какой сессией») |
 | Компания (сборка B2B) | `/c/:companyId/…` — Projects, Board, Issue card, Issue by key, Settings и Company (§5.10) под префиксом; Admin нет (§4.16) | по сессии аккаунта и сессии компании вкладки; отказ — §4.35 / §4.18; компания, которая ещё не открывалась, — карточка §4.37 вместо app shell |
 
 **Компания — в адресе** (TAS-500, сборка B2B). Компания вкладки — та, что в адресе:
 `/c/{companyId}` — префикс, под которым живёт всё приложение, кроме `/login`, `/invite`,
-`/auth/callback`, `/companies`, `/join` (приглашение в компанию, §4.44), `/forgot-password` и `/reset-password` (TAS-527), `/delete-account` и `/account-deleted` (TAS-508); внутренние `to="/projects"` остаются в нём (механизм —
+`/auth/callback`, `/companies`, `/join` (приглашение в компанию, §4.44), `/forgot-password` и `/reset-password` (TAS-527), `/delete-account` и `/account-deleted` (TAS-508), `/account` (§4.45); внутренние `to="/projects"` остаются в нём (механизм —
 `basename` роутера или равный ему). Settings и Company (§5.10) — тоже под префиксом: их чтения и записи идут с
 сессией компании (api-contract-guard §2: настройки уведомлений — свои у каждой компании), а сессия
 аккаунта данных не открывает. Гарантии, которые механизм обязан держать: короткая ссылка не
@@ -5742,6 +5811,81 @@ tokens out of project files that are shared or committed.» Адрес серв�
 `VITE_TASKA_MCP_URL`; пустая (на стенде, пока нет TAS-403) — одна строка «The MCP server is not
 available yet.» без выбора и сниппетов.
 
+**Access tokens — сборка B2B (TAS-509).** Решение art-director 2026-11-20, сведённое с api-contract-guard
+(API-DIVERGENCE «TAS-509»). Токен выпускается только на компанию вкладки — её сессией, — а список и
+отзыв охватывают все токены читателя. Лид из трёх предложений: «Tokens let an AI agent or a script work as
+you in one company. A token never has more access than you have there. Tokens you create here work only
+in {Company}.» Лид Connect an AI agent на странице — «…with one of these tokens, in that token’s company.»
+
+«Create token» — всегда и для любой роли: capabilities не читаются (`pat.create` в их ответ не входит —
+бэк-аск K7 в TAS-542), решает отказ сервера; Revoke не гейтится никогда (`pat.metadata_revoke`).
+
+Модалка — структура TAS-412 («New access token», Name → Access → Expires → ErrorNote → футер); меняется
+только вот что. Первой в форме, над Name, — компания как факт, не поле: без рамки, шеврона и всего, что
+выглядит правимым или выключенным; подпись «Company» 11.5/550 `--fg-2`, значение 13/600 `--fg` в одну
+строку с многоточием и полным именем в `title`; под ним `.field-note` 11.5/400 `--fg-2` «The token works
+only in {Company}. For another company, switch to it first.» Этот блок — `aria-describedby` диалога.
+{Company} — из списка компаний аккаунта; имени нет — в факте «This company» (13/600 `--fg`), в заметке
+«…only in this company…», в мете «Token created» — «Company: Name not loaded». Компания фиксируется при открытии
+модалки; выпуск шлёт этот id и посреди диалога его не перечитывает. Под вариантами Access — заметка
+11.5/400 `--fg-2`, `aria-describedby` группы: «Whatever its access, a token can’t change your profile or
+password, delete your account or create other tokens.» Expires обязателен: варианты — из
+`policy.maxLifetimeDays` списка, не больше 90, без policy — 7 · 30 · 90; по умолчанию 30. В «Token created»
+мета под полем — «Company: {Company} · Read · Expires Dec 20» (те же слова «Company: …», что в строке
+списка), лид Connect an AI agent в модалке — «Taska’s MCP server lets an agent read and change your issues
+in {Company} with this token.»
+
+Ключ идемпотентности — один UUID на отправленное тело, только в памяти модалки, никогда в хранилище;
+тот же ключ — при автоматическом повторе после обновления сессии и при «Create token» после потерянного
+ответа, 5xx, 503 или 429; правка поля или окончательный отказ — новый ключ. После 5xx, 408, сетевого
+отказа, 503 или 429 Name, Access и Expires заперты до окончательного ответа (рецепт «в полёте» без
+`cursor:progress`): повтор шлёт тот же ключ и то же тело. Cancel, ✕ и скрим закрывают модалку и
+бросают попытку. С первой отправки все поля — рецепт «в полёте» TAS-412 (правка посреди полёта дала бы
+повтору другое тело); после потерянного ответа заперты без `cursor:progress`.
+
+Отказы — `ErrorNote` (§5.6) над футером, `live="alert"`, перемонтируется на попытку, request id всегда;
+ветка по `code`; слова сервера — только если ответ пришёл (5xx, 408), сетевой отказ — без них (прецедент
+§4.38): в B2B они могут сказать «tenant».
+- 403 `CAPABILITY_DISABLED` — «Creating access tokens isn’t available right now. You can still revoke the
+  tokens you have.» Ни причины, ни компании: сервер не говорит, выключено на платформе или тариф FREE.
+- 422 `QUOTA_EXCEEDED` — «Your account has reached its limit of {N} active tokens — every token you have
+  counts, whatever its company. Revoke any one to create another.» ({N} — `policy.maxActiveTokens`
+  списка); без policy — «Your account has reached its limit of active tokens — every token you have counts,
+  whatever its company. Revoke any one to create another.»
+- 409 `INVALID_STATE` на первой отправке — «The token was not created.»; на повторе тем же ключом —
+  «This token was created, but Taska can’t show its value again. Revoke it in the list and create
+  another.», список перечитывается, попытка закрыта.
+- 409 `IDEMPOTENCY_CONFLICT`; 403 `SESSION_REQUIRED`, `SCOPE_DENIED`, `MFA_REQUIRED`; 401, прошедший мимо
+  слоя сессии; прочее — «The token was not created.» (слова TAS-412 «…not with another token» из браузера
+  были бы неправдой), новый ключ. **На повторе** попытки с неизвестным исходом 403 `SESSION_REQUIRED`,
+  `SCOPE_DENIED`, `MFA_REQUIRED` и такой 401 говорят «Taska couldn’t confirm the token was created. Press
+  Create token again — it won’t create a second one.» без слов сервера: сервер проверяет их до повтора, и
+  потерянная попытка могла токен выпустить (api-contract-guard N2); список перечитывается.
+- 400 `VALIDATION_FAILED` — «Taska didn’t accept this token’s name or lifetime.»
+- 429 `RATE_LIMITED` — «Too many tokens were created recently. Try again in {N} minutes.» ({N} из
+  `Retry-After`); без числа — «…Try again later.»
+- 503 — «Taska can’t create tokens right now. Try again later.»
+- 5xx, 408, сеть — «Taska couldn’t confirm the token was created. Press Create token again — it won’t
+  create a second one.» + id; слова сервера — только если ответ пришёл (5xx, 408).
+- В ответе `metadata.tenantId` не та компания — значение не показывается, список перечитывается: «Taska’s
+  answer named a different company, so the token’s value isn’t shown. Find it in the list, revoke it and
+  create another.»
+- 403 `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `TENANT_REQUIRED`, 404 `TENANT_NOT_FOUND` — компания
+  закрывается (§4.35), строки в модалке нет.
+- 401 — слой сессии обновляет её и повторяет один раз тем же ключом; слов нет.
+
+Список — все токены читателя в порядке сервера, без групп и фильтра по компании: это его собственные
+учётные данные, и здесь каждый проверяется и отзывается. Под именем — строка компании 11.5/400 `--fg-2`,
+с переносом без обрезки; остальное в строке (префикс · доступ, даты, Revoke) как в TAS-412:
+- «Company: {name}» — компания есть в списке компаний аккаунта (своя компания вкладки не отмечается);
+- «Company: One you can’t open» — id нет в списке, прочитанном целиком (список не включает
+  приостановленное или снятое членство и удалённые компании, поэтому «вы ушли» он не доказывает);
+- «Company: Name not loaded» — список компаний не прочитан;
+- «Company: Not stated» — в ответе нет `tenantId` (на сегодняшнем гейтвее — у каждой строки); никогда не
+  пусто и никогда не «All companies».
+Строки ждут оба чтения — токенов и закэшированного `["tenants"]` (прецедент §4.38), лишнего запроса
+нет. Строка «Its value was never shown» и отзыв — как в TAS-412. Без флага — как в TAS-412.
+
 **Connected apps (TAS-414).** `/settings/connected-apps`, пункт рельса «Connected apps», иконка `Link2`.
 Настройки своего аккаунта без ролевого гейта, в том числе для `VIEWER`. Колонка Settings 560 и рецепт
 строк Access tokens: имя 13/600 `--fg`; host, открытые строки scopes и даты 11.5 `--fg-2`, с переносом
@@ -5793,6 +5937,52 @@ instead.», где «create an access token» — ссылка роутера н
 разрешены адреса возврата; шаги описывают задуманный путь (вход в Taska и согласие), без client ID и
 обходов (AGENTS.md, «No compensations for the backend»). Фолбэк фокуса после последнего Disconnect
 остаётся на вводном абзаце раздела, не в блоке. Входной анимации и новых токенов нет.
+
+**Connected apps — сборка B2B (TAS-509).** Решение art-director 2026-11-20, сведённое с api-contract-guard
+(B2, API-DIVERGENCE «TAS-509»). Строка — одна на приложение и компанию (oauth-server группирует так же),
+ключ `appId` + `tenantId`, при совпадении — индекс: на сегодняшнем гейтвее две строки одного приложения
+могут прийти обе без компании. Строка: имя / host / строка компании (слова Access tokens выше) /
+«Access: …» / даты. Лид: «Each app you connect works only in the company you chose for it, with the access
+you gave it.»
+
+Отключение — **на всё приложение** в обеих реализациях: гейтвей не принимает компанию в `DELETE` и
+лишний query не отвергает, так что запрос «по компании» молча снял бы приложение везде (бэк-аск K6 в
+TAS-542); `?tenantId=` не шлётся никогда. Ответ остаётся «Disconnect app»; вопрос говорит, что сделает
+запрос:
+- у приложения одна строка без компании — как сейчас: «Disconnect {App}? Its access will stop and it will
+  need your permission to connect again.»;
+- одна строка с `tenantId` — «Disconnect {App} from every company? Its connection to {item} stops at once,
+  and it will need your permission to connect again.»;
+- две строки — «Disconnect {App} from every company? Taska can’t disconnect it from one company at a time,
+  so both of its connections stop at once: {items}. It will need your permission to connect again.»;
+- три и больше — «…so all {n} of its connections stop at once: {items}. …» («all 2» в разрушающем
+  вопросе читается как ошибка шаблона — art-director BL2).
+{items}: сначала названные компании по имени в порядке сервера, затем безымянные в таком порядке —
+«one in a company you can’t open» / «{k} in companies you can’t open»; «one in a company whose name didn’t
+load» / «{k} in companies whose names didn’t load»; «one that names no company» / «{k} that name no
+company»; соединение «A, B and C» без оксфордской запятой (как «Claude, ChatGPT and Cursor»; не
+`Intl.ListFormat('en')` — он её ставит). {item} одной строки — «{Company}», «a company you can’t open» или
+«a company whose name didn’t load». Пример: «…so all 3 of its connections stop at once: Northwind, Initech
+and one that names no company.»
+
+Видимая подпись триггера — «Disconnect»; доступное имя на каждой строке приложения с несколькими
+строками и на любой строке с `tenantId` — «Disconnect {App} from every company», `aria-describedby` —
+строка компании этой строки; на единственной строке без компании — «Disconnect {App}». Все такие
+строки делают одно и то же, поэтому одинаковое имя честно. Подтверждение оптимистично убирает все
+строки этого `appId`; фокус — на первую оставшуюся строку после нажатой, иначе на последнюю оставшуюся
+до неё, иначе на лид (§7 «Программный фокус после указателя»). Отказ возвращает все строки на места и
+перечитывает список; под нажатой строкой `ErrorNote` «The server could not confirm that {App} was
+disconnected from every company. Refresh the list to check.» Скрытый status: «{App} was disconnected from
+every company.» / «Could not confirm that {App} was disconnected from every company.»; для единственной
+строки без компании — слова TAS-414. Отказ отключения (и отзыва токена) — со словами сервера, как TAS-414:
+это маршруты аккаунта из `openapi.yml`; запрет на слова сервера — у операций блюпринта (выпуск токена).
+
+Блок Connect an AI app сохраняет `h2`, а его лид, выбор приложения и шаги заменяет одна строка 12.5/400
+`--fg-2`: «This version of Taska can’t connect apps to a company yet.» (прецедент §4.33): в режиме компаний
+Allow без выбора компании отказывает, а шаг выбора — отдельная история (TAS-544). Заметка «For Claude Code
+or a script, create an access token instead.» остаётся под ней. Строка рисуется и без `VITE_TASKA_MCP_URL`:
+второй строки о сервере MCP нет. Входа через провайдера здесь нет: раздел их не перечисляет. Без флага —
+как в TAS-414.
 
 **Appearance.** Без кнопки Save, без тоста и без «Saved»: выбор применяется сразу и пишется в
 `localStorage`. Под шапкой — вводная 12.5/400 `--fg-2` «These choices are saved in this browser.»;

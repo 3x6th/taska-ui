@@ -25,7 +25,8 @@ import {
  * for one company can be on screen under another's.
  *
  * Outside every company — `/login`, `/invite`, `/auth/callback`,
- * `/companies` and (TAS-503) `/join` — the router has no prefix. Crossing the line is `go`: it
+ * `/companies`, (TAS-503) `/join` and (TAS-509) `/account` — the router has no
+ * prefix. Crossing the line is `go`: it
  * writes the history entry React Router would have written and announces it
  * the way the browser announces Back, so the router in charge picks it up, or
  * a new one is mounted for the new prefix.
@@ -46,6 +47,10 @@ export function CompanyRouter({ children }: { children: ReactNode }) {
     const follow = () => setCompanyId(companyOf(readAppPath()));
     window.addEventListener("popstate", follow);
     if (ROUTER_MODE === "hash") window.addEventListener("hashchange", follow);
+    // A child's effect runs before this one: on a page loaded at
+    // `/c/{id}/companies` or `/c/{id}/account`, `LeaveCompanyPrefix` has
+    // already moved the address — and announced it to nobody (TAS-509).
+    follow();
     return () => {
       window.removeEventListener("popstate", follow);
       window.removeEventListener("hashchange", follow);

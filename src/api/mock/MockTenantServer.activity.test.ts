@@ -97,10 +97,10 @@ describe("the routes (B1)", () => {
     await expect(new MockTaskaApi().listTenantActivity(NW, { limit: 50 })).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("the shared record is v9", async () => {
+  it("the shared record is v10", async () => {
     const { local } = await inCompany("anna@example.com", NW);
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v9");
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(9);
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v10");
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(10);
   });
 });
 

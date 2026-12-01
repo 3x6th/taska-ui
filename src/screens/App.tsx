@@ -13,7 +13,7 @@ import type { LoginRedirectState } from "../components/RequireSession";
 import { DEFAULT_SIGNED_IN_ROUTE, RequireSession } from "../components/RequireSession";
 import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
-import { CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed, isJoinPath } from "../lib/companies";
+import { ACCOUNT_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed, isJoinPath } from "../lib/companies";
 import { holdCompanyInviteToken } from "../lib/companyInviteLink";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { refreshAccountReads } from "../lib/accountChange";
@@ -43,6 +43,7 @@ import { AdminScreen } from "./admin/AdminScreen";
 import { AdminSectionPlaceholder } from "./admin/AdminSectionPlaceholder";
 import { AdminUsersSection } from "./admin/AdminUsersSection";
 import { adminSections } from "./admin/sections";
+import { AccountScreen } from "./AccountScreen";
 import { AppFailureScreen } from "./AppFailureScreen";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BoardScreen } from "./BoardScreen";
@@ -263,6 +264,16 @@ export function App() {
                 element={
                   <RequireSession>
                     <CreateCompanyScreen {...screenProps} />
+                  </RequireSession>
+                }
+              />
+              {/* TAS-509, §4.45: the tokens and apps of every company, outside
+                  all of them — the same card again. This build only. */}
+              <Route
+                path={ACCOUNT_ROUTE}
+                element={
+                  <RequireSession>
+                    <AccountScreen {...screenProps} />
                   </RequireSession>
                 }
               />

@@ -3,6 +3,7 @@ import type {
   AddIssueWorklogInput,
   AuthTokens,
   CreateAccessTokenInput,
+  CreateTenantAccessTokenInput,
   BoardColumnPageParams,
   BoardParams,
   ConfirmAttachmentUploadInput,
@@ -132,9 +133,11 @@ import type { CreateExportInput, DownloadExportOptions, Export } from "../tenant
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
+import { toTenantId } from "../accessTokens";
 import type {
   AccessToken,
   AccessTokenList,
+  ConnectedApp,
   ConnectedApps,
   AccessTokenPolicy,
   ActionVia,
@@ -1384,9 +1387,19 @@ export class RestTaskaApi implements TaskaApi {
    * usable id is dropped: nothing could revoke it, and an empty id would be one
    * row's key for every such row. The list is drawn in the server's order —
    * `createdAt`, then `id`, newest first — and never re-sorted here.
+   *
+   * Connected apps (TAS-414) the same way since TAS-509 (api-contract-guard
+   * N1): each `ConnectedAppDto` field by field (`toConnectedApp`), a date the
+   * gateway left out `null`, a row without an `appId` dropped — nothing could
+   * disconnect it. Both lists also read an optional `tenantId` that neither DTO
+   * declares (`toTenantId`; asks K3 and K5 in docs/ai/API-DIVERGENCE.md
+   * «TAS-509»): today's gateway sends none, so every row names no company.
+   * `DELETE /users/me/connected-apps/{appId}` never carries a company — the
+   * gateway binds no `tenantId` query and would revoke the app everywhere
+   * anyway (B2, ask K6).
    */
   async listConnectedApps(): Promise<ConnectedApps> {
-    return this.request<ConnectedApps>("/users/me/connected-apps");
+    return toConnectedApps(await this.request<unknown>("/users/me/connected-apps"));
   }
 
   async revokeConnectedApp(appId: string): Promise<void> {
@@ -1423,6 +1436,15 @@ export class RestTaskaApi implements TaskaApi {
 
   async revokeAccessToken(tokenId: string): Promise<void> {
     await this.request<void>(`/users/me/access-tokens/${this.segment(tokenId)}`, { method: "DELETE" });
+  }
+
+  /** TAS-509: the session layer sends it with the tab's company session, for that company only. Today's build: no request. */
+  async createTenantAccessToken(
+    tenantId: string,
+    input: CreateTenantAccessTokenInput,
+    idempotencyKey: string,
+  ): Promise<IssuedAccessToken> {
+    return this.companies("createTenantAccessToken").createTenantAccessToken(tenantId, input, idempotencyKey);
   }
 
   hasSession(): boolean {
@@ -1967,6 +1989,18 @@ export class RestTaskaApi implements TaskaApi {
         );
         return { status, body: data, requestId };
       },
+      // TAS-509: the body field by field in the blueprint's order, so a retry
+      // with the same key sends the same bytes.
+      createTenantPersonalToken: (bearer, body, idempotencyKey) =>
+        send(
+          "/account/tenant-tokens",
+          {
+            method: "POST",
+            body: { tenantId: body.tenantId, name: body.name, scopes: [...body.scopes], expiresInDays: body.expiresInDays },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        ),
     };
   }
 
@@ -4527,6 +4561,46 @@ function toAccessTokenFields(value: unknown): AccessToken {
     createdAt: text("createdAt"),
     expiresAt: text("expiresAt"),
     lastUsedAt: typeof wire.lastUsedAt === "string" ? wire.lastUsedAt : null,
+    // Not in `PersonalAccessTokenDto` (ask K3): read when it comes, else none.
+    tenantId: toTenantId(wire.tenantId),
+  };
+}
+
+/**
+ * `ConnectedAppsResponseDto`, field by field (TAS-509, api-contract-guard N1):
+ * `available` only when it is `true`, `items` only when it is a list, and each
+ * row through `toConnectedApp`.
+ */
+function toConnectedApps(value: unknown): ConnectedApps {
+  const wire = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const items = Array.isArray(wire.items)
+    ? wire.items.map(toConnectedApp).filter((app): app is ConnectedApp => app !== null)
+    : [];
+  return { available: wire.available === true, items };
+}
+
+/**
+ * One `ConnectedAppDto`, or `null` for a row without an `appId` — nothing
+ * could disconnect it. A date or an address the answer did not carry is
+ * `null`, a name or host `""`; the scopes are the strings as they came
+ * (TAS-173); `tenantId` is read as `toAccessToken` reads its own.
+ */
+function toConnectedApp(value: unknown): ConnectedApp | null {
+  const wire = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const text = (key: string) => (typeof wire[key] === "string" ? (wire[key] as string) : "");
+  const optional = (key: string) => (typeof wire[key] === "string" ? (wire[key] as string) : null);
+  const appId = text("appId");
+  if (!appId.trim()) return null;
+  return {
+    appId,
+    name: text("name"),
+    host: text("host"),
+    metadataUrl: optional("metadataUrl"),
+    scopes: Array.isArray(wire.scopes) ? wire.scopes.filter((scope): scope is string => typeof scope === "string") : [],
+    connectedAt: optional("connectedAt"),
+    lastUsedAt: optional("lastUsedAt"),
+    expiresAt: optional("expiresAt"),
+    tenantId: toTenantId(wire.tenantId),
   };
 }
 

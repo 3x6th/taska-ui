@@ -189,6 +189,11 @@ function fakeTransport() {
       },
       requestId: "rid-accept",
     })),
+    // TAS-509.
+    createTenantPersonalToken: vi.fn<B2bTransport["createTenantPersonalToken"]>(async (_bearer, body) => ({
+      metadata: { id: "pat-1", tenantId: body.tenantId, name: body.name, scopes: body.scopes, createdAt: "2026-11-20T10:00:00Z", expiresAt: "2026-12-20T10:00:00Z", revoked: false },
+      secret: "tsk_pat_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG",
+    })),
   };
 }
 

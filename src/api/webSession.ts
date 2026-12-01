@@ -1,4 +1,6 @@
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
+import type { IssuedAccessToken } from "../domain/types";
+import { toIssuedTenantToken, type AccessTokenScopes } from "./accessTokens";
 import {
   ACCOUNT_REVISION_KEY,
   MalformedAnswerError,
@@ -33,6 +35,7 @@ import {
 import { WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
+  CreateTenantAccessTokenInput,
   LoginInput,
   SignInResult,
   Workspace,
@@ -341,6 +344,21 @@ export interface B2bTransport {
    * for a new one.
    */
   acceptTenantInvitation(bearer: string | null, body: AcceptTenantInvitationBody, idempotencyKey: string): Promise<InvitationAnswer>;
+
+  /**
+   * `POST /account/tenant-tokens` `{tenantId, name, scopes, expiresInDays}`, in
+   * that order, with that company's WEB_TENANT and the caller's
+   * `Idempotency-Key` — 201 `PersonalTokenCreated` (TAS-509).
+   */
+  createTenantPersonalToken(bearer: string | null, body: TenantPersonalTokenBody, idempotencyKey: string): Promise<unknown>;
+}
+
+/** `PersonalTokenRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
+export interface TenantPersonalTokenBody {
+  tenantId: string;
+  name: string;
+  scopes: AccessTokenScopes;
+  expiresInDays: number;
 }
 
 /** `AccessSession` as this layer reads it: the four strings it needs, `tenantId` only on a company session. */
@@ -1542,6 +1560,40 @@ export class WebSessionClient {
       toCompanyActivityPage(
         await this.inCompany(tenantId, (bearer, signal) => this.transport.listTenantActivity(bearer, tenantId, params, signal)),
       ),
+      tenantId,
+    );
+  }
+
+  /* ------------------------------------- a token for one company (TAS-509) */
+
+  /**
+   * `POST /account/tenant-tokens` (api-contract-guard's TAS-509 ruling 1): with
+   * the tab's company session of `tenantId` only (`inCompany`) — never the
+   * account's, which the server refuses `SESSION_REQUIRED`, and never another
+   * company's, which it refuses `TENANT_MISMATCH` and which would close the
+   * tab's own. A write: no `read` option, so a `CAPABILITY_DISABLED` rejects
+   * this one call and closes nothing; the closing codes every request has
+   * close the company as they do anywhere.
+   *
+   * The body is built once, field by field, and `send` is one closure, so the
+   * automatic retry after a 401 renewal sends the same bytes with the same
+   * key. The answer is narrowed here for both implementations
+   * (`toIssuedTenantToken`): one naming another company rejects
+   * `ForeignCompanyAnswerError`, and its secret goes nowhere.
+   */
+  async createTenantAccessToken(
+    tenantId: string,
+    input: CreateTenantAccessTokenInput,
+    idempotencyKey: string,
+  ): Promise<IssuedAccessToken> {
+    const body: TenantPersonalTokenBody = {
+      tenantId,
+      name: input.name,
+      scopes: [...input.scopes] as AccessTokenScopes,
+      expiresInDays: input.expiresInDays,
+    };
+    return toIssuedTenantToken(
+      await this.inCompany(tenantId, (bearer) => this.transport.createTenantPersonalToken(bearer, body, idempotencyKey)),
       tenantId,
     );
   }

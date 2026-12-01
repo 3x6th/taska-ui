@@ -38,6 +38,8 @@ describe("the company in the address (DESIGN.md §5.1)", () => {
 
   it("knows the routes outside every company, and what an address without one would open", () => {
     for (const path of ["/login", "/invite?token=x", "/auth/callback", "/companies"]) expect(isOutsideCompanies(path)).toBe(true);
+    // TAS-509: the tokens and apps of every company.
+    expect(isOutsideCompanies("/account")).toBe(true);
     // TAS-527: the two pages of a password reset.
     for (const path of ["/forgot-password", "/reset-password", "/reset-password?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
     expect(inCompanyRest("/reset-password")).toBeNull();
