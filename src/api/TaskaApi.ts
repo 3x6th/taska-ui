@@ -1,4 +1,8 @@
+import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
+import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "./accountDeletion";
+import type { CreateExportInput, DownloadExportOptions, Export } from "./tenantExports";
 import type {
   CreateTenantInput,
   CreateTenantResult,
@@ -19,8 +23,11 @@ import type {
   ListCompanyPageParams,
   Membership,
   MembershipPage,
+  ProjectTaskQuota,
   QuotaSnapshot,
 } from "./tenantMembers";
+import type { CompanyActivityPage, ListTenantActivityParams } from "./tenantActivity";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "./tenantInvitations";
 import type {
   AccessTokenList,
   ConnectedApps,
@@ -629,9 +636,9 @@ export interface CreateIssueInput {
    * Nothing here checks it first: the form offers only types whose workflow
    * has the column's status, and the server stays the authority.
    *
-   * The `Idempotency-Key` binds it with every other field of the create; the
-   * rest leg mints a key per call, so a retry is a new request rather than a
-   * replay of another body.
+   * The `Idempotency-Key` binds it with every other field of the create
+   * (`createIssue`'s third argument, the caller's since TAS-528): the same key
+   * goes again only with the same body.
    */
   statusKey?: IssueStatusKey;
   summary: string;
@@ -1070,6 +1077,31 @@ export interface CreateAccessTokenInput {
   expiresInDays?: number;
 }
 
+/**
+ * `PersonalTokenRequest` without its `tenantId`, which is the call's own first
+ * argument (TAS-509, the B2B blueprint at develop `a0499412`). Every field is
+ * required there — a lifetime too, 1 to 90 days (`tenantTokenLifetimes`).
+ */
+export interface CreateTenantAccessTokenInput {
+  /** Trimmed, 1 to `ACCESS_TOKEN_NAME_MAX_LENGTH` characters. */
+  name: string;
+  scopes: AccessTokenScopes;
+  expiresInDays: number;
+}
+
+/**
+ * `OAuthConsentRequest` as a caller hands it to `approveTenantOAuthGrant`
+ * (TAS-544): the captured request's `client_id` byte for byte, its scopes
+ * mapped (`approvalScopes`: `["read"]` or `["read","write"]`), and its `state`
+ * as `authorizationRequestId`. `tenantId` is the call's own argument and
+ * `approved` is always `true` — neither is the caller's to set.
+ */
+export interface TenantOAuthConsentInput {
+  clientId: string;
+  scopes: readonly ["read"] | readonly ["read", "write"];
+  authorizationRequestId: string;
+}
+
 export interface ListNotificationsParams {
   unreadOnly?: boolean;
   pageSize?: number;
@@ -1084,8 +1116,10 @@ export interface ListNotificationsParams {
  * companies build (`VITE_TASKA_TENANTS`) `companies` is `true`, and three
  * things are not offered until the blueprint describes them
  * (api-contract-guard §2): the provider sign-in (ask A8), issuing an access
- * token — list and revoke stay — (TAS-509), and the administration console with
- * inviting by email (a GLOBAL_ADMIN session needs the emailed code, TAS-510).
+ * token **unbound to a company** (`createAccessToken`) — list and revoke stay,
+ * and since TAS-509 a token for the tab's company is `createTenantAccessToken`
+ * —, and the administration console with inviting by email (a GLOBAL_ADMIN
+ * session needs the emailed code, TAS-510).
  * Calling one anyway is refused without a request (`TenancyUnavailableError`).
  */
 export interface TenancyCapabilities {
@@ -1219,7 +1253,8 @@ export interface WorkspacePendingEvent {
  * company is not closed and its session is not revoked** — its settings, its
  * own reads and the owner's Resume go with that session — and the read itself
  * still rejects with its own error. The shell draws §4.35's paused or blocked
- * statement on the content routes only, never on Settings.
+ * statement on the content routes only, never on Settings or the Company zone
+ * (§5.10), so the owner can reach Resume in Company › General.
  *
  * `restricted: false` lifts the mark: a `Tenant` answer for the company
  * without either reason (the reader's own resume, a re-read), or a content
@@ -1430,6 +1465,65 @@ export interface TaskaApi {
   listAccessTokens(): Promise<AccessTokenList>;
   createAccessToken(input: CreateAccessTokenInput): Promise<IssuedAccessToken>;
   revokeAccessToken(tokenId: string): Promise<void>;
+  /**
+   * A token for one company (TAS-509): `POST /account/tenant-tokens` on the B2B
+   * blueprint (develop `a0499412`), not on the gateway yet
+   * (docs/ai/API-DIVERGENCE.md «TAS-509»). Sent with the tab's company session
+   * of `tenantId` only — a tab not holding that company is refused without a
+   * request (`WorkspaceClosedError`); today's build refuses it without a
+   * request (`TenancyUnavailableError`). The body is `{tenantId, name, scopes,
+   * expiresInDays}` in that order; `idempotencyKey` is the caller's, one per
+   * submitted body and the same on every retry of it — the session layer's
+   * automatic 401 renewal included — so a retry within the server's 60 s
+   * replay answers the same token and the same secret.
+   *
+   * The answer is narrowed once (`toIssuedTenantToken`): its `metadata` naming
+   * any company but `tenantId` rejects with `ForeignCompanyAnswerError` and
+   * nothing of it, the secret included. Like `createAccessToken`'s, the secret
+   * is the caller's to show once and let go. `MEMBERSHIP_INACTIVE`,
+   * `TENANT_MISMATCH`, `TENANT_REQUIRED` and 404 `TENANT_NOT_FOUND` close the
+   * tab's company (DESIGN.md §4.35); every other refusal — `SESSION_REQUIRED`,
+   * `SCOPE_DENIED`, `MFA_REQUIRED`, `CAPABILITY_DISABLED`, `VALIDATION_FAILED`,
+   * `IDEMPOTENCY_CONFLICT`, `INVALID_STATE`, `QUOTA_EXCEEDED`, 429, 503 —
+   * rejects this call only. The list and revoke stay the account's
+   * `listAccessTokens` / `revokeAccessToken`.
+   */
+  createTenantAccessToken(
+    tenantId: string,
+    input: CreateTenantAccessTokenInput,
+    idempotencyKey: string,
+  ): Promise<IssuedAccessToken>;
+
+  /**
+   * An app's OAuth connection approved for one company (TAS-544, DESIGN.md
+   * §4.51): `POST /auth/tenant-oauth-consents` (approveTenantOAuthGrant) on the
+   * B2B blueprint at develop `d2d9a55d`, `x-policy` WEB_TENANT — not on the
+   * gateway yet (docs/ai/API-DIVERGENCE.md «TAS-544»). Sent with the tab's
+   * company session of `tenantId` only, after `enterCompany(tenantId)`: a tab
+   * not holding that company is refused without a request
+   * (`WorkspaceClosedError`). Today's build, and a build without a valid
+   * `VITE_TASKA_OAUTH_ORIGIN` — whose answer could not be checked or followed
+   * — refuse it without a request (`TenancyUnavailableError`).
+   *
+   * The body is `{clientId, tenantId, scopes, authorizationRequestId,
+   * approved: true}` in that order; `idempotencyKey` is the caller's, one per
+   * request and company and the same on every retry — the session layer's
+   * automatic 401 renewal included, which sends the same bytes. The 201 is
+   * checked once, in the session layer, for both implementations
+   * (`checkApprovalAnswer`): one that fails rejects `MismatchedApprovalError`
+   * (with the response's request id when the transport has one) and nothing of
+   * it. `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `TENANT_REQUIRED` and 404
+   * `TENANT_NOT_FOUND` close the tab's company (the call then rejects
+   * `WorkspaceClosedError` and `onWorkspaceClosed` says which); every other
+   * refusal — `SESSION_REQUIRED`, `SCOPE_DENIED`, `CAPABILITY_DISABLED` with
+   * `details.disabledFlags`, `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, 409
+   * `INVALID_STATE`, 429, 503 — rejects this call only.
+   */
+  approveTenantOAuthGrant(
+    tenantId: string,
+    input: TenantOAuthConsentInput,
+    idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant>;
 
   /**
    * Synchronous by design: the route guard reads it during render, so it cannot
@@ -1449,7 +1543,8 @@ export interface TaskaApi {
    * never fire, `lastCompanyHint()` is `null`, and `listTenants`, `enterCompany`
    * and `leaveCompany` are refused without a request — while `signIn` signs in
    * exactly as `login` does. In the companies build they run on the B2B
-   * blueprint's routes (docs/contract/b2b/), none of which the stand serves.
+   * blueprint's routes (docs/contract/b2b/); which of them the gateway has, and
+   * what the stand answers, is at the top of src/api/tenants.ts.
    */
 
   /** What this build offers around companies. Synchronous: a screen reads it while rendering. */
@@ -1516,11 +1611,20 @@ export interface TaskaApi {
    * tab that has none (DESIGN.md §5.1). A hint; it opens nothing.
    */
   lastCompanyHint(): string | null;
+  /**
+   * The id of the account this tab holds a session for, or `null` — a read of
+   * what the tab holds, never a request (TAS-508: a lost deletion belongs to
+   * the account that sent it, api-contract-guard build note 2). Changes are
+   * told by `onWorkspaceChange`. `null` in today's build.
+   */
+  currentAccountId(): string | null;
 
   /*
-   * Creating a company (TAS-501), on the B2B blueprint's routes — none of them
-   * on the stand. Today's build refuses all five without a request
-   * (`TenancyUnavailableError`).
+   * Creating a company (TAS-501), on the B2B blueprint's routes — of them only
+   * `getTenant` is in the gateway contract (src/api/tenants.ts); of the other
+   * four `createTenant` is 405 `METHOD_NOT_ALLOWED` (the path is mapped for GET)
+   * and the rest the static-resource 404. Today's build refuses all five without a
+   * request (`TenancyUnavailableError`).
    */
 
   /**
@@ -1620,7 +1724,9 @@ export interface TaskaApi {
 
   /*
    * The company itself — its name, its owner and its pause (TAS-504), on the
-   * B2B blueprint's routes, none of them on the stand (docs/ai/API-DIVERGENCE.md
+   * B2B blueprint's routes. Rename, pause and resume are in the gateway
+   * contract at develop `a0499412` (src/api/tenants.ts); the transfer and the
+   * subscription are the static-resource 404 (docs/ai/API-DIVERGENCE.md
    * «TAS-504»). Each goes with the tab's company session and only for the
    * company the tab holds; a call for another is refused without a request
    * (`WorkspaceClosedError`). The four commands carry `If-Match: "{version}"`
@@ -1633,20 +1739,35 @@ export interface TaskaApi {
 
   /**
    * `PATCH /tenants/{tenantId}` `{name}` — the name sent trimmed, 1–120 code
-   * points, no control character (`tenantNameProblem`). Refusals: 400
-   * `VALIDATION_FAILED` (violation `name`), 403 `OWNER_REQUIRED` / `READ_ONLY`
-   * (`reasons`) / `CAPABILITY_DISABLED`, 409 `INVALID_STATE`, 412 / 428
-   * `VERSION_CONFLICT`, 409 `IDEMPOTENCY_CONFLICT`, 429.
+   * points, no control character (`tenantNameProblem`). Develop's refusals at
+   * `a0499412`: 400 `VALIDATION_FAILED` (`details.field` `name`, `reasons`
+   * `INVALID_NAME`; no `violations`), 403 `OWNER_REQUIRED`, 404
+   * `TENANT_NOT_FOUND`, 409 `INVALID_STATE` / `PAYMENT_PENDING` /
+   * `IDEMPOTENCY_CONFLICT`, 412 / 428 `VERSION_CONFLICT`, 429. No restriction
+   * refuses it there: a paused or blocked company is renamed. The blueprint,
+   * and the mock, say 403 `READ_ONLY` with every restriction; the mock's 400
+   * also names the field as a violation. The same key and request replay the
+   * saved 200.
    */
   renameTenant(tenantId: string, name: string, version: string, idempotencyKey: string): Promise<Tenant>;
   /**
-   * `PUT /tenants/{tenantId}/pause` `{confirmed: true}`. Refusals: 403
-   * `OWNER_REQUIRED`, `READ_ONLY` (`PLATFORM_BLOCK`, `PAYMENT_DISPUTE`,
-   * `PENDING_FIRST_PAYMENT`), `CAPABILITY_DISABLED` (owner pauses switched
-   * off, D93/D94); 412 / 428; 429.
+   * `PUT /tenants/{tenantId}/pause` `{confirmed: true}`. Develop's refusals at
+   * `a0499412`: 403 `OWNER_REQUIRED`; 403 `CAPABILITY_DISABLED` with `reasons`
+   * `PLATFORM_BLOCK` or `PAYMENT_DISPUTE` (that one, the block first; the
+   * blueprint says `READ_ONLY`), or with none (owner pauses switched off,
+   * D93/D94); 404 `TENANT_NOT_FOUND`; 409 `INVALID_STATE` / `PAYMENT_PENDING` /
+   * `IDEMPOTENCY_CONFLICT`; 412 / 428 `VERSION_CONFLICT`; 422
+   * `CONFIRMATION_REQUIRED`; 429; 503 `POLICY_NOT_CONFIGURED`. The same key and
+   * request replay the saved 200 before any restriction or flag. Already
+   * paused: 200 at the same version.
    */
   pauseTenant(tenantId: string, version: string, idempotencyKey: string): Promise<Tenant>;
-  /** `DELETE /tenants/{tenantId}/pause`, no body, no question — the owner's pause only; a block stays. */
+  /**
+   * `DELETE /tenants/{tenantId}/pause`, no body, no question — the owner's
+   * pause only; a block stays. Refused as a pause is, without the flag and the
+   * 422: under a block or a dispute 403 `CAPABILITY_DISABLED` with that reason.
+   * Not paused: 200 at the same version.
+   */
   resumeTenant(tenantId: string, version: string, idempotencyKey: string): Promise<Tenant>;
   /**
    * `POST /tenants/{tenantId}/ownership-transfer` `{newOwnerUserId, confirmed:
@@ -1675,6 +1796,218 @@ export interface TaskaApi {
    * request (`TenancyUnavailableError`).
    */
   getEntitlement(tenantId: string): Promise<Entitlement>;
+  /**
+   * `GET /tenants/{tenantId}/projects/{projectId}/task-quota` (TAS-528, the
+   * blueprint's `getProjectTaskQuota`, TAS-460 — not on the stand) — the
+   * project's lifetime issue counter, `project.read` for any role, with the
+   * tab's company session of that company only (another company:
+   * `WorkspaceClosedError`, no request). A read (`read: true`, not content):
+   * its `CAPABILITY_DISABLED` is an answer about the company. Narrowed to
+   * `ProjectTaskQuota`; an answer of another kind or naming another project
+   * rejects (`TaskQuotaAnswerError`). **It authorises nothing** — the create
+   * checks and counts in its own transaction (contracts.md:101), and nothing
+   * here is ever incremented. Refusals: 400, 401, 403 (`SCOPE_DENIED`, the
+   * closing codes, `CAPABILITY_DISABLED` with reasons), 404
+   * `RESOURCE_NOT_FOUND` (a project the reader cannot read, concealed), 409
+   * `PAYMENT_PENDING` / `INVALID_STATE`, 429, 503. Today's build refuses it
+   * without a request (`TenancyUnavailableError`).
+   */
+  getProjectTaskQuota(tenantId: string, projectId: string): Promise<ProjectTaskQuota>;
+  /**
+   * `GET /tenants/{tenantId}/activity?limit&actorUserId&kind…&cursor`
+   * (TAS-524) — the company's log, newest first, for its admins and owner;
+   * **a route the frontend proposed on TAS-523, not in the blueprint**
+   * (docs/ai/API-DIVERGENCE.md «TAS-524»). One page, as sent: `kind` repeated,
+   * sorted and de-duplicated; a page is never sorted, merged or de-duplicated
+   * here. With the tab's company session of that company only (another
+   * company: `WorkspaceClosedError`, no request). Control plane — no `read`
+   * option: its refusal marks nothing and its success lifts no pause mark.
+   * Any record naming another company fails the page
+   * (`ForeignCompanyAnswerError`). Refusals: 400 `VALIDATION_FAILED`
+   * (violations name `limit`, `actorUserId`, `kind` or `cursor`), 403
+   * `SCOPE_DENIED` (not an admin), 409 `INVALID_STATE`, 429, 503 — and the
+   * closing codes every request has. Today's build refuses it without a
+   * request (`TenancyUnavailableError`).
+   */
+  listTenantActivity(tenantId: string, params?: ListTenantActivityParams): Promise<CompanyActivityPage>;
+
+  /*
+   * The company's work export (TAS-505, DESIGN.md §4.46), on the B2B
+   * blueprint's routes — none of them on the stand (docs/ai/API-DIVERGENCE.md
+   * «TAS-505»). Each goes with the tab's company session and only for the
+   * company the tab holds (another company: `WorkspaceClosedError`, no
+   * request). Today's build refuses all three without a request
+   * (`TenancyUnavailableError`).
+   */
+
+  /**
+   * `POST /tenants/{tenantId}/exports` `{includeAttachments, format:
+   * "JSON_ZIP"}` with the caller's `Idempotency-Key` — one per press, and the
+   * same key with the same body only on a retry after no answer
+   * (api-contract-guard ruling 6). 202 `Export`, on the first send and on a
+   * replay. Not a read: its refusal is its own and marks nothing. An answer
+   * naming another company rejects (`ForeignCompanyAnswerError`); one without
+   * an export rejects with a plain error.
+   */
+  createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}` — a read (`{read: true}`), so
+   * a content refusal is an answer about the company (§4.35); its success
+   * lifts no mark. An answer naming another company
+   * (`ForeignCompanyAnswerError`) or another export
+   * (`ForeignExportAnswerError`) rejects.
+   */
+  getTenantExport(tenantId: string, exportId: string): Promise<Export>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}/content` — the archive, read
+   * whole into memory (ask A158b), as a read through the session layer: a 401
+   * renews and retries, a moved context aborts it. `signal` is the reader's
+   * Cancel (an `AbortError`); `onProgress` hears the bytes as they arrive. A
+   * refusal is the same Problem as every other route's; a body that stops
+   * half-way is a failure with no status, as no answer is. Never cached.
+   */
+  downloadTenantExport(tenantId: string, exportId: string, options?: DownloadExportOptions): Promise<Blob>;
+
+  /*
+   * The account's own credentials (TAS-527), on the B2B blueprint's routes —
+   * none of them on the stand (docs/ai/API-DIVERGENCE.md «TAS-527»). Each
+   * carries the caller's `Idempotency-Key`: one per press, and the same key
+   * with the same body on a retry of a press whose answer never came (the
+   * orchestrator's decision 7). **None is optimistic.** Today's build refuses
+   * all five without a request (`TenancyUnavailableError`), and
+   * `onAccountChanged` never fires there.
+   *
+   * Refusals are the blueprint's `Problem`, read through `src/api/errors.ts`;
+   * the blueprint names no code for a wrong current password or an address in
+   * use (asks A98, A100), so a screen prints the server's `violations` or its
+   * own generic sentence and never keys on either.
+   */
+
+  /**
+   * `POST /auth/password-recovery` `{email}` — public, sent with no credential.
+   * **202 for every address**, known or not (no account enumeration): the
+   * answer is narrowed to its wait and nothing else, so the screen that shows
+   * it cannot branch on anything else either. 400 `VALIDATION_FAILED` with a
+   * violation on `email`; 429 with `Retry-After`; 503.
+   */
+  requestPasswordRecovery(email: string, idempotencyKey: string): Promise<DeliveryAcknowledgement>;
+  /**
+   * `POST /auth/password-recovery/complete` `{token, newPassword}` — public,
+   * the emailed token in the body. 204, and the server ends every session and
+   * grant of the account (contracts.md, the recovery token's row); signing
+   * this browser out is the caller's, once the 204 is in hand. The blueprint
+   * leaves a dead token's answer unstated (A101).
+   */
+  completePasswordRecovery(token: string, newPassword: string, idempotencyKey: string): Promise<void>;
+  /**
+   * `PUT /account/password` `{currentPassword, newPassword}` with the
+   * **account session** (WEB_GLOBAL), from inside a company too. 204; then every
+   * tab of the account is told (`onAccountChanged`). A 401 that a renewal does
+   * not cure is answered as it came, never as the account dying (F3).
+   */
+  changeAccountPassword(currentPassword: string, newPassword: string, idempotencyKey: string): Promise<void>;
+  /**
+   * `POST /account/email-changes` `{newEmail, currentPassword?}` with the
+   * account session — 201 `ConfirmationChallenge`: an 8-digit code goes to
+   * `maskedDestination`, to be typed in. An answer whose `purpose` is not
+   * `CHANGE_EMAIL` rejects as malformed. The blueprint has no resend: a new
+   * start, with a new key, is the way to a new code (A104).
+   */
+  requestAccountEmailChange(newEmail: string, currentPassword: string | null, idempotencyKey: string): Promise<EmailChangeChallenge>;
+  /**
+   * `POST /account/email-changes/confirm` `{challengeId, code}` with the
+   * account session — 204, then every tab of the account is told and re-reads
+   * `GET /users/me`. 422 `CONFIRMATION_EXPIRED` for a code past its time.
+   */
+  confirmAccountEmailChange(challengeId: string, code: string, idempotencyKey: string): Promise<void>;
+  /**
+   * Fires when the account's password or email changed — in this tab after
+   * the command's 204, or in another tab of the same account. A data-free
+   * signal: what changed is read again from the server. Returns an unsubscribe.
+   */
+  onAccountChanged(listener: () => void): () => void;
+
+  /*
+   * Deleting the account (TAS-508), on the B2B blueprint's three routes —
+   * none of them on the stand (docs/ai/API-DIVERGENCE.md «TAS-508»). All three
+   * go with **the account session**, WEB_GLOBAL, from inside a company too,
+   * and from `/delete-account` outside every company. Today's build refuses
+   * all three without a request (`TenancyUnavailableError`). **Nothing is
+   * optimistic.**
+   */
+
+  /**
+   * `GET /account/deletion-prerequisites` — the server's preflight over every
+   * membership: whether the account may be deleted, the companies it owns and
+   * those where it is the last active admin (counts authoritative, ids a
+   * sample), and whether the deletion policy is provisioned. A 200 that does
+   * not narrow rejects as malformed (`MalformedAnswerError`): never a way on.
+   */
+  getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites>;
+  /**
+   * `POST /account/deletion-challenges` `{channel: "EMAIL"}` — 201
+   * `ConfirmationChallenge` with purpose `DELETE_ACCOUNT`: an 8-digit code goes
+   * to the account's confirmed address. Email only (ask A152). An answer for
+   * another purpose, or without an id, rejects as malformed. No resend: a new
+   * challenge with a new key is the way to a new code.
+   */
+  createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge>;
+  /**
+   * `POST /account/deletion` `{challengeId, code, confirmed: true}` — 202
+   * `Operation`. Answers the operation, or `null` for a 202 whose body does not
+   * narrow, which is accepted all the same (api-contract-guard B3b). From the
+   * send on, an answer is never discarded because the account's epoch moved
+   * (B4): a 202 that arrives is answered; a moved epoch rejects
+   * `DeletionUnconfirmedError` — the outcome is unknown. A 401 the session
+   * cannot repair is that too **only after an unknown answer**
+   * (`options.afterUnknown`, build note 1); on any other press it was refused
+   * at authentication, and is the account commands' own: a refused renewal
+   * signs every tab out (`WorkspaceClosedError`), a 401 after a renewal is
+   * answered as it came. Signing this browser out after an outcome is the
+   * caller's.
+   */
+  deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null>;
+
+  /*
+   * Accepting a company invitation (TAS-503), on the B2B blueprint's two public
+   * routes — neither on the stand (docs/ai/API-DIVERGENCE.md «TAS-503»). Today's
+   * build refuses both without a request (`TenancyUnavailableError`).
+   */
+
+  /**
+   * `POST /tenant-invitations/preview` `{token}` — **always with no
+   * credential**, signed in or not and from inside a company too:
+   * `requiresAccount` describes the invited address, not the session
+   * (api-contract-guard Q4). A fresh `Idempotency-Key` per send; nothing is
+   * spent. Only a 200 is an answer — another 2xx rejects
+   * `UnconfirmedInvitationAnswerError`, a 200 without a boolean
+   * `requiresAccount` `UnusableInvitationAnswerError`. Its 401 is a refusal of
+   * the link and never a session's death: no refresh, no `onSessionExpired`.
+   * Refusals the UI reads (the blueprint names only the expiry, ask A129): 400
+   * `VALIDATION_FAILED` (the token's shape), 401 / 404 `RESOURCE_NOT_FOUND`
+   * (unknown, replaced by a resend, revoked), 409 `INVALID_STATE` (accepted),
+   * 422 `INVITATION_EXPIRED`, 429, 503.
+   */
+  previewTenantInvitation(token: string): Promise<TenantInvitationPreview>;
+  /**
+   * `POST /tenant-invitations/accept` with the caller's `Idempotency-Key`, the
+   * same on every retry of one press, and the body exactly
+   * (`acceptTenantInvitationBody`). `existing`: the **account session**
+   * (WEB_GLOBAL), never the tab's company session, guarded by the account
+   * epoch as `createTenant` is — a sign-out or another account meanwhile
+   * answers `WorkspaceClosedError` — and a 401 rotates the account family once
+   * and sends the same key and body again. `new`: no credential, so a foreign
+   * session is neither sent nor touched, and a 401 is that request's refusal
+   * (an account exists for the address), never a session's death. 200 only
+   * (another 2xx: `UnconfirmedInvitationAnswerError`). The answer carries no
+   * session: a new identity signs in afterwards like anybody else.
+   */
+  acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance>;
 
   /**
    * `GET /meta` — the enum dictionaries (backend TAS-217), read once per
@@ -2158,7 +2491,18 @@ export interface TaskaApi {
    * and nothing here reads them.
    */
   getIssueByKey(issueKey: string): Promise<Issue>;
-  createIssue(projectId: string, input: CreateIssueInput): Promise<Issue>;
+  /**
+   * `POST /projects/{projectId}/issues` with `Idempotency-Key: {idempotencyKey}`
+   * — the caller's, one per draft (TAS-528, api-contract-guard H1): the same
+   * key goes again only on a retry of the same body after an answer that never
+   * came (no status, 408, 429, 5xx), and a new one after any other answer, any
+   * change to a sent field, and a success. The gateway binds the key to every
+   * field of the create; a replay of the same body answers the issue it made
+   * (and counts nothing in the companies build), another body with the same
+   * key is refused (legacy `FAILED_PRECONDITION`, the blueprint's 409
+   * `IDEMPOTENCY_CONFLICT`).
+   */
+  createIssue(projectId: string, input: CreateIssueInput, idempotencyKey: string): Promise<Issue>;
   /**
    * `PATCH /issues/{issueId}` with `If-Match: "<expectedVersion>"` — a merge
    * patch under optimistic locking (backend TAS-215, develop `60d62ee`). One

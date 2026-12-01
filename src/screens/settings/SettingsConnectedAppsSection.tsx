@@ -8,17 +8,22 @@ import { ErrorNote } from "../../components/ErrorNote";
 import type { ConnectedApp, ConnectedApps } from "../../domain/types";
 import { formatDayWithYearIfOther } from "../../lib/format";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
+import { useCompanyAddress } from "../../lib/companyAddress";
 import { ConnectAiApp } from "./McpConnect";
+import { CompanyConnectedApps } from "./CompanyConnectedApps";
 
 const keyFor = (userId: string) => ["connected-apps", userId] as const;
-const displayDate = (value: string) => Number.isNaN(Date.parse(value)) ? null : formatDayWithYearIfOther(value);
+const displayDate = (value: string | null) => value === null || Number.isNaN(Date.parse(value)) ? null : formatDayWithYearIfOther(value);
 
 export function SettingsConnectedAppsSection() {
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
+  // The companies build (TAS-509): a row per app and company, Disconnect on
+  // the whole app. Today's build keeps TAS-414's list as it is.
+  const companies = useCompanyAddress() !== null;
   return (
     <div className="settings-plane">
       <div className="settings-column">
-        {me.data ? <ConnectedAppsList key={me.data.id} userId={me.data.id} /> : me.isError ? (
+        {me.data ? companies ? <CompanyConnectedApps key={me.data.id} placement="settings" userId={me.data.id} /> : <ConnectedAppsList key={me.data.id} userId={me.data.id} /> : me.isError ? (
           <div className="token-read-failure">
             <ApiNotice error={me.error} live="off">Your profile could not be loaded.</ApiNotice>
             <button className="secondary-button compact-button" onClick={() => void me.refetch()} type="button">Try again</button>

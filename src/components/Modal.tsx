@@ -31,11 +31,16 @@ interface ModalProps {
   titleRef?: Ref<HTMLHeadingElement>;
   /**
    * The same dialog, drawn again by a new context of the page it belongs to —
-   * Settings › General's transfer, still in flight across the company's
+   * Company › General's transfer, still in flight across the company's
    * re-entry (TAS-504, §4.11, §4.39): it is not opening, so neither its panel
    * nor its scrim enters again.
    */
   continued?: boolean;
+  /**
+   * The id of what describes the dialog as a whole (`aria-describedby`) — the
+   * company a new token is for, in the companies build (TAS-509, §5.9).
+   */
+  describedBy?: string;
 }
 
 export function Modal({
@@ -48,6 +53,7 @@ export function Modal({
   busy = false,
   titleRef,
   continued = false,
+  describedBy,
 }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   /**
@@ -141,6 +147,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={describedBy}
         onKeyDown={trapTab}
         ref={dialogRef}
       >

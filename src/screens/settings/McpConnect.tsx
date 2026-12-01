@@ -16,6 +16,7 @@ import {
   type McpClient,
   type OAuthApp,
 } from "../../lib/mcpConnect";
+import { oauthOrigin } from "../../lib/connectRequest";
 
 /**
  * "Connect an AI agent" (TAS-412): the Claude Code and Cursor snippets for
@@ -31,15 +32,21 @@ import {
  * `onSecretCopied` hears a snippet copy that reached the clipboard while the
  * snippet carried a real value — never the page's `YOUR_TOKEN` — so the
  * dialog knows the value is saved somewhere and stops holding `Esc` (§5.9).
+ *
+ * `company` is the companies build's (TAS-509, §5.9 «Access tokens — сборка
+ * B2B»): every token works in one company, so the lead says which — on the
+ * page «in that token’s company», in the dialog the token's own by name.
  */
 export function McpConnect({
   token,
   headingLevel,
   onSecretCopied,
+  company,
 }: {
   token: string | null;
   headingLevel: 2 | 3;
   onSecretCopied?: () => void;
+  company?: { name: string | null };
 }) {
   const url = mcpServerUrl();
   const [client, setClient] = useState<McpClient>("claude-code");
@@ -52,9 +59,13 @@ export function McpConnect({
         Connect an AI agent
       </Heading>
       <p className="settings-lead">
-        {token
-          ? "Taska’s MCP server lets an agent read and change your issues with this token."
-          : "Taska’s MCP server lets an agent read and change your issues with one of these tokens."}
+        {company
+          ? token
+            ? `Taska’s MCP server lets an agent read and change your issues in ${company.name ?? "this company"} with this token.`
+            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company."
+          : token
+            ? "Taska’s MCP server lets an agent read and change your issues with this token."
+            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens."}
       </p>
       {url ? (
         <>
@@ -103,11 +114,42 @@ export function McpConnect({
  * snippet. The steps say the intended path and nothing else (AGENTS.md, no
  * compensations for the backend). Without a server address there is nothing
  * to connect to, and everything under the lead is one line.
+ *
+ * In the companies build (`companies`; DESIGN.md §5.9 «Connect an AI app —
+ * сборка B2B», TAS-544) the authorization server's origin decides: it is the
+ * build's statement that its stand's consent page hands the reader to the
+ * step choosing a company (`VITE_TASKA_OAUTH_ORIGIN`, §4.51). Without it, the
+ * heading stays and its lead, picker and steps are one line (TAS-509) — in
+ * company mode the consent page refuses Allow without a chosen company. With
+ * it, the B2B lead, and then the steps — each app's last one says the company
+ * is chosen there — or, without a server address, the line saying so. The
+ * note sending Claude Code and scripts to Access tokens stays in every case.
  */
-export function ConnectAiApp() {
+export function ConnectAiApp({ companies = false }: { companies?: boolean }) {
   const url = mcpServerUrl();
   const [app, setApp] = useState<OAuthApp>("claude");
   const headingId = useId();
+  const tokenNote = (
+    <p className="mcp-note">
+      For Claude Code or a script,{" "}
+      <Link className="admin-note-link" to="/settings/tokens">
+        create an access token
+      </Link>{" "}
+      instead.
+    </p>
+  );
+
+  if (companies && oauthOrigin() === null) {
+    return (
+      <section aria-labelledby={headingId} className="mcp-connect">
+        <h2 className="mcp-connect-title" id={headingId}>
+          Connect an AI app
+        </h2>
+        <p className="tokens-unoffered">This version of Taska can’t connect apps to a company yet.</p>
+        {tokenNote}
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby={headingId} className="mcp-connect">
@@ -115,8 +157,9 @@ export function ConnectAiApp() {
         Connect an AI app
       </h2>
       <p className="settings-lead">
-        Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska and choose
-        what to allow, and the app then appears in this list.
+        {companies
+          ? "Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska, choose one company for the app and what to allow, and the app then appears in this list."
+          : "Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska and choose what to allow, and the app then appears in this list."}
       </p>
       {url ? (
         <>
@@ -139,25 +182,40 @@ export function ConnectAiApp() {
           </div>
           {/* Keyed by the app, so a "Copied" said under one app's steps is not
               left standing under another's. */}
-          <AppSteps app={app} key={app} url={url} />
-          <p className="mcp-note">
-            For Claude Code or a script,{" "}
-            <Link className="admin-note-link" to="/settings/tokens">
-              create an access token
-            </Link>{" "}
-            instead.
-          </p>
+          <AppSteps app={app} companies={companies} key={app} url={url} />
+          {tokenNote}
         </>
       ) : (
-        <p className="mcp-unavailable">The MCP server is not available yet.</p>
+        <>
+          <p className="mcp-unavailable">The MCP server is not available yet.</p>
+          {/* TAS-414 had no note here; the companies build keeps it in every case (§5.9). */}
+          {companies ? tokenNote : null}
+        </>
       )}
     </section>
   );
 }
 
+/** Each app's last step: the companies build chooses a company between signing in and allowing (§5.9, TAS-544). */
+const LAST_STEP: Record<OAuthApp, { today: string; companies: string }> = {
+  claude: {
+    today: "Choose Connect, sign in to Taska and allow access.",
+    companies: "Choose Connect, sign in to Taska, choose a company and allow access.",
+  },
+  chatgpt: {
+    today: "Set authentication to OAuth and create the plugin, then sign in to Taska and allow access.",
+    companies: "Set authentication to OAuth and create the plugin, then sign in to Taska, choose a company and allow access.",
+  },
+  cursor: {
+    today: "In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska and allow access.",
+    companies: "In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska, choose a company and allow access.",
+  },
+};
+
 /** One app's numbered steps, from opening its MCP settings to Taska's consent. */
-function AppSteps({ app, url }: { app: OAuthApp; url: string }) {
+function AppSteps({ app, url, companies }: { app: OAuthApp; url: string; companies: boolean }) {
   const placeId = useId();
+  const last = companies ? LAST_STEP[app].companies : LAST_STEP[app].today;
 
   if (app === "claude") {
     return (
@@ -175,7 +233,7 @@ function AppSteps({ app, url }: { app: OAuthApp; url: string }) {
           </div>
         </li>
         <li>
-          <p className="mcp-step-text">Choose Connect, sign in to Taska and allow access.</p>
+          <p className="mcp-step-text">{last}</p>
         </li>
       </ol>
     );
@@ -197,9 +255,7 @@ function AppSteps({ app, url }: { app: OAuthApp; url: string }) {
           </div>
         </li>
         <li>
-          <p className="mcp-step-text">
-            Set authentication to OAuth and create the plugin, then sign in to Taska and allow access.
-          </p>
+          <p className="mcp-step-text">{last}</p>
         </li>
       </ol>
     );
@@ -222,9 +278,7 @@ function AppSteps({ app, url }: { app: OAuthApp; url: string }) {
         <HelpLink href={CURSOR_MCP_HELP_URL}>Cursor’s MCP guide</HelpLink>
       </li>
       <li>
-        <p className="mcp-step-text">
-          In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska and allow access.
-        </p>
+        <p className="mcp-step-text">{last}</p>
       </li>
     </ol>
   );

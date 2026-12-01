@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { toTenant, type Tenant } from "../api/tenants";
 import {
+  OUTSIDE_COMPANY_ROUTES,
   chooseCompanyRoute,
   closedCompanyReason,
   closedCompanyWords,
   companyRoute,
   documentTitleFor,
   inCompanyRest,
+  isJoinPath,
   isOutsideCompanies,
   orderTenants,
   restrictedSearchText,
@@ -35,15 +37,31 @@ describe("the company in the address (DESIGN.md §5.1)", () => {
     expect(splitCompanyRoute("/c/%E0%A4%A/x")).toBeNull();
   });
 
-  it("knows the four routes outside every company, and what an address without one would open", () => {
+  it("knows the routes outside every company, and what an address without one would open", () => {
     for (const path of ["/login", "/invite?token=x", "/auth/callback", "/companies"]) expect(isOutsideCompanies(path)).toBe(true);
+    // TAS-509: the tokens and apps of every company.
+    expect(isOutsideCompanies("/account")).toBe(true);
+    // TAS-527: the two pages of a password reset.
+    for (const path of ["/forgot-password", "/reset-password", "/reset-password?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
+    expect(inCompanyRest("/reset-password")).toBeNull();
+    // TAS-503: a company invitation's landing.
+    for (const path of ["/join", "/join?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
+    expect(inCompanyRest("/join")).toBeNull();
+    // The landing itself, with its trailing slash too — never a neighbour (release-reviewer N2).
+    for (const path of ["/join", "/join/"]) expect(isJoinPath(path)).toBe(true);
+    for (const path of ["/joinx", "/join/x", "/c/n/join", "/invite", ""]) expect(isJoinPath(path)).toBe(false);
     for (const path of ["/projects", "/c/x/login", "/loginx"]) expect(isOutsideCompanies(path)).toBe(false);
     expect(inCompanyRest("/")).toBe("/projects");
     expect(inCompanyRest("/projects/p/issues/i")).toBe("/projects/p/issues/i");
     expect(inCompanyRest("/browse/WEB-12")).toBe("/browse/WEB-12");
     expect(inCompanyRest("/settings/tokens?x")).toBe("/settings/tokens?x");
-    // Not in-company pages: they answer for themselves.
-    for (const path of ["/admin", "/admin/users", "/browse", "/projectsx", "/nope"]) expect(inCompanyRest(path)).toBeNull();
+    // TAS-522: the Company zone, like Settings (§5.10).
+    expect(inCompanyRest("/company")).toBe("/company");
+    expect(inCompanyRest("/company/members?x=1")).toBe("/company/members?x=1");
+    // Not in-company pages: they answer for themselves — `/companies` is the picker, not the zone.
+    for (const path of ["/admin", "/admin/users", "/browse", "/projectsx", "/nope", "/companyx", "/companies"]) {
+      expect(inCompanyRest(path)).toBeNull();
+    }
   });
 });
 
@@ -100,6 +118,20 @@ describe("where a tab goes (§4.33 «Когда», §5.1)", () => {
   const northwind = tenant("n", "Northwind");
   const globex = tenant("g", "Globex");
   const closed = tenant("c", "Closed Co", "AUTO_CLOSED");
+
+  it("a remembered /connect comes before everything (TAS-544): the step chooses the company itself", () => {
+    expect(chooseCompanyRoute({ remembered: "/connect", hint: "n", tenants: [northwind], refusedThisVisit: none })).toEqual({
+      route: "/connect",
+    });
+    expect(chooseCompanyRoute({ remembered: "/connect", hint: null, tenants: [], refusedThisVisit: none })).toEqual({ route: "/connect" });
+    // Only the literal route — never an address carrying anything.
+    expect(chooseCompanyRoute({ remembered: "/connect?state=x", hint: "n", tenants: [northwind], refusedThisVisit: none })).toEqual({
+      route: "/c/n/projects",
+    });
+    expect(OUTSIDE_COMPANY_ROUTES).toContain("/connect");
+    expect(isOutsideCompanies("/connect")).toBe(true);
+    expect(inCompanyRest("/connect")).toBeNull();
+  });
 
   it("the remembered address that names a company comes first, whatever the list says", () => {
     expect(
@@ -194,7 +226,7 @@ describe("the closed company's words (§4.35)", () => {
     const paused = { code: "CAPABILITY_DISABLED", reasons: ["OWNER_PAUSE"] };
     expect(closedCompanyWords("Initech", paused, null, true)).toEqual({
       title: "Initech is paused",
-      text: "Its projects can’t be opened while it’s paused. You can resume it in its settings.",
+      text: "Its projects can’t be opened while it’s paused. You can resume it in Company › General.",
     });
     expect(closedCompanyWords("Initech", paused, null)).toEqual({
       title: "Initech is paused",

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { COMPANY, companyPath, inCompany, switchCompany } from "./companiesFixtures";
+import { COMPANY, companyPath, inCompany, openCompanyZone, switchCompany } from "./companiesFixtures";
 
 /*
  * One profile per account (TAS-507, DESIGN.md §5.9 «Один профиль на аккаунт»)
@@ -20,7 +20,7 @@ const PNG = Buffer.from(
 
 const RENAMED = "Anna Renamed";
 const trigger = (page: Page) => page.getByRole("button", { name: /Open profile/ });
-const rail = (page: Page) => page.getByRole("navigation", { name: "Settings" });
+const zoneRail = (page: Page) => page.getByRole("navigation", { name: "Company" });
 const storageFact = (page: Page) =>
   page.locator(".company-plan dl > div").filter({ has: page.locator("dt", { hasText: /^Storage$/ }) }).locator("dd");
 
@@ -63,14 +63,15 @@ test("a rename and a photo made in Northwind are what both companies' boards and
   await expect(page.getByRole("button", { name: `Open profile for ${RENAMED}` }).locator("img")).toHaveCount(1);
 
   // The plan's usage, read for the first time in this page and after the
-  // upload: the seed's three attachments (TAS-101's two and MOB-5's one,
-  // 201,608 bytes) and nothing else — the avatar is the account's, outside
-  // every company's storage; its 219 bytes would read 201.8 KB.
-  await rail(page).getByRole("group", { name: "Company" }).getByRole("link", { name: "Plan" }).click();
+  // upload, in the Company zone (TAS-522) by «Manage company»: the seed's three
+  // attachments (TAS-101's two and MOB-5's one, 201,608 bytes) and nothing
+  // else — the avatar is the account's, outside every company's storage; its
+  // 219 bytes would read 201.8 KB.
+  await openCompanyZone(page, COMPANY.northwind, "Plan");
   await expect(storageFact(page)).toHaveText("201.6 KB used · 100 MB allowed");
 
   // Northwind's board: every card of Anna's, and the filter row, by the new name and face.
-  await rail(page).getByRole("link", { name: "Back to projects" }).click();
+  await zoneRail(page).getByRole("link", { name: "Back to projects" }).click();
   await expect(page).toHaveURL(companyPath(COMPANY.northwind));
   await page.locator("button.project-card", { hasText: "Taska Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);

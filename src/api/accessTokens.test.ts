@@ -5,7 +5,11 @@ import {
   isActiveTokenLimit,
   isRateLimited,
   isSessionRequired,
+  tenantTokenLifetimes,
+  toIssuedTenantToken,
+  toTenantId,
 } from "./accessTokens";
+import { ForeignCompanyAnswerError } from "./tenants";
 import { apiErrorFacts, isUndeployedRoute } from "./errors";
 import { MockAccessTokens } from "./mock/MockAccessTokens";
 import { MockTaskaApi } from "./mock/MockTaskaApi";
@@ -28,6 +32,8 @@ const wireToken = {
   lastUsedAt: null,
 };
 const policy = { maxLifetimeDays: 90, maxActiveTokens: 10 };
+/** What the domain object of `wireToken` is: the DTO declares no company, so the row names none (TAS-509). */
+const domainToken = { ...wireToken, tenantId: null };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -79,8 +85,8 @@ describe("the REST transport for access tokens", () => {
     expect(JSON.parse(options[1].body as string)).toEqual({ name: "Cursor on laptop", scopes: ["read", "write"], expiresInDays: 30 });
     // No policy, no lifetime: the key is absent, not null — the server's default applies.
     expect(JSON.parse(options[2].body as string)).toEqual({ name: "No policy", scopes: ["read"] });
-    expect(list).toEqual({ tokens: [wireToken], policy });
-    expect(issued).toEqual({ token: wireToken, secret: "tsk_pat_3fA9" + "a".repeat(39) });
+    expect(list).toEqual({ tokens: [domainToken], policy });
+    expect(issued).toEqual({ token: domainToken, secret: "tsk_pat_3fA9" + "a".repeat(39) });
   });
 
   it("keeps the server's order, drops a row without a usable id, and reads a malformed policy as none", async () => {
@@ -128,7 +134,7 @@ describe("the REST transport for access tokens", () => {
       tokens: [first, second],
     } = await new RestTaskaApi().listAccessTokens();
 
-    expect(first).toEqual({ ...wireToken, lastUsedAt: "2026-10-24T11:00:00Z" });
+    expect(first).toEqual({ ...domainToken, lastUsedAt: "2026-10-24T11:00:00Z" });
     expect(first).not.toHaveProperty("secret");
     expect(second).toEqual({
       id: "2b2b2b2b-0000-4000-8000-000000000002",
@@ -138,6 +144,7 @@ describe("the REST transport for access tokens", () => {
       createdAt: "",
       expiresAt: "",
       lastUsedAt: null,
+      tenantId: null,
     });
   });
 
@@ -509,5 +516,74 @@ describe("the mock's access tokens", () => {
     expect(outcomes).toEqual([]);
     expect(await create).toBe("INVALID_ARGUMENT");
     window.localStorage.clear();
+  });
+});
+
+describe("a token for one company (TAS-509, api-contract-guard ruling 1)", () => {
+  const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
+  const GLOBEX = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b02";
+  const SECRET = "tsk_pat_" + "Z".repeat(43);
+  const created = (metadata: Record<string, unknown>, secret: unknown = SECRET) => ({
+    metadata: { id: "8f0e1d2c-3b4a-4596-8a7b-6c5d4e3f2a1b", name: "CI", scopes: ["write", "read"], createdAt: "2026-11-20T10:00:00Z", expiresAt: "2026-12-20T10:00:00Z", revoked: false, ...metadata },
+    secret,
+  });
+
+  it("reads a company id only as a UUID, in its canonical lowercase form", () => {
+    expect(toTenantId(NORTHWIND)).toBe(NORTHWIND);
+    expect(toTenantId(NORTHWIND.toUpperCase())).toBe(NORTHWIND);
+    for (const value of [undefined, null, "", "northwind", 7, {}, `${NORTHWIND} `]) expect(toTenantId(value)).toBeNull();
+  });
+
+  it("offers the policy's lifetimes capped at 90, else 7, 30 and 90", () => {
+    expect(tenantTokenLifetimes(null)).toEqual([7, 30, 90]);
+    expect(tenantTokenLifetimes({ maxLifetimeDays: 365, maxActiveTokens: 10 })).toEqual([7, 30, 90]);
+    expect(tenantTokenLifetimes({ maxLifetimeDays: 60, maxActiveTokens: 10 })).toEqual([7, 30, 60]);
+    expect(defaultAccessTokenLifetime(tenantTokenLifetimes(null))).toBe(30);
+  });
+
+  it("maps PersonalTokenCreated: no prefix, no last use, the scopes canonical, the company the answer's", () => {
+    expect(toIssuedTenantToken(created({ tenantId: NORTHWIND.toUpperCase() }), NORTHWIND)).toEqual({
+      token: {
+        id: "8f0e1d2c-3b4a-4596-8a7b-6c5d4e3f2a1b",
+        name: "CI",
+        tokenPrefix: "",
+        scopes: ["read", "write"],
+        createdAt: "2026-11-20T10:00:00Z",
+        expiresAt: "2026-12-20T10:00:00Z",
+        lastUsedAt: null,
+        tenantId: NORTHWIND,
+      },
+      secret: SECRET,
+    });
+    // A body without a usable value: the dialog's «did not send its value» branch.
+    expect(toIssuedTenantToken(created({ tenantId: NORTHWIND }, 7), NORTHWIND).secret).toBe("");
+  });
+
+  it("an answer naming another company, or none, fails with nothing of it", () => {
+    for (const tenantId of [GLOBEX, undefined, null, "not-a-uuid"]) {
+      let thrown: unknown = null;
+      try {
+        toIssuedTenantToken(created({ tenantId }), NORTHWIND);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(ForeignCompanyAnswerError);
+      expect(JSON.stringify(thrown)).not.toContain(SECRET);
+      expect((thrown as Error).message).toBe("");
+    }
+  });
+
+  it("REST reads an optional tenantId on the list, field by field", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ items: [{ ...wireToken, tenantId: NORTHWIND }, { ...wireToken, id: "1a1a1a1a-0000-4000-8000-000000000001", tenantId: "nope" }], policy }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const { tokens } = await new RestTaskaApi().listAccessTokens();
+    expect(tokens.map((token) => token.tenantId)).toEqual([NORTHWIND, null]);
   });
 });
