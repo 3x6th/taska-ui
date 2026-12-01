@@ -50,6 +50,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     onWorkspaceLeft: () => () => {},
     onWorkspacePending: () => () => {},
     onWorkspaceRestricted: () => () => {},
+    onAccountChanged: () => () => {},
     listTenants: async () => ({ items: [tenant()], nextCursor: null }),
     getTenant: async () => tenant(),
     listBillingPlans: async () => ({ items: [], nextCursor: null }),
@@ -183,9 +184,9 @@ afterEach(() => {
 });
 
 describe("the rail and who sees Billing (B1, §7)", () => {
-  it("the owner has Billing fourth in the rail and its list: newest first, the marker's words, Pay on the open one", async () => {
+  it("the owner has Billing fourth in the rail — before Export and Activity — and its list: newest first, the marker's words, Pay on the open one", async () => {
     renderAt("/company/billing");
-    await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Back to projects"]));
+    await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
     expect(within(rail()).getByRole("link", { name: "Billing" })).toHaveAttribute("aria-current", "page");
     // The lead and «Invoices» stand above the skeleton already (NB3); the count comes with the list.
     await waitFor(() => expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Invoices 2"));
@@ -222,7 +223,7 @@ describe("the rail and who sees Billing (B1, §7)", () => {
     state.me = "anna";
     renderAt("/company/billing");
     expect(await screen.findByText("Invoices and payments for Northwind are shown only to its owner.")).toBeInTheDocument();
-    expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Back to projects"]);
+    expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Export", "Back to projects"]);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Company ›\s*Billing/);
     renderAt("/company/billing/inv-renewal");
     await waitFor(() => expect(screen.getAllByText("Invoices and payments for Northwind are shown only to its owner.")).toHaveLength(2));

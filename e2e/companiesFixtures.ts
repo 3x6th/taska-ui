@@ -14,7 +14,7 @@ const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
 export const B2B = `http://localhost:${PORT + 2}`;
 
 /** The companies mock's shared record (`MOCK_SERVER_KEY`), copied like the ids: one literal to bump with its version. */
-export const MOCK_SERVER_KEY = "taska.mockServer.v9";
+export const MOCK_SERVER_KEY = "taska.mockServer.v15";
 
 /** TAS-513: the fixture invoices' ids (`MOCK_INVOICE_IDS`). */
 export const INVOICE = {
@@ -48,10 +48,12 @@ export const COMPANY = {
   // TAS-501: Tom's creations — awaiting its first payment, and cancelled.
   stark: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b08",
   wayne: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b09",
+  // TAS-508: Mark's company, where Dana — the companies build's own fixture — is a plain member.
+  piedPiper: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0b",
   // TAS-514: Tom's company that pays by bank transfer; Priya is its admin, not its owner.
-  cyberdyne: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0b",
+  cyberdyne: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0c",
   // TAS-516: Tom's company under a payment dispute; Priya is its admin, not its owner.
-  soylent: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0c",
+  soylent: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0d",
 } as const;
 
 export const LONG_NAME =
@@ -117,8 +119,11 @@ export async function switchCompany(page: Page, name: string, isMobile: boolean)
   await companyRow(page, new RegExp(`^${name}`)).click();
 }
 
-/** A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order — Billing the owner's only (TAS-513). */
-export type ZoneSection = "General" | "Members" | "Plan" | "Billing";
+/**
+ * A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order —
+ * «Billing» (TAS-513) only for its owner, «Activity» (TAS-524) only for its owner and Admins.
+ */
+export type ZoneSection = "General" | "Members" | "Plan" | "Billing" | "Export" | "Activity";
 
 const zonePath = (section: ZoneSection) => `/company/${section.toLowerCase()}`;
 
@@ -140,11 +145,21 @@ export async function openCompanyZone(page: Page, companyId: string, section: Zo
   await expect(page).toHaveURL(companyPath(companyId, "/company/general"));
   await expect(page.getByRole("heading", { level: 1, name: /General/ })).toBeFocused();
   const rail = page.getByRole("navigation", { name: "Company" });
-  // Billing stands fourth for the company's owner only (TAS-513); the rest is every member's.
-  await expect(rail.getByRole("link", { name: "Back to projects" })).toBeVisible();
-  if (section === "Billing") await expect(rail.getByRole("link", { name: "Billing" })).toBeVisible();
-  const links = await rail.getByRole("link").allInnerTexts();
-  expect(links.filter((label) => label !== "Billing")).toEqual(["General", "Members", "Plan", "Back to projects"]);
+  // The four every member sees — General, Members, Plan, Export — with
+  // «Billing» (TAS-513, §4.52) between Plan and Export for the company's owner
+  // only, then — for a reader the tab knows to be its owner or an Admin —
+  // «Activity» (TAS-524, §4.41), then the exit. Whether «Billing» and «Activity»
+  // are drawn is companies-billing.spec.ts's and companies-activity.spec.ts's to pin.
+  const links = rail.getByRole("link").filter({ hasNotText: /^Billing$/ });
+  await expect(links.nth(0)).toHaveText("General");
+  await expect(links.nth(1)).toHaveText("Members");
+  await expect(links.nth(2)).toHaveText("Plan");
+  await expect(links.nth(3)).toHaveText("Export");
+  await expect(links.last()).toHaveText("Back to projects");
+  if (section === "Billing") {
+    await expect(rail.getByRole("link", { name: "Billing" })).toBeVisible();
+    expect((await rail.getByRole("link").allInnerTexts()).slice(0, 5)).toEqual(["General", "Members", "Plan", "Billing", "Export"]);
+  }
   if (section !== "General") await rail.getByRole("link", { name: section }).click();
   await expect(page).toHaveURL(companyPath(companyId, zonePath(section)));
   await expect(rail.getByRole("link", { name: section })).toHaveAttribute("aria-current", "page");

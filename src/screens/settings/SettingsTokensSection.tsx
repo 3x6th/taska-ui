@@ -6,18 +6,23 @@ import {
   ACCESS_TOKEN_NAME_MAX_LENGTH,
   accessTokenLifetimes,
   defaultAccessTokenLifetime,
+  tenantTokenLifetimes,
   type AccessTokenScopes,
 } from "../../api/accessTokens";
 import { taskaApi } from "../../api/client";
 import { apiErrorFacts, isUndeployedRoute } from "../../api/errors";
-import { UNDEPLOYED_ROUTE_MESSAGE } from "../../api/TaskaApi";
+import { UNDEPLOYED_ROUTE_MESSAGE, type CreateTenantAccessTokenInput } from "../../api/TaskaApi";
+import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ApiNotice } from "../../components/ApiNotice";
 import { useCompanyAddress } from "../../lib/companyAddress";
 import { ErrorNote } from "../../components/ErrorNote";
 import { Modal } from "../../components/Modal";
 import type { AccessToken, AccessTokenList, IssuedAccessToken } from "../../domain/types";
+import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { useCopied } from "../../hooks/useCopied";
+import { focusNonControl } from "../../lib/inputModality";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
+import { resendOnceIfVoided } from "./accountRequests";
 import { accessTokensKey, accessTokensOptions } from "./accessTokensQuery";
 import {
   accessTokenAccessLabel,
@@ -28,6 +33,15 @@ import {
   expiryLabel,
   revokeRefusalWords,
 } from "./accessTokenText";
+import {
+  TOKEN_LIMITS_NOTE,
+  companyFactNote,
+  companyLineText,
+  companyTokensLead,
+  rowCompany,
+  tenantTokenRefusal,
+  type TenantTokenRefusal,
+} from "./integrationText";
 import { McpConnect } from "./McpConnect";
 
 type Access = "read" | "read-write";
@@ -76,8 +90,20 @@ const ACCESS_OPTIONS: readonly { value: Access; label: string; description: stri
  * section still states in one line with nothing to create — kept until the
  * stand's three token probes are recorded (docs/ai/API-DIVERGENCE.md,
  * "TAS-412").
+ *
+ * **The companies build** (TAS-509, DESIGN.md §5.9 «Access tokens — сборка
+ * B2B»; art-director's pre-build ruling 1 and its addendum, api-contract-guard
+ * rulings 1–3): a token is issued for the tab's company only, with its company
+ * session (`createTenantAccessToken`), and Create token is always offered —
+ * no capability is read (ask K7), the server's refusal decides. The list and
+ * revoke stay every token of the reader, each row saying its company. The
+ * secret keeps every rule above.
  */
 export function SettingsTokensSection() {
+  // In the companies build Settings live under `/c/{companyId}` only, so a
+  // company is always the tab's here; today's build has none.
+  const companyId = useCompanyAddress()?.companyId ?? null;
+  const companyName = useCompanyName(companyId);
   const meQuery = useQuery({
     queryKey: ME_QUERY_KEY,
     queryFn: () => taskaApi.getCurrentUser(),
@@ -108,14 +134,19 @@ export function SettingsTokensSection() {
     <>
       <div className="settings-plane">
         <div className="settings-column">
-          <p className="settings-lead">
-            Tokens let an AI agent or a script work in Taska as you. A token never has more access than you do and
-            cannot open the admin console.
-          </p>
+          {companyId !== null ? (
+            <p className="settings-lead">{companyTokensLead(companyName)}</p>
+          ) : (
+            <p className="settings-lead">
+              Tokens let an AI agent or a script work in Taska as you. A token never has more access than you do and
+              cannot open the admin console.
+            </p>
+          )}
           {user ? (
             // Keyed by account: one account's tokens are never drawn under another's.
             <AccessTokens
               key={user.id}
+              mode={companyId !== null ? "company" : "legacy"}
               onCreate={() => setCreating(true)}
               onUnseenGone={forgetUnseen}
               say={say}
@@ -135,7 +166,7 @@ export function SettingsTokensSection() {
             {said ? <span key={said.seq}>{said.text}</span> : null}
           </div>
           <hr className="settings-divider" />
-          <McpConnect headingLevel={2} token={null} />
+          <McpConnect company={companyId !== null ? { name: companyName } : undefined} headingLevel={2} token={null} />
         </div>
       </div>
       {/* Beside the plane, not inside it, as the admin sections mount theirs:
@@ -143,6 +174,7 @@ export function SettingsTokensSection() {
           behind the dialog. */}
       {creating && user ? (
         <CreateTokenModal
+          company={companyId !== null ? { id: companyId, name: companyName } : null}
           onClose={() => setCreating(false)}
           onCreatedUnseen={(token) => {
             setUnseen((current) => new Set(current).add(token.id));
@@ -157,7 +189,7 @@ export function SettingsTokensSection() {
   );
 }
 
-function TokensLoading() {
+export function TokensLoading() {
   return (
     <div aria-busy="true" className="token-list-loading">
       <span className="visually-hidden" role="status">
@@ -194,34 +226,53 @@ function ReadFailure({ error, retrying, onRetry }: { error: unknown; retrying: b
   );
 }
 
+/**
+ * Where the list is drawn: today's Settings (`legacy`), Settings under a
+ * company in the companies build (`company`, TAS-509 — every row says its
+ * company), and `/account` outside every company (`account`, §4.45 — the
+ * same rows and revoke under the section's own `h2`, nothing to create).
+ */
+export type TokensPlacement = "legacy" | "company" | "account";
+
 /** The list and its revoke, for one account; creating is the dialog's, opened from here. */
-function AccessTokens({
+export function AccessTokens({
   userId,
+  mode,
   unseen,
   onCreate,
   onUnseenGone,
   say,
 }: {
   userId: string;
+  mode: TokensPlacement;
   /** Tokens whose value was never shown: their rows say so. */
   unseen: ReadonlySet<string>;
-  onCreate: () => void;
+  /** Opens the creating dialog; absent where nothing is created (`/account`). */
+  onCreate?: () => void;
   /** Those of `unseen` that have left the list. */
   onUnseenGone: (ids: readonly string[]) => void;
   say: (text: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const read = accessTokensOptions(userId);
+  const read = accessTokensOptions(userId, { account: mode === "account" });
   const query = useQuery(read);
+  // The companies build's rows name their company from the account's list, and
+  // wait for it (TAS-509, the §4.38 join) — the cached `["tenants"]`.
+  const companies = useCompanies();
+  const named = mode !== "legacy";
+  const waiting = query.isPending || (named && companies.isPending);
+  const tenants = companies.data ?? null;
   const undeployed = query.isError && isUndeployedRoute(query.error, UNDEPLOYED_ROUTE_MESSAGE);
   // The server's order (`createdAt`, then `id`, newest first), as it came.
   const tokens = query.data?.tokens ?? [];
   const confirmPrefix = useId();
   const revokeKey = ["access-tokens", "revoke", userId] as const;
   const revoking = useIsMutating({ mutationKey: revokeKey }) > 0;
-  // The companies build issues no token — the list and revoke stay (TAS-500,
-  // DESIGN.md §4.33; a token for a company is TAS-509's).
-  const canCreate = useCompanyAddress() === null;
+  // Every placement but `/account` offers Create token — in the companies
+  // build for the tab's company, always (TAS-509: no capability is read).
+  const canCreate = mode !== "account" && onCreate !== undefined;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
 
   /**
    * An unseen token's id goes once its token has left the list: revoked, or
@@ -256,9 +307,14 @@ function AccessTokens({
     const target = pendingFocus.current;
     if (!target) return;
     pendingFocus.current = null;
-    // Create token is not offered in the companies build (TAS-500): with the
-    // last row gone, focus goes to the section's heading (`tabIndex=-1`, §7
-    // exception 4) rather than to <body>.
+    // On `/account` nothing is created: with the last row gone, focus goes to
+    // the section's `h2` (§4.45), the ring only after the keyboard (§7).
+    if (target === "create" && mode === "account") {
+      focusNonControl(headingRef.current);
+      return;
+    }
+    // Without Create token, focus goes to the section's heading (`tabIndex=-1`,
+    // §7 exception 4) rather than to <body>.
     const fallback =
       createButton.current ?? document.querySelector<HTMLElement>(".settings-area .area-section-title");
     (target === "create" ? fallback : revokeButtons.current.get(target))?.focus();
@@ -266,7 +322,13 @@ function AccessTokens({
 
   const revoke = useMutation({
     mutationKey: revokeKey,
-    mutationFn: (token: AccessToken) => taskaApi.revokeAccessToken(token.id),
+    // On `/account` a revoke voided by the tab's company closing is sent once
+    // more, with the account session, rather than dropped (release-reviewer
+    // B1); in a company the company's tree really is gone with it.
+    mutationFn: (token: AccessToken) =>
+      mode === "account"
+        ? resendOnceIfVoided(() => taskaApi.revokeAccessToken(token.id))
+        : taskaApi.revokeAccessToken(token.id),
     // Optimistic: the row leaves at once (§1, §5.6), and nothing is read
     // again — a revoke is 204 for any id (backend TAS-401), so its success says
     // everything a re-read would.
@@ -290,6 +352,10 @@ function AccessTokens({
       });
       setRefusals((current) => ({ ...current, [token.id]: error }));
       say(`The token “${tokenLabel(token)}” was not revoked.`);
+      // On `/account` a refusal may follow a send voided twice by a company
+      // closing, which says nothing of the server: the list is its word
+      // (release-reviewer B1). Settings keep TAS-412's no re-read.
+      if (mode === "account") void queryClient.invalidateQueries({ queryKey: read.queryKey });
     },
     onSuccess: (_answer, token) => say(`The token “${tokenLabel(token)}” was revoked.`),
   });
@@ -318,26 +384,48 @@ function AccessTokens({
     revoke.mutate(token);
   };
 
+  const heading =
+    mode === "account" ? (
+      <h2 className="account-section-title" id={headingId} ref={headingRef} tabIndex={-1}>
+        Access tokens
+        {!waiting && tokens.length > 0 ? (
+          <>
+            {" "}
+            <span className="account-section-count">{tokens.length}</span>
+          </>
+        ) : null}
+      </h2>
+    ) : null;
+
   if (undeployed) {
     // Not an error and not an empty list: the gateway has no token routes yet
     // (TAS-402), so there is nothing to show and nothing to create.
-    return <p className="tokens-unavailable">Access tokens are not on this gateway yet, so they cannot be shown here.</p>;
+    return (
+      <>
+        {heading}
+        <p className="tokens-unavailable">Access tokens are not on this gateway yet, so they cannot be shown here.</p>
+      </>
+    );
   }
-  if (query.isPending) return <TokensLoading />;
+  if (waiting) {
+    return (
+      <>
+        {heading}
+        <TokensLoading />
+      </>
+    );
+  }
 
   return (
     <>
-      <div className="tokens-actions">
-        {canCreate ? (
+      {heading}
+      {canCreate ? (
+        <div className="tokens-actions">
           <button className="primary-button" onClick={onCreate} ref={createButton} type="button">
             Create token
           </button>
-        ) : (
-          // Where Create token stands (§4.33 «Что ещё меняет сборка B2B»): a
-          // token for one company is TAS-509's; until then the list and revoke.
-          <p className="tokens-unoffered">This version of Taska can’t create tokens yet.</p>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {query.isError && !query.data ? (
         <ReadFailure error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
@@ -350,11 +438,18 @@ function AccessTokens({
         </div>
       ) : null}
 
-      {query.data && tokens.length === 0 ? <p className="tokens-empty">No tokens yet.</p> : null}
+      {query.data && tokens.length === 0 ? (
+        <p className="tokens-empty">{mode === "account" ? "No access tokens." : "No tokens yet."}</p>
+      ) : null}
       {tokens.length ? (
-        <ul aria-label="Your access tokens" className="token-list">
+        <ul
+          aria-label={mode === "account" ? undefined : "Your access tokens"}
+          aria-labelledby={mode === "account" ? headingId : undefined}
+          className="token-list"
+        >
           {tokens.map((token) => (
             <TokenRow
+              company={named ? companyLineText(rowCompany(token.tenantId, tenants)) : null}
               confirmId={`${confirmPrefix}-${token.id}`}
               confirming={confirmingId === token.id}
               key={token.id}
@@ -378,6 +473,7 @@ function AccessTokens({
 
 function TokenRow({
   token,
+  company,
   unseen,
   confirming,
   confirmId,
@@ -388,6 +484,8 @@ function TokenRow({
   onAccept,
 }: {
   token: AccessToken;
+  /** The companies build's line under the name (TAS-509), or `null` in today's build. */
+  company: string | null;
   unseen: boolean;
   confirming: boolean;
   confirmId: string;
@@ -414,6 +512,7 @@ function TokenRow({
     >
       <div className="token-row-text">
         <p className="token-name">{name}</p>
+        {company !== null ? <p className="token-meta">{company}</p> : null}
         <p className="token-meta">
           {token.tokenPrefix ? (
             <>
@@ -472,6 +571,14 @@ function TokenRow({
   );
 }
 
+/** An attempt of the companies build's dialog: the body sent, its key, and whether its answer left it open. */
+interface CompanyAttempt {
+  body: CreateTenantAccessTokenInput;
+  signature: string;
+  key: string;
+  open: boolean;
+}
+
 /**
  * The creating dialog (§4.11), and after a success the same dialog showing the
  * token's value once. Its title changes and takes focus; the value, the copy
@@ -479,39 +586,64 @@ function TokenRow({
  * which goes when the dialog closes — there is no way back to it. A create
  * that answers after the dialog closed is handed to `onCreatedUnseen` without
  * its value, which goes nowhere.
+ *
+ * `company` is the companies build's (TAS-509): the tab's company, **fixed
+ * when the dialog opens** — the create sends that id and never reads it again
+ * — stated as a fact above Name; the lifetime required (`tenantTokenLifetimes`);
+ * and one `Idempotency-Key` per body sent, in this component's memory only
+ * (never storage). An answer that never came — no status, 408, 5xx, 503, 429 —
+ * leaves the attempt open: Name, Access and Expires stay locked (§4.1's
+ * in-flight recipe, without the progress cursor) and Create token sends the
+ * same body with the same key, so the server's 60 s replay answers the same
+ * token and value; a definitive answer closes it, and the next press is a new
+ * key. Cancel, ✕ and the scrim still close, and the attempt goes with them.
  */
 function CreateTokenModal({
   userId,
+  company,
   onClose,
   onCreatedUnseen,
 }: {
   userId: string;
+  company: { id: string; name: string | null } | null;
   onClose: () => void;
   onCreatedUnseen: (token: AccessToken) => void;
 }) {
   const queryClient = useQueryClient();
   const formId = useId();
+  /** The tab's company as it was when the dialog opened (first ruling 1). */
+  const [fixed] = useState(company);
+  /** The list's policy, from the cache — no read of its own. */
+  const [policy] = useState(() => queryClient.getQueryData<AccessTokenList>(accessTokensKey(userId))?.policy ?? null);
   /**
    * The lifetimes the list's policy allows (backend TAS-402), read from the
    * list already in the cache — no read of its own. Without a policy there is
    * no choice to offer, and the create sends no lifetime: the server's default
-   * applies.
+   * applies. In the companies build the lifetime is required: the policy's
+   * capped at 90, else 7, 30 and 90 days.
    */
-  const [lifetimes] = useState(() =>
-    accessTokenLifetimes(queryClient.getQueryData<AccessTokenList>(accessTokensKey(userId))?.policy ?? null),
-  );
+  const [lifetimes] = useState(() => (fixed ? tenantTokenLifetimes(policy) : accessTokenLifetimes(policy)));
   const [name, setName] = useState("");
   const [access, setAccess] = useState<Access>("read");
   const [days, setDays] = useState<number | null>(() => defaultAccessTokenLifetime(lifetimes));
   const [attempted, setAttempted] = useState(false);
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<unknown>(null);
+  /** The companies build's refusal, said by `tenantTokenRefusal`, with the request id it came with. */
+  const [companyRefusal, setCompanyRefusal] = useState<{ said: TenantTokenRefusal; requestId: string | null } | null>(null);
+  /** Each send's number: the refusal's note is remounted per attempt, so the same sentence is said again. */
+  const [attemptNumber, setAttemptNumber] = useState(0);
+  /** The attempt whose answer never came is open: the fields stay locked until a definitive answer. */
+  const [attemptOpen, setAttemptOpen] = useState(false);
+  const attempt = useRef<CompanyAttempt | null>(null);
   const [issued, setIssued] = useState<IssuedAccessToken | null>(null);
   const sendingRef = useRef(false);
   /** Whether the dialog is still on screen when the create answers: ✕ and the scrim close it mid-flight (§4.11). */
   const open = useRef(true);
   const nameRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  // The companies build locks what was sent while it is out and while its answer is unknown.
+  const locked = fixed !== null && (sending || attemptOpen);
 
   useEffect(() => {
     open.current = true;
@@ -535,6 +667,10 @@ function CreateTokenModal({
     if (!trimmed) {
       setAttempted(true);
       nameRef.current?.focus();
+      return;
+    }
+    if (fixed) {
+      await submitForCompany(fixed.id);
       return;
     }
     sendingRef.current = true;
@@ -564,6 +700,47 @@ function CreateTokenModal({
     }
   };
 
+  /** The companies build's send (TAS-509): the open attempt's body and key again, or a new body with a new key. */
+  const submitForCompany = async (tenantId: string) => {
+    const previous = attempt.current;
+    const body: CreateTenantAccessTokenInput =
+      previous !== null && previous.open
+        ? previous.body
+        : {
+            name: trimmed,
+            scopes: ACCESS_OPTIONS.find((option) => option.value === access)!.scopes,
+            expiresInDays: days ?? lifetimes[0],
+          };
+    const signature = JSON.stringify(body);
+    const retry = previous !== null && previous.open && previous.signature === signature;
+    const key = retry ? previous.key : newIdempotencyKey();
+    attempt.current = { body, signature, key, open: false };
+    sendingRef.current = true;
+    setSending(true);
+    setCompanyRefusal(null);
+    setAttemptNumber((value) => value + 1);
+    try {
+      // Deliberately not a `useMutation`: see `SettingsTokensSection`.
+      const answer = await taskaApi.createTenantAccessToken(tenantId, body, key);
+      attempt.current = null;
+      setAttemptOpen(false);
+      placeCreated(answer.token);
+      if (open.current) setIssued(answer);
+      else onCreatedUnseen(answer.token);
+    } catch (error) {
+      const said = tenantTokenRefusal(error, { retry, maxActiveTokens: policy?.maxActiveTokens ?? null });
+      const stillOpen = said?.open === true;
+      attempt.current = stillOpen && attempt.current ? { ...attempt.current, open: true } : null;
+      setAttemptOpen(stillOpen);
+      setCompanyRefusal(said ? { said, requestId: apiErrorFacts(error).requestId } : null);
+      // The list is the server's word on what an unknown or a foreign answer made.
+      void queryClient.invalidateQueries({ queryKey: accessTokensKey(userId) });
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
   /**
    * The 201's token at the top of the list — newest first is the server's
    * order — with no re-read; never its value. A token the answer gave no
@@ -584,7 +761,7 @@ function CreateTokenModal({
     return (
       <Modal onClose={onClose} title="Token created" titleRef={titleRef}>
         <div className="form-stack">
-          <TokenSecret issued={issued} />
+          <TokenSecret company={fixed} issued={issued} />
           <div className="modal-actions">
             <button className="primary-button" onClick={onClose} type="button">
               Done
@@ -596,8 +773,20 @@ function CreateTokenModal({
   }
 
   return (
-    <Modal busy={sending} onClose={onClose} title="New access token">
+    <Modal busy={sending} describedBy={fixed ? `${formId}-company` : undefined} onClose={onClose} title="New access token">
       <form className="form-stack" noValidate onSubmit={submit}>
+        {fixed ? (
+          // A fact, not a field (first ruling 1): nothing here looks editable,
+          // and it is no Tab stop. The dialog's description.
+          <div className="token-company" id={`${formId}-company`}>
+            <p className="token-company-label">Company</p>
+            <p className="token-company-name" title={fixed.name ?? undefined}>
+              {fixed.name ?? "This company"}
+            </p>
+            <p className="token-company-note">{companyFactNote(fixed.name)}</p>
+          </div>
+        ) : null}
+
         <div className="field">
           <label htmlFor={`${formId}-name`}>Name</label>
           {/* A short value, not text-work (§4.11): Esc still closes. */}
@@ -608,8 +797,12 @@ function CreateTokenModal({
             autoFocus
             id={`${formId}-name`}
             maxLength={ACCESS_TOKEN_NAME_MAX_LENGTH}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              if (locked) return;
+              setName(event.target.value);
+            }}
             placeholder="Claude Code on my laptop"
+            readOnly={locked || undefined}
             ref={nameRef}
             spellCheck={false}
             value={name}
@@ -621,17 +814,20 @@ function CreateTokenModal({
           </p>
         </div>
 
-        <fieldset className="token-access">
+        <fieldset aria-describedby={fixed ? `${formId}-limits` : undefined} className="token-access">
           <legend>Access</legend>
           <div className="token-access-options">
             {ACCESS_OPTIONS.map((option) => (
               <label className="token-access-option" key={option.value}>
                 <input
                   aria-describedby={`${formId}-${option.value}-description`}
+                  aria-disabled={locked || undefined}
                   aria-labelledby={`${formId}-${option.value}-title`}
                   checked={access === option.value}
                   name={`${formId}-access`}
-                  onChange={() => setAccess(option.value)}
+                  onChange={() => {
+                    if (!locked) setAccess(option.value);
+                  }}
                   type="radio"
                   value={option.value}
                 />
@@ -646,6 +842,12 @@ function CreateTokenModal({
               </label>
             ))}
           </div>
+          {/* What no token may do, whatever it is given (story bullet 3). */}
+          {fixed ? (
+            <p className="token-access-note" id={`${formId}-limits`}>
+              {TOKEN_LIMITS_NOTE}
+            </p>
+          ) : null}
         </fieldset>
 
         {/* The lifetimes the policy allows (backend TAS-402): 7, 30 and 90 days
@@ -664,11 +866,12 @@ function CreateTokenModal({
             >
               {lifetimes.map((option) => (
                 <button
+                  aria-disabled={locked || undefined}
                   aria-pressed={days === option}
                   className={days === option ? "is-active" : ""}
                   key={option}
                   onClick={() => {
-                    if (days !== option) setDays(option);
+                    if (!locked && days !== option) setDays(option);
                   }}
                   type="button"
                 >
@@ -686,6 +889,16 @@ function CreateTokenModal({
         {refusal ? (
           <ErrorNote live="alert" requestId={apiErrorFacts(refusal).requestId}>
             {createRefusalText(refusal)}
+          </ErrorNote>
+        ) : null}
+        {companyRefusal ? (
+          <ErrorNote
+            key={attemptNumber}
+            live="alert"
+            requestId={companyRefusal.requestId}
+            serverWords={companyRefusal.said.serverWords}
+          >
+            {companyRefusal.said.text}
           </ErrorNote>
         ) : null}
 
@@ -728,8 +941,11 @@ function CreateTokenModal({
  * marks itself `data-unsaved-text`, and `Modal` does not close on `Esc` (§4.11):
  * the one showing of a value nobody can get back is text-work too. A refused
  * write keeps the hold. Done, ✕ and the scrim close whatever was copied.
+ *
+ * In the companies build (`company`, TAS-509) the meta line starts with the
+ * token's company, in the list's own words, and the agent's lead names it.
  */
-function TokenSecret({ issued }: { issued: IssuedAccessToken }) {
+function TokenSecret({ issued, company }: { issued: IssuedAccessToken; company: { id: string; name: string | null } | null }) {
   const fieldId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   /** Whether the value has reached the clipboard once, by either copy. */
@@ -765,6 +981,11 @@ function TokenSecret({ issued }: { issued: IssuedAccessToken }) {
     );
   }
 
+  const companyLine =
+    company === null
+      ? null
+      : companyLineText(company.name !== null ? { kind: "named", name: company.name } : { kind: "unloaded" });
+
   return (
     <div className="token-secret">
       <p className="token-secret-warning">Copy this token now. Taska shows it only once.</p>
@@ -788,13 +1009,18 @@ function TokenSecret({ issued }: { issued: IssuedAccessToken }) {
           </button>
         </div>
         <p className="token-secret-meta">
-          {[accessTokenAccessLabel(token.scopes), accessTokenExpiryText(token)].filter(Boolean).join(" · ")}
+          {[companyLine, accessTokenAccessLabel(token.scopes), accessTokenExpiryText(token)].filter(Boolean).join(" · ")}
         </p>
         <p className="token-copy-status" data-outcome={copyState === "failed" ? "failed" : undefined} role="status">
           {status}
         </p>
       </div>
-      <McpConnect headingLevel={3} onSecretCopied={markTaken} token={secret} />
+      <McpConnect
+        company={company === null ? undefined : { name: company.name }}
+        headingLevel={3}
+        onSecretCopied={markTaken}
+        token={secret}
+      />
     </div>
   );
 }

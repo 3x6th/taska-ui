@@ -1,9 +1,45 @@
+import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
-import { WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
+import type { IssuedAccessToken } from "../domain/types";
+import { toIssuedTenantToken, type AccessTokenScopes } from "./accessTokens";
+import {
+  ACCOUNT_REVISION_KEY,
+  MalformedAnswerError,
+  emailChangeConfirmBody,
+  emailChangeStartBody,
+  passwordChangeBody,
+  recoveryCompleteBody,
+  recoveryRequestBody,
+  toAccountRevision,
+  toConfirmationChallenge,
+  toDeliveryAcknowledgement,
+  toEmailChangeChallenge,
+  type DeliveryAcknowledgement,
+  type EmailChangeChallenge,
+  type EmailChangeConfirmBody,
+  type EmailChangeStartBody,
+  type PasswordChangeBody,
+  type PasswordRecoveryCompleteBody,
+  type PasswordRecoveryRequestBody,
+} from "./accountCredentials";
+import {
+  DeletionUnconfirmedError,
+  deleteAccountBody,
+  deletionChallengeBody,
+  toDeletionPrerequisites,
+  type AccountDeletionOperation,
+  type DeleteAccountBody,
+  type DeleteAccountOptions,
+  type DeletionChallengeBody,
+  type DeletionPrerequisites,
+} from "./accountDeletion";
+import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
+  CreateTenantAccessTokenInput,
   LoginInput,
   SignInResult,
+  TenantOAuthConsentInput,
   Workspace,
   WorkspaceClosedEvent,
   WorkspaceLeftEvent,
@@ -41,10 +77,39 @@ import {
 } from "./billing";
 import { clearCheckoutAttempts } from "./checkoutAttempt";
 import {
+  ofCompanyActivity,
+  toCompanyActivityPage,
+  type CompanyActivityPage,
+  type ListTenantActivityParams,
+} from "./tenantActivity";
+import {
+  eitherSignal,
+  forgetAllTenantExportRecords,
+  ofExport,
+  toExport,
+  untilAborted,
+  type CreateExportInput,
+  type DownloadExportOptions,
+  type Export,
+} from "./tenantExports";
+import {
+  UnconfirmedInvitationAnswerError,
+  UnusableInvitationAnswerError,
+  acceptTenantInvitationBody,
+  toTenantInvitationAcceptance,
+  toTenantInvitationPreview,
+  type AcceptTenantInvitationBody,
+  type AcceptTenantInvitationInput,
+  type InvitationAnswer,
+  type TenantInvitationAcceptance,
+  type TenantInvitationPreview,
+} from "./tenantInvitations";
+import {
   toInvitation,
   toInvitationPage,
   toMembership,
   toMembershipPage,
+  toProjectTaskQuota,
   toQuotaSnapshot,
   type CreateInvitationInput,
   type Invitation,
@@ -53,6 +118,7 @@ import {
   type ListCompanyPageParams,
   type Membership,
   type MembershipPage,
+  type ProjectTaskQuota,
   type QuotaSnapshot,
 } from "./tenantMembers";
 import {
@@ -108,6 +174,9 @@ import {
  *   switch, a closed company, a re-selected session, signing in and signing
  *   out; an answer for an older epoch — success or failure — becomes
  *   `WorkspaceClosedError`, and the older epoch's `AbortController` is aborted.
+ *   **One exception, `deleteAccount`** (TAS-508, B4): once sent, its 202 is
+ *   answered whatever the epoch did, and a refusal after a move is
+ *   `DeletionUnconfirmedError`, never `WorkspaceClosedError`.
  *   A request made while a transition is in flight waits for it, and is then
  *   refused without being sent if the epoch moved meanwhile.
  */
@@ -274,6 +343,122 @@ export interface B2bTransport {
   resumeSubscriptionRenewal(bearer: string | null, tenantId: string, version: string, idempotencyKey: string): Promise<unknown>;
   /** `PUT /tenants/{tenantId}/billing/autopay` `{consent: false, confirmed: true}` — 200 `AutopayMandate`. */
   setAutopayConsent(bearer: string | null, tenantId: string, consent: false, version: string, idempotencyKey: string): Promise<unknown>;
+
+  /** `GET /tenants/{tenantId}/projects/{projectId}/task-quota` with that company's WEB_TENANT — 200 `QuotaUsage` (TAS-528). */
+  getProjectTaskQuota(bearer: string | null, tenantId: string, projectId: string, signal: AbortSignal): Promise<unknown>;
+
+  /*
+   * The account's own credentials (TAS-527). Every one carries the caller's
+   * `Idempotency-Key` and no `If-Match`; each body is the blueprint's fields
+   * exactly, in its order (`src/api/accountCredentials.ts`).
+   */
+
+  /** `POST /auth/password-recovery` `{email}` — public (PUBLIC_AUTH), no credential; 202 `DeliveryAcknowledgement`. */
+  requestPasswordRecovery(body: PasswordRecoveryRequestBody, idempotencyKey: string): Promise<unknown>;
+  /** `POST /auth/password-recovery/complete` `{token, newPassword}` — no credential, the token is in the body; 204. */
+  completePasswordRecovery(body: PasswordRecoveryCompleteBody, idempotencyKey: string): Promise<void>;
+  /** `PUT /account/password` `{currentPassword, newPassword}` with WEB_GLOBAL; 204. */
+  changeAccountPassword(bearer: string, body: PasswordChangeBody, idempotencyKey: string): Promise<void>;
+  /** `POST /account/email-changes` `{newEmail, currentPassword?}` with WEB_GLOBAL; 201 `ConfirmationChallenge`. */
+  requestAccountEmailChange(bearer: string, body: EmailChangeStartBody, idempotencyKey: string): Promise<unknown>;
+  /** `POST /account/email-changes/confirm` `{challengeId, code}` with WEB_GLOBAL; 204. */
+  confirmAccountEmailChange(bearer: string, body: EmailChangeConfirmBody, idempotencyKey: string): Promise<void>;
+
+  /*
+   * Deleting the account (TAS-508), with WEB_GLOBAL: the two commands carry
+   * the caller's `Idempotency-Key`, each body the blueprint's fields exactly,
+   * in its order (`src/api/accountDeletion.ts`). No abort signal on the
+   * commands: an answer that left is never cut off by the tab moving on.
+   */
+
+  /** `GET /account/deletion-prerequisites` with WEB_GLOBAL; 200 `DeletionPrerequisites`. */
+  getAccountDeletionPrerequisites(bearer: string): Promise<unknown>;
+  /** `POST /account/deletion-challenges` `{channel}` with WEB_GLOBAL; 201 `ConfirmationChallenge`. */
+  createAccountDeletionChallenge(bearer: string, body: DeletionChallengeBody, idempotencyKey: string): Promise<unknown>;
+  /** `POST /account/deletion` `{challengeId, code, confirmed}` with WEB_GLOBAL; 202 `Operation`. */
+  deleteAccount(bearer: string, body: DeleteAccountBody, idempotencyKey: string): Promise<unknown>;
+
+  /*
+   * The company's work export (TAS-505), with that company's WEB_TENANT.
+   */
+
+  /** `POST /tenants/{tenantId}/exports` `{includeAttachments, format: "JSON_ZIP"}`, in that order, with the key — 202 `Export`. */
+  createTenantExport(bearer: string | null, tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<unknown>;
+  /** `GET /tenants/{tenantId}/exports/{exportId}` — 200 `Export`. */
+  getTenantExport(bearer: string | null, tenantId: string, exportId: string, signal: AbortSignal): Promise<unknown>;
+  /**
+   * `GET /tenants/{tenantId}/exports/{exportId}/content` — 200 `application/zip`,
+   * the whole body as a `Blob`; `onProgress` hears the bytes received so far.
+   * A refusal is a Problem; a body that cannot be read to its end rejects with
+   * no status, as an answer that never came does.
+   */
+  downloadTenantExport(
+    bearer: string | null,
+    tenantId: string,
+    exportId: string,
+    signal: AbortSignal,
+    onProgress?: (received: number) => void,
+  ): Promise<Blob>;
+
+  /**
+   * `GET /tenants/{tenantId}/activity?limit&actorUserId&kind…&cursor` with that
+   * company's WEB_TENANT — 200 `ActivityPage`, the admins' and the owner's read
+   * (TAS-524; proposed on TAS-523, not in the blueprint). `kind` goes repeated,
+   * sorted and de-duplicated (`activitySearch`).
+   */
+  listTenantActivity(bearer: string | null, tenantId: string, params: ListTenantActivityParams, signal: AbortSignal): Promise<unknown>;
+
+  /*
+   * Accepting a company invitation (TAS-503): both public (`security: []`),
+   * both with an `Idempotency-Key`. The status comes back beside the body,
+   * because only a 200 is an answer (ask A135).
+   */
+
+  /** `POST /tenant-invitations/preview` `{token}`, never with a credential. */
+  previewTenantInvitation(token: string, idempotencyKey: string, signal: AbortSignal): Promise<InvitationAnswer>;
+  /**
+   * `POST /tenant-invitations/accept` with the body exactly as given — the
+   * account's WEB_GLOBAL for an existing identity, `null` (no Authorization)
+   * for a new one.
+   */
+  acceptTenantInvitation(bearer: string | null, body: AcceptTenantInvitationBody, idempotencyKey: string): Promise<InvitationAnswer>;
+
+  /**
+   * `POST /account/tenant-tokens` `{tenantId, name, scopes, expiresInDays}`, in
+   * that order, with that company's WEB_TENANT and the caller's
+   * `Idempotency-Key` — 201 `PersonalTokenCreated` (TAS-509).
+   */
+  createTenantPersonalToken(bearer: string | null, body: TenantPersonalTokenBody, idempotencyKey: string): Promise<unknown>;
+
+  /**
+   * `POST /auth/tenant-oauth-consents` `{clientId, tenantId, scopes,
+   * authorizationRequestId, approved}`, in that order, with that company's
+   * WEB_TENANT and the caller's `Idempotency-Key` — 201 `OAuthConsentResult`
+   * (TAS-544). Answers the body and the response's `X-Request-Id` (`null` when
+   * there was none), so a 201 that fails the answer check still names itself.
+   */
+  approveTenantOAuthGrant(
+    bearer: string | null,
+    body: TenantOAuthConsentBody,
+    idempotencyKey: string,
+  ): Promise<{ body: unknown; requestId: string | null }>;
+}
+
+/** `OAuthConsentRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
+export interface TenantOAuthConsentBody {
+  clientId: string;
+  tenantId: string;
+  scopes: readonly ["read"] | readonly ["read", "write"];
+  authorizationRequestId: string;
+  approved: true;
+}
+
+/** `PersonalTokenRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
+export interface TenantPersonalTokenBody {
+  tenantId: string;
+  name: string;
+  scopes: AccessTokenScopes;
+  expiresInDays: number;
 }
 
 /** `AccessSession` as this layer reads it: the four strings it needs, `tenantId` only on a company session. */
@@ -471,7 +656,7 @@ interface Owned {
 }
 
 /** Refusals that close the tab's company wherever they come from (§5). */
-const CLOSING_CODES: ReadonlySet<string> = new Set([
+export const CLOSING_CODES: ReadonlySet<string> = new Set([
   "MEMBERSHIP_INACTIVE",
   "TENANT_NOT_FOUND",
   "TENANT_REQUIRED",
@@ -481,8 +666,9 @@ const CLOSING_CODES: ReadonlySet<string> = new Set([
 /**
  * The restrictions whose content refusal keeps the company (TAS-504,
  * api-contract-guard B2): a pause and a block close the company's projects,
- * not the company — its settings, its own reads and the owner's Resume go on
- * with the same session (DESIGN.md §4.35).
+ * not the company — Settings or the Company zone (§5.10), its own reads and
+ * the owner's Resume in Company › General go on with the same session
+ * (DESIGN.md §4.35).
  */
 const CONTENT_CLOSING_REASONS: readonly string[] = ["OWNER_PAUSE", "PLATFORM_BLOCK"];
 
@@ -589,6 +775,8 @@ export class WebSessionClient {
   private leaveRefusedBySelection: string | null = null;
   private readonly expired = new SessionExpiredSignal();
   private readonly changeListeners = new Set<() => void>();
+  /** `onAccountChanged` (TAS-527). */
+  private readonly accountListeners = new Set<() => void>();
   private readonly closed = new WorkspaceClosedSignal<WorkspaceClosedEvent>();
   private readonly pending = new WorkspaceClosedSignal<WorkspacePendingEvent>();
   private readonly left = new WorkspaceClosedSignal<WorkspaceLeftEvent>();
@@ -659,6 +847,9 @@ export class WebSessionClient {
         if (previous) void this.revokeQuietly(owned.record.tenantSessionId, previous, false);
       }
       this.removeTab();
+      // Another account over a live one is the account's boundary too (TAS-505, §4.46 «Память»):
+      // the exports this browser remembers were the previous account's.
+      if (previous !== null && previous.userId !== session.userId) forgetAllTenantExportRecords(this.local);
       this.removeItem(this.local, LEGACY_ACCESS_TOKEN_KEY);
       this.removeItem(this.local, LEGACY_REFRESH_TOKEN_KEY);
       this.writeAccount({
@@ -696,6 +887,8 @@ export class WebSessionClient {
       // TAS-513: the account's payment attempts go with it (`taska.checkout.{userId}.*`).
       const userId = account?.userId ?? this.accountUserId;
       if (userId) clearCheckoutAttempts(this.local, userId);
+      // The exports this browser remembers are the account's (TAS-505, ruling 3).
+      forgetAllTenantExportRecords(this.local);
       this.removeItem(this.local, WEB_SESSION_KEY);
       clearLastCompany(this.local);
       this.accountUserId = null;
@@ -706,6 +899,11 @@ export class WebSessionClient {
   lastCompanyHint(): string | null {
     const account = this.readAccount();
     return account ? readLastCompany(this.local, account.userId) : null;
+  }
+
+  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
+  currentAccountId(): string | null {
+    return this.accountUserId;
   }
 
   /* -------------------------------------------------------------- companies */
@@ -1306,6 +1504,352 @@ export class WebSessionClient {
     return checkout;
   }
 
+  /**
+   * `GET /tenants/{t}/projects/{p}/task-quota` (TAS-528, api-contract-guard
+   * §4): with the tab's company session of that company only (`inCompany`),
+   * and a **read** (`read: true`, not `content`): a `CAPABILITY_DISABLED` with
+   * a pause's or a block's reasons marks the tab as every content read's does,
+   * the closing codes close it, `PAYMENT_PENDING` tells the shell — and a 404
+   * is the project's answer, never the company's. The answer narrowed by
+   * `toProjectTaskQuota`: another kind or another project is a failed read.
+   */
+  async getProjectTaskQuota(tenantId: string, projectId: string): Promise<ProjectTaskQuota> {
+    return toProjectTaskQuota(
+      await this.inCompany(tenantId, (bearer, signal) => this.transport.getProjectTaskQuota(bearer, tenantId, projectId, signal), { read: true }),
+      projectId,
+    );
+  }
+
+  /* ------------------------------------------ the account's credentials (TAS-527) */
+
+  /*
+   * api-contract-guard's pre-build ruling §3, §6, §7 and F3, with the
+   * orchestrator's decisions 6–8. The two recovery routes go with **no
+   * credential** (`call("none")`): a 401 there is the link's, and never touches
+   * a renewal or reads as a session dying. The three account commands go with
+   * **the account session**, WEB_GLOBAL, from inside a company too — a company
+   * session is a refresh family of its own, and the server may keep only the
+   * family that presented itself (A103) — and with `proof` (`withAccount`): a
+   * 401 that survives a successful rotation is the command's own refusal,
+   * answered as it came, never the account expiring in every tab. The key is
+   * the caller's: a retry of a press whose answer never came sends the same
+   * key and the same body; any new press, a new key (decision 7).
+   */
+
+  /** `POST /auth/password-recovery`, public. The 202 is the acknowledgement whatever it holds; only its wait is read. */
+  async requestPasswordRecovery(email: string, idempotencyKey: string): Promise<DeliveryAcknowledgement> {
+    const body = recoveryRequestBody(email);
+    return toDeliveryAcknowledgement(
+      await this.call("none", () => this.transport.requestPasswordRecovery(body, idempotencyKey)),
+    );
+  }
+
+  /** `POST /auth/password-recovery/complete`, public. Signs nothing out here: the screen does, once the 204 is in hand. */
+  async completePasswordRecovery(token: string, newPassword: string, idempotencyKey: string): Promise<void> {
+    const body = recoveryCompleteBody(token, newPassword);
+    await this.call("none", () => this.transport.completePasswordRecovery(body, idempotencyKey));
+  }
+
+  /** `PUT /account/password` with the account session. On the 204 every tab of the account is told (`onAccountChanged`). */
+  async changeAccountPassword(currentPassword: string, newPassword: string, idempotencyKey: string): Promise<void> {
+    const body = passwordChangeBody(currentPassword, newPassword);
+    await this.accountCommand((bearer) => this.transport.changeAccountPassword(bearer, body, idempotencyKey));
+    this.announceAccountChange();
+  }
+
+  /** `POST /account/email-changes` with the account session — the challenge the code step is drawn from. */
+  async requestAccountEmailChange(
+    newEmail: string,
+    currentPassword: string | null,
+    idempotencyKey: string,
+  ): Promise<EmailChangeChallenge> {
+    const body = emailChangeStartBody(newEmail, currentPassword);
+    const challenge = toEmailChangeChallenge(
+      await this.accountCommand((bearer) => this.transport.requestAccountEmailChange(bearer, body, idempotencyKey)),
+    );
+    if (challenge === null) throw new MalformedAnswerError();
+    return challenge;
+  }
+
+  /**
+   * `POST /account/email-changes/confirm` with the account session. On the
+   * 204 every tab of the account is told, this one included, and each re-reads
+   * `GET /users/me`: the new address comes from that answer and from nowhere
+   * else (art-director B11, B16).
+   */
+  async confirmAccountEmailChange(challengeId: string, code: string, idempotencyKey: string): Promise<void> {
+    const body = emailChangeConfirmBody(challengeId, code);
+    await this.accountCommand((bearer) => this.transport.confirmAccountEmailChange(bearer, body, idempotencyKey));
+    this.announceAccountChange();
+  }
+
+  /* ------------------------------------------- deleting the account (TAS-508) */
+
+  /*
+   * api-contract-guard's pre-build verdict B3, B4 and B7. The read and the
+   * challenge are ordinary account commands (`accountCommand`, `proof` as
+   * TAS-527): an account family that cannot be renewed signs every tab out.
+   * The deletion is not: from the moment it is sent, its answer is never
+   * discarded because the account's epoch moved — a 202 that arrives is
+   * answered — and whatever leaves the outcome unknown (a 401 the session
+   * cannot repair, a refused renewal, a moved epoch) rejects
+   * `DeletionUnconfirmedError`, with nobody signed out here: the screen signs
+   * this browser out on purpose, which is not an expiry.
+   */
+
+  /** `GET /account/deletion-prerequisites` with the account session; an answer that does not narrow is malformed (B7). */
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    const prerequisites = toDeletionPrerequisites(
+      await this.accountCommand((bearer) => this.transport.getAccountDeletionPrerequisites(bearer)),
+    );
+    if (prerequisites === null) throw new MalformedAnswerError();
+    return prerequisites;
+  }
+
+  /** `POST /account/deletion-challenges` `{channel: "EMAIL"}` with the account session; only a `DELETE_ACCOUNT` challenge is one. */
+  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
+    const body = deletionChallengeBody();
+    const challenge = toConfirmationChallenge(
+      await this.accountCommand((bearer) => this.transport.createAccountDeletionChallenge(bearer, body, idempotencyKey)),
+      "DELETE_ACCOUNT",
+    );
+    if (challenge === null) throw new MalformedAnswerError();
+    return challenge;
+  }
+
+  /**
+   * `POST /account/deletion` with the account session (B3, B4, build note 1).
+   * Before the send, a moved epoch or no account is `WorkspaceClosedError` —
+   * nothing left. After it: the 202's operation, or `null` for one that does
+   * not narrow — answered **whatever the epoch did meanwhile**. A refusal:
+   *
+   * - the epoch moved, or another account replaced this one —
+   *   `DeletionUnconfirmedError`;
+   * - after an unknown answer (`afterUnknown`), any 401 or a refused renewal —
+   *   `DeletionUnconfirmedError` too: the earlier press may have revoked the
+   *   very sessions this one goes with;
+   * - otherwise a 401 was a refusal at authentication, not the deletion's
+   *   outcome, and goes the account commands' way (TAS-527): a refused
+   *   renewal signs every tab out (`WorkspaceClosedError`); a 401 after a
+   *   renewal that succeeded (`proof`), or whose renewal got no answer, is
+   *   answered as it came;
+   * - anything else as it came.
+   */
+  async deleteAccount(
+    challengeId: string,
+    code: string,
+    idempotencyKey: string,
+    options: DeleteAccountOptions = {},
+  ): Promise<AccountDeletionOperation | null> {
+    const body = deleteAccountBody(challengeId, code);
+    const epoch = this.accountEpoch;
+    await this.settled();
+    if (epoch !== this.accountEpoch || this.readAccount() === null) throw new WorkspaceClosedError();
+    let answer: unknown;
+    try {
+      answer = await this.withAccount((bearer) => this.transport.deleteAccount(bearer, body, idempotencyKey), { proof: true });
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
+      if (error instanceof AccountGone) {
+        if (!error.refused || options.afterUnknown === true) throw new DeletionUnconfirmedError();
+        this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      if (apiErrorFacts(error).status === 401 && options.afterUnknown === true) throw new DeletionUnconfirmedError();
+      throw error;
+    }
+    return toTenantOperation(answer);
+  }
+
+  /**
+   * Fires when this account's password or email changed — here, after the
+   * command's 204, or in another tab of the same account (`storage` on
+   * `taska.accountRevision`). Returns an unsubscribe.
+   */
+  onAccountChanged(listener: () => void): () => void {
+    this.accountListeners.add(listener);
+    return () => {
+      this.accountListeners.delete(listener);
+    };
+  }
+
+  /**
+   * One account command: WEB_GLOBAL with `proof`, guarded by the account
+   * epoch as `createTenant` is — a sign-out or another account meanwhile is
+   * `WorkspaceClosedError`, and an account family that could not be renewed
+   * signs every tab out.
+   */
+  private async accountCommand<T>(send: (bearer: string) => Promise<T>): Promise<T> {
+    const epoch = this.accountEpoch;
+    await this.settled();
+    if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+    let answer: T;
+    try {
+      answer = await this.withAccount(send, { proof: true });
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+      if (error instanceof AccountGone) {
+        if (error.refused) this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      throw error;
+    }
+    if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+    return answer;
+  }
+
+  /** The data-free signal, and this tab's own listeners — `storage` never fires in the tab that wrote it. */
+  private announceAccountChange(): void {
+    const userId = this.accountUserId ?? this.readAccount()?.userId ?? null;
+    if (userId !== null) this.writeJson(this.local, ACCOUNT_REVISION_KEY, { nonce: this.newKey(), userId });
+    this.notifyAccountChanged();
+  }
+
+  private notifyAccountChanged(): void {
+    for (const listener of [...this.accountListeners]) listener();
+  }
+
+  /* -------------------------------------------- the company's work export (TAS-505) */
+
+  /*
+   * api-contract-guard's pre-build rulings 4–7: every call with the tab's
+   * company session, and only once the tab holds **that** company
+   * (`inCompany`). The create is a command — no `read` option, so its refusal
+   * marks nothing; the read and the download go `{read: true}`, so a content
+   * refusal tells the shell (§4.35) as any read's does, and without `content`,
+   * so their success lifts no pause's or block's mark. The key and the body
+   * are the caller's; a retry of one press sends the same ones.
+   */
+
+  async createTenantExport(tenantId: string, input: CreateExportInput, idempotencyKey: string): Promise<Export> {
+    const answer = toExport(
+      await this.inCompany(tenantId, (bearer) =>
+        this.transport.createTenantExport(bearer, tenantId, { includeAttachments: input.includeAttachments }, idempotencyKey),
+      ),
+    );
+    if (answer === null) throw new Error("The answer held no export.");
+    return ofCompany(answer, tenantId);
+  }
+
+  async getTenantExport(tenantId: string, exportId: string): Promise<Export> {
+    const answer = toExport(
+      await this.inCompany(tenantId, (bearer, signal) => this.transport.getTenantExport(bearer, tenantId, exportId, signal), { read: true }),
+    );
+    if (answer === null) throw new Error("The answer held no export.");
+    return ofExport(ofCompany(answer, tenantId), exportId);
+  }
+
+  /**
+   * The archive (ruling 4), aborted by whichever comes first: the tab's
+   * context moving (a switch, a closed company, signing out — then
+   * `WorkspaceClosedError`, as every request of an older epoch) or the
+   * caller's own signal (its Cancel — an `AbortError`). A 401 renews the
+   * company session and asks again, from the first byte.
+   */
+  downloadTenantExport(tenantId: string, exportId: string, options: DownloadExportOptions = {}): Promise<Blob> {
+    const { signal: cancel, onProgress } = options;
+    return this.inCompany(
+      tenantId,
+      (bearer, epochSignal) => {
+        const signal = eitherSignal(epochSignal, cancel);
+        return untilAborted(this.transport.downloadTenantExport(bearer, tenantId, exportId, signal, onProgress), signal);
+      },
+      { read: true },
+    );
+  }
+
+  /**
+   * `GET /tenants/{tenantId}/activity` (TAS-524, api-contract-guard B1–B3):
+   * the company's log, with the tab's company session of that company only
+   * (`inCompany`). Control plane — **no `read` and no `content` option**, as
+   * `getEntitlement`: its refusal marks nothing (a pause or a block never
+   * closes it) and its success lifts no pause mark; only the closing codes
+   * every request has close the company. A record that names another company
+   * fails the whole page (`ForeignCompanyAnswerError`).
+   */
+  async listTenantActivity(tenantId: string, params: ListTenantActivityParams = {}): Promise<CompanyActivityPage> {
+    return ofCompanyActivity(
+      toCompanyActivityPage(
+        await this.inCompany(tenantId, (bearer, signal) => this.transport.listTenantActivity(bearer, tenantId, params, signal)),
+      ),
+      tenantId,
+    );
+  }
+
+  /* ------------------------------------- a token for one company (TAS-509) */
+
+  /**
+   * `POST /account/tenant-tokens` (api-contract-guard's TAS-509 ruling 1): with
+   * the tab's company session of `tenantId` only (`inCompany`) — never the
+   * account's, which the server refuses `SESSION_REQUIRED`, and never another
+   * company's, which it refuses `TENANT_MISMATCH` and which would close the
+   * tab's own. A write: no `read` option, so a `CAPABILITY_DISABLED` rejects
+   * this one call and closes nothing; the closing codes every request has
+   * close the company as they do anywhere.
+   *
+   * The body is built once, field by field, and `send` is one closure, so the
+   * automatic retry after a 401 renewal sends the same bytes with the same
+   * key. The answer is narrowed here for both implementations
+   * (`toIssuedTenantToken`): one naming another company rejects
+   * `ForeignCompanyAnswerError`, and its secret goes nowhere.
+   */
+  async createTenantAccessToken(
+    tenantId: string,
+    input: CreateTenantAccessTokenInput,
+    idempotencyKey: string,
+  ): Promise<IssuedAccessToken> {
+    const body: TenantPersonalTokenBody = {
+      tenantId,
+      name: input.name,
+      scopes: [...input.scopes] as AccessTokenScopes,
+      expiresInDays: input.expiresInDays,
+    };
+    return toIssuedTenantToken(
+      await this.inCompany(tenantId, (bearer) => this.transport.createTenantPersonalToken(bearer, body, idempotencyKey)),
+      tenantId,
+    );
+  }
+
+  /* ------------------------------------- an app's connection for one company (TAS-544) */
+
+  /**
+   * `POST /auth/tenant-oauth-consents` (api-contract-guard's TAS-544 ruling 1):
+   * with the tab's company session of `tenantId` only (`inCompany`) — the
+   * account's is refused `SESSION_REQUIRED`, another company's
+   * `TENANT_MISMATCH`, which would close the tab's own. A write: no `read`
+   * option, so `CAPABILITY_DISABLED` rejects this one call and closes nothing;
+   * the closing codes every request has close the company as anywhere.
+   *
+   * Refused without a request when the build has no valid authorization-server
+   * origin (`oauthOrigin`): an approval uses up the request for the account,
+   * and an answer that cannot be checked or followed must not be asked for
+   * (B2). The body is built once, field by field, and `send` is one closure,
+   * so the automatic retry after a 401 renewal sends the same bytes with the
+   * same key. The answer is checked here, once for both implementations
+   * (`checkApprovalAnswer`); one that fails rejects `MismatchedApprovalError`.
+   */
+  async approveTenantOAuthGrant(
+    tenantId: string,
+    input: TenantOAuthConsentInput,
+    idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant> {
+    const origin = oauthOrigin();
+    if (origin === null) throw new TenancyUnavailableError("approveTenantOAuthGrant");
+    const body: TenantOAuthConsentBody = {
+      clientId: input.clientId,
+      tenantId,
+      scopes: [...input.scopes] as TenantOAuthConsentBody["scopes"],
+      authorizationRequestId: input.authorizationRequestId,
+      approved: true,
+    };
+    const { body: answer, requestId } = await this.inCompany(tenantId, (bearer) =>
+      this.transport.approveTenantOAuthGrant(bearer, body, idempotencyKey),
+    );
+    const grant = checkApprovalAnswer(answer, { tenantId, state: input.authorizationRequestId, origin });
+    if (grant === null) throw new MismatchedApprovalError(requestId);
+    return grant;
+  }
+
   /* ---------------------------- plan change, renewal and automatic payments (TAS-515) */
 
   /*
@@ -1361,6 +1905,78 @@ export class WebSessionClient {
     if (tenant === null) throw new Error("The answer held no company.");
     this.learnTenant(tenant);
     return tenant;
+  }
+
+  /* ------------------------------------- accepting a company invitation (TAS-503) */
+
+  /*
+   * api-contract-guard's pre-build verdict Q4, Q5 and Q7: the preview always
+   * with no credential and a fresh key; the accept with the account session
+   * for an existing identity — from any tab, never the tab's company session —
+   * and with none for a new one. Only a 200 is an answer for either.
+   */
+
+  /**
+   * The last preview's company name, with the token it was for, so a 200 for
+   * that token can teach the tab the company's name before its list is read
+   * again (guard note 2). One entry, dropped on that 200.
+   */
+  private lastPreview: { token: string; tenantName: string } | null = null;
+
+  /** `POST /tenant-invitations/preview`: no credential (`call("none")`), a fresh key per send, 200 only. */
+  async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
+    const answer = await this.call("none", (_bearer, signal) => this.transport.previewTenantInvitation(token, this.newKey(), signal));
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
+    const preview = toTenantInvitationPreview(answer.body);
+    if (preview === null) throw new UnusableInvitationAnswerError(answer.requestId);
+    this.lastPreview = preview.tenantName === null ? null : { token, tenantName: preview.tenantName };
+    return preview;
+  }
+
+  /**
+   * `POST /tenant-invitations/accept`. A new identity goes with no credential
+   * (`call("none")`): a foreign session on the browser is not sent, and its 401
+   * is this request's refusal. An existing identity goes with WEB_GLOBAL
+   * through `withAccount`, under the account epoch as `createTenant` does: a
+   * 401 rotates the account family once and sends the same key and body again;
+   * a refused rotation signs every tab out and answers `WorkspaceClosedError`,
+   * as does a sign-out or another account while the request was out.
+   */
+  async acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    const body = acceptTenantInvitationBody(input);
+    if (input.kind === "new") {
+      const created = this.invitationAcceptance(
+        await this.call("none", () => this.transport.acceptTenantInvitation(null, body, idempotencyKey)),
+      );
+      // The new account is not this tab's: nothing is learnt for the session it holds.
+      if (this.lastPreview?.token === input.token) this.lastPreview = null;
+      return created;
+    }
+    const epoch = this.accountEpoch;
+    let answer: InvitationAnswer;
+    try {
+      answer = await this.withAccount((bearer) => this.transport.acceptTenantInvitation(bearer, body, idempotencyKey));
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+      if (error instanceof AccountGone) {
+        if (error.refused) this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      throw error;
+    }
+    if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+    const acceptance = this.invitationAcceptance(answer);
+    const tenantId = acceptance.membership?.tenantId ?? null;
+    if (tenantId !== null && this.lastPreview?.token === input.token) this.names.set(tenantId, this.lastPreview.tenantName);
+    if (this.lastPreview?.token === input.token) this.lastPreview = null;
+    return acceptance;
+  }
+
+  private invitationAcceptance(answer: InvitationAnswer): TenantInvitationAcceptance {
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
+    const acceptance = toTenantInvitationAcceptance(answer.body);
+    if (acceptance === null) throw new UnusableInvitationAnswerError(answer.requestId);
+    return acceptance;
   }
 
   /**
@@ -1798,8 +2414,19 @@ export class WebSessionClient {
 
   /* ------------------------------------------------------- the account family */
 
-  /** `send` with WEB_GLOBAL, rotating the account family once on a 401. */
-  private async withAccount<T>(send: (bearer: string) => Promise<T>): Promise<T> {
+  /**
+   * `send` with WEB_GLOBAL, rotating the account family once on a 401.
+   *
+   * `proof` (TAS-527, api-contract-guard F3) is for a command that carries a
+   * credential of its own — the current password: a 401 on the retry **after
+   * a rotation that succeeded** proves the account session is alive, so that
+   * 401 is the command's own refusal, and it is answered as it came — the
+   * retry's, whose request id is the one that names the refusal (the first
+   * may have been an expired access token's). Without it the same 401 reads as
+   * the account dying, and one typed password would sign every tab out. A
+   * refused rotation is still the account dying, with `proof` or without.
+   */
+  private async withAccount<T>(send: (bearer: string) => Promise<T>, options: { proof?: boolean } = {}): Promise<T> {
     const account = this.readAccount();
     if (account === null) throw new AccountGone(false);
     try {
@@ -1814,7 +2441,10 @@ export class WebSessionClient {
       try {
         return await send(renewed.accessToken);
       } catch (retryError) {
-        if (apiErrorFacts(retryError).status === 401) throw new AccountGone(true);
+        if (apiErrorFacts(retryError).status === 401) {
+          if (options.proof === true) throw retryError;
+          throw new AccountGone(true);
+        }
         throw retryError;
       }
     }
@@ -1893,6 +2523,7 @@ export class WebSessionClient {
     if (this.owned) this.dropOwned();
     this.removeTab();
     this.removeItem(this.session, TENANT_CREATION_KEY);
+    forgetAllTenantExportRecords(this.local);
     this.removeItem(this.local, WEB_SESSION_KEY);
     this.accountUserId = null;
     this.notifyChange();
@@ -1907,7 +2538,14 @@ export class WebSessionClient {
    * this tab's company is that account's no longer.
    */
   private readonly onStorage = (event: Event) => {
-    const { key } = event as StorageEvent;
+    const { key, newValue } = event as StorageEvent;
+    // Another tab's password or email change (TAS-527): this tab's account is
+    // told, and re-reads what it shows. Nothing of the signal is shown.
+    if (key === ACCOUNT_REVISION_KEY) {
+      const revision = toAccountRevision(newValue);
+      if (revision !== null && revision.userId === this.accountUserId) this.notifyAccountChanged();
+      return;
+    }
     if (key !== null && key !== WEB_SESSION_KEY) return;
     const account = this.readAccount();
     if (account !== null && account.userId === this.accountUserId) return;
@@ -1917,6 +2555,7 @@ export class WebSessionClient {
     if (this.owned) this.dropOwned();
     this.removeTab();
     this.removeItem(this.session, TENANT_CREATION_KEY);
+    forgetAllTenantExportRecords(this.local);
     this.accountUserId = account?.userId ?? null;
     this.notifyChange();
     if (account === null && hadAccount) this.expired.emit();

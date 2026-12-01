@@ -8,7 +8,7 @@ import { companyInside, companyStart } from "./companyGeneralText";
 
 /*
  * TAS-514's words as pure values — the bank-transfer invoice, its document,
- * its snapshot and the company's refunds (DESIGN.md §4.41 to be): art-director's
+ * its snapshot and the company's refunds (DESIGN.md §4.52): art-director's
  * pre-build B3–B11 and B14, reconciled by the orchestrator's decisions over
  * api-contract-guard's ruling and its addendum.
  *

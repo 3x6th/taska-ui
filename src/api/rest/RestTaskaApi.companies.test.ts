@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MismatchedApprovalError } from "../../lib/connectRequest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import {
   TenancyUnavailableError,
@@ -11,7 +12,9 @@ import {
 } from "../errors";
 import { TENANCY_WITHHELD_OPERATIONS, UNDEPLOYED_ROUTE_MESSAGE } from "../TaskaApi";
 import { TAB_KEY, WEB_SESSION_KEY, createLocalLockManager } from "../webSession";
+import { UnconfirmedInvitationAnswerError, UnusableInvitationAnswerError, toTenantInvitationAcceptance } from "../tenantInvitations";
 import { refusalRetryAfter } from "../errors";
+import { ForeignCompanyAnswerError } from "../tenants";
 import { ApiError, RestTaskaApi } from "./RestTaskaApi";
 
 /*
@@ -336,7 +339,7 @@ function creationGateway(extra?: (sent: Sent) => Response | undefined) {
     const answer = extra?.(request);
     if (answer) return answer;
     const path = request.url.replace(/^\/api\/v1/, "");
-    if (path.startsWith("/billing/plans")) return json(200, { items: [{ id: "plan-free", name: "Free", price: { amountMinor: "0", currency: "EUR", exponent: 2 }, period: "NONE", limits: [], capabilities: [], state: "PUBLISHED", code: "free", version: "1" }] });
+    if (path.startsWith("/billing/plans")) return json(200, { items: [{ id: "plan-free", kind: "FREE", name: "Free", price: { amountMinor: "0", currency: "EUR", exponent: 2 }, period: "NONE", limits: [], capabilities: [], state: "PUBLISHED", code: "free", version: "1" }] });
     if (path === "/tenants" && request.method === "POST") {
       return json(202, {
         tenant: pendingTenant,
@@ -710,5 +713,364 @@ describe("the company's name, owner and pause on the wire (TAS-504, api-contract
     paused = false;
     await api.listProjects();
     expect(restricted.at(-1)).toMatchObject({ restricted: false });
+  });
+});
+
+describe("a token for one company on the wire (TAS-509, api-contract-guard ruling 1 parity)", () => {
+  const SECRET = "tsk_pat_" + "Q".repeat(43);
+  const input = { name: "CI runner", scopes: ["read", "write"] as ["read", "write"], expiresInDays: 30 };
+  const created = (tenantId: string | undefined) =>
+    json(201, {
+      metadata: { id: "8f0e1d2c-3b4a-4596-8a7b-6c5d4e3f2a1b", ...(tenantId ? { tenantId } : {}), name: "CI runner", scopes: ["read", "write"], createdAt: "2026-11-20T10:00:00Z", expiresAt: "2026-12-20T10:00:00Z", revoked: false },
+      secret: SECRET,
+    });
+  const tokenRoute = (request: Sent) => request.url === "/api/v1/account/tenant-tokens";
+
+  it("today's build refuses it without a request", async () => {
+    const { fetch } = blueprintGateway();
+    await expect(new RestTaskaApi("/api/v1").createTenantAccessToken(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("POST /account/tenant-tokens with the company session, the key, and the body byte for byte; the answer narrowed", async () => {
+    const { sent } = blueprintGateway((request) => (tokenRoute(request) ? created(NORTHWIND) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.createTenantAccessToken(NORTHWIND, input, KEY)).resolves.toEqual({
+      token: {
+        id: "8f0e1d2c-3b4a-4596-8a7b-6c5d4e3f2a1b",
+        name: "CI runner",
+        tokenPrefix: "",
+        scopes: ["read", "write"],
+        createdAt: "2026-11-20T10:00:00Z",
+        expiresAt: "2026-12-20T10:00:00Z",
+        lastUsedAt: null,
+        tenantId: NORTHWIND,
+      },
+      secret: SECRET,
+    });
+    const post = sent.find(tokenRoute);
+    expect(post?.method).toBe("POST");
+    expect(post?.headers).toMatchObject({ Authorization: "Bearer t1-access", "Idempotency-Key": KEY, "Content-Type": "application/json" });
+    expect(JSON.stringify(post?.body)).toBe(`{"tenantId":"${NORTHWIND}","name":"CI runner","scopes":["read","write"],"expiresInDays":30}`);
+  });
+
+  it("a tab not holding that company sends nothing; a 401 renews and sends the same key and bytes again", async () => {
+    let refused = 0;
+    const { sent } = blueprintGateway((request) => {
+      if (tokenRoute(request) && request.headers.Authorization === "Bearer t1-access") {
+        refused += 1;
+        return problem(401, "AUTHENTICATION_REQUIRED");
+      }
+      if (request.url.endsWith("/auth/web-sessions/refresh") && (request.body as { refreshToken: string }).refreshToken.startsWith("t1")) {
+        return json(200, accessSession("ts-1", "t1b", NORTHWIND));
+      }
+      return tokenRoute(request) ? created(NORTHWIND) : undefined;
+    });
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await expect(api.createTenantAccessToken(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    await api.enterCompany(NORTHWIND);
+    await expect(api.createTenantAccessToken(GLOBEX, input, KEY)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(sent.filter(tokenRoute)).toHaveLength(0);
+    await expect(api.createTenantAccessToken(NORTHWIND, input, KEY)).resolves.toMatchObject({ secret: SECRET });
+    const posts = sent.filter(tokenRoute);
+    expect(refused).toBe(1);
+    expect(posts.map((request) => request.headers.Authorization)).toEqual(["Bearer t1-access", "Bearer t1b-access"]);
+    expect(posts.map((request) => request.headers["Idempotency-Key"])).toEqual([KEY, KEY]);
+    expect(JSON.stringify(posts[1].body)).toBe(JSON.stringify(posts[0].body));
+  });
+
+  it("an answer naming another company, or none, is ForeignCompanyAnswerError with nothing of it", async () => {
+    let named: string | undefined = GLOBEX;
+    blueprintGateway((request) => (tokenRoute(request) ? created(named) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    for (const tenantId of [GLOBEX, undefined]) {
+      named = tenantId;
+      const error = await api.createTenantAccessToken(NORTHWIND, input, KEY).catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(ForeignCompanyAnswerError);
+      expect(JSON.stringify(error)).not.toContain(SECRET);
+    }
+    expect(api.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+
+  it("CAPABILITY_DISABLED, QUOTA_EXCEEDED and a 429 reject only; MEMBERSHIP_INACTIVE closes the company", async () => {
+    const answers = [
+      problem(403, "CAPABILITY_DISABLED"),
+      problem(422, "QUOTA_EXCEEDED"),
+      json(429, { type: "about:blank", title: "rate", status: 429, code: "RATE_LIMITED", requestId: "rid-429", reasons: [] }, {
+        "Content-Type": "application/problem+json",
+        "Retry-After": "120",
+      }),
+      problem(403, "MEMBERSHIP_INACTIVE"),
+    ];
+    blueprintGateway((request) => (tokenRoute(request) ? (answers.shift() as Response) : undefined));
+    const { api } = companiesApi();
+    const closed: unknown[] = [];
+    api.onWorkspaceClosed((event) => closed.push(event));
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    const send = () => api.createTenantAccessToken(NORTHWIND, input, KEY).catch((error: unknown) => error);
+    expect(refusalCode(await send())).toBe("CAPABILITY_DISABLED");
+    expect(refusalCode(await send())).toBe("QUOTA_EXCEEDED");
+    const limited = await send();
+    expect([refusalCode(limited), refusalRetryAfter(limited), apiErrorFacts(limited).requestId]).toEqual(["RATE_LIMITED", 120, "rid-429"]);
+    expect(api.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+    expect(await send()).toBeInstanceOf(WorkspaceClosedError);
+    expect(api.currentWorkspace()).toBeNull();
+    expect(closed).toMatchObject([{ reason: "MEMBERSHIP_INACTIVE", tenantId: NORTHWIND }]);
+  });
+
+  it("the lists read the company each row names and DELETE never carries one", async () => {
+    const { sent } = blueprintGateway((request) => {
+      if (request.url === "/api/v1/users/me/connected-apps") {
+        return json(200, { available: true, items: [{ appId: "4c7dd987-4192-4b58-a16c-55bb07c01a28", name: "Claude", host: "claude.ai", scopes: ["read"], connectedAt: "2026-11-01T10:00:00Z", lastUsedAt: "2026-11-02T10:00:00Z", expiresAt: "2026-12-01T10:00:00Z", tenantId: GLOBEX }] });
+      }
+      if (request.method === "DELETE" && request.url.startsWith("/api/v1/users/me/connected-apps/")) return new Response(null, { status: 204 });
+      return undefined;
+    });
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    expect((await api.listConnectedApps()).items.map((item) => item.tenantId)).toEqual([GLOBEX]);
+    await api.revokeConnectedApp("4c7dd987-4192-4b58-a16c-55bb07c01a28");
+    const revoke = sent.find((request) => request.method === "DELETE" && request.url.includes("/connected-apps/"));
+    expect(revoke?.url).toBe("/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28");
+  });
+});
+
+describe("an app's connection approved for one company on the wire (TAS-544, api-contract-guard ruling 1 parity)", () => {
+  const ORIGIN = "https://oauth.example";
+  const STATE = "Kx7~state";
+  const GRANT = "3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
+  const input = { clientId: "https://claude.ai/oauth/client", scopes: ["read"] as const, authorizationRequestId: STATE };
+  const consentRoute = (request: Sent) => request.url === "/api/v1/auth/tenant-oauth-consents";
+  const approved = (overrides: Record<string, unknown> = {}) =>
+    json(201, { grantId: GRANT, redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`, tenantId: NORTHWIND, ...overrides }, { "X-Request-Id": "rid-201" });
+
+  beforeEach(() => vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", ORIGIN));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("today's build refuses it without a request", async () => {
+    const { fetch } = blueprintGateway();
+    await expect(new RestTaskaApi("/api/v1").approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("POST /auth/tenant-oauth-consents with the company session, the key and the body byte for byte; the checked answer", async () => {
+    const { sent } = blueprintGateway((request) => (consentRoute(request) ? approved() : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.approveTenantOAuthGrant(NORTHWIND, input, KEY)).resolves.toEqual({
+      grantId: GRANT,
+      tenantId: NORTHWIND,
+      redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`,
+    });
+    const post = sent.find(consentRoute);
+    expect(post?.method).toBe("POST");
+    expect(post?.headers).toMatchObject({ Authorization: "Bearer t1-access", "Idempotency-Key": KEY, "Content-Type": "application/json" });
+    expect(JSON.stringify(post?.body)).toBe(
+      `{"clientId":"https://claude.ai/oauth/client","tenantId":"${NORTHWIND}","scopes":["read"],"authorizationRequestId":"${STATE}","approved":true}`,
+    );
+  });
+
+  it("a 201 that fails the check rejects MismatchedApprovalError carrying its X-Request-Id", async () => {
+    blueprintGateway((request) => (consentRoute(request) ? approved({ tenantId: GLOBEX }) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    const error = await api.approveTenantOAuthGrant(NORTHWIND, input, KEY).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(MismatchedApprovalError);
+    expect(apiErrorFacts(error).requestId).toBe("rid-201");
+  });
+
+  it("reads the Problem's code and details.disabledFlags; today's undeployed route is a plain 404", async () => {
+    const answers = [
+      problem(403, "CAPABILITY_DISABLED", { details: { disabledFlags: "MCP,FREE_MCP" } }),
+      problem(409, "INVALID_STATE"),
+      json(404, { code: "NOT_FOUND", message: "No static resource api/v1/auth/tenant-oauth-consents" }, { "X-Request-Id": "rid-404" }),
+    ];
+    blueprintGateway((request) => (consentRoute(request) ? (answers.shift() as Response) : undefined));
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    const send = () => api.approveTenantOAuthGrant(NORTHWIND, input, KEY).catch((error: unknown) => error);
+    const disabled = await send();
+    expect([refusalCode(disabled), apiErrorFacts(disabled).details]).toEqual(["CAPABILITY_DISABLED", { disabledFlags: "MCP,FREE_MCP" }]);
+    expect(refusalCode(await send())).toBe("INVALID_STATE");
+    expect(apiErrorFacts(await send())).toMatchObject({ status: 404, requestId: "rid-404" });
+    expect(api.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+});
+
+/* ------------------------------------ accepting a company invitation (TAS-503) */
+
+const JOIN_TOKEN = "mock-join-kai-00000000000000000000000000000";
+const previewWire = { tenantName: "Northwind", invitedEmailMasked: "k•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: false };
+const acceptanceWire = {
+  membership: { id: "m-9", tenantId: NORTHWIND, userId: MEMBER, role: "MEMBER", state: "ACTIVE", isOwner: false, email: "kai@example.com", version: "1" },
+  grantedProjects: [{ projectId: PROJECT_ID, role: "MEMBER" }, { projectId: "p-2", role: "OWNERISH" }, { projectId: "p-3" }],
+  skippedProjects: [{ projectId: "p-4", reason: "PROJECT_REMOVED" }, { projectId: "p-5", reason: "SOMETHING_NEW" }],
+};
+
+function invitationGateway(extra?: (sent: Sent) => Response | undefined) {
+  return blueprintGateway((request) => {
+    const answer = extra?.(request);
+    if (answer) return answer;
+    if (request.url === "/api/v1/tenant-invitations/preview") return json(200, previewWire);
+    if (request.url === "/api/v1/tenant-invitations/accept") return json(200, acceptanceWire);
+    return undefined;
+  });
+}
+
+describe("accepting a company invitation on the wire (TAS-503, api-contract-guard Q4, Q5, Q7 parity)", () => {
+  it("today's build refuses both without a request and keeps no new storage key", async () => {
+    const { fetch } = invitationGateway();
+    const api = new RestTaskaApi("/api/v1");
+    const local = Object.keys(window.localStorage).sort();
+    const session = Object.keys(window.sessionStorage).sort();
+    await expect(api.previewTenantInvitation(JOIN_TOKEN)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    await expect(api.acceptTenantInvitation({ kind: "existing", token: JOIN_TOKEN }, KEY)).rejects.toBeInstanceOf(TenancyUnavailableError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(Object.keys(window.localStorage).sort()).toEqual(local);
+    expect(Object.keys(window.sessionStorage).sort()).toEqual(session);
+  });
+
+  it("the preview: POST {token}, a fresh UUID key each send, and no Authorization — signed in and inside a company", async () => {
+    const { sent } = invitationGateway();
+    const { api } = companiesApi();
+    await expect(api.previewTenantInvitation(JOIN_TOKEN)).resolves.toEqual(previewWire);
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await api.previewTenantInvitation(JOIN_TOKEN);
+    const previews = sent.filter((request) => request.url === "/api/v1/tenant-invitations/preview");
+    expect(previews).toHaveLength(2);
+    for (const request of previews) {
+      expect(request.method).toBe("POST");
+      expect(request.headers.Authorization).toBeUndefined();
+      expect(request.headers["Idempotency-Key"]).toMatch(UUID);
+      expect(request.body).toEqual({ token: JOIN_TOKEN });
+    }
+    expect(previews[0].headers["Idempotency-Key"]).not.toBe(previews[1].headers["Idempotency-Key"]);
+  });
+
+  it("an existing identity's accept goes with WEB_GLOBAL from a tab holding a company session, the caller's key, the body exactly {token}", async () => {
+    const { sent } = invitationGateway();
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await api.acceptTenantInvitation({ kind: "existing", token: JOIN_TOKEN }, KEY);
+    const accept = sent.find((request) => request.url === "/api/v1/tenant-invitations/accept");
+    expect(accept?.headers).toMatchObject({ Authorization: "Bearer g0-access", "Idempotency-Key": KEY, "Content-Type": "application/json" });
+    expect(JSON.stringify(accept?.body)).toBe(`{"token":"${JOIN_TOKEN}"}`);
+  });
+
+  it("a new identity's accept goes with no credential — a foreign session is neither sent nor touched — and the four fields exactly", async () => {
+    const { sent } = invitationGateway();
+    const { api, local } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    const record = local.getItem(WEB_SESSION_KEY);
+    await api.acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "  Kai Lindqvist ", password: " spaces kept  " }, KEY);
+    const accept = sent.find((request) => request.url === "/api/v1/tenant-invitations/accept");
+    expect(accept?.headers.Authorization).toBeUndefined();
+    expect(accept?.headers["Idempotency-Key"]).toBe(KEY);
+    expect(JSON.stringify(accept?.body)).toBe(
+      `{"token":"${JOIN_TOKEN}","displayName":"Kai Lindqvist","password":" spaces kept  ","termsAccepted":true}`,
+    );
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(record);
+    expect(api.hasSession()).toBe(true);
+  });
+
+  it("a 401 on the preview or on a new identity's accept is that request's refusal: no refresh, no onSessionExpired", async () => {
+    const { sent } = invitationGateway((request) =>
+      request.url.startsWith("/api/v1/tenant-invitations/") ? problem(401, "AUTHENTICATION_REQUIRED") : undefined,
+    );
+    const { api } = companiesApi();
+    const expired = vi.fn();
+    api.onSessionExpired(expired);
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    expect(apiErrorFacts(await api.previewTenantInvitation(JOIN_TOKEN).catch((error: unknown) => error)).status).toBe(401);
+    const refused = await api
+      .acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "Kai", password: "a long enough password" }, KEY)
+      .catch((error: unknown) => error);
+    expect(apiErrorFacts(refused)).toMatchObject({ status: 401, code: "AUTHENTICATION_REQUIRED", requestId: "rid-AUTHENTICATION_REQUIRED" });
+    expect(sent.some((request) => request.url === "/api/v1/auth/web-sessions/refresh")).toBe(false);
+    expect(expired).not.toHaveBeenCalled();
+    expect(api.hasSession()).toBe(true);
+  });
+
+  it("a 401 on an existing identity's accept rotates the account once and sends the same key and body again", async () => {
+    let refusals = 1;
+    const { sent } = invitationGateway((request) => {
+      if (request.url !== "/api/v1/tenant-invitations/accept" || refusals === 0) return undefined;
+      refusals -= 1;
+      return problem(401, "AUTHENTICATION_REQUIRED");
+    });
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await expect(api.acceptTenantInvitation({ kind: "existing", token: JOIN_TOKEN }, KEY)).resolves.toMatchObject({ membership: { tenantId: NORTHWIND } });
+    const accepts = sent.filter((request) => request.url === "/api/v1/tenant-invitations/accept");
+    expect(accepts.map((request) => [request.headers.Authorization, request.headers["Idempotency-Key"], JSON.stringify(request.body)])).toEqual([
+      ["Bearer g0-access", KEY, `{"token":"${JOIN_TOKEN}"}`],
+      ["Bearer g1-access", KEY, `{"token":"${JOIN_TOKEN}"}`],
+    ]);
+    expect(sent.filter((request) => request.url === "/api/v1/auth/web-sessions/refresh")).toHaveLength(1);
+  });
+
+  it("only a 200 is an answer: a non-boolean requiresAccount is unusable, a 202 is not confirmed — no client words, the answer's request id", async () => {
+    invitationGateway((request) => {
+      if (request.url === "/api/v1/tenant-invitations/preview") {
+        return json(200, { ...previewWire, requiresAccount: "false" }, { "X-Request-Id": "rid-unusable" });
+      }
+      if (request.url === "/api/v1/tenant-invitations/accept") return json(202, acceptanceWire, { "X-Request-Id": "rid-202" });
+      return undefined;
+    });
+    const { api } = companiesApi();
+    const unusable = await api.previewTenantInvitation(JOIN_TOKEN).catch((error: unknown) => error);
+    expect(unusable).toBeInstanceOf(UnusableInvitationAnswerError);
+    const unconfirmed = await api
+      .acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "Kai", password: "a long enough password" }, KEY)
+      .catch((error: unknown) => error);
+    expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
+    // api-contract-guard N1: the id of the answer that was not one, and nothing else.
+    expect(apiErrorFacts(unusable)).toEqual({ message: null, requestId: "rid-unusable", status: null, code: null, details: null });
+    expect(apiErrorFacts(unconfirmed)).toEqual({ message: null, requestId: "rid-202", status: null, code: null, details: null });
+  });
+
+  it("narrows the acceptance as the mock's does: unknown roles and reasons kept, a row without a role left out, a missing list null", async () => {
+    let wire: unknown = acceptanceWire;
+    invitationGateway((request) => (request.url === "/api/v1/tenant-invitations/accept" ? json(200, wire) : undefined));
+    const { api } = companiesApi();
+    const accept = () => api.acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "Kai", password: "a long enough password" }, KEY);
+    const answer = await accept();
+    expect(answer).toEqual(toTenantInvitationAcceptance(acceptanceWire));
+    expect(answer.grantedProjects).toEqual([
+      { projectId: PROJECT_ID, role: "MEMBER" },
+      { projectId: "p-2", role: "OWNERISH" },
+    ]);
+    expect(answer.skippedProjects?.map((skip) => skip.reason)).toEqual(["PROJECT_REMOVED", "SOMETHING_NEW"]);
+    wire = { membership: acceptanceWire.membership };
+    await expect(accept()).resolves.toMatchObject({ grantedProjects: null, skippedProjects: null });
+  });
+
+  it("a refusal's facts are the mock's: status, code, reasons and the request id", async () => {
+    const answers = [problem(422, "INVITATION_EXPIRED"), problem(403, "READ_ONLY", { reasons: ["OWNER_PAUSE"] }), problem(429, "RATE_LIMITED")];
+    invitationGateway((request) => {
+      if (request.url !== "/api/v1/tenant-invitations/accept") return undefined;
+      const answer = answers.shift() as Response;
+      if (answers.length === 0) answer.headers.set("Retry-After", "7");
+      return answer;
+    });
+    const { api } = companiesApi();
+    const send = () =>
+      api.acceptTenantInvitation({ kind: "new", token: JOIN_TOKEN, displayName: "Kai", password: "a long enough password" }, KEY).catch((error: unknown) => error);
+    expect(apiErrorFacts(await send())).toMatchObject({ status: 422, code: "INVITATION_EXPIRED", requestId: "rid-INVITATION_EXPIRED" });
+    const readOnly = await send();
+    expect([refusalCode(readOnly), refusalReasons(readOnly)]).toEqual(["READ_ONLY", ["OWNER_PAUSE"]]);
+    expect(refusalRetryAfter(await send())).toBe(7);
   });
 });

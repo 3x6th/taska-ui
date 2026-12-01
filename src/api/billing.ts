@@ -318,7 +318,7 @@ export function toInvoiceDetail(wire: unknown): InvoiceDetail | null {
   };
 }
 
-/** `InvoicePage` in the server's order — the screen orders it (DESIGN.md §4.41). */
+/** `InvoicePage` in the server's order — the screen orders it (DESIGN.md §4.52). */
 export function toInvoicePage(wire: unknown): InvoicePage {
   const page = typeof wire === "object" && wire !== null ? (wire as Record<string, unknown>) : {};
   const items = Array.isArray(page.items)

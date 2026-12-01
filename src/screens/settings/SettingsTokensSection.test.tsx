@@ -37,6 +37,7 @@ const seeded = (): AccessToken[] => [
     createdAt: iso(-2 * DAY),
     expiresAt: iso(28 * DAY),
     lastUsedAt: iso(-1 * DAY),
+    tenantId: null,
   },
   {
     id: "token-older",
@@ -46,6 +47,7 @@ const seeded = (): AccessToken[] => [
     createdAt: iso(-10 * DAY),
     expiresAt: iso(20 * DAY),
     lastUsedAt: null,
+    tenantId: null,
   },
 ];
 const weekly = () => seeded()[1];
@@ -102,6 +104,7 @@ beforeEach(() => {
       createdAt: new Date().toISOString(),
       expiresAt: iso((input.expiresInDays ?? 30) * DAY),
       lastUsedAt: null,
+      tenantId: null,
     };
     tokens = [token, ...tokens];
     return { token, secret: SECRET } satisfies IssuedAccessToken;
@@ -587,6 +590,7 @@ describe("creating a token", () => {
         createdAt: new Date().toISOString(),
         expiresAt: iso(30 * DAY),
         lastUsedAt: null,
+        tenantId: null,
       };
       tokens = [token, ...tokens];
       const reads = api.listAccessTokens.mock.calls.length;
@@ -643,6 +647,7 @@ describe("creating a token", () => {
       createdAt: new Date().toISOString(),
       expiresAt: iso(30 * DAY),
       lastUsedAt: null,
+      tenantId: null,
     };
     tokens = [token, ...tokens];
     await act(async () => answer({ token, secret: SECRET }));
