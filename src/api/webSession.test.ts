@@ -205,6 +205,11 @@ function fakeTransport() {
       },
       requestId: "rid-201",
     })),
+    // TAS-513.
+    listInvoices: vi.fn<B2bTransport["listInvoices"]>(async () => ({ items: [] })),
+    getInvoice: vi.fn<B2bTransport["getInvoice"]>(async (_bearer, tenantId, invoiceId) => ({ id: invoiceId, tenantId, state: "OPEN" })),
+    createCheckout: vi.fn<B2bTransport["createCheckout"]>(async (_bearer, _tenantId, invoiceId) => ({ id: "checkout-1", invoiceId, state: "CREATED" })),
+    getCheckout: vi.fn<B2bTransport["getCheckout"]>(async (_bearer, _tenantId, checkoutId) => ({ id: checkoutId, invoiceId: "invoice-1", state: "PENDING" })),
   };
 }
 

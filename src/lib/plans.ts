@@ -7,7 +7,8 @@ import { isEnglishName } from "./enumLabel";
  * functions: which plans are offered and in what order, and how a price and
  * its limits read. Money is formatted from the string of minor units — never
  * through a float — and a plan's `code` is never compared with anything: the
- * one question asked of a plan is whether its `kind` is FREE.
+ * one question asked of a plan is whether its `kind` is FREE (TAS-501 A16,
+ * TAS-537; re-pinned in TAS-513 — the price never decides it).
  */
 
 /** The catalogue, on the account's query client: it is public and outlives every company session. */
@@ -18,7 +19,7 @@ export const plansQueryOptions = (api: Pick<TaskaApi, "listBillingPlans">) => ({
   queryFn: () => readAllPlans((params) => api.listBillingPlans(params)),
 });
 
-/** Whether a plan is the free one of DESIGN.md §4.36: `kind` FREE, whatever its price. A plan without a `kind` is not. */
+/** Whether a plan is the free one of DESIGN.md §4.36: `kind` FREE, whatever its price. A plan without a `kind`, or with one this build does not know, is not. */
 export const isFreePlan = (plan: PlanVersion) => plan.kind === "FREE";
 
 /** The price in the plan's smallest common unit, for ordering: `amountMinor · 10^(18 − exponent)`. */

@@ -13,6 +13,13 @@ import { expect, type Page } from "@playwright/test";
 const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
 export const B2B = `http://localhost:${PORT + 2}`;
 
+/** TAS-513: the fixture invoices' ids (`MOCK_INVOICE_IDS`). */
+export const INVOICE = {
+  umbrellaRenewal: "4b8e2a1c-6d3f-4e5a-9b7c-1a2b3c4d5e08",
+  umbrellaInitial: "4b8e2a1c-6d3f-4e5a-9b7c-1a2b3c4d5e02",
+  starkInitial: "4b8e2a1c-6d3f-4e5a-9b7c-1a2b3c4d5e06",
+} as const;
+
 export const COMPANY = {
   northwind: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01",
   globex: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b02",
@@ -91,8 +98,11 @@ export async function switchCompany(page: Page, name: string, isMobile: boolean)
   await companyRow(page, new RegExp(`^${name}`)).click();
 }
 
-/** A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order — «Activity» (TAS-524) only for its owner and Admins. */
-export type ZoneSection = "General" | "Members" | "Plan" | "Export" | "Activity";
+/**
+ * A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order —
+ * «Billing» (TAS-513) only for its owner, «Activity» (TAS-524) only for its owner and Admins.
+ */
+export type ZoneSection = "General" | "Members" | "Plan" | "Billing" | "Export" | "Activity";
 
 const zonePath = (section: ZoneSection) => `/company/${section.toLowerCase()}`;
 
@@ -114,15 +124,21 @@ export async function openCompanyZone(page: Page, companyId: string, section: Zo
   await expect(page).toHaveURL(companyPath(companyId, "/company/general"));
   await expect(page.getByRole("heading", { level: 1, name: /General/ })).toBeFocused();
   const rail = page.getByRole("navigation", { name: "Company" });
-  // The four every member sees, then — for a reader the tab knows to be its
-  // owner or an Admin — «Activity» (TAS-524, §4.41), then the exit. Whether
-  // «Activity» is drawn is companies-activity.spec.ts's to pin.
-  const links = rail.getByRole("link");
+  // The four every member sees — General, Members, Plan, Export — with
+  // «Billing» (TAS-513, §4.52) between Plan and Export for the company's owner
+  // only, then — for a reader the tab knows to be its owner or an Admin —
+  // «Activity» (TAS-524, §4.41), then the exit. Whether «Billing» and «Activity»
+  // are drawn is companies-billing.spec.ts's and companies-activity.spec.ts's to pin.
+  const links = rail.getByRole("link").filter({ hasNotText: /^Billing$/ });
   await expect(links.nth(0)).toHaveText("General");
   await expect(links.nth(1)).toHaveText("Members");
   await expect(links.nth(2)).toHaveText("Plan");
   await expect(links.nth(3)).toHaveText("Export");
   await expect(links.last()).toHaveText("Back to projects");
+  if (section === "Billing") {
+    await expect(rail.getByRole("link", { name: "Billing" })).toBeVisible();
+    expect((await rail.getByRole("link").allInnerTexts()).slice(0, 5)).toEqual(["General", "Members", "Plan", "Billing", "Export"]);
+  }
   if (section !== "General") await rail.getByRole("link", { name: section }).click();
   await expect(page).toHaveURL(companyPath(companyId, zonePath(section)));
   await expect(rail.getByRole("link", { name: section })).toHaveAttribute("aria-current", "page");

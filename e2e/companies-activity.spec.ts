@@ -18,11 +18,11 @@ const list = (page: Page) => page.getByRole("list", { name: "Activity" });
 const sentences = (page: Page) => list(page).locator(".company-activity-sentence");
 const said = (page: Page) => page.locator('.company-activity > [role="status"]');
 
-/** Opens Activity as its owner does: the zone, then the rail's fifth item; the heading takes focus. */
+/** Opens Activity as its owner does: the zone, then the rail's sixth item — after the owner's Billing (TAS-513); the heading takes focus. */
 async function openActivity(page: Page, companyId: string) {
   await openCompanyZone(page, companyId, "General");
   const item = rail(page).getByRole("link", { name: "Activity" });
-  await expect(rail(page).getByRole("link")).toHaveText(["General", "Members", "Plan", "Export", "Activity", "Back to projects"]);
+  await expect(rail(page).getByRole("link")).toHaveText(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]);
   await item.click();
   await expect(page).toHaveURL(activityPath(companyId));
   await expect(item).toHaveAttribute("aria-current", "page");

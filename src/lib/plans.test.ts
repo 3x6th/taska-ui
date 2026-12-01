@@ -33,8 +33,11 @@ describe("the price", () => {
     expect(planPriceText(plan())).toBe("€20 a month");
     expect(planPriceText(plan({ period: "NONE" }))).toBe("€20");
     expect(planPriceText(plan({ period: "CALENDAR_QUARTER" }))).toBe("€20 CALENDAR_QUARTER");
-    expect(planPriceText(plan({ price: { amountMinor: "0", currency: "EUR", exponent: 2 } }))).toBeNull();
+    expect(planPriceText(plan({ kind: "FREE", price: { amountMinor: "0", currency: "EUR", exponent: 2 } }))).toBeNull();
     expect(planPriceText(plan({ price: null }))).toBeNull();
+    // A zero price is not drawn whatever the kind (§4.36 «нулевая цена — пусто»); a missing kind still draws its price.
+    expect(planPriceText(plan({ price: { amountMinor: "0", currency: "EUR", exponent: 2 } }))).toBeNull();
+    expect(planPriceText(plan({ kind: null }))).toBe("€20 a month");
   });
 
   it("the free plan is the one whose kind is FREE — never decided by its price, and a plan without a kind is not free", () => {

@@ -146,6 +146,8 @@ describe("a plan as the catalogue sends it (api-contract-guard §1, §9 parity)"
     // A plan without a kind reads as none — never one guessed from its price.
     const { kind: _kind, ...kindless } = plan;
     expect(toPlanVersion({ ...kindless, price: { amountMinor: "0", currency: "EUR", exponent: 2 } })?.kind).toBeNull();
+    // Nor is a kind that is not a string (TAS-513 re-pin).
+    expect(toPlanVersion({ ...plan, kind: 1 })?.kind).toBeNull();
   });
 
   it("refuses money that is not a decimal string of minor units — never a float", () => {

@@ -4935,6 +4935,51 @@ Rulings in `docs/ai/reviews/TAS-527-*.md` (git-ignored); divergence in `API-DIVE
   after the reset took (backend A108; optional copy for that case).
 - **`/login` flashes «Sign in | Accept invite»** until `GET /auth/methods` answers (166 ms on a cold load), and again after a
   reset because `queryClient.removeQueries()` clears the cached methods — TAS-426's tabs (art-director, TAS-527 re-review).
+
+### Left by TAS-513 pre-build and build (hosted checkout, B2B blueprint `43d6c89d`, 2026-11-11)
+
+Rulings in `docs/ai/reviews/TAS-513-*.md` (git-ignored); the divergence entries are in `API-DIVERGENCE.md` «TAS-513».
+
+- **Re-vendor the gateway `openapi.yml`**: develop gained ~275 lines since `758f8fc6`, among them a real
+  `GET /tenants/{t}/capabilities` (TAS-497, `billing.pay`). A contract pass of its own, not TAS-513
+  (api-contract-guard §0).
+- **No billing-profile endpoint** (TAS-356): the buyer's details for an invoice have no read or write in the
+  blueprint. TAS-514 (documents and the buyer form) needs it or ask A53's answer.
+- **TAS-514 wires invoice lines, buyer, seller and documents** into the invoice page: the mapper drops them today, so
+  the page has no «Items». Ruled at build review 2026-11-11: both roles keep them out until TAS-514; then read
+  `lines[]` (maxItems 100) every field optional.
+- **The invoice period is not on the wire**: `period_starts_at` / `period_ends_at` exist in billing-service
+  (`0003-invoices.sql:21`) but not in the blueprint or the proto, so neither the list nor the invoice says which period
+  an invoice pays for (TAS-514, backend ask).
+- **RENEWAL and PLAN_CHANGE creation by the owner**: the UI pays only invoices the server issued; who issues a
+  plan change, and whether the owner ever calls `createInvoice`, waits for A53 and TAS-514.
+- **Stripe and the `#` fragment**: whether `success_url` keeps `#/billing/return` is unverified — one sandbox probe
+  before the flag-on PR; if it drops it, A54 (per-checkout return URL) becomes blocking.
+- **A payment returned on another device** has no attempt record to route by; Billing shows its state, the return
+  screen says «We can't find a payment started in this browser». Accepted; removal is A54.
+- **A `getCheckout` failure other than not-found never surfaces its request id** (`companyBilling.ts:418-448`): the
+  block keeps «Confirming» and the reads go on. Needs a ruled `ErrorNote` under the block (api-contract-guard F8).
+- **Records that reached the provider accumulate until sign-out** when their invoices are never read again: the
+  return screen's «several» list grows, and `/billing/cancel` marks only the newest. They close on an invoice read as
+  PAID/EXPIRED/VOID and on the company opening; A54 removes the guesswork (api-contract-guard).
+- **Voice in two §4.52 lines** (Billing — §4.41 on its branch; art-director, optional): «We’re confirming this payment with the bank.» →
+  «Taska is confirming…», «We can’t find a payment…» → «Taska can’t find…». Kept as built in TAS-513.
+- **The list does not re-read while a row reads `confirming`**: only the invoice page polls; the row updates on the
+  next visit or reload (release-reviewer, by design until A57 + A58 give the list one read).
+- **bfcache restore of the invoice page has component tests only**: Playwright's Chromium gives a fresh `back_forward`
+  load even with the cache allowed; check once in Safari / iOS when the flag goes on (release-reviewer).
+- **Three TAS-513 fixes have tests that cannot fail** (api-contract-guard re-verdict, each fix reverted alone): F1
+  (`IDEMPOTENCY_CONFLICT` re-reads) has no screen test — the guard's P3 probe has the shape; F5's test
+  (`CompanyBillingSection.test.tsx:334`) passes through the watch's own poll — also assert the redirect's `go` was never
+  called; F7's (`CompanySetupScreen.test.tsx:232`) never opens the race — answer `me` before `getTenant`.
+- **`BillingRequests.test.tsx` does not pin the watch tick** (2 reads per tick) **or the card with a record**
+  (`getInvoice ∥ getCheckout`, not waiting for the list) (api-contract-guard).
+- **Focus falls to `<body>` when Pay disappears for «already in progress»** (409 `INVALID_STATE` or
+  `IDEMPOTENCY_CONFLICT`): the state is announced, but the keyboard user loses their place — focus the state block or
+  the `h1` when it appears (release-reviewer N-a, pre-existing on the first build).
+- **The Back check is per document** (`loadedByHistory()`, `companyBilling.ts`): in a page loaded by Back, the first
+  click into an invoice marks it left; the list's word after Back is `confirming` on a fresh load and `unpaid` on a
+  bfcache restore. Wording only (release-reviewer L1).
 ### Left by TAS-467 (the way from Create account to the invitation token form, 2026-11-20)
 
 - **Back from /invite lands on /login's Sign in tab, not Create account**, focus on `<body>`, the 500 ms
@@ -5006,7 +5051,7 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
 - **Ask numbering:** two different asks carry «A17» (TAS-310 comment 14150, creation rate limit; TAS-312 comment 14154,
   the one the record means); A28 and A105 exist only in branch docs (TAS-524, TAS-527), never in Jira; A117–A119 were
   never used. `docs/ai/B2B-ASKS.md` lists them; new asks continue from A133.
-- **When the B2B PRs reach main** (release-reviewer, merge review): the TAS-513 stack carries stale «To Do» ledger rows
+- ~~**When the B2B PRs reach main**~~ — done in the 2026-12-01 merge train: the stale rows were dropped and Billing became §4.52 (release-reviewer, merge review): the TAS-513 stack carries stale «To Do» ledger rows
   for TAS-527/528/529/530 that #138–#140 carry newer versions of elsewhere in the table — git may keep both; DESIGN.md
   §4.41 is used by both TAS-513 (Billing) and TAS-524 (Activity), and §4.42 by TAS-527 — renumber on the meeting.
 - ~~**DESIGN.md §4.39's table names only `READ_ONLY` for the block and dispute sentences**~~ — aligned in TAS-537 under
@@ -5321,3 +5366,8 @@ into the fix round.
   shared rows and could go (release-reviewer N2, frontend-builder).
 - **Companies mock: an admin's status change in one company changes the shared row in every company** (`MockTaskaApi.ts`
   ~8663) since TAS-507's one profile. Mock only (release-reviewer N3, #151 merge).
+- **Billing's empty list says it twice:** «Invoices 0» above «No invoices yet.» — drop the count at zero (only the heading,
+  as in the loading state). Taste note, §4.52 does not exclude zero (art-director, #134 merge, 2026-12-01).
+- **The six-link company strip is 652 wide** (owner with Billing, Export, Activity — measured 2026-12-01, §5.10); at 320
+  a current Activity pushes General off the left edge. Accepted by §5.8's strip rule; revisit if a seventh section
+  (TAS-506) lands.
