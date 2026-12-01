@@ -2566,8 +2566,20 @@ four write routes are today's, already global to the account, and deployed (no-t
   answers 404/403/500/503 although the photo was replaced. The UI therefore re-reads
   `GET /users/me` once after **any** confirm failure and words the notice from what the server
   holds, comparing `avatar.id` with the id taken when the file was chosen (DESIGN.md §5.9
-  «Confirm отказал»). Cost: +1 read, only after a failed confirm. **Removed by** A165
-  (TAS-366: confirm answers 200 once it has written): delete the re-read and this bullet.
+  «Confirm отказал»). Cost: +1 read, only after a failed confirm, never retried. **On the
+  mock:** `presign-fails` in the file name makes the confirm write the row and delete the old
+  object, then refuse `UNAVAILABLE` «Storage service unavailable» (`S3ExceptionHandler`'s words
+  for a store it could not reach); with `object-lost` as well, the next read answers
+  `avatarUnavailable: true`. `profile-read-fails` writes and refuses the same way, then refuses
+  the next `GET /users/me` once; with `confirm-fails` instead, the confirm refuses before
+  writing. The confirm's triggered refusals and the refused read carry a request id, as every
+  gateway refusal does (`X-Request-Id` and the body's `requestId`); the read's sentence is the
+  mock's own and no screen prints it. **Removed by** A165 (TAS-366: confirm answers 200 once it
+  has written; its cheapest form, a 200 without a link when the presign fails, reaches the
+  existing no-link branch of `useOwnPhoto.ts` with no client change): delete
+  `afterFailedConfirm` and its two "may or may not" sentences, DESIGN.md §5.9 «Confirm
+  отказал», the `presign-fails` and `profile-read-fails` switches, and this bullet. A confirm
+  that answers 200 without a link still costs that branch's one re-read.
 - **The avatar bound is the contract's 2,097,152, not D142's 2,000,000.** The contract's
   `CreateAvatarUploadUrlRequestDto.sizeBytes` says `maximum: 2097152` and auth-service enforces
   that at both legs; D142 and `docs/b2b/async-and-files.md` say 2,000,000 decimal bytes as a

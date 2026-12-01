@@ -4866,3 +4866,23 @@ into the fix round.
 - **The parked half of TAS-507** — the 2,000,000 bound, the upload-flag capability and the named avatar refusals
   (A162–A164 on TAS-366) — comes back as the rest of TAS-507 once TAS-366 puts them in the contract.
 
+### Left by TAS-507 review (build `39b09b8`, wave 1–2, 2026-12-01)
+- **A snapshot after a case-4 outcome can mislead the next failed confirm** (release-reviewer 3): case 4 keeps the
+  old face while the server may hold the new one; the next refused-before-write confirm then compares against it and
+  reads «saved». Narrowed by the case-4 fix (an answer with the avatar field is now cached); goes with A165.
+- **A 401 on confirm still costs a re-read that cannot succeed** (api-contract-guard 2): the gateway authenticates
+  before the RPC, so a 401 is always before the write. Skip `afterFailedConfirm` on 401 and use `writeFailureText`.
+- **The mock's pre-write `confirm-fails` sentence is not develop's** (api-contract-guard 3): «The avatar could not
+  be recorded. Please try again.» vs develop's «Storage service unavailable»; case 2 prints it. Predates TAS-507.
+- **`presign-fails` + `object-lost` refuses 503 where develop's HEAD answers 404 `NOT_FOUND`** (api-contract-guard);
+  no UI effect, the case is decided from the re-read.
+- **Most mock refusals carry no request id while every REST refusal does** (api-contract-guard). Predates TAS-507.
+- **At 282px the request-id line splits the uuid over two rows and overflows by ≈4px** (art-director 3): the
+  existing `RequestId` recipe; case 2 now shows it on the mock too.
+- **No test covers «deleting a company keeps the profile»** (release-reviewer); true by construction on the mock.
+- **S1 shares by reference** (api-contract-guard residual): a later `this.users = …`, `this.avatars = …` or
+  `this.avatarObjects = …` in either store silently forks the profile again; the S1 unit test only covers rename
+  and photo. Keep in mind on TAS-503/508/509 rebases.
+- **`e2e/companies-profile.spec.ts` hard-codes Northwind's «201.6 KB used · 100 MB allowed»**: a branch that changes
+  Northwind's seeded attachments or the Free limit must update it.
+
