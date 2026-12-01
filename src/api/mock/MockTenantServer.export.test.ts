@@ -12,7 +12,7 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  * docs/ai/API-DIVERGENCE.md «TAS-505»): the order of checks, the receipts,
  * the platform's flag, the content gate, the access, the lifecycle clock and
  * the archive itself — and the store staying additive on the shared record
- * (`taska.mockServer.v8` since TAS-529, v7 since TAS-508; Export bumps nothing).
+ * (`taska.mockServer.v9` since TAS-503, v8 since TAS-529, v7 since TAS-508; Export bumps nothing).
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
@@ -82,8 +82,8 @@ describe("the routes", () => {
     await expect(api.downloadTenantExport(NW, NO_SUCH)).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("stays additive on taska.mockServer.v8: a record without the exports reads them as none, and takes one", async () => {
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v8");
+  it("stays additive on taska.mockServer.v9: a record without the exports reads them as none, and takes one", async () => {
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v9");
     const { api, local } = await inCompany("anna@example.com", NW);
     edit(local, (state) => {
       delete (state as Record<string, unknown>).exports;
@@ -92,10 +92,10 @@ describe("the routes", () => {
     const made = await api.createTenantExport(NW, { includeAttachments: false }, key());
     expect(made).toMatchObject({ tenantId: NW, state: "QUEUED" });
     expect(storedExports(local)).toHaveLength(1);
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(8);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(9);
   });
 
-  it("a v8 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
+  it("a v9 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
     const cases: ReadonlyArray<readonly [string | null, unknown]> = [
       [null, undefined],
       ["activity", undefined],
@@ -128,6 +128,32 @@ describe("the routes", () => {
       expect(name, label).not.toBe("Foreign");
       expect(Array.isArray(saved.activity) && saved.activity.length > 0, label).toBe(true);
       expect(saved.exports, label).toEqual([]);
+    }
+  });
+
+  it("TAS-503's three stores arrived with the v9 bump: a v9 record lacking or misshaping any of them is another build's, and is reseeded", async () => {
+    const cases: ReadonlyArray<readonly [string, unknown]> = [
+      ["accounts", undefined],
+      ["accounts", {}],
+      ["granted", undefined],
+      ["granted", {}],
+      ["inviteReceipts", undefined],
+      ["inviteReceipts", []],
+    ];
+    for (const [store, value] of cases) {
+      const { local } = browser();
+      await raw(local, "anna@example.com");
+      edit(local, (state) => {
+        const record = state as unknown as Record<string, unknown> & { tenants: Array<{ id: string; name: string }> };
+        record.tenants.find((tenant) => tenant.id === NW)!.name = "Foreign";
+        if (value === undefined) delete record[store];
+        else record[store] = value;
+      });
+      const label = `${store}: ${JSON.stringify(value ?? "missing")}`;
+      await raw(local, "anna@example.com");
+      const saved = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
+      expect((saved.tenants as Array<{ id: string; name: string }>).find((tenant) => tenant.id === NW)?.name, label).not.toBe("Foreign");
+      expect([saved.accounts, saved.granted, saved.inviteReceipts], label).toEqual([[], [], {}]);
     }
   });
 });

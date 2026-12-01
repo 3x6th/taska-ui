@@ -203,7 +203,8 @@ describe("the read (R3, R4, B7)", () => {
     queue("read", reject(refusal(null, null)));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("The server could not be reached, so Taska couldn’t check your companies.", SHOWN)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+    // Focus moves in a passive effect after the commit that draws the answer — under load `findBy*` can land in between.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
 
     queue("read", reject(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 42 })));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -218,7 +219,7 @@ describe("the read (R3, R4, B7)", () => {
     // A read that lands the state somewhere else: focus to the heading.
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Send code" })).toBeInTheDocument();
-    expect(heading()).toHaveFocus();
+    await waitFor(() => expect(heading()).toHaveFocus());
   });
 });
 

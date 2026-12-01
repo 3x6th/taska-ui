@@ -1,3 +1,4 @@
+import { normalizeDisplayName } from "../../lib/displayName";
 import { apiErrorFacts, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
@@ -13,7 +14,17 @@ import {
 } from "../tenantMembers";
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
 import type { DeleteAccountBody, DeletionChallengeBody } from "../accountDeletion";
+import {
+  INVITATION_TOKEN_MAX,
+  INVITATION_TOKEN_MIN,
+  JOIN_DISPLAY_NAME_MAX,
+  JOIN_PASSWORD_MAX,
+  JOIN_PASSWORD_MIN,
+  type AcceptTenantInvitationBody,
+  type InvitationAnswer,
+} from "../tenantInvitations";
 import type { B2bTransport } from "../webSession";
+import { sha256Hex } from "./digest";
 import {
   MOCK_ACCOUNT_IDS,
   MOCK_DELETED_ACCOUNT_ID,
@@ -32,25 +43,32 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v8`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v9`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
  * writes' durable receipts, since TAS-504 each company's subscription, since
  * TAS-512 each company's entitlement version, its scheduled plan, the quota
  * kinds it is over and every project's lifetime issue counter, since TAS-524
- * each company's activity log, and since TAS-505 the work exports and their
- * durable receipts — read and written on every operation, so a second tab —
- * or a duplicated one — meets the same server. (v1 was TAS-500's, v2
- * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's, v7
- * TAS-508's (merge train 2026-12-01), whose seed adds Pied Piper and its two
- * members — a v6 record lacks them; v8 is TAS-529's (merge train 2026-12-01),
- * whose seed adds the deleted account's REMOVED Initech membership — a v7
- * record lacks it. Each bump re-seeds, signing every mock
- * account out once. TAS-505 did **not** bump it: its two stores are additive
- * and a record without them reads them as empty. Nor did TAS-528: it persists
- * nothing new — the counter it reads and moves is TAS-512's `taskLifetime`, and
- * a new issue's key receipts live in this page's memory.)
+ * each company's activity log, since TAS-505 the work exports and their
+ * durable receipts, and since TAS-503 each invitation's link token, the
+ * accounts an invitation created, the project rows an acceptance granted and
+ * the acceptances' durable receipts — read and written on every operation, so
+ * a second tab — or a duplicated one — meets the same server. (v1 was
+ * TAS-500's, v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6
+ * TAS-524's, v7 TAS-508's (merge train 2026-12-01), whose seed adds Pied Piper
+ * and its two members — a v6 record lacks them; v8 TAS-529's (merge train
+ * 2026-12-01), whose seed adds the deleted account's REMOVED Initech
+ * membership — a v7 record lacks it; v9 is TAS-503's (merge train
+ * 2026-12-01), whose seed adds the invitations' link tokens, five more
+ * pending invitations and Globex's archived ARC project, and whose state adds
+ * the accounts an invitation created, the granted project rows and the
+ * acceptances' receipts — a v8 record lacks them, and a v9 record without
+ * them was another branch's build's and is re-seeded. Each bump re-seeds, signing
+ * every mock account out once. TAS-505 did **not** bump it: its two stores are
+ * additive and a record without them reads them as empty. Nor did TAS-528: it
+ * persists nothing new — the counter it reads and moves is TAS-512's
+ * `taskLifetime`, and a new issue's key receipts live in this page's memory.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -59,7 +77,7 @@ import {
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v8";
+export const MOCK_SERVER_KEY = "taska.mockServer.v9";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -239,6 +257,21 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v8";
  * `MOCK_DELETED_ACCOUNT_ID` is deleted whatever the hooks say: the seed's own
  * account after its cleanup (Initech's HLP-3).
  *
+ * Accepting a company invitation (TAS-503, api-contract-guard Q8):
+ *
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `previewTenantInvitation`
+ *   and `acceptTenantInvitation` — a lost acceptance is applied and then
+ *   answered like a dropped connection, once (the same key replays it);
+ * - `restrict` reaches the acceptance too: `PAYMENT_EXPIRED` or `OVER_QUOTA`
+ *   there is a financial READ_ONLY, which accepts on the old reservation, and
+ *   the rest refuse it 403 `READ_ONLY`; `paymentDispute` is a dispute, which
+ *   refuses it — PENDING_FIRST_PAYMENT has no invitations to seed (D208), so
+ *   `restrict` is its only way in;
+ * - `acceptSkips`: `{[projectId]: reason}` — that grant skipped at acceptance
+ *   with that reason, `SENDER_PERMISSION_LOST` or one this build does not
+ *   know: under B03 a sender who loses admin revokes the whole invitation, so
+ *   nothing else reaches it (ask A134).
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -317,6 +350,7 @@ export interface MockTenantHooks {
   exportOutcome?: string;
   exportAccessLost?: string[];
   deletedAccounts?: Array<{ userId: string; cleanup?: boolean }>;
+  acceptSkips?: Record<string, string>;
 }
 
 /** The fixture companies' ids (fixed, `createdAt` ascending in this order). */
@@ -445,6 +479,8 @@ export const MOCK_TENANT_PROJECT_IDS = {
   umbrellaResearch: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c04",
   hooliSearch: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c05",
   longNameProject: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c07",
+  /** TAS-503: Globex's archived ARC — a grant to it is skipped `PROJECT_UNAVAILABLE` at acceptance. */
+  globexArchive: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c08",
   /** TAS-508: Pied Piper's one project, with an issue assigned to Dana. */
   piedPiperCompression: "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c0b",
 } as const;
@@ -458,15 +494,52 @@ const dana = MOCK_COMPANIES_ACCOUNTS.dana.id;
 /** Omar Haddad — in today's seed the LOCKED account; here also Northwind's suspended member (TAS-502). */
 const omar = "d58f0e73-4b2c-4c9d-8e15-3f6a70b2c9d4";
 
-/** The fixture invitations' ids (TAS-502). */
+/** The fixture invitations' ids (TAS-502; TAS-503 added the last six). */
 export const MOCK_INVITATION_IDS = {
-  /** Northwind, pending: Kai, invited by Anna as a Member of WEB, holds Northwind's fifth seat. */
+  /** Northwind, pending: Kai, invited by Anna as a Member of WEB, holds Northwind's fifth seat. No account yet. */
   kai: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e01",
   /** Northwind, expired two days before the seed. */
   zoe: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e02",
-  /** Umbrella, pending, sent by Priya — revoked when Tom demotes her. */
+  /** Umbrella, pending, sent by Priya — revoked when Tom demotes her. No account yet; a Viewer of RND. */
   lena: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e03",
+  /** Globex, pending, by Priya: Nina, who has an account and no company — two grants, one project gone, one archived. */
+  nina: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e04",
+  /** Globex, pending, by Priya: Tom, who has an account — no project grants at all. */
+  tom: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e05",
+  /** Initech (paused), pending, by Sofia: an address with no account. */
+  ines: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e06",
+  /** Hooli (blocked), pending, by Priya: an address with no account. */
+  hana: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e07",
+  /** Globex, revoked by Priya: its link answers as an unknown one. */
+  rita: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e08",
+  /** Globex, accepted by Anna in May — the invitation her membership came from. */
+  annaGlobex: "9c1f2e3d-4b5a-4c6d-8e7f-0a1b2c3d4e09",
 } as const;
+
+/** The seeded links' tokens: 43 characters, as the platform mints them, and readable. */
+const seedToken = (name: string) => `mock-join-${name}-`.padEnd(43, "0");
+
+/**
+ * What each fixture invitation's email link carries after `?token=` (TAS-503)
+ * — exported for the tests and the e2e suite, which have no inbox. The mock
+ * keeps tokens in its state in clear, having no mailbox to send them to;
+ * nothing puts one on the wire but this list, and a resend replaces the
+ * invitation's token, so a link from before it answers as an unknown one.
+ */
+export const MOCK_TENANT_INVITATION_TOKENS = {
+  kai: seedToken("kai"),
+  zoe: seedToken("zoe"),
+  lena: seedToken("lena"),
+  nina: seedToken("nina"),
+  tom: seedToken("tom"),
+  ines: seedToken("ines"),
+  hana: seedToken("hana"),
+  rita: seedToken("rita"),
+  annaGlobex: seedToken("anna-globex"),
+} as const;
+
+/** A project id no company holds: Nina's grant to a project deleted since she was invited. */
+export const MOCK_REMOVED_PROJECT_ID = "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c99";
 
 type MembershipRole = "TENANT_ADMIN" | "MEMBER";
 type MembershipState = "ACTIVE" | "SUSPENDED" | "REMOVED";
@@ -531,7 +604,13 @@ interface StoredMembership {
   joinedAt: string;
 }
 
-/** An invitation (TAS-502). `issuedAt` orders the list and is not on the wire. */
+/**
+ * An invitation (TAS-502). `issuedAt` orders the list and is not on the wire;
+ * since TAS-503 neither are `token` — the link's secret, kept in clear only
+ * because the mock has no mailbox — `acceptedBy`, `acceptedAt` and each
+ * grant's `outcome` and `outcomeReason` (target-data-model
+ * `invitation_project_grants`).
+ */
 interface StoredInvitation {
   id: string;
   tenantId: string;
@@ -541,9 +620,25 @@ interface StoredInvitation {
   issuedAt: string;
   expiresAt: string;
   createdBy: string;
-  projectGrants: Array<{ projectId: string; role: string }>;
+  projectGrants: Array<{ projectId: string; role: string; outcome?: "GRANTED" | "SKIPPED"; outcomeReason?: string }>;
   version: number;
+  token: string;
+  acceptedBy?: string;
+  acceptedAt?: string;
 }
+
+/** An account a company invitation created (TAS-503). Its password is never kept — the mock's sign-in takes any. */
+interface StoredAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt: string;
+}
+
+/** One change to a person's project rows in a company, in `seq` order with `cleared` (TAS-503: the grants of an acceptance). */
+type MemberChange =
+  | { kind: "clear"; userId: string; seq: number }
+  | { kind: "grant"; userId: string; projectId: string; role: string; seq: number };
 
 type SessionKind = "WEB_GLOBAL" | "WEB_TENANT";
 
@@ -657,7 +752,7 @@ interface StoredActivity {
 }
 
 interface ServerState {
-  v: 8;
+  v: 9;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -704,21 +799,46 @@ interface ServerState {
   exportReceipts: Record<string, { hash: string; exportId: string }>;
   /** TAS-524: every company's log, the newest `ACTIVITY_CAP` of each kept. */
   activity: StoredActivity[];
+  /** TAS-503: the accounts company invitations created, applied to the account store and every company store. */
+  accounts: StoredAccount[];
+  /**
+   * TAS-503: the project rows acceptances granted — `seq` shared with
+   * `cleared`, so a person removed and invited back is cleared and then
+   * granted, in that order, in every store built from the seed.
+   */
+  granted: Array<{ tenantId: string; userId: string; projectId: string; role: string; seq: number }>;
+  /**
+   * TAS-503: the acceptances' receipts — **durable**, keyed
+   * `{userId}:acceptTenantInvitation:{key}` for an existing identity and
+   * `token:{digest}:acceptTenantInvitation:{key}` for a new one. `hash` is a
+   * SHA-256 of the canonical body, never the body: the token and a new
+   * identity's password stay out of storage.
+   */
+  inviteReceipts: Record<string, { hash: string; answer: unknown }>;
 }
 
-/** The record as stored: the two TAS-505 stores are additive (a record written before Export lacked both), so a record without them reads them as empty. */
-type StoredState = Omit<ServerState, "exports" | "exportReceipts"> & Partial<Pick<ServerState, "exports" | "exportReceipts">>;
+/**
+ * The stores a record may lack and read as empty — TAS-505's two: Export did
+ * not bump the key, so a v9 record written before it lacks both. TAS-503's
+ * three (the accounts an invitation created, the granted project rows, the
+ * acceptances' receipts) arrived **with** the v9 bump, so every v9 record this
+ * build wrote carries them: they are required (release-reviewer N1, merge train).
+ */
+type AdditiveStore = "exports" | "exportReceipts";
+
+/** The record as stored: the additive stores may be absent, and read as empty. */
+type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, AdditiveStore>>;
 
 /**
- * Every store a v8 record must carry, by shape — all of them were in the
- * record since TAS-508's first v7 write, and v8 (TAS-529) added none, so a
- * record under the same key that lacks one, or holds it in another shape, was
- * written by another branch's build (api-contract-guard, merge train) and is
- * read as absent: reseeded. Keyed by
- * the type, so a store added to `ServerState` cannot be left out of the
- * check. The two TAS-505 stores are additive and read as empty instead.
+ * Every store a v9 record must carry, by shape — all of them were in the
+ * record since TAS-508's first v7 write, v8 (TAS-529) added none, and v9
+ * (TAS-503) added its own three with the bump, so a record under the same key
+ * that lacks one, or holds it in another shape, was written by another
+ * branch's build (api-contract-guard, release-reviewer N1, merge train) and is
+ * read as absent: reseeded. Keyed by the type, so a store added to `ServerState`
+ * cannot be left out of the check. The additive stores read as empty instead.
  */
-const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "exportReceipts">, "array" | "record"> = {
+const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | AdditiveStore>, "array" | "record"> = {
   tenants: "array",
   memberships: "array",
   sessions: "array",
@@ -735,13 +855,16 @@ const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "expo
   taskLifetime: "record",
   lifetimeApplied: "record",
   activity: "array",
+  accounts: "array",
+  granted: "array",
+  inviteReceipts: "record",
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A parsed record is this version's only when it is v8 and every required store is there in its shape. */
+/** A parsed record is this version's only when it is v9 and every required store is there in its shape. */
 function isStoredState(parsed: unknown): parsed is StoredState {
-  if (!isPlainRecord(parsed) || parsed.v !== 8) return false;
+  if (!isPlainRecord(parsed) || parsed.v !== 9) return false;
   return Object.entries(REQUIRED_STORES).every(([store, shape]) => (shape === "array" ? Array.isArray(parsed[store]) : isPlainRecord(parsed[store])));
 }
 
@@ -842,7 +965,11 @@ function confirmationCode(): string {
   return String(value % 100_000_000).padStart(8, "0");
 }
 
-/** An address as MFA's challenge masks one (`startWebSession`): the first character, then the domain. */
+/**
+ * An address as MFA's challenge masks one (`startWebSession`): the first
+ * character, then the domain — `maskedDestination`'s rule, also the masked
+ * address an invitation's preview answers with (TAS-503): «k•••@example.com».
+ */
 const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, "$1•••$2");
 
 /** The length the blueprint's `minLength` / `maxLength` count: code points. */
@@ -924,6 +1051,18 @@ const REMOVE_OPERATION_TYPE = "removeTenantMember";
 const LEAVE_OPERATION_TYPE = "leaveTenant";
 /** The restrictions the RECOVERY policy allows remove and revoke under (access-matrix.json; api-contract-guard §2). */
 const RECOVERY_ALLOWED: ReadonlySet<string> = new Set(["PAYMENT_EXPIRED", "OVER_QUOTA"]);
+/**
+ * The restrictions an acceptance goes through (access-control.md §3,
+ * INVITE_ACCEPT; TAS-503): a financial READ_ONLY accepts on the old seat
+ * reservation; a pause, a block, a dispute, a first payment still pending —
+ * and any restriction this mock does not know — refuse it 403 `READ_ONLY`.
+ */
+const INVITE_ACCEPT_ALLOWED: ReadonlySet<string> = new Set(["PAYMENT_EXPIRED", "OVER_QUOTA"]);
+/** A new link's token: 32 random bytes as unpadded base64url, 43 characters (auth-service's shape). */
+function randomToken(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 /** One limit of a plan of this mock's catalogue, a decimal string — `null` for an unlimited one or a kind it does not name. */
 const planLimitOf = (planId: string, kind: string): string | null => {
   const limit = MOCK_PLANS.find((plan) => plan.id === planId)?.limits.find((item) => item.kind === kind);
@@ -1168,7 +1307,7 @@ export type MockRouteKind = "tenant-read" | "tenant-write" | "tenant-self" | "ac
  *
  * TAS-512 adds the plans' usage and their terms (api-contract-guard §5):
  * Northwind (FREE) holds 3 projects against a limit of 1 and Globex (FREE) 3
- * — the platform's bypass, which sets no `OVER_QUOTA` (contracts §8 «может»,
+ * (4 since TAS-503's archived ARC, which PROJECT counts) — the platform's bypass, which sets no `OVER_QUOTA` (contracts §8 «может»,
  * ask A46); Northwind's lifetime counters are TAS 47, WEB 50 and MOB 12, so
  * WEB refuses a new issue while it can still be edited, moved and commented
  * on, and TAS takes three more. Umbrella is on Team v1 (€15, 25 seats, now
@@ -1177,6 +1316,18 @@ export type MockRouteKind = "tenant-read" | "tenant-write" | "tenant-self" | "ac
  * days is that one — and RND at 50 on a plan without a task limit. The
  * long-named company's renewal is cancelled; `applyPlan` moving it to FREE is
  * AC2 — its LNG at 64 is then past the free limit. Initech's HLP is at 12.
+ *
+ * TAS-503 gives every invitation its link's token (`MOCK_TENANT_INVITATION_TOKENS`)
+ * and adds the acceptance's cases (api-contract-guard Q8), each within its
+ * company's seats: at Globex (FREE, 5 seats, 2 used) Nina — an account with no
+ * company — invited by Priya as a Member with OPS as a Member, WEB as a Viewer,
+ * a project deleted since (`MOCK_REMOVED_PROJECT_ID`) and the archived ARC;
+ * Tom, invited with no projects at all; Rita's invitation, revoked; and
+ * Anna's, accepted in May — so Globex holds 2 seats and 2 reservations. Paused
+ * Initech has an invitation for Ines and blocked Hooli one for Hana, both
+ * addresses with no account. Kai (Northwind) and Lena (Umbrella) have no
+ * account either; Zoe's has expired. A financial READ_ONLY and a dispute come
+ * from the hooks (`restrict`, `paymentDispute`), not from a seed.
  *
  * TAS-508 adds Pied Piper (Team, paid 40 days past the seed): Mark its owner
  * and only admin, Dana (`MOCK_COMPANIES_ACCOUNTS`) a plain `MEMBER` with an
@@ -1330,6 +1481,7 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
         createdBy: anna,
         projectGrants: [{ projectId: MOCK_PROJECT_IDS.web, role: "MEMBER" }],
         version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.kai,
       },
       {
         id: MOCK_INVITATION_IDS.zoe,
@@ -1342,6 +1494,7 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
         createdBy: anna,
         projectGrants: [],
         version: 2,
+        token: MOCK_TENANT_INVITATION_TOKENS.zoe,
       },
       {
         id: MOCK_INVITATION_IDS.lena,
@@ -1354,6 +1507,92 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
         createdBy: priya,
         projectGrants: [{ projectId: MOCK_TENANT_PROJECT_IDS.umbrellaResearch, role: "VIEWER" }],
         version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.lena,
+      },
+      {
+        id: MOCK_INVITATION_IDS.nina,
+        tenantId: ids.globex,
+        email: "nina@example.com",
+        role: "MEMBER",
+        state: "PENDING",
+        issuedAt: iso(seedAt - 1 * DAY),
+        expiresAt: iso(seedAt + 6 * DAY),
+        createdBy: priya,
+        projectGrants: [
+          { projectId: MOCK_PROJECT_IDS.ops, role: "MEMBER" },
+          { projectId: MOCK_TENANT_PROJECT_IDS.globexWeb, role: "VIEWER" },
+          { projectId: MOCK_REMOVED_PROJECT_ID, role: "MEMBER" },
+          { projectId: MOCK_TENANT_PROJECT_IDS.globexArchive, role: "MEMBER" },
+        ],
+        version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.nina,
+      },
+      {
+        id: MOCK_INVITATION_IDS.tom,
+        tenantId: ids.globex,
+        email: "tom@example.com",
+        role: "MEMBER",
+        state: "PENDING",
+        issuedAt: iso(seedAt - 1 * DAY),
+        expiresAt: iso(seedAt + 6 * DAY),
+        createdBy: priya,
+        projectGrants: [],
+        version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.tom,
+      },
+      {
+        id: MOCK_INVITATION_IDS.ines,
+        tenantId: ids.initech,
+        email: "ines@example.com",
+        role: "MEMBER",
+        state: "PENDING",
+        issuedAt: iso(seedAt - 1 * DAY),
+        expiresAt: iso(seedAt + 6 * DAY),
+        createdBy: sofia,
+        projectGrants: [{ projectId: MOCK_TENANT_PROJECT_IDS.initechHelpdesk, role: "MEMBER" }],
+        version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.ines,
+      },
+      {
+        id: MOCK_INVITATION_IDS.hana,
+        tenantId: ids.hooli,
+        email: "hana@example.com",
+        role: "MEMBER",
+        state: "PENDING",
+        issuedAt: iso(seedAt - 1 * DAY),
+        expiresAt: iso(seedAt + 6 * DAY),
+        createdBy: priya,
+        projectGrants: [],
+        version: 1,
+        token: MOCK_TENANT_INVITATION_TOKENS.hana,
+      },
+      {
+        id: MOCK_INVITATION_IDS.rita,
+        tenantId: ids.globex,
+        email: "rita@example.com",
+        role: "MEMBER",
+        state: "REVOKED",
+        issuedAt: iso(seedAt - 3 * DAY),
+        expiresAt: iso(seedAt + 4 * DAY),
+        createdBy: priya,
+        projectGrants: [],
+        version: 2,
+        token: MOCK_TENANT_INVITATION_TOKENS.rita,
+      },
+      {
+        id: MOCK_INVITATION_IDS.annaGlobex,
+        tenantId: ids.globex,
+        email: "anna@example.com",
+        role: "MEMBER",
+        state: "ACCEPTED",
+        issuedAt: at(1),
+        expiresAt: at(8),
+        createdBy: priya,
+        projectGrants: [{ projectId: MOCK_PROJECT_IDS.ops, role: "MEMBER", outcome: "GRANTED" }],
+        version: 2,
+        token: MOCK_TENANT_INVITATION_TOKENS.annaGlobex,
+        acceptedBy: anna,
+        acceptedAt: at(2),
       },
     ],
     taskLifetime: Object.fromEntries(
@@ -1550,6 +1789,17 @@ const TENANT_SEEDS: Readonly<Record<string, MockTenantSeed>> = {
           },
         ],
       },
+      // TAS-503: archived before Nina's invitation is accepted — listed nowhere, counted in PROJECT usage.
+      {
+        id: MOCK_TENANT_PROJECT_IDS.globexArchive,
+        key: "ARC",
+        name: "Archive",
+        description: "Last year's work",
+        createdAt: "2026-06-09T09:06:00Z",
+        archivedAt: "2026-07-01T09:00:00Z",
+        members: [[priya, "ADMIN"]],
+        issues: [],
+      },
     ],
   },
   [MOCK_TENANT_IDS.initech]: {
@@ -1718,8 +1968,10 @@ export class MockTenantServer {
   private readonly stores = new Map<string, MockTaskaStore>();
   /** Used only when `storage` refuses (a locked-down profile): the state then lives as long as the page. */
   private memory: ServerState | null = null;
-  /** The `cleared` entries each of this page's company stores has applied, by `seq` (TAS-502). */
+  /** The `cleared` and `granted` entries each of this page's company stores has applied, by `seq` (TAS-502, TAS-503). */
   private readonly appliedClears = new Map<string, Set<number>>();
+  /** The accounts invitations created, as of the last load — what a company store built later adopts (TAS-503). */
+  private knownAccounts: readonly StoredAccount[] = [];
   /**
    * A new issue's receipts, `{tenant}:{actor}:{key}` (TAS-528, H1): the body's
    * hash and the issue it made. In this page's memory, as the stores' issues
@@ -1789,6 +2041,8 @@ export class MockTenantServer {
       downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
         this.downloadTenantExport(bearer, tenantId, exportId, signal, onProgress),
       listTenantActivity: (bearer, tenantId, params) => this.listTenantActivity(bearer, tenantId, params),
+      previewTenantInvitation: (token, key) => this.previewTenantInvitation(token, key),
+      acceptTenantInvitation: (bearer, body, key) => this.acceptTenantInvitation(bearer, body, key),
     };
   }
 
@@ -1824,10 +2078,10 @@ export class MockTenantServer {
                 .filter((item) => item.tenantId === tenantId && this.membershipState(state, tenantId, item.userId) === "ACTIVE")
                 .map((item) => item.userId),
             );
-      return { grant: granted, members: active, cleared: tenantId === null ? [] : state.cleared.filter((item) => item.tenantId === tenantId) };
+      return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
     const store = kind === "account" || grant.tenantId === null ? this.accountStore : this.tenantStore(grant.tenantId);
-    if (grant.tenantId !== null && store !== this.accountStore) this.applyClears(grant.tenantId, cleared);
+    if (grant.tenantId !== null && store !== this.accountStore) this.applyMemberChanges(grant.tenantId, cleared);
     if (!store.restoreSession(grant.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
     if (store !== this.accountStore) store.scopeDirectory(members);
     store.markDeletedAccounts(deleted);
@@ -2523,7 +2777,7 @@ export class MockTenantServer {
       const grants = Array.isArray(input.projectGrants) ? input.projectGrants : [];
       if (grants.length > 100) violations.push({ field: "projectGrants", code: "TOO_MANY", message: "at most 100 grants" });
       const store = this.tenantStore(tenantId);
-      this.applyClears(tenantId, state.cleared.filter((item) => item.tenantId === tenantId));
+      this.applyMemberChanges(tenantId, this.memberChangesOf(state, tenantId));
       grants.forEach((grant, index) => {
         if (!store.hasOpenProject(grant.projectId)) {
           violations.push({ field: `projectGrants[${index}].projectId`, code: "NOT_FOUND", message: "no such project in this tenant" });
@@ -2559,6 +2813,8 @@ export class MockTenantServer {
         createdBy: session.userId,
         projectGrants: grants.map((grant) => ({ projectId: grant.projectId, role: grant.role })),
         version: 1,
+        // The email's link (TAS-503) — never on the wire.
+        token: randomToken(),
       };
       state.invitations.push(invitation);
       tenant.quotaVersion += 1;
@@ -2575,7 +2831,12 @@ export class MockTenantServer {
     });
   }
 
-  /** `POST …/invitations/{id}/resend`: PENDING only (409), an expired one 422; a new link, the same `expiresAt`, no seat. */
+  /**
+   * `POST …/invitations/{id}/resend`: PENDING only (409), an expired one 422; a
+   * new link, the same `expiresAt`, no seat. Since TAS-503 the new link is a
+   * new token, which **replaces** the old one: the earlier email's link
+   * answers as an unknown one, 404 (state-machines.md:34).
+   */
   private async resendTenantInvitation(bearer: string | null, tenantId: string, invitationId: string, key: string): Promise<unknown> {
     await this.delay("resendTenantInvitation");
     return this.write((state) => {
@@ -2586,6 +2847,7 @@ export class MockTenantServer {
       if (invitation.state === "EXPIRED") throw problem(422, "INVITATION_EXPIRED", "The invitation has expired");
       if (invitation.state !== "PENDING") throw problem(409, "INVALID_STATE", "The invitation is no longer pending");
       invitation.version += 1;
+      invitation.token = randomToken();
       this.recordActivity(state, tenantId, "INVITATION_RESENT", this.activityActor(session.userId), {
         type: "INVITATION",
         id: invitation.id,
@@ -2678,6 +2940,250 @@ export class MockTenantServer {
     return answer;
   }
 
+  /* -------------------------------- accepting a company invitation (TAS-503) */
+
+  /*
+   * api-contract-guard's pre-build verdict Q3, Q5 and Q8 — the blueprint
+   * names only the expiry's code (ask A129), so the rest is this mock's:
+   *
+   * - preview: the key (400) → the body (400) → the token (404 for unknown,
+   *   replaced by a resend, or revoked) → `refuseNext` → the invitation's state
+   *   (409 `INVALID_STATE` accepted, 422 `INVITATION_EXPIRED`) → a company
+   *   deleted or being deleted (404) → 200, masked like `maskedDestination`.
+   *   Never refused by a restriction (ask A133) and no receipt: it spends
+   *   nothing. `requiresAccount` is `true` exactly when an account with the
+   *   address exists, whatever its status (ask A128).
+   * - accept: the key → the body → the bearer (401 when one was sent and is
+   *   not valid) → the token → the receipt (checked before the state, so a
+   *   replay of an accepted invitation is its 200) → `refuseNext` → the state →
+   *   the identity (existing: no credential 401 `AUTHENTICATION_REQUIRED`,
+   *   another address 422 `INVITATION_EMAIL_MISMATCH` — either web-session kind
+   *   is taken; new: an account for the address 401, no silent merge) → the
+   *   company (deleted 404, not ACTIVE 409, the INVITE_ACCEPT restrictions 403
+   *   `READ_ONLY` with them as `reasons` in §3's order) → the effect. The order
+   *   on the real backend is unmeasured.
+   */
+
+  /** `POST /tenant-invitations/preview`. */
+  private async previewTenantInvitation(token: unknown, key: string): Promise<InvitationAnswer> {
+    await this.delay("previewTenantInvitation");
+    const body = this.read((state) => {
+      if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+      const checked = this.invitationToken(token);
+      const invitation = this.invitationByToken(state, checked);
+      const refusal = this.takeRefusal("previewTenantInvitation");
+      if (refusal) throw refusal;
+      this.checkInvitationState(invitation);
+      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
+        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+      }
+      return {
+        tenantName: tenant.name,
+        invitedEmailMasked: maskEmail(invitation.email),
+        expiresAt: invitation.expiresAt,
+        requiresAccount: this.accountStore.accountIdByEmail(invitation.email) !== null,
+      };
+    });
+    if (this.takeLostAnswer("previewTenantInvitation")) throw new TypeError("Failed to fetch");
+    // An answer names its request, as the gateway's `X-Request-Id` does (api-contract-guard N1).
+    return { status: 200, body, requestId: uuid() };
+  }
+
+  /** `POST /tenant-invitations/accept`. */
+  private async acceptTenantInvitation(
+    bearer: string | null,
+    request: AcceptTenantInvitationBody,
+    key: string,
+  ): Promise<InvitationAnswer> {
+    await this.delay("acceptTenantInvitation");
+    const body = this.write((state) => {
+      // (1) the key, (2) the body, (3) the bearer, (4) the token.
+      if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+      const { token, identity, canonical } = this.acceptRequest(request);
+      const session = bearer ? this.sessionOf(state, bearer) : null;
+      const invitation = this.invitationByToken(state, token);
+      // (5) the receipt: a digest of the canonical body, never the body.
+      const hash = sha256Hex(canonical);
+      const scope = identity !== null ? `token:${sha256Hex(token)}` : session !== null ? session.userId : null;
+      const receiptKey = scope === null ? null : `${scope}:acceptTenantInvitation:${key}`;
+      const stored = receiptKey === null ? undefined : state.inviteReceipts[receiptKey];
+      if (stored) {
+        if (stored.hash !== hash) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        return stored.answer;
+      }
+      // (6) the hook, (7) the invitation's state.
+      const refusal = this.takeRefusal("acceptTenantInvitation");
+      if (refusal) throw refusal;
+      this.checkInvitationState(invitation);
+      // (8) the identity.
+      if (identity === null) {
+        if (session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+        const email = this.accountStore.accountProfile(session.userId)?.email ?? null;
+        if (!sameInvitationEmail(email, invitation.email)) {
+          throw problem(422, "INVITATION_EMAIL_MISMATCH", "The invitation is for another email address");
+        }
+      } else if (this.accountStore.accountIdByEmail(invitation.email) !== null) {
+        throw problem(401, "AUTHENTICATION_REQUIRED", "Sign in to accept this invitation");
+      }
+      // (9) the company.
+      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
+        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+      }
+      if (tenant.lifecycle !== "ACTIVE") throw problem(409, "INVALID_STATE", "The tenant is not active");
+      const blocking = orderedRestrictions(this.restrictionsOf(tenant)).filter((code) => !INVITE_ACCEPT_ALLOWED.has(code));
+      if (blocking.length > 0) throw problem(403, "READ_ONLY", "The tenant is not accepting members", blocking);
+      // (10) the effect.
+      const at = new Date(this.lifecycleNow()).toISOString();
+      let userId: string;
+      if (identity === null) {
+        userId = (session as StoredSession).userId;
+      } else {
+        const account: StoredAccount = { id: uuid(), email: invitation.email, displayName: identity.displayName, createdAt: at };
+        state.accounts.push(account);
+        this.applyAccounts(state);
+        userId = account.id;
+      }
+      const row = state.memberships.find((item) => item.tenantId === tenant.id && item.userId === userId);
+      if (row && row.state !== "REMOVED") throw problem(409, "INVALID_STATE", "Already a member of the tenant");
+      let membership: StoredMembership;
+      if (row) {
+        // A removed member invited back: the same row, ACTIVE again — without the project rows it lost.
+        row.state = "ACTIVE";
+        row.role = invitation.role;
+        row.version += 1;
+        row.joinedAt = at;
+        membership = row;
+      } else {
+        membership = { id: uuid(), tenantId: tenant.id, userId, role: invitation.role, state: "ACTIVE", version: 1, joinedAt: at };
+        state.memberships.push(membership);
+      }
+      // The reservation becomes the seat: one PENDING less, one ACTIVE more.
+      tenant.generation += 1;
+      tenant.quotaVersion += 1;
+      invitation.state = "ACCEPTED";
+      invitation.version += 1;
+      invitation.acceptedBy = userId;
+      invitation.acceptedAt = at;
+      // The grants, re-checked against the company as it is now.
+      const store = this.tenantStore(tenant.id);
+      this.applyMemberChanges(tenant.id, this.memberChangesOf(state, tenant.id));
+      const forced = this.hooks().acceptSkips ?? {};
+      const grantedProjects: Array<{ projectId: string; role: string }> = [];
+      const skippedProjects: Array<{ projectId: string; reason: string }> = [];
+      for (const grant of invitation.projectGrants) {
+        const hooked = forced[grant.projectId];
+        const availability = store.projectAvailability(grant.projectId);
+        const reason =
+          typeof hooked === "string" && hooked !== ""
+            ? hooked
+            : availability === "missing"
+              ? "PROJECT_REMOVED"
+              : availability === "archived"
+                ? "PROJECT_UNAVAILABLE"
+                : null;
+        if (reason !== null) {
+          grant.outcome = "SKIPPED";
+          grant.outcomeReason = reason;
+          skippedProjects.push({ projectId: grant.projectId, reason });
+          continue;
+        }
+        grant.outcome = "GRANTED";
+        state.granted.push({ tenantId: tenant.id, userId, projectId: grant.projectId, role: grant.role, seq: this.nextSeq(state) });
+        grantedProjects.push({ projectId: grant.projectId, role: grant.role });
+      }
+      this.applyMemberChanges(tenant.id, this.memberChangesOf(state, tenant.id));
+      // The company's log (TAS-524, B8), as the success path's last step: by
+      // the person who accepted, about the invitation — a replay writes none.
+      this.recordActivity(
+        state,
+        tenant.id,
+        "INVITATION_ACCEPTED",
+        this.activityActor(userId),
+        { type: "INVITATION", id: invitation.id, email: invitation.email },
+        undefined,
+        at,
+      );
+      const answer = { membership: this.wireMembership(state, tenant, membership), grantedProjects, skippedProjects };
+      state.inviteReceipts[`${identity !== null ? `token:${sha256Hex(token)}` : userId}:acceptTenantInvitation:${key}`] = { hash, answer };
+      return answer;
+    });
+    // Applied, and the answer never arrives (`loseAnswer: ["acceptTenantInvitation"]`): the same key replays it.
+    if (this.takeLostAnswer("acceptTenantInvitation")) throw new TypeError("Failed to fetch");
+    return { status: 200, body, requestId: uuid() };
+  }
+
+  /** `InvitationTokenRequest.token`: a string of 32–512 characters, else 400 with the field. */
+  private invitationToken(token: unknown): string {
+    if (typeof token !== "string" || token.length < INVITATION_TOKEN_MIN || token.length > INVITATION_TOKEN_MAX) {
+      throw invalid("Invalid request", [
+        { field: "token", code: "INVALID", message: `token must be ${INVITATION_TOKEN_MIN}–${INVITATION_TOKEN_MAX} characters` },
+      ]);
+    }
+    return token;
+  }
+
+  /**
+   * `AcceptInvitationRequest`: the token, and either none of `displayName`,
+   * `password` and `termsAccepted` or all three — a name of 1–120 code points
+   * after the trim with no control character, a password of 12–128 code
+   * points, `termsAccepted: true`. Each failure is a violation of its field.
+   * `canonical` is what the receipt's digest is made of: the fields as sent,
+   * in the schema's order.
+   */
+  private acceptRequest(request: unknown): { token: string; identity: { displayName: string } | null; canonical: string } {
+    const row = typeof request === "object" && request !== null ? (request as Record<string, unknown>) : {};
+    const violations: FieldViolation[] = [];
+    const token = row.token;
+    if (typeof token !== "string" || token.length < INVITATION_TOKEN_MIN || token.length > INVITATION_TOKEN_MAX) {
+      violations.push({ field: "token", code: "INVALID", message: `token must be ${INVITATION_TOKEN_MIN}–${INVITATION_TOKEN_MAX} characters` });
+    }
+    const fields = ["displayName", "password", "termsAccepted"] as const;
+    const present = fields.filter((field) => Object.hasOwn(row, field));
+    let identity: { displayName: string } | null = null;
+    if (present.length > 0 && present.length < fields.length) {
+      for (const field of fields.filter((item) => !present.includes(item))) {
+        violations.push({ field, code: "REQUIRED", message: "displayName, password and termsAccepted are sent together" });
+      }
+    } else if (present.length === fields.length) {
+      const name = normalizeDisplayName(row.displayName);
+      if (name === null || [...name].length > JOIN_DISPLAY_NAME_MAX) {
+        violations.push({
+          field: "displayName",
+          code: "INVALID",
+          message: `displayName must be 1–${JOIN_DISPLAY_NAME_MAX} characters with no control characters`,
+        });
+      }
+      const length = typeof row.password === "string" ? [...row.password].length : -1;
+      if (length < JOIN_PASSWORD_MIN || length > JOIN_PASSWORD_MAX) {
+        violations.push({ field: "password", code: "INVALID", message: `Password must be ${JOIN_PASSWORD_MIN} to ${JOIN_PASSWORD_MAX} characters.` });
+      }
+      if (row.termsAccepted !== true) violations.push({ field: "termsAccepted", code: "INVALID", message: "termsAccepted must be true" });
+      identity = { displayName: name ?? "" };
+    }
+    if (violations.length > 0) throw invalid("Invalid request", violations);
+    const canonical = JSON.stringify(
+      identity === null
+        ? { token }
+        : { token, displayName: row.displayName, password: row.password, termsAccepted: row.termsAccepted },
+    );
+    return { token: token as string, identity, canonical };
+  }
+
+  /** The invitation a link's token names — 404 for none, and for a revoked one, which is hidden the same way (Q3 R1). */
+  private invitationByToken(state: ServerState, token: string): StoredInvitation {
+    const invitation = state.invitations.find((item) => item.token === token);
+    if (!invitation || invitation.state === "REVOKED") throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+    return invitation;
+  }
+
+  /** (7) Accepted: 409 `INVALID_STATE`; expired: 422 `INVITATION_EXPIRED`; anything but PENDING: 409. */
+  private checkInvitationState(invitation: StoredInvitation): void {
+    if (invitation.state === "EXPIRED") throw problem(422, "INVITATION_EXPIRED", "The invitation has expired");
+    if (invitation.state !== "PENDING") throw problem(409, "INVALID_STATE", "The invitation was already accepted");
+  }
+
   /* ------------------------------------- a project's issue counter (TAS-528) */
 
   /**
@@ -2724,7 +3230,7 @@ export class MockTenantServer {
       }
       if (!UUID_PATTERN.test(projectId)) throw problem(400, "VALIDATION_FAILED", "projectId must be a UUID");
       const store = this.tenantStore(tenantId);
-      this.applyClears(tenantId, state.cleared.filter((item) => item.tenantId === tenantId));
+      this.applyMemberChanges(tenantId, this.memberChangesOf(state, tenantId));
       if (!store.restoreSession(session.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
       const companyAdmin = actor.role === "TENANT_ADMIN" || tenant.ownerId === session.userId;
       if (!store.canReadProject(projectId, companyAdmin)) throw problem(404, "RESOURCE_NOT_FOUND", "Project not found");
@@ -3251,12 +3757,24 @@ export class MockTenantServer {
   private cutOff(state: ServerState, tenant: StoredTenant, userId: string): void {
     this.revokeSessionsOf(state, tenant, userId);
     this.revokeInvitationsBy(state, tenant, userId);
-    const seq = state.cleared.reduce((top, item) => Math.max(top, item.seq), 0) + 1;
-    state.cleared.push({ tenantId: tenant.id, userId, seq });
-    this.applyClears(
-      tenant.id,
-      state.cleared.filter((item) => item.tenantId === tenant.id),
-    );
+    state.cleared.push({ tenantId: tenant.id, userId, seq: this.nextSeq(state) });
+    this.applyMemberChanges(tenant.id, this.memberChangesOf(state, tenant.id));
+  }
+
+  /** The next `seq` of a change to a person's project rows — one counter for `cleared` and `granted` (TAS-503). */
+  private nextSeq(state: ServerState): number {
+    return [...state.cleared, ...state.granted].reduce((top, item) => Math.max(top, item.seq), 0) + 1;
+  }
+
+  /** A company's clears and grants, in the order they happened. */
+  private memberChangesOf(state: ServerState, tenantId: string): MemberChange[] {
+    const changes: MemberChange[] = [
+      ...state.cleared.filter((item) => item.tenantId === tenantId).map((item) => ({ kind: "clear" as const, userId: item.userId, seq: item.seq })),
+      ...state.granted
+        .filter((item) => item.tenantId === tenantId)
+        .map((item) => ({ kind: "grant" as const, userId: item.userId, projectId: item.projectId, role: item.role, seq: item.seq })),
+    ];
+    return changes.sort((a, b) => a.seq - b.seq);
   }
 
   /** The person's company sessions of this company, revoked. */
@@ -3277,15 +3795,19 @@ export class MockTenantServer {
     this.reconcileBreaches(state, tenant);
   }
 
-  /** The clears this page's store of `tenantId` has not applied yet, applied — once each. */
-  private applyClears(tenantId: string, cleared: ReadonlyArray<{ userId: string; seq: number }>): void {
+  /**
+   * The clears and (since TAS-503) the grants this page's store of `tenantId`
+   * has not applied yet, applied in `seq` order — once each.
+   */
+  private applyMemberChanges(tenantId: string, changes: readonly MemberChange[]): void {
     const store = this.stores.get(tenantId);
     if (!store) return;
     const applied = this.appliedClears.get(tenantId) ?? new Set<number>();
     this.appliedClears.set(tenantId, applied);
-    for (const item of cleared) {
+    for (const item of changes) {
       if (applied.has(item.seq)) continue;
-      store.forgetCompanyMember(item.userId);
+      if (item.kind === "clear") store.forgetCompanyMember(item.userId);
+      else if (isKnownProjectGrantRole(item.role)) store.grantCompanyProject(item.projectId, item.userId, item.role);
       applied.add(item.seq);
     }
   }
@@ -3315,10 +3837,14 @@ export class MockTenantServer {
     };
   }
 
-  /** `Invitation` — without `issuedAt`, which is not on the wire. */
+  /**
+   * `Invitation` — without `issuedAt`, and since TAS-503 without the link's
+   * `token`, `acceptedBy`, `acceptedAt` and the grants' outcomes, none of
+   * which is on the wire.
+   */
   private wireInvitation(invitation: StoredInvitation): unknown {
-    const { issuedAt: _issued, version, projectGrants, ...rest } = invitation;
-    return { ...rest, projectGrants: projectGrants.map((grant) => ({ ...grant })), version: String(version) };
+    const { issuedAt: _issued, token: _token, acceptedBy: _by, acceptedAt: _at, version, projectGrants, ...rest } = invitation;
+    return { ...rest, projectGrants: projectGrants.map((grant) => ({ projectId: grant.projectId, role: grant.role })), version: String(version) };
   }
 
   /* ----------------------------------- the account's own credentials (TAS-527) */
@@ -4462,12 +4988,26 @@ export class MockTenantServer {
       store.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
       for (const account of Object.values(MOCK_COMPANIES_ACCOUNTS)) store.addCompaniesAccount(account);
       store.applyTenantSeed(TENANT_SEEDS[tenantId] ?? EMPTY_SEED);
+      // The accounts invitations created (TAS-503), so the people a company has are people this store knows.
+      for (const account of this.knownAccounts) store.adoptAccount(account);
       const accounts = this.readAccounts();
       for (const [userId, email] of Object.entries(accounts.emails)) store.overrideAccountEmail(userId, email);
       for (const userId of Object.keys(accounts.deleted)) store.tombstoneAccount(userId);
       this.stores.set(tenantId, store);
     }
     return store;
+  }
+
+  /**
+   * The accounts company invitations created (TAS-503), adopted by the account
+   * store and by every company store this page has built — on every load, so
+   * a sign-in after a reload or in another tab finds the person.
+   */
+  private applyAccounts(state: ServerState): void {
+    this.knownAccounts = state.accounts;
+    for (const store of [this.accountStore, ...this.stores.values()]) {
+      for (const account of state.accounts) store.adoptAccount(account);
+    }
   }
 
   private read<T>(run: (state: ServerState) => T): T {
@@ -4486,6 +5026,7 @@ export class MockTenantServer {
 
   private load(): ServerState {
     const state = this.stored();
+    this.applyAccounts(state);
     // Time and the hooks are read on every load (no timers): what changed is written back.
     if (this.evaluate(state)) this.save(state);
     // TAS-527: an address another tab confirmed is this page's stores' too.
@@ -4511,10 +5052,13 @@ export class MockTenantServer {
     }
     const seedAt = this.now();
     return {
-      v: 8,
+      v: 9,
       ...seedTenants(seedAt),
       activity: seedActivity(seedAt, (userId) => this.accountStore.accountProfile(userId)),
       lifetimeApplied: {},
+      accounts: [],
+      granted: [],
+      inviteReceipts: {},
       sessions: [],
       access: {},
       refresh: {},

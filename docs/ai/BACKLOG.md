@@ -5172,3 +5172,34 @@ Rulings in `docs/ai/reviews/TAS-529-*.md` (git-ignored); divergence in `API-DIVE
   (`deletedAccountIds()`). Comment only (release-reviewer, #140 merge, 2026-12-01).
 - **The company activity log names a deleted account as it was when each record was written.** Whether it should say
   «Deleted user» there is a product question tied to ask A125 (frontend-builder, #140 merge).
+
+### Left by TAS-503 pre-build (accepting a company invitation, B2B blueprint `758f8fc6`, 2026-11-20)
+
+From the api-contract-guard design and the art-director ruling (`docs/ai/reviews/TAS-503/`, git-ignored). Backend asks
+A127–A136 went to Jira as one comment on TAS-336 (comment 15107).
+
+- **«Invited by your team?» on the companies build's `/login`** — the Create account hint says «team», which §4.33 bans
+  in that build; suggested «Invited to a company? Use the link in your invitation email instead.» Ride with the next
+  pass on that card (TAS-467 is on it) (art-director note 3).
+- **No terms document** — the new-account checkbox agrees to plain text with no link (A136); add the link when a URL
+  exists; a release blocker for the flag, not for the build (art-director note 1).
+- **The new password is saved without a username** — the preview carries only the mask; the prefilled email on `/login`
+  after success softens it. Whether the preview may give the full address to the mailbox's owner is the backend's call
+  (art-director note 2, with A128).
+- **The sign-in prefill after a new account is empty against the real backend** until `Membership.email` is filled
+  (TAS-321, ask A19) (guard note 3).
+
+### Left by TAS-503 review (accepting a company invitation, build review of `565028f`, 2026-11-20)
+
+Non-blocking notes of the three roles (`docs/ai/reviews/TAS-503/`, git-ignored); the blockers and the cheap notes went
+into the fix round.
+
+- **No test pins the request id on an accept's unusable 200** (`webSession.ts` ~1223): dropping it leaves every test
+  green. In the N1 case of `webSession.test.ts`, answer the accept with `{status: 200, body: "x", requestId: "rid-bad"}`
+  and assert `apiErrorFacts(error).requestId` (api-contract-guard re-verdict, mutation M7).
+- **A flag-on build ahead of deployment shows the generic «could not be opened» card** on the static 404; `isUndeployedRoute`
+  (`src/api/errors.ts`) could say «not available yet» instead. Moot once the flag waits for the routes, as it must
+  (api-contract-guard N3).
+- **`AuthShell.tsx` (~123, ~126) holds the entrance only on an exact `/join`** — `/join/` skips the hold (the token itself
+  routes right since `isJoinPath`, #146 merge). Entrance animation only; use `isJoinPath` there too (frontend-builder,
+  2026-12-01).

@@ -17,7 +17,8 @@ import { ErrorNote } from "../components/ErrorNote";
 import { ProviderChoices } from "../components/ProviderChoices";
 import { useAuthMethods } from "../hooks/useAuthMethods";
 import { formatLockDeadline, lockedUntilOf } from "../lib/accountLock";
-import { COMPANIES_ROUTE, chooseCompanyRoute, refusedThisVisit, tenantsQueryOptions } from "../lib/companies";
+import { COMPANIES_ROUTE, JOIN_COMPANY_ROUTE, chooseCompanyRoute, refusedThisVisit, tenantsQueryOptions } from "../lib/companies";
+import { heldCompanyInvite, subscribeCompanyInvite } from "../lib/companyInviteLink";
 import type { Tenant } from "../api/tenants";
 import { displayNameProblem, trimDisplayName } from "../lib/displayName";
 import {
@@ -37,6 +38,8 @@ import {
   refusalLockDeadline,
   type ProviderRefusal,
 } from "./authText";
+import { accountReadyFromState, accountReadyNotice, signInToJoinNotice } from "./joinCompanyText";
+import type { JoinRouteState } from "./JoinCompanyScreen";
 import { SignupPanel } from "./SignupPanel";
 import { useSignup } from "./useSignup";
 import type { ScreenProps } from "./App";
@@ -150,6 +153,14 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const providers = companies ? [] : methods.providers;
   const signup = useSignup();
   const capturedToken = useSyncExternalStore(subscribeInviteToken, heldInviteToken);
+  // The companies build only (TAS-503, DESIGN.md §4.44): a sign-in that a
+  // company invitation sent here returns to `/join`, past the company step,
+  // and the card says what it is for — from the invitation held in memory,
+  // never from the address. Today's build reads none of it.
+  const fromJoin = companies !== null && from !== undefined && from.split(/[?#]/, 1)[0] === JOIN_COMPANY_ROUTE;
+  const heldJoin = useSyncExternalStore(subscribeCompanyInvite, heldCompanyInvite, heldCompanyInvite);
+  const joinPreview = fromJoin && heldJoin.preview?.status === "answered" ? heldJoin.preview.answer : null;
+  const [accountReady, setAccountReady] = useState(() => (companies !== null ? accountReadyFromState(redirect?.accountReady) : null));
   // The refusal a provider sign-in came back with (§4.31): read once from the
   // router state it travelled in, then this screen's own, and gone with the
   // next submit, provider press or tab change.
@@ -159,7 +170,8 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const [mode, setMode] = useState<AuthMode>(() =>
     providerRefusalFromState(redirect?.providerRefusal)?.tab === "signup" ? "signup" : initialMode,
   );
-  const [email, setEmail] = useState("");
+  // After a company invitation made the account (§4.44): its address, from the answer — never from the mask.
+  const [email, setEmail] = useState(() => accountReady?.email ?? "");
   const [password, setPassword] = useState("");
   const [typedToken, setTypedToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -198,6 +210,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const refusalRef = useRef<HTMLDivElement>(null);
   const signupClosedRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const newPasswordRef = useRef<HTMLInputElement>(null);
   const typedTokenRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -318,6 +331,14 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         : recovered
           ? RECOVERED_NOTICE
           : null;
+  // §4.44's two lines, the Sign in tab only, each tied to the field focus goes to.
+  const accountReadyText =
+    active === "signin" && accountReady ? accountReadyNotice(accountReady.company ?? joinPreview?.tenantName ?? "the company") : null;
+  const joinNotice =
+    active === "signin" && joinPreview?.invitedEmailMasked && joinPreview.tenantName
+      ? signInToJoinNotice(joinPreview.invitedEmailMasked, joinPreview.tenantName)
+      : null;
+  const prefilled = accountReady?.email != null;
   // It is about activating, and there is nothing to activate once the preview
   // has refused the link (§4.27): it goes with the form.
   // A `SIGNUP` link's own words, swapped in the same commit as the rest of them.
@@ -338,7 +359,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // «enter your invitation token» under Create account (TAS-467) asks for the
   // token's field — only that arrival, and only while there is one to type in.
   const [focusRequest, setFocusRequest] = useState<{
-    target: "notice" | "refusal" | "email" | "newPassword" | "token";
+    target: "notice" | "refusal" | "email" | "password" | "newPassword" | "token";
   } | null>(() => {
     const target = refusalShown
       ? "refusal"
@@ -346,11 +367,17 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         ? "notice"
         : activatedNotice
           ? "email"
-          : initialMode === "invite" && heldInviteToken()
-            ? "newPassword"
-            : initialMode === "invite" && redirect?.enterToken
-              ? "token"
-              : null;
+          : accountReadyText
+            ? prefilled
+              ? "password"
+              : "email"
+            : joinNotice
+              ? "email"
+              : initialMode === "invite" && heldInviteToken()
+                ? "newPassword"
+                : initialMode === "invite" && redirect?.enterToken
+                  ? "token"
+                  : null;
     return target ? { target } : null;
   });
   const [arrival, setArrival] = useState(location.key);
@@ -403,6 +430,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
     if (focusRequest?.target === "notice") noticeRef.current?.focus();
     else if (focusRequest?.target === "refusal") refusalRef.current?.focus();
     else if (focusRequest?.target === "email") emailRef.current?.focus();
+    else if (focusRequest?.target === "password") passwordRef.current?.focus();
     else if (focusRequest?.target === "newPassword") newPasswordRef.current?.focus();
     else if (focusRequest?.target === "token") typedTokenRef.current?.focus();
   }, [focusRequest]);
@@ -425,7 +453,13 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // arrival long past. The notice itself is this screen's state from here on,
   // and goes the way §4.27 and §4.31 say it goes. The remembered page stays in
   // the entry: it is where the next sign-in goes, reload or not (§5.1).
-  const stateToDrop = Boolean(redirect?.activated || redirect?.recovered || redirect?.providerRefusal || redirect?.enterToken);
+  const stateToDrop = Boolean(
+    redirect?.activated ||
+      redirect?.recovered ||
+      redirect?.providerRefusal ||
+      redirect?.enterToken ||
+      (companies && redirect?.accountReady),
+  );
   useEffect(() => {
     if (stateToDrop) {
       navigate(location.pathname, { replace: true, state: from ? ({ from } satisfies LoginRedirectState) : null });
@@ -436,6 +470,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
     setMode(next);
     setActivated(false);
     setRecovered(false);
+    setAccountReady(null);
     setProviderRefusal(null);
     setSignupClosed(null);
     // A shown password does not follow the reader to the other tab (§4.27).
@@ -467,7 +502,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   };
 
   const submit = useMutation({
-    mutationFn: async (): Promise<"signedIn" | "activated" | "adminCode" | { route: string } | { picker: string | null }> => {
+    mutationFn: async (): Promise<"signedIn" | "activated" | "adminCode" | "join" | { route: string } | { picker: string | null }> => {
       if (active === "signin") {
         // Today's build: `login` itself, as before. The companies build: the
         // account session, and a GLOBAL_ADMIN's emailed-code dead end (§4.33).
@@ -476,6 +511,14 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         if (!companies) {
           queryClient.setQueryData(["me"], await taskaApi.getCurrentUser());
           return "signedIn";
+        }
+        // Back to the invitation (TAS-503, §4.44): no company list, no
+        // `taska.lastCompany` — the account read for its session line, and a
+        // failed read is that screen's to word («signed in on this browser»).
+        if (fromJoin) {
+          const me = await taskaApi.getCurrentUser().catch(() => null);
+          if (me !== null) queryClient.setQueryData(["me"], me);
+          return "join";
         }
         // The account and the list side by side — two rounds after the
         // password, not three (api-contract-guard N3) — while the button still
@@ -519,6 +562,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
     onMutate: () => {
       setActivated(false);
       setRecovered(false);
+      setAccountReady(null);
       setProviderRefusal(null);
       setSignupClosed(null);
     },
@@ -533,6 +577,11 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         return;
       }
       if (outcome === "adminCode") return;
+      if (outcome === "join") {
+        // `replace`: Back does not land on the sign-in form of a session that exists. Focus on the heading (§4.44).
+        navigate(JOIN_COMPANY_ROUTE, { replace: true, state: { afterSignIn: true } satisfies JoinRouteState });
+        return;
+      }
       if (typeof outcome === "object") {
         // A company that has never opened continues in this card (TAS-501, §3).
         if ("route" in outcome) companies?.go(outcome.route, { replace: true, state: { continuedShell: true } });
@@ -548,7 +597,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
 
   const passwordRefused = active === "invite" && submit.isError && isPasswordRefusal(submit.error);
   const nameRefused = active === "invite" && submit.isError && isDisplayNameInvalid(submit.error);
-  const notice = expiredNotice ?? activatedNotice ?? foreignSessionNotice;
+  const notice = expiredNotice ?? activatedNotice ?? accountReadyText ?? joinNotice ?? foreignSessionNotice;
   // Where a provider flow comes back to (guard §4): the path the guard
   // remembered, or `/projects` — said explicitly.
   const returnTo = oauthReturnTo(redirect?.from);
@@ -659,7 +708,11 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
                 <label className="field">
                   <span>Email</span>
                   <input
-                    aria-describedby={activatedNotice ? noticeId : undefined}
+                    aria-describedby={
+                      notice !== null && (notice === activatedNotice || notice === joinNotice || (notice === accountReadyText && !prefilled))
+                        ? noticeId
+                        : undefined
+                    }
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     ref={emailRef}
@@ -677,9 +730,11 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
                   <label htmlFor={passwordId}>Password</label>
                   <div className="password-field">
                     <input
+                      aria-describedby={notice !== null && notice === accountReadyText && prefilled ? noticeId : undefined}
                       autoComplete="current-password"
                       id={passwordId}
                       onChange={(event) => setPassword(event.target.value)}
+                      ref={passwordRef}
                       placeholder="••••••••••"
                       type={showPassword ? "text" : "password"}
                       value={password}

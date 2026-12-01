@@ -78,7 +78,8 @@ describe("the seed's deleted account — Initech's HLP-3, after the cleanup", ()
     const { api } = await inCompany("anna@example.com", IN);
 
     expect(row(await members(api, IN), T)).toBeUndefined();
-    expect(seatsOf(await api.getTenantQuotas(IN))).toMatchObject({ used: 2n, reserved: 0n });
+    // The one reservation is TAS-503's seeded pending invitation for Ines — not the deleted account's.
+    expect(seatsOf(await api.getTenantQuotas(IN))).toMatchObject({ used: 2n, reserved: 1n });
     expect((await api.listMembers(MOCK_TENANT_PROJECT_IDS.initechHelpdesk)).map((member) => member.userId)).not.toContain(T);
     expect((await api.searchUsers({ query: "deleted" })).items).toEqual([]);
   });
@@ -178,7 +179,7 @@ describe("the deletedAccounts hook (Addendum 2)", () => {
       memberships?: Array<{ userId: string; tenantId: string; state: string }>;
       activity?: unknown[];
     };
-    expect(state.v).toBe(8);
+    expect(state.v).toBe(9);
     expect(Object.keys(state).sort()).toEqual(stateKeys);
     expect(state.memberships?.filter((item) => item.userId === sofia && item.state !== "REMOVED")).toEqual([]);
     // The company's activity log (TAS-524) keeps the name each record snapshotted when it was written (B8) — and the

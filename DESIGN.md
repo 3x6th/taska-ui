@@ -425,7 +425,8 @@ Slide-over — единственная поверхность с горизон
   `tk-pop var(--dur-enter)`, а из `/login` только меняют содержимое карточки. Переход между ними — смена содержимого той же
   карточки: оболочка не перемонтируется, второго входа нет. Переход `/login` → `/invite` по ссылке
   подсказки Create account (TAS-467) — продолжение той же карточки: `entrance="none"`, второго
-  входа нет.
+  входа нет. Так же входит приглашение в компанию `/join` (§4.44, TAS-503), когда оно — первый
+  маршрут оболочки; `/join` ↔ `/login` второго входа не даёт.
 
 ---
 
@@ -3866,6 +3867,263 @@ Member → Admin, Reactivate и Resend не спрашивают. Пока от�
 
 **Ключ создания** — §5.5 (обе сборки).
 
+### 4.44 Приглашение в компанию (TAS-503)
+Только сборка B2B. Решение art-director 2026-11-20 до сборки и после неё (ревью `565028f`), сведённое с api-contract-guard
+(`docs/ai/API-DIVERGENCE.md` «TAS-503»); где оркестратор свёл их расхождения — сказано на месте
+(«Свод»). Платформенное приглашение §4.27 (`/invite`, «Accept invite», «Activate») — другой экран и
+другие слова; эти две посадки не читаются как одна.
+
+**Ссылка и маршрут.** Письмо компании несёт `https://taska.ozero.dev/join?token=<t>` (A127). Клиент
+забирает `token` до монтирования роутера — на `/join`, `/join/` (301 Pages с сохранённым query) и в
+query внутри hash (`#/join?token=`), держит его **только в памяти** вместе с ответом preview и
+заменяет адрес на `/join` (`replaceState`). Платформенный захват `?token=` не меняется: после
+компании токена в адресе уже нет. `/join` — вне префикса компании (как `/login`, `/companies`), внутри
+`AuthShellFrame` рядом с `/login`, `/companies`, `/companies/new`; не под `RequireSession` и не под
+`RedirectSignedIn`. Перезагрузка теряет токен — это принято: preview ничего не тратит, ссылка из письма
+работает снова. Без флага B2B маршрута нет.
+
+**Оболочка.** §4.33: свечение, логотип, карточка 392 (max 90vw), сноска, тема; без табов, без
+`.invite-note`, без подвала «Signed in as / Log out». Вход — `tk-pop var(--dur-enter)`, когда `/join` —
+первый маршрут оболочки; `/join` ↔ `/login` — смена содержимого той же карточки, второго входа нет (§3).
+Заголовок документа — «{Company} — Taska» после ответа preview, иначе «Company invitation — Taska».
+
+**Анатомия рабочих состояний** (`.form-stack`, gap 13):
+- `h1.auth-title` «You're invited to join {Company}» (14/650 `--fg`, −0.015em, `overflow-wrap:anywhere`,
+  `tabIndex=-1`); имя без отдельного веса и цвета.
+- `p.auth-text` (13/400 `--fg`, lh 1.55, 6 под заголовком): «This invitation is for {invitedEmailMasked}
+  and expires {date}.» Маска печатается как пришла и ни с чем не сравнивается; `{date}` — `<time
+  dateTime={expiresAt}>`, `white-space:nowrap`, формат §4.37 («Nov 27, 14:32»; другой год — «Nov 27, 2027,
+  14:32»), местное время, без зоны, без «in N days», без таймера и цвета. «Истекло» клиент по
+  `expiresAt` не решает — решает сервер.
+- Строка сессии — только при сессии: 12.5/400 `--fg-2`, lh 1.55, `overflow-wrap:anywhere`, `margin:0`;
+  текст по состоянию.
+- Тело состояния.
+- `.auth-hint` (11.5 `--fg-2`, по центру): «Not your email address? Ask the person who invited you to
+  invite the right one.» — в трёх рабочих состояниях и в «чужом аккаунте»; не на отказах и не на успехе.
+
+**Какое состояние.** `requiresAccount` (A128, прочтение api-contract-guard): `true` — у приглашённого
+адреса уже есть аккаунт Taska (вход им); `false` — аккаунта нет (форма нового). Только строгий boolean:
+иное значение — preview непригоден («could not be opened», ниже), ветку клиент не угадывает. При
+`true` формы нового аккаунта нет никогда.
+
+**Preview в полёте.** Видны свечение и переключатель темы; ни логотипа, ни карточки, ни сноски;
+скрытый `role="status"` «Checking your invitation». Ждём preview и, при сессии, `/users/me` (любой
+исход). Ответили оба — карточка входит один раз, сразу в окончательном виде. Не ответили за 600 мс —
+карточка входит со строкой «Checking your invitation» (рецепт `.companies-loading`: 13/400 `--fg-2`, по
+центру, `role="status"`, margin 0), ответ заменяет её на месте — одно изменение размера, как в §4.33.
+Без скелетона, без спиннера, фокус не двигается. Preview — ровно один на приход (StrictMode и
+перемонтирование тоже), не запрос с перечитыванием на фокус.
+
+**Отказ preview** (имени компании в ответе нет — и в карточке нет). Выход — один `.auth-ghost` (32,
+по центру): «All companies» (→ `/companies`) при сессии, иначе «Sign in» (→ `/login`). На приходе — не
+живые и фокус не берут; ответ на «Try again» переносит фокус на `h1`.
+
+| Ответ | `h1` | Тело (`.auth-text`) |
+| --- | --- | --- |
+| 404 `RESOURCE_NOT_FOUND`, 401 (неизвестна, заменена resend, отозвана) | «This invitation link doesn't work» | «It was revoked, replaced by a newer email, or already accepted. If you already joined, the company is in your list; otherwise ask the person who invited you to invite you again.» Без сессии: «…If you already joined, sign in to open it; otherwise…» |
+| 409 `INVALID_STATE` (уже принята) | «This invitation was already accepted» | С сессией: «If you accepted it, the company is in your list.» Без: «If you accepted it, sign in to open the company.» |
+| 422 `INVITATION_EXPIRED` | «This invitation has expired» | «Ask the person who invited you to invite you again.» |
+| 400 `VALIDATION_FAILED` (форма токена) | «This invitation link is incomplete» | «Open it again from your invitation email. If your email app breaks the link, copy all of it into the address bar.» |
+| 403 `READ_ONLY` / `CAPABILITY_DISABLED` (мок preview так не отказывает, A133) | «This invitation can't be used right now» | «The company that sent it isn't taking new members right now. Your invitation isn't used up, so try again later.» |
+| 5xx, 408, 503, сеть, 2xx не 200 | «Company invitation» | `ErrorNote` «This invitation could not be checked.» + слова сервера + id; ниже secondary «Try again» во всю ширину, 39 (`.auth-retry`), в полёте «Checking». Неудачный повтор — `live="alert"`, перемонтируется на каждую попытку, фокус остаётся на Try again. |
+| 429 | «Company invitation» | `ErrorNote` «Too many attempts. Try again in {wait}.» ({wait} — §4.31) + Try again |
+| Неизвестный код, непригодный ответ | «Company invitation» | `ErrorNote` «This invitation could not be opened.» + слова сервера + id, без повтора |
+| Токена нет (перезагрузка, `/join` руками) | «Open your invitation link» | С сессией: «A company invitation opens from the link in its email. If you already accepted it, the company is in your list.» Без: «…If you already accepted it, sign in to open the company.» Поля токена нет — оно у `/invite` (§4.27). |
+
+**Аккаунт есть, вход выполнен.** Строка сессии: «You're signed in as {me.email}.»; `/users/me` отказал —
+«You're signed in on this browser.» Primary «Join company» (`.auth-submit`, 39), под ним ghost «Log out
+and switch account», затем подсказка. Совпадение адресов клиент не проверяет — решает сервер. Accept
+уходит с сессией аккаунта (не компании), из любой вкладки.
+
+**Аккаунт есть, входа нет.** Строки сессии нет. Primary «Sign in to join» и подсказка. Это `<button>`,
+не ссылка (токен — только в памяти этой вкладки): `navigate("/login", {state:{from:"/join"}})` с
+добавлением в историю — Back возвращает на `/join` с токеном. На `/login` в слоте `.auth-notice` над
+табами, только на табе Sign in: «Sign in as {invitedEmailMasked} to join {Company}.», связан с Email
+`aria-describedby`, фокус в Email. После входа — `/join` с заменой, мимо выбора компании и
+`taska.lastCompany`; состояние «вход выполнен», фокус на `h1`. Ничего не принимается без нажатия.
+
+**Аккаунта нет — новый.**
+- Строка сессии — только при чужой сессии: «You're signed in as {email}. The new account will be
+  separate — you'll sign in to it next.»; адрес не известен — «You're signed in on this browser. The new
+  account will be separate — you'll sign in to it next.» **Свод:** art-director предлагал выход до
+  отправки, как §4.27; принято прочтение api-contract-guard — запрос нового аккаунта идёт без учётных
+  данных, чужую сессию не несёт и не трогает, отказ оставляет читателя в ней; выход — на успехе, по
+  «Sign in» (ниже).
+- «Name»: `autoComplete="name"`, пусто на входе, maxLength 120; подсказка §4.27 «Shown to the people you
+  work with. You can change it later in Settings.»; проверка §5.9 — после первой правки или нажатия
+  (§4.31); уходит обрезанным как `displayName`. Длины — в кодовых точках.
+- «New password»: `type=password`, `autoComplete="new-password"`, maxLength 128, кнопка-глаз §4.27 (28,
+  «Show password», `aria-pressed`). Подсказка «At least 12 characters.» (минимум blueprint, не 8 из
+  §4.27). Меньше 12 по нажатию — ничего не уходит, `aria-invalid` и кромка `--danger`, подсказка та же,
+  фокус в поле. Отказ сервера по паролю — его фраза (§4.27).
+- Условия: родной checkbox 14, `accent-color:var(--accent)` (роль «активное», как радио §4.36; акцентом
+  экрана не считается). Цель — вся строка `label`: flex, gap 9, по центру, min-height 32 (44 при ≤820);
+  текст 12.5/400 lh 1.45 `--fg` «I agree to Taska's terms of service.» — простой текст, без ссылки (документа
+  нет, A136). Не отмечен по нажатию — ничего не уходит, `aria-invalid` на checkbox, фокус на него, под
+  строкой 11.5 `--fg-2` через `aria-describedby` «Agree to the terms to create your account.» (отступ 23 —
+  14 + 9 — под текстом метки; рецепт подсказки поля 11.5/1.4); уходит, как только отмечен.
+- Primary «Create account and join», не бледнеет; по нажатию фокус — на первую причину в порядке Name →
+  New password → условия. Поля Email нет: в preview только маска. Автофокуса на входе нет — клавиатура
+  телефона закрыла бы имя компании и адрес.
+
+**Accept в полёте.** Рецепт «в полёте» §4.1: `aria-disabled`, `cursor:progress`, без затемнения;
+подписи «Joining» / «Creating account». Enter и второе нажатие ничего не шлют; ghost тоже
+`aria-disabled`. Ни спиннера, ни оптимистичного успеха.
+
+**Повтор и ключ.** Ключ Idempotency-Key создаётся нажатием и живёт с точным телом запроса: им же
+уходят «Try again» после неподтверждённого ответа (сеть, 408, 5xx, 503, 2xx не 200, 401 на accept с
+сессией, если продление не получило ответа) и 429, и единственный повтор слоя сессии после 401. Новый
+ключ — после окончательного ответа (200, любой 4xx кроме 408, 429 и такого 401), после правки поля и
+после перезагрузки. Сам клиент не повторяет. Пока ответ не
+окончательный, поля нового аккаунта — read-only §4.3, checkbox `disabled`. Пароль не пишется ни в одно
+хранилище.
+
+**Чужой аккаунт** (вход выполнен, 422 `INVITATION_EMAIL_MISMATCH`). Слот строки сессии становится
+`ErrorNote` (`live="alert"`, перемонтируется на каждую попытку): «You're signed in as {email}, and this
+invitation is for another address, so you didn't join {Company}.» + id; `/users/me` отказал — «You're signed
+in on this browser, and this invitation is for another address, so you didn't join {Company}.» Слот primary,
+тот же бокс 39, —
+«Log out and switch account», фокус на нём (`focusVisible`); ghost — «All companies» (→ `/companies`,
+сессия не трогается). Primary: выход (в полёте «Logging out»), очистка кэша (токен и preview в памяти
+остаются), `/login` с `{from:"/join"}` и заметкой «аккаунт есть, входа нет». Иной 403 на accept с
+сессией (не `READ_ONLY`/`CAPABILITY_DISABLED`) — та же раскладка с фразой «Taska didn't let this account
+accept the invitation, so you didn't join {Company}. It may be for another email address.» + id. Никогда
+не успех и не «You joined».
+
+**Компания не принимает** (403 `READ_ONLY` или `CAPABILITY_DISABLED`). `ErrorNote` под primary,
+`live="alert"`, перемонтируется, id, без слов сервера; primary остаётся рабочим, фокус на нём, введённое
+сохраняется. Фраза — по `reasons`, если пришли (сервер может их не дать тому, кто ещё не участник; без
+них — общая фраза):
+- `PLATFORM_BLOCK` (при нескольких причинах — первой, порядок §4.35): «Taska has blocked {Company}, so no
+  one can join it right now. Your invitation isn't used up — it still expires {date}.»
+- `OWNER_PAUSE`: «{Company} is paused, so no one can join it right now. Your invitation isn't used up — it
+  still expires {date}.»
+- `PAYMENT_DISPUTE`: «A payment for {Company} is disputed, so no one can join it right now. Your
+  invitation isn't used up — it still expires {date}.»
+- без причин или иная (и `PENDING_FIRST_PAYMENT`): «{Company} can't take new members right now, so you
+  didn't join. Your invitation isn't used up — it still expires {date}.»
+Финансовый `READ_ONLY` (`PAYMENT_EXPIRED`, `OVER_QUOTA`) — не отказ: обычный успех без лишних слов;
+компания скажет о себе сама (§4.39).
+
+**Прочие отказы, оставляющие форму** — `ErrorNote` под primary, `live="alert"`:
+
+| Ответ | Текст |
+| --- | --- |
+| 400 `DISPLAY_NAME_INVALID` / нарушение по `displayName` | «Taska didn't accept this name.» + `aria-invalid`, фокус в Name |
+| 400 по паролю | фраза сервера |
+| 400 иное | «Taska didn't accept these details.» + id |
+| 429 | «Too many attempts. Try again in {wait}.» |
+| неподтверждённый ответ, аккаунт есть | «Taska couldn't confirm that you joined {Company}. Try again — it won't add you twice.» + слова сервера + id |
+| неподтверждённый ответ, новый аккаунт | «Taska couldn't confirm your account was created. Try again — it won't create a second one.» + слова сервера + id |
+| 401 на запрос нового аккаунта (адрес уже занят аккаунтом) | «A Taska account for this address already exists, so no new one was created. Sign in with it to join {Company}.» + id. Поля нового аккаунта уходят; карточка — раскладка «Аккаунт есть, входа нет» с этим `ErrorNote` под primary. При чужой сессии строка сессии — «You're signed in as {email}.» / «You're signed in on this browser.», primary — «Log out and switch account» (выход, в полёте «Logging out»); без сессии — «Sign in to join». Фокус на primary (`focusVisible`). Дальше `/login` push с `{from:"/join"}` и заметкой «Sign in as {invitedEmailMasked} to join {Company}.»; вкладка помнит, что у адреса есть аккаунт, и после входа показывает «Аккаунт есть, вход выполнен», фокус на `h1`. **Свод:** выход — по нажатию контрола «Log out…», не на ответ accept (art-director после сборки). |
+| 409 `IDEMPOTENCY_CONFLICT`, 422 иное, `QUOTA_EXCEEDED`, неизвестный | «You didn't join {Company}.» (неизвестный — + слова сервера) + id |
+| аккаунт вкладки сменился за время запроса (вход/выход в другой вкладке) | «Your account changed in another tab, so this tab can't confirm you joined {Company}.» + id; слот primary — «All companies» при сессии, иначе «Sign in». **Свод:** строка оркестратора на правило api-contract-guard R11; art-director проверяет на сборке. |
+
+401 на preview и на запрос нового аккаунта — отказ, не смерть сессии: ни продления, ни §5.1. 401 на
+accept с сессией — обычное правило слоя сессии; продление без ответа — «не подтверждено» (строка
+«неподтверждённый ответ, аккаунт есть»), тот же ключ (api-contract-guard B1 после сборки); если сессия
+аккаунта умерла — путь §5.1: `/login` с
+«Your session expired…» и `from:"/join"`, после входа — обратно на `/join` (токен в памяти). **Свод:**
+art-director предлагал включить `/join` в публичные маршруты (`onAuthRoute`) и падать в «входа нет» на
+месте; принято правило api-contract-guard — `/join` в этот набор не входит.
+
+**Окончательный отказ на accept** (истекло, уже принята, отозвана/неизвестна). Форма и кнопки уходят;
+на их месте карточка отказа preview для этого ответа, теперь с именем компании. Истекло и
+отозвана/неизвестна — тело начинается с «You didn't join {Company}.» («You didn't join {Company}. Ask the
+person who invited you to invite you again.»). Уже принята — без этого начала: 409 приходит и тому, кто
+уже вступил (ответ потерян и после входа ушёл новый ключ; принято в другой вкладке). С сессией: «If you
+accepted it, or you're already in {Company}, the company is in your list.» Без: «If you accepted it, or
+you're already in {Company}, sign in to open the company.» Фокус на `h1`, без живой области. Токен
+забыт.
+
+**Уже принята после перезагрузки.** Перезагрузка теряет токен — карточка «Open your invitation link»;
+ссылка из письма снова — ответ preview (409 — «already accepted»). Ответ accept потерян и читатель
+нажимает снова в той же вкладке — тот же ключ, сервер отдаёт прежний 200: успех. Второго членства и
+придуманного клиентом успеха нет никогда.
+
+**Успех** — только из 200 `InvitationAcceptance`. Токен и preview забыты; результат держится в памяти:
+Back/forward на `/join` в этой вкладке показывает успех, не форму.
+- `h1` «You joined {Company}» (`tabIndex=-1`, `overflow-wrap:anywhere`), фокус на нём, не живой.
+- Роль (`.auth-text`), описания §4.38: `MEMBER` — «You're a Member: you work in the projects you're
+  added to.»; `TENANT_ADMIN` — «You're an Admin: you manage members and invitations, and you're an admin
+  in every project.»; иная — «You joined as {ROLE}.»
+- Проекты (13/400 `--fg`, lh 1.55; только участнику, у Admin строки нет): одна роль — «You were added to
+  1 project as a Viewer.» / «You were added to {n} projects as a Member.»; смешанные — «You were added
+  to {n} projects: {a} as Admin, {b} as Member, {c} as Viewer.» (порядок Admin, Member, Viewer; нули не
+  пишутся; неизвестные роли в конце «{k} as {ROLE}»); оба списка пусты — «You're not in any projects
+  yet. A company admin can add you to them.» Массив не пришёл или не массив — строк проектов нет вовсе
+  (не «no projects»). Имён проектов нет и лишнего чтения нет (A132).
+- Пропуски — только участнику, как и строка выданных: у Admin (`TENANT_ADMIN`) нет ни строки выданных, ни
+  пропусков — он admin в каждом проекте (§4.38). `ul` без маркеров и отступа (`list-style:none;
+  padding-left:0`, по левому краю, как весь текст карточки), 12.5/400 `--fg-2`, lh 1.5, gap 4, строка на
+  причину по порядку: `PROJECT_REMOVED` —
+  «1 project from the invitation no longer exists.» / «{n} projects from the invitation no longer
+  exist.»; `PROJECT_UNAVAILABLE` — «1 project from the invitation isn't available right now.» / «{n}
+  projects … aren't available right now.»; `SENDER_PERMISSION_LOST` — «The person who invited you can no
+  longer add people to 1 project.» / «…to {n} projects.»; неизвестная — «1 project from the invitation
+  wasn't added ({REASON}).» / «{n} projects … weren't added ({REASON}).»; последним — «You weren't added
+  to {that project | those projects}. A company admin can add you later.» Нет выданных — пропуски стоят
+  без строки выданных. Ни `--danger`, ни `ErrorNote`: это факты успеха.
+- Дальше, с сессией: primary «Open company» → `/c/{membership.tenantId}/projects` с заменой, вход по
+  §5.1 (отказ там — §4.35/§4.37 как обычно); список компаний аккаунта перечитан на успехе — пикер и
+  переключатель уже видят компанию. Нет `tenantId` — «All companies».
+- Новый аккаунт (accept сессии не даёт): строка 12.5/400 `--fg-2` «Your account is ready. Sign in as
+  {membership.email} to open {Company}.» (адреса нет — «Your account is ready. Sign in with the invited
+  address to open {Company}.»); primary «Sign in»: при чужой сессии сначала выход (в полёте «Logging
+  out»), затем `/login` с заменой, Email заполнен из `membership.email` (из маски — никогда), фокус в
+  Password (без адреса — в Email), `.auth-notice` «Your account is ready. Sign in to open {Company}.»
+  связан с полем фокуса; после входа — `/c/{tenantId}/projects`. Без подсказки и ghost.
+
+**Слова.** «company», не tenant/workspace/organization/team (§4.33); роли компании «Owner», «Admin»,
+«Member» («a Member», «an Admin»); роли проекта «Admin», «Member», «Viewer» (§4.38). Существительное
+на `/join` и в заметке `/login` — «invitation»; «invite» — только глагол («invited», «invite you again»,
+«invite the right one»). Глагол читателя — «join» («Join company», «Sign in to join», «Create account and
+join», «You joined»); «accepted» — только состояние. Никогда «Accept invite», «Activate», табы — это
+§4.27. Контрол — «Log out…» (§4.16, §4.33), фразы — «signed in». «revoked» и «invite you again» —
+кнопки Revoke и Invite again админа (§4.38). «seat» приглашённому не показывается. Слова сервера — только
+у 5xx, неподтверждённых ответов и неизвестных кодов. В строках UI апостроф — ’ (U+2019); прямой ' в тексте этого раздела — запись,
+не глиф.
+
+**Клавиатура и фокус.** Порядок Tab: вход выполнен — Join company → Log out and switch account → тема;
+входа нет — Sign in to join → тема; новый — Name → New password → Show password → условия → Create
+account and join → тема; чужой аккаунт — Log out and switch account → All companies → тема; отказы —
+(Try again) → ghost → тема; успех — Open company или Sign in → тема; аккаунт есть после 401 — Log out and
+switch account / Sign in to join → (Copy request id) → тема. Где `ErrorNote` несёт id — его кнопка
+копирования в порядке DOM (у чужого аккаунта — перед primary). Enter в поле отправляет; Esc ничего не
+делает (страница, не диалог).
+
+| Событие | Фокус |
+| --- | --- |
+| первый экран вкладки | не двигается (§4.33) |
+| возврат на `/join` после входа | `h1` (исключение 4 §7), не primary: удержанный Enter из пароля не должен нажать Join (§4.32) |
+| Try again удался | `h1` |
+| Try again не удался | остаётся на Try again |
+| проверка формы | первая причина |
+| чужой аккаунт | новый primary |
+| отказ, оставляющий форму | нажатая кнопка |
+| окончательный отказ, успех | `h1` |
+| после «Log out and switch account» | Email на `/login` |
+| новый аккаунт → `/login` | Password (без адреса — Email) |
+
+Живые области: статус полёта — скрытый, polite; отказы на приходе — не живые; ответ на нажатие — `alert`
+только на фразе `ErrorNote`, перемонтируется на попытку; смены с фокусом на `h1` — не живые.
+
+**Движение.** Анимирован только вход карточки (`tk-pop var(--dur-enter)`, под reduced motion — 1 мс через
+токены §3; стартовый кадр 0.55, текст от входа не зависит). Смены содержимого, высоты, `ErrorNote` и
+подписей не анимируются, спиннеров нет. Не прыгает: первое появление карточки; ответ `/users/me`
+(ждётся, после не дорисовывается); подсказка Name и причина на её месте (§4.27); ошибка пароля —
+только кромка; смены «чужого аккаунта» — в тех же боксах 39 и 32; подписи в полёте (кнопки во всю
+ширину); `/join` ↔ `/login`.
+
+**Телефон и темы.** 390×844 — всё помещается. 320×568 — «вход выполнен», «чужой аккаунт» и успех
+помещаются; форма нового прокручивается на 56 (137 с именем в 120 символов) — принято под `safe
+center`, `/invite` прокручивается на 148. Заголовок и факты — всегда в первом кадре. Новых токенов нет;
+`--fg` на `--surface` 17.88 / 15.73, `--fg-2` 7.26 / 6.75; родной checkbox рисуется по `color-scheme`
+темы, его кромка на `--surface` ≥3:1 в обеих темах — мерит build review. Акцент — один primary состояния.
+Каждый текстовый узел ставит цвет явно. Рецепты — только существующие: `.auth-title`, `.auth-text`,
+`.field`, `.password-field`, `.auth-field-hint`, `.auth-submit`, `.auth-retry`, `.auth-ghost`,
+`.auth-hint`, `.auth-notice`, `ErrorNote`, `.companies-loading`.
+
 ### 4.46 Экспорт компании (TAS-505)
 Только сборка B2B. Решение art-director 2026-11-20 до сборки (`docs/ai/reviews/TAS-505/art-director-prebuild.md`), сведённое оркестратором с вердиктом api-contract-guard того же дня (`docs/ai/reviews/TAS-505/api-contract-guard-prebuild.md`, `docs/ai/API-DIVERGENCE.md` «TAS-505»). Из двух вариантов art-director взяты те, что выбрал контракт: экспорт запускает **каждый** участник (вариант A: D168/D169, access matrix; `x-policy` блюпринта говорит «только админы» — ask A180); **capabilities не читаются** (ответ компании не несёт `export.*`, guard B1) — ветки «экспорт выключен, известно заранее» нет; отказ читается сначала по `reasons`, потом по `code` (guard B5). Места, где оркестратор свёл два вердикта и текст отличается от ruling art-director, помечены «(сведение)». Числа — только сервера; прогресса нет (B3).
 
@@ -4057,7 +4315,7 @@ Safari 16.2) *новее* базы `dvh` (Chrome 108 / Safari 15.4) — брау
 
 **Компания — в адресе** (TAS-500, сборка B2B). Компания вкладки — та, что в адресе:
 `/c/{companyId}` — префикс, под которым живёт всё приложение, кроме `/login`, `/invite`,
-`/auth/callback`, `/companies`, `/forgot-password` и `/reset-password` (TAS-527), `/delete-account` и `/account-deleted` (TAS-508); внутренние `to="/projects"` остаются в нём (механизм —
+`/auth/callback`, `/companies`, `/join` (приглашение в компанию, §4.44), `/forgot-password` и `/reset-password` (TAS-527), `/delete-account` и `/account-deleted` (TAS-508); внутренние `to="/projects"` остаются в нём (механизм —
 `basename` роутера или равный ему). Settings и Company (§5.10) — тоже под префиксом: их чтения и записи идут с
 сессией компании (api-contract-guard §2: настройки уведомлений — свои у каждой компании), а сессия
 аккаунта данных не открывает. Гарантии, которые механизм обязан держать: короткая ссылка не
@@ -5985,6 +6243,7 @@ e2e). Другое значение останавливает dev-сервер,
 - **Открыто в TAS-524** (решение art-director 2026-11-05, до сборки): чипы фильтра и «+ Filter» раздела Activity — 28 на 390 (рецепт §5.8; `::before` до 44 перекрыл бы соседний ряд чипов, когда они переносятся); ссылка автора в строке журнала — 44 в высоту ниже 820 через `::before`, ширина — ширина имени; «Show more» и кнопки состояний — 44 своими рецептами; пункты полосы — 29, тот же долг, что у TAS-380 и TAS-522.
 - **Открыто в TAS-532** (решение art-director 2026-11-17, до сборки): фильтр-бар ниже 820 — ни одной цели 44: select'ы Type и Label 26, «All» 34.8×26, аватары 28, Issue types / Members / Manage labels 32, «Clear» 28, сегменты окна Done 24 с зоной 28. Select'ы и «All» (26) ниже и пола §1 — так было до TAS-532, не записывалось. Лечится псевдоэлементом по правилу пары всем баром сразу; при `row-gap:11` цели 44 соседних строк перекрываются на 1 — решать вместе с шагом строк; у `select` `::before` нет — долг TAS-158. Одинокая 44 у окна Done не ставится: это ровно тот разнобой, который правило пары запрещает.
 - **Открыто в TAS-467** (решение art-director 2026-11-20): ссылка «enter your invitation token» в подсказке Create account (§4.31) — 133.8×28 зоной `::before` вниз от текста на любой ширине: пол §1 держит, 44 на тач-ширинах нет. Ссылка стоит внутри предложения 11.5/1.45: зона ±14.5 легла бы на первую строку подсказки, вниз до 44 — на разделитель «or». Тот же долг и ниже пола — у «create an access token» в Connected apps (§5.9): 116.8×15, без зоны, раньше не записывался; чинится тем же `::before` вниз.
+- **Открыто в TAS-503** (решение art-director 2026-11-20, до сборки): на `/join` (§4.44) primary 39, ghost «Log out and switch account», «All companies» и «Sign in» — 32, кнопка-глаз — 28 на 390; тот же долг, псевдоэлемент и правило пары, что у TAS-426, TAS-500 и TAS-501. Строка условий нового аккаунта — 44 при ≤ 820 (цель — весь `label`, не квадрат 14), долга нет.
 - Поповер уведомлений: `aria-expanded` на триггере, счётчик непрочитанных в `aria-label`.
 - Иконки-кнопки без текста — обязателен `aria-label`.
 - Drag & drop дублируется кнопками переходов (клавиатурный путь).

@@ -39,6 +39,14 @@ export interface LoginRedirectState {
    * `activated`.
    */
   enterToken?: boolean;
+  /**
+   * The companies build only (TAS-503, DESIGN.md §4.44): a company invitation
+   * just created this account, which holds no session yet — `/login` says so,
+   * fills Email from the answer's `membership.email` when there is one, and
+   * puts focus in Password. Read once, then taken out of the history entry
+   * like `activated`.
+   */
+  accountReady?: { company: string | null; email: string | null };
 }
 
 /** Where a signed-in user goes when nothing more specific was requested. */

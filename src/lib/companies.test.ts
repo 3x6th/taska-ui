@@ -7,6 +7,7 @@ import {
   companyRoute,
   documentTitleFor,
   inCompanyRest,
+  isJoinPath,
   isOutsideCompanies,
   orderTenants,
   restrictedSearchText,
@@ -40,6 +41,12 @@ describe("the company in the address (DESIGN.md §5.1)", () => {
     // TAS-527: the two pages of a password reset.
     for (const path of ["/forgot-password", "/reset-password", "/reset-password?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
     expect(inCompanyRest("/reset-password")).toBeNull();
+    // TAS-503: a company invitation's landing.
+    for (const path of ["/join", "/join?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
+    expect(inCompanyRest("/join")).toBeNull();
+    // The landing itself, with its trailing slash too — never a neighbour (release-reviewer N2).
+    for (const path of ["/join", "/join/"]) expect(isJoinPath(path)).toBe(true);
+    for (const path of ["/joinx", "/join/x", "/c/n/join", "/invite", ""]) expect(isJoinPath(path)).toBe(false);
     for (const path of ["/projects", "/c/x/login", "/loginx"]) expect(isOutsideCompanies(path)).toBe(false);
     expect(inCompanyRest("/")).toBe("/projects");
     expect(inCompanyRest("/projects/p/issues/i")).toBe("/projects/p/issues/i");

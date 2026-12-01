@@ -60,6 +60,18 @@ import {
   type Export,
 } from "./tenantExports";
 import {
+  UnconfirmedInvitationAnswerError,
+  UnusableInvitationAnswerError,
+  acceptTenantInvitationBody,
+  toTenantInvitationAcceptance,
+  toTenantInvitationPreview,
+  type AcceptTenantInvitationBody,
+  type AcceptTenantInvitationInput,
+  type InvitationAnswer,
+  type TenantInvitationAcceptance,
+  type TenantInvitationPreview,
+} from "./tenantInvitations";
+import {
   toInvitation,
   toInvitationPage,
   toMembership,
@@ -314,6 +326,21 @@ export interface B2bTransport {
    * sorted and de-duplicated (`activitySearch`).
    */
   listTenantActivity(bearer: string | null, tenantId: string, params: ListTenantActivityParams, signal: AbortSignal): Promise<unknown>;
+
+  /*
+   * Accepting a company invitation (TAS-503): both public (`security: []`),
+   * both with an `Idempotency-Key`. The status comes back beside the body,
+   * because only a 200 is an answer (ask A135).
+   */
+
+  /** `POST /tenant-invitations/preview` `{token}`, never with a credential. */
+  previewTenantInvitation(token: string, idempotencyKey: string, signal: AbortSignal): Promise<InvitationAnswer>;
+  /**
+   * `POST /tenant-invitations/accept` with the body exactly as given — the
+   * account's WEB_GLOBAL for an existing identity, `null` (no Authorization)
+   * for a new one.
+   */
+  acceptTenantInvitation(bearer: string | null, body: AcceptTenantInvitationBody, idempotencyKey: string): Promise<InvitationAnswer>;
 }
 
 /** `AccessSession` as this layer reads it: the four strings it needs, `tenantId` only on a company session. */
@@ -1524,6 +1551,78 @@ export class WebSessionClient {
     if (tenant === null) throw new Error("The answer held no company.");
     this.learnTenant(tenant);
     return tenant;
+  }
+
+  /* ------------------------------------- accepting a company invitation (TAS-503) */
+
+  /*
+   * api-contract-guard's pre-build verdict Q4, Q5 and Q7: the preview always
+   * with no credential and a fresh key; the accept with the account session
+   * for an existing identity — from any tab, never the tab's company session —
+   * and with none for a new one. Only a 200 is an answer for either.
+   */
+
+  /**
+   * The last preview's company name, with the token it was for, so a 200 for
+   * that token can teach the tab the company's name before its list is read
+   * again (guard note 2). One entry, dropped on that 200.
+   */
+  private lastPreview: { token: string; tenantName: string } | null = null;
+
+  /** `POST /tenant-invitations/preview`: no credential (`call("none")`), a fresh key per send, 200 only. */
+  async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
+    const answer = await this.call("none", (_bearer, signal) => this.transport.previewTenantInvitation(token, this.newKey(), signal));
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
+    const preview = toTenantInvitationPreview(answer.body);
+    if (preview === null) throw new UnusableInvitationAnswerError(answer.requestId);
+    this.lastPreview = preview.tenantName === null ? null : { token, tenantName: preview.tenantName };
+    return preview;
+  }
+
+  /**
+   * `POST /tenant-invitations/accept`. A new identity goes with no credential
+   * (`call("none")`): a foreign session on the browser is not sent, and its 401
+   * is this request's refusal. An existing identity goes with WEB_GLOBAL
+   * through `withAccount`, under the account epoch as `createTenant` does: a
+   * 401 rotates the account family once and sends the same key and body again;
+   * a refused rotation signs every tab out and answers `WorkspaceClosedError`,
+   * as does a sign-out or another account while the request was out.
+   */
+  async acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    const body = acceptTenantInvitationBody(input);
+    if (input.kind === "new") {
+      const created = this.invitationAcceptance(
+        await this.call("none", () => this.transport.acceptTenantInvitation(null, body, idempotencyKey)),
+      );
+      // The new account is not this tab's: nothing is learnt for the session it holds.
+      if (this.lastPreview?.token === input.token) this.lastPreview = null;
+      return created;
+    }
+    const epoch = this.accountEpoch;
+    let answer: InvitationAnswer;
+    try {
+      answer = await this.withAccount((bearer) => this.transport.acceptTenantInvitation(bearer, body, idempotencyKey));
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+      if (error instanceof AccountGone) {
+        if (error.refused) this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      throw error;
+    }
+    if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+    const acceptance = this.invitationAcceptance(answer);
+    const tenantId = acceptance.membership?.tenantId ?? null;
+    if (tenantId !== null && this.lastPreview?.token === input.token) this.names.set(tenantId, this.lastPreview.tenantName);
+    if (this.lastPreview?.token === input.token) this.lastPreview = null;
+    return acceptance;
+  }
+
+  private invitationAcceptance(answer: InvitationAnswer): TenantInvitationAcceptance {
+    if (answer.status !== 200) throw new UnconfirmedInvitationAnswerError(answer.status, answer.requestId);
+    const acceptance = toTenantInvitationAcceptance(answer.body);
+    if (acceptance === null) throw new UnusableInvitationAnswerError(answer.requestId);
+    return acceptance;
   }
 
   /**

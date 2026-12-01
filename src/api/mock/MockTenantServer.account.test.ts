@@ -49,7 +49,7 @@ async function signedIn(api: TaskaApi, email = "anna@example.com", password = "m
 }
 
 describe("the five routes are routed and keep their own keys (F6)", () => {
-  it("each is the session layer's, and the server's record is untouched by them (v8 since TAS-529)", async () => {
+  it("each is the session layer's, and the server's record is untouched by them (v9 since TAS-503's merge train)", async () => {
     for (const name of [
       "requestPasswordRecovery",
       "completePasswordRecovery",
@@ -60,7 +60,7 @@ describe("the five routes are routed and keep their own keys (F6)", () => {
     ] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v8");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v9");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
     expect(MOCK_MAILBOX_KEY).toBe("taska.mockMailbox.v1");
   });

@@ -13435,3 +13435,131 @@ a.auth-ghost,
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+/* ===================================================================
+   A company invitation (TAS-503, DESIGN.md §4.44, the companies build only):
+   `/join` in the sign-in card's shell. Only the existing recipes —
+   `.auth-title`, `.auth-text`, `.field`, `.password-field`,
+   `.auth-field-hint`, `.auth-submit`, `.auth-retry`, `.auth-ghost`,
+   `.auth-hint`, `ErrorNote`, `.companies-loading` — and these few rules that
+   place them. Tokens only; no new colour, every text node's colour stated.
+   =================================================================== */
+
+/* «Preview в полёте»: the card's first entrance held back — hidden and not
+   animating — until the answers are in or 600 ms have passed. Taking
+   `is-held` off applies the entrance, which then starts (tk-pop from 0.55,
+   so nothing waits on it to be read); reduced motion collapses it through
+   `--dur-enter`. The glow and the theme toggle are outside the wrap. */
+.auth-card-wrap.is-held {
+  visibility: hidden;
+  animation: none;
+}
+
+/* The hidden «Checking your invitation» status inside the held card: kept in
+   the accessibility tree by its own visibility (a child may be visible inside
+   a hidden parent), and clipped by `.visually-hidden`. */
+.auth-card-wrap.is-held .join-held-status {
+  visibility: visible;
+}
+
+/* The card's line while the answers are late: `.companies-loading`, margin 0. */
+.companies-loading.join-loading {
+  margin: 0;
+}
+
+/* The session line, and a new account's line on the success: 12.5/400 `--fg-2`. */
+.join-session {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* The expiry never breaks between «Nov» and «27». */
+.join-date {
+  white-space: nowrap;
+}
+
+/* The granted projects as counts: 13/400 `--fg`. */
+.join-projects {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+
+/* The skipped ones, one item per reason: 12.5/400 `--fg-2`, gap 4 — facts of
+   a success, so no `--danger` and no `ErrorNote`. Plain lines, flush left like
+   the rest of the card: a bullet would make the closing sentence read as one
+   more reason (art-director N3). */
+.join-skipped {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.join-skipped li {
+  color: var(--fg-2);
+}
+
+/* The terms: a native checkbox 14 in the accent's «active» role, the whole
+   label row the target — 32 high, 44 on touch widths (§7). */
+.join-terms {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.join-terms input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.join-terms input:disabled {
+  cursor: default;
+}
+
+.join-terms span {
+  color: var(--fg);
+}
+
+/* «Agree to the terms…» under the row, as a field's hint sits under its field
+   — hung under the label's text, past the checkbox and the gap (14 + 9), so
+   at the 44 row of touch widths it still reads as the row's (art-director N2). */
+.join-terms-required {
+  margin-top: -9px;
+  padding-left: 23px;
+}
+
+/* §4.3's read-only field while an attempt's answer is not definite: no fill,
+   a quiet edge, and §7's global ring on focus rather than the accent frame. */
+.join-company .field input:read-only {
+  border-color: var(--border);
+  background: transparent;
+  cursor: default;
+}
+
+@media (max-width: 820px) {
+  .join-terms {
+    min-height: 44px;
+  }
+}

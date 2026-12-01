@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../test/memoryStorage";
 import { WorkspaceClosedError, apiErrorFacts, refusalReasons } from "./errors";
+import { UnconfirmedInvitationAnswerError, UnusableInvitationAnswerError } from "./tenantInvitations";
 import { LAST_COMPANY_KEY } from "../lib/lastCompany";
 import {
   LEGACY_ACCESS_TOKEN_KEY,
@@ -172,6 +173,21 @@ function fakeTransport() {
     // TAS-524.
     listTenantActivity: vi.fn<B2bTransport["listTenantActivity"]>(async (_bearer, tenantId) => ({
       items: [{ id: "record-1", tenantId, createdAt: "2026-11-05T10:00:00Z", actor: { userId: USER, platformAdmin: false }, kind: "TENANT_PAUSED", target: { type: "TENANT", id: tenantId }, outcome: "SUCCEEDED" }],
+    })),
+    // TAS-503.
+    previewTenantInvitation: vi.fn<B2bTransport["previewTenantInvitation"]>(async () => ({
+      status: 200,
+      body: { tenantName: "Northwind", invitedEmailMasked: "a•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true },
+      requestId: "rid-preview",
+    })),
+    acceptTenantInvitation: vi.fn<B2bTransport["acceptTenantInvitation"]>(async () => ({
+      status: 200,
+      body: {
+        membership: { id: "m-9", tenantId: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01", userId: USER, role: "MEMBER", state: "ACTIVE", isOwner: false, version: "1" },
+        grantedProjects: [],
+        skippedProjects: [],
+      },
+      requestId: "rid-accept",
     })),
   };
 }
@@ -2004,5 +2020,21 @@ describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
     await client.leaveCompany();
     await expect(left).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect((heard as AbortSignal | null)?.aborted).toBe(true);
+  });
+});
+
+describe("a company invitation's answers that are not one (TAS-503, api-contract-guard N1)", () => {
+  it("carry the answer's request id on the client-side error, with no status, code or words", async () => {
+    const { client, transport } = openTab({ local: new MemoryStorage() });
+    transport.previewTenantInvitation.mockResolvedValueOnce({ status: 200, body: { requiresAccount: "yes" }, requestId: "rid-unusable" });
+    const unusable = await client.previewTenantInvitation("t".repeat(43)).catch((error: unknown) => error);
+    expect(unusable).toBeInstanceOf(UnusableInvitationAnswerError);
+    expect(apiErrorFacts(unusable)).toEqual({ message: null, requestId: "rid-unusable", status: null, code: null, details: null });
+    transport.acceptTenantInvitation.mockResolvedValueOnce({ status: 202, body: {}, requestId: "rid-202" });
+    const unconfirmed = await client
+      .acceptTenantInvitation({ kind: "new", token: "t".repeat(43), displayName: "Kai", password: "a long enough password" }, crypto.randomUUID())
+      .catch((error: unknown) => error);
+    expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
+    expect(apiErrorFacts(unconfirmed).requestId).toBe("rid-202");
   });
 });

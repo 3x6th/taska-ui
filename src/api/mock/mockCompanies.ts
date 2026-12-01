@@ -132,6 +132,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // TAS-524: the company's log (proposed on TAS-523), with the tab's company
   // session, picked by the session layer as for the REST leg.
   listTenantActivity: "session",
+  // TAS-503: the session layer picks their credentials, as for the REST leg —
+  // none for the preview and a new identity, the account's for an existing one.
+  previewTenantInvitation: "session",
+  acceptTenantInvitation: "session",
   getMeta: "account",
   listProjects: "tenant-read",
   createProject: "tenant-write",
@@ -288,6 +292,8 @@ type SessionMethods = Pick<
   | "getTenantExport"
   | "downloadTenantExport"
   | "listTenantActivity"
+  | "previewTenantInvitation"
+  | "acceptTenantInvitation"
 >;
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -382,6 +388,8 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),
     downloadTenantExport: (tenantId, exportId, options) => web.downloadTenantExport(tenantId, exportId, options),
     listTenantActivity: (tenantId, params) => web.listTenantActivity(tenantId, params),
+    previewTenantInvitation: (token) => web.previewTenantInvitation(token),
+    acceptTenantInvitation: (input, key) => web.acceptTenantInvitation(input, key),
   };
 
   const api: Record<string, unknown> = {};

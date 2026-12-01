@@ -130,6 +130,7 @@ import type {
 } from "../tenantMembers";
 import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
 import type {
   AccessToken,
@@ -1702,6 +1703,20 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("listTenantActivity").listTenantActivity(tenantId, params);
   }
 
+  /*
+   * Accepting a company invitation (TAS-503): the session layer picks each
+   * one's credential — none for the preview and for a new identity, the
+   * account's for an existing one. Today's build: no request.
+   */
+
+  async previewTenantInvitation(token: string): Promise<TenantInvitationPreview> {
+    return this.companies("previewTenantInvitation").previewTenantInvitation(token);
+  }
+
+  async acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance> {
+    return this.companies("acceptTenantInvitation").acceptTenantInvitation(input, idempotencyKey);
+  }
+
   /** The session layer, or the refusal today's build gives a company operation — without a request. */
   private companies(operation: string): WebSessionClient {
     if (this.web === null) throw new TenancyUnavailableError(operation);
@@ -1932,6 +1947,26 @@ export class RestTaskaApi implements TaskaApi {
       // (sorted, de-duplicated), `cursor`, in that order.
       listTenantActivity: (bearer, tenantId, params, signal) =>
         send(`${tenantPath(tenantId)}/activity${this.query(activitySearch(params))}`, {}, bearer, signal),
+      // TAS-503. Both public (`security: []`); the status comes back beside the
+      // body — only a 200 is an answer. The accept's body is the session
+      // layer's, sent as given: `{token}`, or the four fields of a new identity.
+      previewTenantInvitation: async (token, idempotencyKey, signal) => {
+        const { status, data, requestId } = await this.transmit<unknown>(
+          "/tenant-invitations/preview",
+          { method: "POST", body: { token }, headers: key(idempotencyKey) },
+          null,
+          signal,
+        );
+        return { status, body: data, requestId };
+      },
+      acceptTenantInvitation: async (bearer, body, idempotencyKey) => {
+        const { status, data, requestId } = await this.transmit<unknown>(
+          "/tenant-invitations/accept",
+          { method: "POST", body, headers: key(idempotencyKey) },
+          bearer,
+        );
+        return { status, body: data, requestId };
+      },
     };
   }
 
@@ -4282,7 +4317,7 @@ export class RestTaskaApi implements TaskaApi {
     options: RequestOptions,
     bearer: string | null,
     signal?: AbortSignal,
-  ): Promise<{ status: number; data: T }> {
+  ): Promise<{ status: number; data: T; requestId: string | null }> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
@@ -4302,16 +4337,19 @@ export class RestTaskaApi implements TaskaApi {
    * read (api-contract-guard B6): the gateway's `{code, message, details}`, its
    * older nested `error`, and the blueprint's `Problem` — `message ?? title`,
    * the request id from the header, then the body, then the nested `error`,
-   * and the Problem's `reasons` and `violations` when it carried them.
+   * and the Problem's `reasons` and `violations` when it carried them. An
+   * answer's own `X-Request-Id` comes back beside it (TAS-503: the company
+   * invitation's 2xx that is not an answer names it); every other caller
+   * ignores it.
    */
-  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T }> {
+  private async readAnswer<T>(response: Response): Promise<{ status: number; data: T; requestId: string | null }> {
     if (response.status === 204) {
-      return { status: 204, data: undefined as T };
+      return { status: 204, data: undefined as T, requestId: response.headers.get("X-Request-Id") };
     }
 
     const data = (await response.json().catch(() => undefined)) as T | ApiErrorBody | undefined;
     if (!response.ok) throw refusalOf(response, data);
-    return { status: response.status, data: data as T };
+    return { status: response.status, data: data as T, requestId: response.headers.get("X-Request-Id") };
   }
 
   /**

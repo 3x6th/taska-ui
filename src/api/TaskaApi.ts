@@ -26,6 +26,7 @@ import type {
   QuotaSnapshot,
 } from "./tenantMembers";
 import type { CompanyActivityPage, ListTenantActivityParams } from "./tenantActivity";
+import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "./tenantInvitations";
 import type {
   AccessTokenList,
   ConnectedApps,
@@ -1884,6 +1885,42 @@ export interface TaskaApi {
     idempotencyKey: string,
     options?: DeleteAccountOptions,
   ): Promise<AccountDeletionOperation | null>;
+
+  /*
+   * Accepting a company invitation (TAS-503), on the B2B blueprint's two public
+   * routes — neither on the stand (docs/ai/API-DIVERGENCE.md «TAS-503»). Today's
+   * build refuses both without a request (`TenancyUnavailableError`).
+   */
+
+  /**
+   * `POST /tenant-invitations/preview` `{token}` — **always with no
+   * credential**, signed in or not and from inside a company too:
+   * `requiresAccount` describes the invited address, not the session
+   * (api-contract-guard Q4). A fresh `Idempotency-Key` per send; nothing is
+   * spent. Only a 200 is an answer — another 2xx rejects
+   * `UnconfirmedInvitationAnswerError`, a 200 without a boolean
+   * `requiresAccount` `UnusableInvitationAnswerError`. Its 401 is a refusal of
+   * the link and never a session's death: no refresh, no `onSessionExpired`.
+   * Refusals the UI reads (the blueprint names only the expiry, ask A129): 400
+   * `VALIDATION_FAILED` (the token's shape), 401 / 404 `RESOURCE_NOT_FOUND`
+   * (unknown, replaced by a resend, revoked), 409 `INVALID_STATE` (accepted),
+   * 422 `INVITATION_EXPIRED`, 429, 503.
+   */
+  previewTenantInvitation(token: string): Promise<TenantInvitationPreview>;
+  /**
+   * `POST /tenant-invitations/accept` with the caller's `Idempotency-Key`, the
+   * same on every retry of one press, and the body exactly
+   * (`acceptTenantInvitationBody`). `existing`: the **account session**
+   * (WEB_GLOBAL), never the tab's company session, guarded by the account
+   * epoch as `createTenant` is — a sign-out or another account meanwhile
+   * answers `WorkspaceClosedError` — and a 401 rotates the account family once
+   * and sends the same key and body again. `new`: no credential, so a foreign
+   * session is neither sent nor touched, and a 401 is that request's refusal
+   * (an account exists for the address), never a session's death. 200 only
+   * (another 2xx: `UnconfirmedInvitationAnswerError`). The answer carries no
+   * session: a new identity signs in afterwards like anybody else.
+   */
+  acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance>;
 
   /**
    * `GET /meta` — the enum dictionaries (backend TAS-217), read once per
