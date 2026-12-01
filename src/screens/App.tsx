@@ -16,6 +16,7 @@ import { useTheme } from "../hooks/useTheme";
 import { ACCOUNT_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed, isJoinPath } from "../lib/companies";
 import { holdCompanyInviteToken } from "../lib/companyInviteLink";
 import { CONNECT_ROUTE, forgetConnectRequest } from "../lib/connectRequest";
+import { forgetSubscriptionIntents } from "./company/companyPlanChange";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { refreshAccountReads } from "../lib/accountChange";
 import {
@@ -115,8 +116,10 @@ export function App() {
     mutationFn: () => taskaApi.logout(),
     onSuccess: () => {
       queryClient.clear();
-      // Known only until the account signs out (DESIGN.md §4.36, TAS-501).
+      // Known only until the account signs out (DESIGN.md §4.36, TAS-501) — and
+      // the subscription commands' keys and pending change with it (TAS-515).
       forgetFreeUsed();
+      forgetSubscriptionIntents();
       // Nor does a lost deletion of the account outlive it (TAS-508).
       forgetAccountDeletion();
       // An app's request to choose a company goes with a deliberate sign-out
@@ -204,6 +207,7 @@ export function App() {
       // Cached answers belong to a session that no longer exists.
       queryClient.clear();
       forgetFreeUsed();
+      forgetSubscriptionIntents();
       navigate("/login", { replace: true, state: { from, expired: true } satisfies LoginRedirectState });
     };
     const offExpired = taskaApi.onSessionExpired(() => {

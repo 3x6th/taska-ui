@@ -118,12 +118,13 @@ describe("the fixtures (§7)", () => {
       expect(tenant).not.toHaveProperty("entitlementVersion");
       expect(tenant).not.toHaveProperty("quotaBreach");
     }
-    // v12 since TAS-513's merge onto every companies story (the invoices, their checkouts and payments);
-    // v11 was TAS-544's (the approvals of apps' connections for one company), v10 TAS-509's (the
+    // v13 since TAS-515's merge onto every companies story (the subscription commands' receipts;
+    // no announced change on Umbrella); v12 was TAS-513's (the invoices, their checkouts and payments),
+    // v11 TAS-544's (the approvals of apps' connections for one company), v10 TAS-509's (the
     // account's tokens and connections), v9 TAS-503's (the invitations' links, the accounts they
     // create), v8 TAS-529's (the deleted account's REMOVED Initech membership), v7 TAS-508's (Pied
     // Piper and its two members).
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(12);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(13);
   });
 
   it("keeps TAS-500's directory: Northwind's ACTIVE people are Anna, Sofia and Tom", async () => {
