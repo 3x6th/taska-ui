@@ -4881,7 +4881,7 @@ Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
   2026-10-27, true as history). The stand answered `{"signupEnabled":true,"providers":[]}` on 2026-11-20
   (`7dad4ba6-a978-44e8-a339-6671b997ddb8`); TAS-467 fixed only the e2e and mock-fixture comments it touched
   (frontend-builder).
-- **`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load** in the
+- ~~**`SettingsCompanySection.test.tsx` «the 200 keeps the modal in flight…» flaked once under load**~~ — the same flake as the struck line above, fixed in TAS-537 (now `src/screens/company/CompanyGeneralSection.test.tsx:585`); in the
   TAS-467 gate (2026-11-20, an art-director run beside it): `routeState` was `null` at line 585. 36/36 three
   times alone, 3192/3192 in the full unit re-run. Watch for a repeat.
 - **Three TAS-467 paths no test pins** (release-reviewer N2): the held-link guard in LoginScreen's in-place
@@ -4915,7 +4915,7 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
 `docs/ai/B2B-ASKS.md`). Each line waits for the switch-on pass unless it says otherwise.
 
 - **`Tenant.membership` is not read.** listTenants and a member's getTenant carry it (A1, A26 answered), but rename,
-  pause, resume, cancel and transfer answer without it, and `applyTenant` (`SettingsCompanySection.tsx`) and
+  pause, resume, cancel and transfer answer without it, and `applyTenant` (`src/screens/company/CompanyGeneralSection.tsx`) and
   `learnTenant` (`webSession.ts`) replace the cached company wholesale — reading it first needs a merge rule that keeps
   the row's membership. Then General and Plan can gate on `membership.isOwner` instead of `/users/me`, which removes
   «A failed `/users/me` on Plan» above; drawing the role in the picker is art-director's call (guard C, N2).
@@ -4930,7 +4930,7 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
   `INVALID_STATE` where `requireWorking` answers 409 `PAYMENT_PENDING` with `PENDING_FIRST_PAYMENT`; rename's 400 still
   carries `violations`; credential refusals answer `TENANT_MISMATCH` / `MEMBERSHIP_INACTIVE` where trusted-mode develop
   answers 403 `SCOPE_DENIED` (A127); pause's 422 `CONFIRMATION_REQUIRED`, 401 `TOKEN_REVOKED` and 503
-  `POLICY_NOT_CONFIGURED` are not modelled. `SettingsCompanySection.test.tsx` still drives resume-under-block with the
+  `POLICY_NOT_CONFIGURED` are not modelled. `src/screens/company/CompanyGeneralSection.test.tsx` still drives resume-under-block with the
   blueprint's `READ_ONLY` shape (develop's shape is covered in `companyGeneralText.test.ts`).
 - **Ask numbering:** two different asks carry «A17» (TAS-310 comment 14150, creation rate limit; TAS-312 comment 14154,
   the one the record means); A28 and A105 exist only in branch docs (TAS-524, TAS-527), never in Jira; A117–A119 were
