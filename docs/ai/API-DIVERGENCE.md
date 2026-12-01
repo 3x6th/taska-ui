@@ -2556,8 +2556,9 @@ Read at develop `d2d9a55d` (2026-11-30). The blueprint has no profile or avatar 
 four write routes are today's, already global to the account, and deployed (no-token probes:
 `PATCH /users/me` 401 `6c577c0c-6a40-4d12-bbdf-f3d3d7e3ed88`, upload-url 401
 `1de0c60c-b1ff-4a5e-b656-9b30861d87da`, confirm 401 `8ff9e4c2-a377-4120-b2b7-400ab1699a92`,
-`DELETE /users/me/avatar` 401 `cedcea68-2ae9-4207-96d1-bb1d94be4a50`). Asks: A160, A166, A167 on
-[TAS-477](https://jira.ozero.dev/browse/TAS-477) (comment 15608); A161–A165 on
+`DELETE /users/me/avatar` 401 `cedcea68-2ae9-4207-96d1-bb1d94be4a50`). Asks: A168, A166, A167 on
+[TAS-477](https://jira.ozero.dev/browse/TAS-477) (comment 15608; A168 was first filed as A160, which
+TAS-508 holds on TAS-461); A161–A165 on
 [TAS-366](https://jira.ozero.dev/browse/TAS-366) (comment 15609).
 
 - **Confirm can fail after it has written — the one compensation.**
@@ -2597,7 +2598,7 @@ four write routes are today's, already global to the account, and deployed (no-t
   write`, so on the stand a write-scoped PAT or OAuth client can rename the account and replace
   or delete its photo (read in code, not measured with a PAT); native refuses at the RPC layer
   with a bare 403. The UI sends only web sessions, so nothing on the client depends on it.
-  **Closed by** A160 (TAS-477) and A161 (TAS-366): `x-pat-scope: session`.
+  **Closed by** A168 (TAS-477) and A161 (TAS-366): `x-pat-scope: session`.
 - **Two rules for a name's length.** The account name is 1–128 code points (`DisplayNames`,
   `PATCH /users/me`); the blueprint's `Membership.displayName`, `AcceptInvitationRequest` and
   PR #339's `TenantMemberDto` say `maxLength: 120`. The client keeps any non-empty name on a
