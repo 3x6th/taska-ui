@@ -315,16 +315,16 @@ describe("MockTaskaApi", () => {
     it("refuses to create an issue of a type the project does not allow, and creates one it does", async () => {
       const ops = (await api.listProjects()).find((item) => item.projectKey === "OPS")!;
       const input = { summary: "Rotate the keys", description: "", priority: "LOW" as const };
-      await expect(api.createIssue(ops.id, { ...input, issueType: "STORY" })).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, { ...input, issueType: "STORY" }, crypto.randomUUID())).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "Issue type STORY is not defined in this project",
       });
       // A key outside `IssueTypeDto`'s pattern is the gateway's, before the project.
-      await expect(api.createIssue(ops.id, { ...input, issueType: "story" })).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, { ...input, issueType: "story" }, crypto.randomUUID())).rejects.toMatchObject({
         code: "BAD_REQUEST",
         message: "Invalid issue type key",
       });
-      await expect(api.createIssue(ops.id, { ...input, issueType: "BUG" })).resolves.toMatchObject({ issueType: "BUG" });
+      await expect(api.createIssue(ops.id, { ...input, issueType: "BUG" }, crypto.randomUUID())).resolves.toMatchObject({ issueType: "BUG" });
     });
 
     // TAS-173: WEB is the project where values this build does not know can be
@@ -367,11 +367,11 @@ describe("MockTaskaApi", () => {
       const ops = projects.find((item) => item.projectKey === "OPS")!;
       const input = { summary: "Quarterly plan", description: "", priority: "MEDIUM", issueType: "EPIC" };
 
-      await expect(api.createIssue(ops.id, input)).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, input, crypto.randomUUID())).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "Issue type EPIC is not defined in this project",
       });
-      const epic = await api.createIssue(web.id, input);
+      const epic = await api.createIssue(web.id, input, crypto.randomUUID());
       expect(epic).toMatchObject({ issueType: "EPIC", status: "TODO" });
 
       const workflow = (await api.getProjectContext(web.id)).workflows.EPIC!;
@@ -388,16 +388,16 @@ describe("MockTaskaApi", () => {
       const web = (await api.listProjects()).find((item) => item.projectKey === "WEB")!;
       const base = { summary: "From a column", description: "", priority: "MEDIUM" };
 
-      const epic = await api.createIssue(web.id, { ...base, issueType: "EPIC", statusKey: "IN_REVIEW" });
+      const epic = await api.createIssue(web.id, { ...base, issueType: "EPIC", statusKey: "IN_REVIEW" }, crypto.randomUUID());
       expect(epic).toMatchObject({ issueType: "EPIC", status: "IN_REVIEW" });
       const inReview = (await api.getBoard(web.id, { includeDone: true })).columns.find((c) => c.statusKey === "IN_REVIEW");
       expect(inReview?.issues.map((issue) => issue.id)).toContain(epic.id);
       // Without a status: TODO, as before.
-      await expect(api.createIssue(web.id, { ...base, issueType: "TASK" })).resolves.toMatchObject({ status: "TODO" });
+      await expect(api.createIssue(web.id, { ...base, issueType: "TASK" }, crypto.randomUUID())).resolves.toMatchObject({ status: "TODO" });
 
       // TASK runs on the shared default, which has no In Review.
       const refusal = await api
-        .createIssue(web.id, { ...base, issueType: "TASK", statusKey: "IN_REVIEW" })
+        .createIssue(web.id, { ...base, issueType: "TASK", statusKey: "IN_REVIEW" }, crypto.randomUUID())
         .catch((error: unknown) => error);
       expect(apiErrorFacts(refusal)).toMatchObject({
         code: "FAILED_PRECONDITION",
@@ -406,7 +406,7 @@ describe("MockTaskaApi", () => {
       });
       // The binding's refusal comes before the type key's.
       for (const statusKey of ["in_review", "", "A", "IN REVIEW"]) {
-        await expect(api.createIssue(web.id, { ...base, issueType: "not a type", statusKey })).rejects.toMatchObject({
+        await expect(api.createIssue(web.id, { ...base, issueType: "not a type", statusKey }, crypto.randomUUID())).rejects.toMatchObject({
           code: "INVALID_ARGUMENT",
           message: "Invalid request parameters",
         });
@@ -418,10 +418,10 @@ describe("MockTaskaApi", () => {
 
     it("accepts a priority /meta lists and refuses one it does not, on create and on edit", async () => {
       await expect(
-        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "URGENT", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "URGENT", issueType: "TASK" }, crypto.randomUUID()),
       ).resolves.toMatchObject({ priority: "URGENT" });
       await expect(
-        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "BLOCKER", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "BLOCKER", issueType: "TASK" }, crypto.randomUUID()),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: "Invalid request parameters" });
 
       const [issue] = (await api.listIssues(project.id)).items;
@@ -574,7 +574,7 @@ describe("MockTaskaApi", () => {
       const meta = await api.getMeta();
       meta.priorities!.length = 0;
       await expect(
-        api.createIssue(project.id, { summary: "Still fine", description: "", priority: "URGENT", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Still fine", description: "", priority: "URGENT", issueType: "TASK" }, crypto.randomUUID()),
       ).resolves.toMatchObject({ priority: "URGENT" });
       expect((await api.getMeta()).priorities).toHaveLength(4);
     });
@@ -866,7 +866,7 @@ describe("MockTaskaApi", () => {
       await api.archiveProject(project.id);
       const version = (await api.getIssue(project.id, issue.id)).issue.version;
       const writes: [string, () => Promise<unknown>][] = [
-        ["createIssue", () => api.createIssue(project.id, { issueType: "TASK", summary: "Late", description: "", priority: "LOW" })],
+        ["createIssue", () => api.createIssue(project.id, { issueType: "TASK", summary: "Late", description: "", priority: "LOW" }, crypto.randomUUID())],
         ["updateIssue", () => api.updateIssue(project.id, issue.id, { summary: "Late" }, version)],
         ["transitionIssue", () => api.transitionIssue(project.id, issue.id, "any")],
         ["deleteIssue", () => api.deleteIssue(project.id, issue.id)],
@@ -1075,7 +1075,7 @@ describe("MockTaskaApi", () => {
 
       const { history: tas102 } = await api.getIssue(project.id, byKey("TAS-102").id);
       const priyas = tas102.find((event) => event.eventType === "UPDATED");
-      expect(priyas?.actor).toEqual({ id: priyas!.actorUserId, displayName: "Priya Nair", avatarUrl: null });
+      expect(priyas?.actor).toEqual({ id: priyas!.actorUserId, displayName: "Priya Nair", avatarUrl: null, deleted: false });
       // Priya is not on Taska Platform: the summary is what names her.
       const members = await api.listMembers(project.id);
       expect(members.some((member) => member.userId === priyas!.actorUserId)).toBe(false);
@@ -1217,7 +1217,7 @@ describe("MockTaskaApi", () => {
         summary: "Filed by Anna",
         description: "",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
 
       const { issue, history } = await api.getIssue(project.id, created.id);
       expect(issue.isWatching).toBe(true);
@@ -1855,6 +1855,7 @@ describe("MockTaskaApi", () => {
           id: issue.assignee!.id,
           displayName: member?.user?.displayName ?? expect.any(String),
           avatarUrl: member?.user?.avatarUrl ?? null,
+          deleted: false,
         });
       }
       const cardOfLabelled = cardsOf(board).find((issue) => issue.id === labelled.id)!;
@@ -2559,7 +2560,7 @@ describe("MockTaskaApi", () => {
         startDate: "2026-09-01",
         dueDate: "2026-09-30",
         originalEstimateMinutes: 600,
-      });
+      }, crypto.randomUUID());
 
       expect(created).toMatchObject({
         storyPoints: 2.5,
@@ -2578,7 +2579,7 @@ describe("MockTaskaApi", () => {
           priority: "LOW",
           startDate: "2026-09-30",
           dueDate: "2026-09-01",
-        }),
+        }, crypto.randomUUID()),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     });
 
@@ -2647,7 +2648,7 @@ describe("MockTaskaApi", () => {
               summary: `Tiebreak twin ${n}`,
               description: "",
               priority: "LOW",
-            }),
+            }, crypto.randomUUID()),
           );
         }
         const hits = await api.searchIssues({ query: "Tiebreak twin", projectId: project.id, pageSize: 100 });
@@ -2768,7 +2769,7 @@ describe("MockTaskaApi", () => {
         summary: "Unassigned needle for the search",
         description: "Nobody owns this one yet.",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
 
       const { items } = await api.searchIssues({ query: "needle", projectId: project.id, pageSize: 100 });
       const hit = items.find((item) => item.id === created.id);
@@ -2809,7 +2810,7 @@ describe("MockTaskaApi", () => {
         summary: "Doomed haystack entry",
         description: "About to be deleted.",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
       await api.deleteIssue(project.id, created.id);
 
       const { items } = await api.searchIssues({ query: "haystack", projectId: project.id, pageSize: 100 });
@@ -3085,7 +3086,7 @@ describe("MockTaskaApi", () => {
         summary: "Rotate the signing key",
         description: "",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
       const [createdRow] = (await api.listNotifications()).items;
       expect(createdRow).toMatchObject({
         notificationType: "ISSUE_CREATED",
@@ -4806,12 +4807,15 @@ describe("MockTaskaApi", () => {
         code: "INVALID_ARGUMENT",
         message: "File size must be positive, got: 0",
       });
-      // INVALID_ARGUMENT, not OUT_OF_RANGE: the contract's `maximum: 2097152`
-      // refuses the size in the gateway's own bean validation, before the issue
-      // service that would say OUT_OF_RANGE — as it already did at backend
-      // PR #147's head `deeedbf`, before any gateway served the route.
+      // OUT_OF_RANGE, not INVALID_ARGUMENT: since TAS-365 (`e7b85fe0`, in
+      // `develop` `d2d9a55d`) the contract no longer states `maximum: 2097152`,
+      // so the gateway's own bean validation lets the size through and, on
+      // classic, issue-service's `validateFileParams` refuses it as OUT_OF_RANGE
+      // (read in the code, not measured). From backend PR #147 to `d2d9a55d`
+      // the gateway's `@Max` refused it first as INVALID_ARGUMENT, and this
+      // test asserted that.
       await expect(ask(ATTACHMENT_MAX_SIZE_BYTES + 1)).rejects.toMatchObject({
-        code: "INVALID_ARGUMENT",
+        code: "OUT_OF_RANGE",
         message: attachmentSizeRefusalMessage(ATTACHMENT_MAX_SIZE_BYTES + 1),
       });
       // Inclusive: 2097152 is the largest accepted, not the smallest refused.
@@ -5188,12 +5192,14 @@ describe("MockTaskaApi", () => {
 
     it("judges the file before the role at leg 1, and the role before the object at leg 3", async () => {
       // Not symmetry, and not what this store used to assume. `createUploadUrl`
-      // is `checkUserHasRoleForIssue(...).then(createPresignedUploadUrl(...))`,
-      // and `Mono.then(Mono)` evaluates its argument at assembly — while
+      // is `checkUserHasWriteRoleForIssue(...).then(createPresignedUploadUrl(...))`
+      // (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono)`
+      // evaluates its argument at assembly — while
       // `S3StorageClient.createPresignedUploadUrl` calls `validateFileParams`
       // synchronously before it returns a Mono. So the file refusal escapes
       // before the role check ever subscribes, and leg 1 answers 400 where a
-      // reader would expect 403. Verified against backend `f53dca38`.
+      // reader would expect 403. Verified against backend `f53dca38`, and
+      // unchanged on the legacy path at `d2d9a55d`.
       //
       // `confirmUpload` has no such argument and does check the role first,
       // which is why the two assertions below differ.
@@ -5864,6 +5870,83 @@ describe("MockTaskaApi", () => {
         avatarUrl: fresh.downloadUrl,
         avatarId: fresh.id,
         avatarUnavailable: false,
+      });
+    });
+
+    /*
+     * TAS-507 (DESIGN.md §5.9 «Confirm отказал»): the confirm that refuses
+     * after it has written, the one that refuses before, and the profile read
+     * the photo controls make after either.
+     */
+    describe("a refused confirm", () => {
+      const caught = (promise: Promise<unknown>) =>
+        promise.then(
+          () => {
+            throw new Error("expected a refusal");
+          },
+          (error: unknown) => error,
+        );
+
+      it("refuses before writing for confirm-fails: the profile still holds what it held, and the refusal has an id", async () => {
+        const first = await upload(imageFile("face.png"));
+        const refusal = await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.confirmFails}.png`)));
+        expect(apiErrorFacts(refusal)).toMatchObject({
+          code: "UNAVAILABLE",
+          message: "The avatar could not be recorded. Please try again.",
+          requestId: expect.any(String),
+        });
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarId: first.id, avatarUnavailable: false });
+      });
+
+      it("writes and then refuses for presign-fails: the next read shows the new photo, the old object is gone", async () => {
+        const first = await upload(imageFile("face.png"));
+        const refusal = await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite}.png`)));
+        // `S3ExceptionHandler`'s sentence for a storage it could not reach.
+        expect(apiErrorFacts(refusal)).toMatchObject({
+          code: "UNAVAILABLE",
+          message: "Storage service unavailable",
+          requestId: expect.any(String),
+        });
+        const after = await api.getCurrentUser();
+        expect(after.avatarId).toEqual(expect.any(String));
+        expect(after.avatarId).not.toBe(first.id);
+        expect(after).toMatchObject({ avatarUrl: expect.stringMatching(/^data:image\/png;base64,/), avatarUnavailable: false });
+        // The member rows name the new photo too: the row was written.
+        const members = await api.listMembers(project.id);
+        expect(members.find((member) => member.userId === after.id)?.user?.avatarUrl).toBe(after.avatarUrl);
+      });
+
+      it("writes, loses the object and refuses for presign-fails with object-lost: the next read cannot show a photo", async () => {
+        await caught(
+          upload(
+            imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite}-${MOCK_ATTACHMENT_TRIGGERS.avatarObjectLost}.png`),
+          ),
+        );
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUrl: null, avatarId: null, avatarUnavailable: true });
+      });
+
+      it("refuses the one profile read after it for profile-read-fails, and only that one", async () => {
+        const me = await api.getCurrentUser();
+        await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)));
+        const refused = await caught(api.getCurrentUser());
+        expect(apiErrorFacts(refused)).toMatchObject({ code: "UNAVAILABLE", requestId: expect.any(String) });
+        // The confirm had written, as presign-fails does.
+        const after = await api.getCurrentUser();
+        expect(after).toMatchObject({ id: me.id, avatarUrl: expect.stringMatching(/^data:/), avatarUnavailable: false });
+      });
+
+      it("refuses before writing and refuses the next read for confirm-fails with profile-read-fails", async () => {
+        await caught(
+          upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.confirmFails}-${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)),
+        );
+        await caught(api.getCurrentUser());
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUrl: null, avatarId: null, avatarUnavailable: false });
+      });
+
+      it("leaves a rename's answer alone: only GET /users/me takes the armed refusal", async () => {
+        await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)));
+        await expect(api.updateMyDisplayName("Anna Renamed")).resolves.toMatchObject({ displayName: "Anna Renamed" });
+        await caught(api.getCurrentUser());
       });
     });
 
@@ -7605,7 +7688,7 @@ describe("MockTaskaApi", () => {
 
         await api.deleteProjectIssueType(id, "BUG", { moveIssuesTo: "TASK", expectedGeneration: generation });
         await api.createProjectIssueType(id, { code: "BUG", name: "Bug", color: "red" });
-        await api.createIssue(id, { issueType: "BUG", summary: "Again", description: "", priority: "MEDIUM" });
+        await api.createIssue(id, { issueType: "BUG", summary: "Again", description: "", priority: "MEDIUM" }, crypto.randomUUID());
         await expect(api.deleteProjectIssueType(id, "BUG", { moveIssuesTo: "TASK" })).rejects.toMatchObject({
           code: "ABORTED",
           details: { reason: "ISSUE_TYPE_GENERATION_REQUIRED" },

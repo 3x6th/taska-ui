@@ -45,8 +45,9 @@ test("AC1: a member of Globex sees its plan and usage — no price, payments or 
   await expect(page.getByText("The plan Globex is on and what it uses. Its price and payments are shown only to its owner.")).toBeVisible();
   await expect(labels(page)).toHaveText(["Plan", "Projects", "Seats", "Storage", "Issues per project"]);
   await expect(fact(page, "Plan")).toHaveText("Free · version 1");
-  // Globex's three projects against the FREE limit of 1 — said as the server counts them, nothing marked.
-  await expect(fact(page, "Projects")).toHaveText("3 used · 1 allowedArchived projects count too.");
+  // Globex's four projects against the FREE limit of 1 — said as the server counts them, nothing marked;
+  // since TAS-503 one of them is the archived ARC, which counts too.
+  await expect(fact(page, "Projects")).toHaveText("4 used · 1 allowedArchived projects count too.");
   await expect(fact(page, "Issues per project")).toHaveText("50 allowedDeleted issues still count.");
   await expect(page.locator(".company-plan")).not.toContainText("€");
   expect(await storedHooks(page)).toMatchObject({ refuseNext: { getSubscription: { code: "DEPENDENCY_UNAVAILABLE" } } });
@@ -259,7 +260,9 @@ test("Plan › «Try again» in flight keeps the page — no skeleton, every fai
 /**
  * The refusal's sentence and the focused submit both inside the modal body's
  * visible rect (§4.40 «Отказы квоты», art-director B2) — measured in one
- * evaluate, after the fonts, so nothing moves between the reads.
+ * evaluate, after the fonts, so nothing moves between the reads. The refusal's
+ * box is the one holding the live sentence (or the dialog's only box): New
+ * issue may hold the issue counter's failure too (TAS-528, art-director N2).
  */
 async function expectRefusalInView(dialog: Locator, submit: string) {
   const rects = await dialog.evaluate(async (node, name) => {
@@ -271,7 +274,7 @@ async function expectRefusalInView(dialog: Locator, submit: string) {
     const button = [...node.querySelectorAll("button")].find((item) => item.textContent?.trim() === name);
     return {
       body: box(node.querySelector(".modal-body")),
-      note: box(node.querySelector(".error-note")),
+      note: box(node.querySelector('[role="alert"]')?.closest(".error-note") ?? node.querySelector(".error-note")),
       button: box(button),
       viewport: window.innerHeight,
     };

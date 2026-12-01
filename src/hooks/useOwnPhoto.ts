@@ -12,10 +12,12 @@ import { formatFileSize } from "../lib/format";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 
 /**
- * What the photo controls say about a write. Every sentence is a refusal: an
- * upload that lands is reported by the face it draws, and a removal by the
- * initials coming back (the contract calls the delete idempotent, so "your
- * photo was removed" is a sentence this client cannot stand behind).
+ * What the photo controls say about a write. Every sentence answers a write
+ * that was refused: an upload that lands is reported by the face it draws, and
+ * a removal by the initials coming back (the contract calls the delete
+ * idempotent, so "your photo was removed" is a sentence this client cannot
+ * stand behind). After a refused confirm the sentence may be "may or may not"
+ * rather than "not" — see `failedConfirmOutcome`.
  */
 export interface PhotoNotice {
   text: string;
@@ -147,10 +149,62 @@ interface OwnFaceWrite {
 }
 
 /**
+ * What a refused confirm left on the server (DESIGN.md §5.9 «Confirm отказал»,
+ * TAS-507), in the order the cases are tried:
+ *
+ * - `saved` — the photo was replaced: say nothing, draw it;
+ * - `not-saved` — the same photo as before, or none: «Your photo was not saved.»;
+ * - `unknown-unshown` — the profile read behind the answer failed
+ *   (`avatarUnavailable: true`), so there is nothing to compare or to draw;
+ * - `unknown` — no answer, an answer without the avatar field, or a snapshot
+ *   that could not be compared with anything.
+ */
+export type FailedConfirmOutcome = "saved" | "not-saved" | "unknown-unshown" | "unknown";
+
+/**
+ * The two facts of `GET /users/me` the decision reads. `avatarId` `undefined`
+ * is an answer without the avatar field (a gateway older than TAS-223); `null`
+ * is one that carried `avatar: null`.
+ */
+type AvatarFacts = Pick<User, "avatarId" | "avatarUnavailable">;
+
+const hasPhoto = (facts: AvatarFacts) => typeof facts.avatarId === "string" && facts.avatarId.length > 0;
+
+/**
+ * Decides a refused confirm by the avatar's **id**, never by its link: every
+ * read signs the link afresh, and `keepSignedAvatarLink` keeps an older one for
+ * ten minutes, so two links can name one picture and one link can outlive it.
+ *
+ * `before` is `["me"]` as it stood when the file was chosen; `after` the one
+ * re-read the failure costs, or `null` when that read failed. A snapshot that
+ * did not carry the field, or whose own read had failed, has nothing to
+ * compare a photo with — so a photo in the answer is `unknown` there, not
+ * `saved`. "No photo" needs no comparison: whatever the confirm did, it did
+ * not leave a photo.
+ */
+export function failedConfirmOutcome(before: AvatarFacts | undefined, after: AvatarFacts | null): FailedConfirmOutcome {
+  if (!after) return "unknown";
+  const comparable = before !== undefined && before.avatarId !== undefined && before.avatarUnavailable !== true;
+  if (hasPhoto(after) && comparable && after.avatarId !== before.avatarId) return "saved";
+  if (hasPhoto(after) && before !== undefined && after.avatarId === before.avatarId) return "not-saved";
+  if (after.avatarId === null && after.avatarUnavailable !== true) return "not-saved";
+  if (after.avatarUnavailable === true) return "unknown-unshown";
+  return "unknown";
+}
+
+/** §5.9 «Confirm отказал»: the answer could not tell, and has nothing to draw. */
+export const PHOTO_MAYBE_SAVED_UNSHOWN =
+  "Your photo may or may not have been saved, and it cannot be shown right now. Choose the photo again to make sure.";
+
+/** §5.9 «Confirm отказал»: the answer could not tell. */
+export const PHOTO_MAYBE_SAVED = "Your photo may or may not have been saved. Choose the photo again to make sure.";
+
+/**
  * The reader's own photo, written (TAS-220): the three-leg upload and the
  * optimistic remove. Moved out of the profile menu with TAS-380, when the
  * controls moved to Settings → My profile; the logic, the cache writes and
- * every sentence are unchanged.
+ * every sentence are unchanged. TAS-507 added the one read after a refused
+ * confirm and its two "may or may not" sentences (`afterFailedConfirm`).
  *
  * Your own face, so no role decides any of this: a VIEWER of every project in
  * the product still owns it. The server is still the authority — all four
@@ -211,6 +265,78 @@ export function useOwnPhoto(user: User | undefined) {
   });
 
   /**
+   * After **any** refused confirm (TAS-507, DESIGN.md §5.9 «Confirm отказал»):
+   * the profile once more, and the notice from what the server holds now.
+   *
+   * Why a refusal is not "not saved": develop's
+   * `ProfileServiceImpl.confirmAvatarUpload` writes the new row and deletes
+   * the old object *before* it presigns the new link, and a storage error at
+   * that last step answers 404/403/500/503 although the photo was replaced.
+   * The read goes with backend ask A165 on TAS-366 (API-DIVERGENCE «TAS-507»):
+   * once a confirm that has written always answers 200, a refusal means
+   * nothing changed, and this read and the two "may or may not" sentences
+   * come out.
+   *
+   * **One read, never retried**, and outside the query: `fetchQuery` and
+   * `invalidateQueries` take the client's default retry (`queryClient.ts`),
+   * which would hold "Uploading…" for a second attempt, and a failure there
+   * would put `["me"]` itself in an error state. A failed read here leaves the
+   * cache exactly as it was — no skeleton, no "could not be loaded".
+   *
+   * The answer is written to `["me"]` whenever it carries the avatar field —
+   * every case but a failed read and a field-less answer. That includes an
+   * `unknown` whose snapshot had nothing to compare with (the photo did not
+   * read when the file was chosen, and now does): the sentence stays "may or
+   * may not", and the face it draws lets the reader see whether it is the
+   * photo they chose. A failed read or a field-less answer writes nothing, and
+   * the face and the buttons stay the last ones the server confirmed. Case 3's
+   * answer is written as before, even one that carries only the flag.
+   *
+   * Only the three avatar fields go onto the cached profile, as the success
+   * path below writes them, and through the key's own link rule — so a rename
+   * that landed while this read was out keeps its name. Only onto the same
+   * account, as the remove's rollback: an answer that lands after a sign-out
+   * (`queryClient.clear()`) or under another account writes nobody's face,
+   * neither `["me"]` nor the member rows.
+   *
+   * The member rows are rewritten only when the photo was saved, exactly as a
+   * confirm that answered would have rewritten them. Cases 2 to 4 leave them,
+   * and a link there to an object since deleted falls back to initials
+   * (§4.4). The request id is the confirm's, in every case that says
+   * anything; the two "may or may not" sentences quote no server words, which
+   * describe a step after the write and would read as a verdict beside them.
+   */
+  const afterFailedConfirm = async (before: User | undefined, error: unknown): Promise<PhotoNotice | null> => {
+    let answer: User | null;
+    try {
+      answer = await taskaApi.getCurrentUser();
+    } catch {
+      answer = null;
+    }
+    const outcome = failedConfirmOutcome(before, answer);
+    if (answer && (outcome !== "unknown" || answer.avatarId !== undefined)) {
+      const profile = answer;
+      await queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
+      // The answer's own values, `undefined` included: a flag an older read
+      // left on the cache does not outlive an answer that sent none.
+      const written = queryClient.setQueryData<User>(ME_QUERY_KEY, (me) =>
+        me?.id === profile.id
+          ? {
+              ...me,
+              avatarUrl: profile.avatarUrl,
+              avatarId: profile.avatarId,
+              avatarUnavailable: profile.avatarUnavailable,
+            }
+          : undefined,
+      );
+      if (written && outcome === "saved" && user) await writeOwnFace(queryClient, user.id, profile.avatarUrl ?? null);
+    }
+    if (outcome === "saved") return null;
+    if (outcome === "not-saved") return { text: writeFailureText(error, "saved"), error };
+    return { text: outcome === "unknown-unshown" ? PHOTO_MAYBE_SAVED_UNSHOWN : PHOTO_MAYBE_SAVED, error };
+  };
+
+  /**
    * The whole upload, written out rather than wrapped in a mutation, because
    * each leg fails differently and the sentence has to name the leg: the
    * gateway would not sign it, the *store* would not take the bytes, or the
@@ -227,6 +353,10 @@ export function useOwnPhoto(user: User | undefined) {
    */
   const upload = async (file: File) => {
     setNotice(null);
+    // What the profile said about the photo when the file was chosen — its id
+    // and its flag — so a refused confirm can be told apart from a saved one
+    // (`afterFailedConfirm` above, §5.9 «Confirm отказал»).
+    const before = queryClient.getQueryData<User>(ME_QUERY_KEY) ?? user;
     const candidate = { fileName: file.name, contentType: file.type, sizeBytes: file.size };
 
     // The picker's `accept` filters by the operating system's idea of a type
@@ -275,8 +405,12 @@ export function useOwnPhoto(user: User | undefined) {
         contentType: candidate.contentType,
       });
     } catch (error) {
+      // Still "Uploading…" while the profile is read again: one answer, and
+      // the hint and the sentence change in one frame (§5.9, no interim
+      // "not saved" corrected a moment later).
+      const answer = await afterFailedConfirm(before, error);
       setUploading(false);
-      setNotice({ text: writeFailureText(error, "saved"), error });
+      setNotice(answer);
       return;
     }
 

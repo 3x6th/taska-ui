@@ -2,6 +2,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tenants";
+import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "./accountDeletion";
+import { CONNECT_ROUTE } from "./connectRequest";
+import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "./recoveryLink";
 
 /*
  * The companies build's address and list rules (TAS-500, DESIGN.md §4.33,
@@ -15,6 +18,26 @@ export const COMPANIES_ROUTE = "/companies";
 
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
+
+/** A company invitation's landing (§4.44, TAS-503). Outside every company; the link's token never stays in the address. */
+export const JOIN_COMPANY_ROUTE = "/join";
+
+/**
+ * Whether a router path is the company invitation's landing — with its
+ * trailing slash too, which react-router matches to the same route, as
+ * `isResetPasswordPath` does (release-reviewer N2, merge train).
+ */
+export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE || pathname === `${JOIN_COMPANY_ROUTE}/`;
+
+/**
+ * «Tokens and apps» (§4.45, TAS-509): the reader's tokens and connected apps
+ * outside every company — revoke and disconnect with the account session, so a
+ * reader who lost their last company can still end them.
+ */
+export const ACCOUNT_ROUTE = "/account";
+
+/** `/account`'s document title (§4.34, §4.45). */
+export const ACCOUNT_DOCUMENT_TITLE = "Tokens and apps — Taska";
 
 /**
  * Router state of a move from one card of the sign-in shell to another across
@@ -31,8 +54,29 @@ export interface ContinuedShellState {
 export const isContinuedShell = (state: unknown): boolean =>
   typeof state === "object" && state !== null && (state as ContinuedShellState).continuedShell === true;
 
-/** The routes that live outside `/c/{companyId}` (§5.1). Everything else in the app lives inside it. */
-export const OUTSIDE_COMPANY_ROUTES: readonly string[] = ["/login", "/invite", "/auth/callback", COMPANIES_ROUTE];
+/**
+ * The routes that live outside `/c/{companyId}` (§5.1). Everything else in the
+ * app lives inside it. Since TAS-527 the two pages of a password reset too —
+ * public, with no company to be in, and reached from Settings inside one —
+ * since TAS-508 the account's deletion page and the page after it, since
+ * TAS-503 a company invitation's `/join` (§4.44), since TAS-509 the
+ * tokens and apps of every company, `/account` (§4.45), and since TAS-544
+ * `/connect` (§4.51): choosing one company for an app's connection — the step
+ * itself enters the company.
+ */
+export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
+  "/login",
+  "/invite",
+  "/auth/callback",
+  COMPANIES_ROUTE,
+  FORGOT_PASSWORD_ROUTE,
+  RESET_PASSWORD_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  ACCOUNT_DELETED_ROUTE,
+  JOIN_COMPANY_ROUTE,
+  ACCOUNT_ROUTE,
+  CONNECT_ROUTE,
+];
 
 /** Where a company's address opens when nothing more specific was asked for. */
 export const COMPANY_HOME = "/projects";
@@ -68,7 +112,7 @@ export function splitCompanyRoute(path: string): { companyId: string; rest: stri
   return { companyId, rest };
 }
 
-/** Whether an app path is one of the four that live outside the companies (§5.1). */
+/** Whether an app path is one of those that live outside the companies (§5.1). */
 export function isOutsideCompanies(path: string): boolean {
   const pathname = pathnameOf(path);
   return OUTSIDE_COMPANY_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
@@ -77,7 +121,7 @@ export function isOutsideCompanies(path: string): boolean {
 /**
  * The path an address without a company would open inside one (§5.1:
  * «Адрес без префикса — замена на тот же путь в компании вкладки»), or `null`
- * for one that is not an in-company page: the four outside routes, `/admin`
+ * for one that is not an in-company page: the outside routes, `/admin`
  * (absent in the companies build, §4.16) and anything unknown answer for
  * themselves.
  */
@@ -158,6 +202,9 @@ export function orderTenants(tenants: readonly Tenant[], refusedThisVisit: Reado
  * Where a tab goes once the reader is signed in, or once it meets an address
  * without a company (§4.33 «Когда», §5.1), the first that applies:
  *
+ * 0. the remembered address is `/connect` (§4.51, TAS-544) — there, before
+ *    every other rule: the step chooses the company itself, and neither
+ *    `taska.lastCompany` nor a single working company passes it by;
  * 1. the remembered address names a company — there;
  * 2. the `taska.lastCompany` hint names a company in the list — there;
  * 3. exactly one company in the first group — there, even with others in the
@@ -174,6 +221,7 @@ export function chooseCompanyRoute(input: {
   refusedThisVisit: ReadonlySet<string>;
 }): { route: string } | { picker: true; from: string | null } {
   const { remembered, hint, tenants, refusedThisVisit } = input;
+  if (remembered === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
   if (remembered !== null && splitCompanyRoute(remembered) !== null) return { route: remembered };
   const rest = remembered === null ? null : inCompanyRest(remembered);
   if (hint !== null && tenants.some((tenant) => tenant.id === hint)) return { route: companyRoute(hint, rest ?? COMPANY_HOME) };

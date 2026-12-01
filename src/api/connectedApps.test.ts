@@ -9,7 +9,8 @@ describe("connected apps transport", () => {
     const fetch = vi.fn(async (_url: string, init: RequestInit) => init.method === "DELETE" ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ available: true, items: [app] }), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
     const api = new RestTaskaApi();
-    expect(await api.listConnectedApps()).toEqual({ available: true, items: [app] });
+    // Read field by field since TAS-509 (guard N1): the DTO declares no company, so the row names none.
+    expect(await api.listConnectedApps()).toEqual({ available: true, items: [{ ...app, tenantId: null }] });
     await api.revokeConnectedApp(app.appId);
     expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([["/api/v1/users/me/connected-apps", "GET"], [`/api/v1/users/me/connected-apps/${app.appId}`, "DELETE"]]);
   });
@@ -19,6 +20,20 @@ describe("connected apps transport", () => {
     const api = new RestTaskaApi();
     expect(await api.listConnectedApps()).toEqual({ available: false, items: [] });
     await expect(api.listConnectedApps()).rejects.toMatchObject({ status: 503, requestId: "req-1" });
+  });
+  it("reads each row field by field: a missing date null, a row without appId dropped, an optional tenantId read (TAS-509)", async () => {
+    const tenantId = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      available: true,
+      items: [{ ...app, tenantId, secretish: "x", lastUsedAt: null }, { ...app, appId: "" }, { name: "No id" }, { ...app, connectedAt: 7, tenantId: "nope" }],
+    }), { status: 200 })));
+    const { items } = await new RestTaskaApi().listConnectedApps();
+    expect(items).toEqual([
+      { ...app, lastUsedAt: null, tenantId },
+      { ...app, connectedAt: null, tenantId: null },
+    ]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: "nope" }), { status: 200 })));
+    expect(await new RestTaskaApi().listConnectedApps()).toEqual({ available: false, items: [] });
   });
   it("mock revoke removes only the current user's app and repeated revoke succeeds", async () => {
     window.localStorage.clear();

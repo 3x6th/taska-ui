@@ -89,6 +89,7 @@ export class MockAccessTokens {
           createdAt: iso(-120 * DAY),
           expiresAt: iso(-30 * DAY),
           lastUsedAt: iso(-40 * DAY),
+          tenantId: null,
         },
         ...Array.from({ length: POLICY.maxActiveTokens }, (_, index) => ({
           id: `8e1d2b63-5c9f-4a54-8b52-3f6e9d7c2f${hex(index + 1)}`,
@@ -98,6 +99,7 @@ export class MockAccessTokens {
           createdAt: iso(-(20 - index) * DAY),
           expiresAt: iso((70 + index) * DAY),
           lastUsedAt: null,
+          tenantId: null,
         })),
       ]);
     }
@@ -112,6 +114,7 @@ export class MockAccessTokens {
         createdAt: iso(-12 * DAY),
         expiresAt: iso(18 * DAY),
         lastUsedAt: iso(-2 * 60 * 60 * 1000),
+        tenantId: null,
       },
       {
         id: "7d0c1a52-4b8e-4f43-9a41-2f5d8c6b1e02",
@@ -121,6 +124,7 @@ export class MockAccessTokens {
         createdAt: iso(-3 * DAY),
         expiresAt: iso(87 * DAY),
         lastUsedAt: null,
+        tenantId: null,
       },
     ]);
   }
@@ -183,6 +187,8 @@ export class MockAccessTokens {
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + days * DAY).toISOString(),
       lastUsedAt: null,
+      // Today's build issues tokens bound to no company.
+      tenantId: null,
     };
     this.tokens.set(userId, [...held, token]);
     return { token: structuredClone(token), secret };

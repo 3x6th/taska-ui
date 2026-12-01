@@ -7,7 +7,7 @@ import { formatDeadline } from "../companySetupText";
 import { companyInside } from "./companyGeneralText";
 
 /*
- * Company › Billing (TAS-513, DESIGN.md §4.41 to be) as pure values, so every
+ * Company › Billing (TAS-513, DESIGN.md §4.52) as pure values, so every
  * sentence and every state is pinned by a unit test — art-director's B3–B9
  * with the orchestrator's decisions over api-contract-guard's addendum.
  *

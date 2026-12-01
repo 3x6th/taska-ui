@@ -1,5 +1,5 @@
 <!-- Vendored from https://github.com/VladislavYurin/taska-backend/blob/develop/docs/b2b/contracts/README.md
-     Backend commit: 43d6c89de38ea18a736a20ae0c6ccbf6a806e309 (develop, 2026-11-10). Relative links point into the backend repository. -->
+     Backend commit: a049941233b0ffb9895ecf2a2b8d44951db50214 (develop, 2026-11-18). Relative links point into the backend repository. -->
 
 # B2B contracts — TAS-305 / TAS-470 / TAS-471
 

@@ -466,6 +466,16 @@ export interface UserSummary {
   displayName: string | null;
   /** A presigned link, or `null`. Not yet observed on the stand. */
   avatarUrl: string | null;
+  /**
+   * The server's mark for a deleted account (TAS-529) — the proposed
+   * `deleted: true` (ask A120), on no DTO of the deployed gateway yet
+   * (docs/ai/API-DIVERGENCE.md «TAS-529»). Only `true` is the mark; when it is
+   * set the mappers drop `displayName` and `avatarUrl` to `null`, whatever the
+   * server put in them, and every screen draws «Deleted user» from the mark
+   * alone (`personFor`). Never inferred from a blank name, a status or a
+   * string: an unnamed person without the mark stays «Unknown».
+   */
+  deleted: boolean;
 }
 
 export interface Project {
@@ -638,6 +648,14 @@ export interface ProjectMember {
    * picture, or one whose picture could not be signed.
    */
   user?: Pick<User, "displayName" | "email" | "color" | "avatarUrl">;
+  /**
+   * The row of a deleted account (TAS-529): `true`, and then never a `user` —
+   * the mapper drops the name, the address and the picture with the mark
+   * (ask A120 on `ProjectMemberDetailsDto`). `role` is kept: it is
+   * project-service's own row, and the server still counts a deleted ADMIN as
+   * an admin (api-contract-guard Addendum 4). Absent on every other row.
+   */
+  deleted?: true;
 }
 
 /**
@@ -1114,6 +1132,8 @@ export interface BoardAssignee {
   id: string;
   displayName: string | null;
   avatarUrl: string | null;
+  /** A deleted account (TAS-529) — read as `UserSummary.deleted` is, and the name and picture `null` with it. */
+  deleted: boolean;
 }
 
 /**
@@ -1639,6 +1659,8 @@ export interface IssueWatcher {
    */
   displayName: string | null;
   avatarUrl: string | null;
+  /** A deleted account (TAS-529) — read as `UserSummary.deleted` is, and the name and picture `null` with it. */
+  deleted: boolean;
 }
 
 /**
@@ -2153,6 +2175,13 @@ export interface AccessToken {
   expiresAt: string;
   /** `null`: the token has never been used. */
   lastUsedAt: string | null;
+  /**
+   * The one company the token works in (TAS-509, the companies build), or
+   * `null` when the answer named none — which on today's gateway is every row:
+   * `PersonalAccessTokenDto` has no `tenantId` (ask K3). `null` never means
+   * «every company» and never «the tab's».
+   */
+  tenantId: string | null;
 }
 
 /**
@@ -2187,16 +2216,26 @@ export interface IssuedAccessToken {
   secret: string;
 }
 
-/** An OAuth client with active grants, as returned by TAS-446. */
+/**
+ * An OAuth client with active grants, as returned by TAS-446 — read field by
+ * field (TAS-509, api-contract-guard N1): a date the answer did not carry is
+ * `null`, not a string typed as one.
+ */
 export interface ConnectedApp {
   appId: string;
   name: string;
   host: string;
   metadataUrl: string | null;
   scopes: string[];
-  connectedAt: string;
-  lastUsedAt: string;
-  expiresAt: string;
+  connectedAt: string | null;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  /**
+   * The company this connection works in (TAS-509): oauth-server keeps one per
+   * app and company, the gateway drops it (ask K5) — so on today's gateway
+   * `null` on every row, and two rows of one app may both say none.
+   */
+  tenantId: string | null;
 }
 
 export interface ConnectedApps {
