@@ -24,8 +24,18 @@ import type { Plugin } from "vite";
  * read back to prove it. It works only with `VITE_BASE_PATH=/`: the built page
  * loads its assets from `${base}assets/…`, which from a directory below the
  * root must be absolute at the root.
+ *
+ * Since TAS-503 the companies build (`VITE_TASKA_TENANTS=true`) gets a second
+ * copy, `join/index.html`, the same way and for the same reason: a company
+ * invitation's email links to `/join?token=…` (ask A127), and src/main.tsx
+ * takes the token out before the router mounts (src/lib/companyInviteLink.ts).
+ * TAS-544 adds a third, `connect/index.html`, also the companies build only.
+ * Today's build writes neither.
  */
 export const CALLBACK_LANDING_PATH = "auth/callback/index.html";
+
+/** The company invitation's landing (TAS-503) — the companies build only. */
+export const JOIN_LANDING_PATH = "join/index.html";
 
 /** `/connect` (TAS-544): written only by the companies build (`VITE_TASKA_TENANTS=true`). */
 export const CONNECT_LANDING_PATH = "connect/index.html";
@@ -47,16 +57,26 @@ export function writeCallbackLanding(outDir: string): string {
   return writeLanding(outDir, CALLBACK_LANDING_PATH);
 }
 
-/** The landings a build writes: the callback always; `/connect` only in the companies build. */
+/** The same for `/join` (TAS-503). */
+export function writeJoinLanding(outDir: string): string {
+  return writeLanding(outDir, JOIN_LANDING_PATH);
+}
+
+/**
+ * The landings a build writes: the callback always; `/join` (TAS-503) and
+ * `/connect` (TAS-544) only in the companies build.
+ */
 export function landingPaths(options: { companies: boolean }): string[] {
-  return options.companies ? [CALLBACK_LANDING_PATH, CONNECT_LANDING_PATH] : [CALLBACK_LANDING_PATH];
+  return options.companies
+    ? [CALLBACK_LANDING_PATH, JOIN_LANDING_PATH, CONNECT_LANDING_PATH]
+    : [CALLBACK_LANDING_PATH];
 }
 
 /**
  * The build step: after every file is written, the landing copies. Build only
  * — the dev server serves the page itself. `companies` is the build flag
- * (`VITE_TASKA_TENANTS === "true"`): without it there is no `/connect` at all,
- * not even a file (api-contract-guard B6).
+ * (`VITE_TASKA_TENANTS === "true"`): without it there is no `/join` or
+ * `/connect` at all, not even a file (api-contract-guard B6).
  */
 export function callbackLanding(options: { companies: boolean } = { companies: false }): Plugin {
   let outDir = "dist";

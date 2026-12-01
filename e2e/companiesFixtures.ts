@@ -24,6 +24,8 @@ export const COMPANY = {
   // TAS-501: Tom's creations — awaiting its first payment, and cancelled.
   stark: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b08",
   wayne: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b09",
+  // TAS-508: Mark's company, where Dana — the companies build's own fixture — is a plain member.
+  piedPiper: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b0b",
 } as const;
 
 export const LONG_NAME =
@@ -87,6 +89,43 @@ export async function switchCompany(page: Page, name: string, isMobile: boolean)
   await page.getByRole("button", { name: /Open profile/ }).click();
   await page.getByRole("link", { name: "Switch company" }).click();
   await companyRow(page, new RegExp(`^${name}`)).click();
+}
+
+/** A section of the Company zone (TAS-522, DESIGN.md §5.10), in its rail's order — «Activity» (TAS-524) only for its owner and Admins. */
+export type ZoneSection = "General" | "Members" | "Plan" | "Export" | "Activity";
+
+const zonePath = (section: ZoneSection) => `/company/${section.toLowerCase()}`;
+
+/**
+ * Opens a section of the tab's company's zone (TAS-522, DESIGN.md §5.10) the
+ * way a reader does at this width: «Manage company» — the switcher's at 768
+ * and wider, the profile menu's below, where the bar has no switcher (§4.16) —
+ * which lands on General with focus on its heading, then the zone's rail.
+ * Both are router links, so nothing is reloaded on the way.
+ */
+export async function openCompanyZone(page: Page, companyId: string, section: ZoneSection = "General") {
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    await page.locator(".company-switcher-trigger").click();
+    await page.getByRole("dialog", { name: "Companies" }).getByRole("link", { name: "Manage company" }).click();
+  } else {
+    await page.getByRole("button", { name: /Open profile/ }).click();
+    await page.getByRole("dialog", { name: "Current user profile" }).getByRole("link", { name: "Manage company" }).click();
+  }
+  await expect(page).toHaveURL(companyPath(companyId, "/company/general"));
+  await expect(page.getByRole("heading", { level: 1, name: /General/ })).toBeFocused();
+  const rail = page.getByRole("navigation", { name: "Company" });
+  // The four every member sees, then — for a reader the tab knows to be its
+  // owner or an Admin — «Activity» (TAS-524, §4.41), then the exit. Whether
+  // «Activity» is drawn is companies-activity.spec.ts's to pin.
+  const links = rail.getByRole("link");
+  await expect(links.nth(0)).toHaveText("General");
+  await expect(links.nth(1)).toHaveText("Members");
+  await expect(links.nth(2)).toHaveText("Plan");
+  await expect(links.nth(3)).toHaveText("Export");
+  await expect(links.last()).toHaveText("Back to projects");
+  if (section !== "General") await rail.getByRole("link", { name: section }).click();
+  await expect(page).toHaveURL(companyPath(companyId, zonePath(section)));
+  await expect(rail.getByRole("link", { name: section })).toHaveAttribute("aria-current", "page");
 }
 
 /** Writes the companies mock's test hooks into the shared storage (src/api/mock/MockTenantServer.ts). */

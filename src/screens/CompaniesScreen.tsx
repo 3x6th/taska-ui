@@ -8,6 +8,7 @@ import { AuthShell } from "../components/AuthShell";
 import { useCompanies, useDocumentTitle, usePrefetchPlans, useRefusedThisVisit, useWorkspace } from "../hooks/useCompanies";
 import { AddressLink } from "../components/CompanyRouter";
 import { ErrorNote } from "../components/ErrorNote";
+import { DELETE_ACCOUNT_ROUTE } from "../lib/accountDeletion";
 import {
   ACCOUNT_ROUTE,
   COMPANY_HOME,
@@ -20,7 +21,7 @@ import {
   tenantStateLine,
 } from "../lib/companies";
 import type { ScreenProps } from "./App";
-import { leftStatus } from "./settings/companyMembersText";
+import { leftStatus } from "./company/companyMembersText";
 
 /** What a navigation to `/companies` may carry (§4.33). */
 export interface CompaniesRouteState {
@@ -41,7 +42,9 @@ export interface CompaniesRouteState {
  * the working ones, then the closed, by name. Signed in as, and Log out, at
  * the foot. Since TAS-501 «Create a company» (§4.36): a row under the list,
  * or the card's primary when there is no working company to choose. Since
- * TAS-509 «Tokens and apps» (§4.45) beside Log out, in every state.
+ * TAS-509 «Tokens and apps» (§4.45) before Log out, and since TAS-508
+ * «Delete account» after it (art-director R17), in every state of the card —
+ * the account's door to its deletion for a reader with no company to open.
  */
 export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }: ScreenProps) {
   const location = useLocation();
@@ -175,8 +178,8 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
           <p aria-hidden={me.data ? undefined : true} className="auth-hint companies-signed-in">
             {me.data ? `Signed in as ${me.data.email}` : "\u00a0"}
           </p>
-          {/* One row of ghosts, in every state of the card (TAS-509, §4.33):
-              a router link, so a modifier opens it in a new tab. */}
+          {/* One row of ghosts, in every state of the card (TAS-509, §4.33;
+              TAS-508, R17): router links, so a modifier opens them in a new tab. */}
           <div className="companies-footer-actions">
             <Link className="auth-ghost" state={{ focusHeading: true }} to={ACCOUNT_ROUTE}>
               Tokens and apps
@@ -184,6 +187,10 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
             <button className="auth-ghost" disabled={logoutPending} onClick={onLogout} type="button">
               {logoutPending ? "Logging out…" : "Log out"}
             </button>
+            {/* Destroys nothing by itself: a quiet ghost, no danger colour (R17). */}
+            <Link className="auth-ghost" to={DELETE_ACCOUNT_ROUTE}>
+              Delete account
+            </Link>
           </div>
         </footer>
       </div>

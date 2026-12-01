@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MismatchedApprovalError } from "../lib/connectRequest";
 import { MemoryStorage } from "../test/memoryStorage";
-import { TenancyUnavailableError, WorkspaceClosedError, refusalReasons } from "./errors";
+import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, refusalReasons } from "./errors";
+import { UnconfirmedInvitationAnswerError, UnusableInvitationAnswerError } from "./tenantInvitations";
 import { LAST_COMPANY_KEY } from "../lib/lastCompany";
 import {
   LEGACY_ACCESS_TOKEN_KEY,
@@ -16,6 +17,9 @@ import {
 } from "./webSession";
 import type { WorkspaceClosedEvent, WorkspaceLeftEvent, WorkspacePendingEvent, WorkspaceRestrictedEvent } from "./TaskaApi";
 import { TENANT_CREATION_KEY } from "./tenantCreation";
+import { ACCOUNT_REVISION_KEY, MalformedAnswerError, wasAnswered } from "./accountCredentials";
+import { DeletionUnconfirmedError } from "./accountDeletion";
+import { onTenantExportRecordsForgotten, tenantExportKey } from "./tenantExports";
 
 /*
  * The companies build's session layer (TAS-500) against a scripted transport.
@@ -138,6 +142,55 @@ function fakeTransport() {
       tenantId, version: "3", planVersionId: "plan-free", coveragePeriodId: "period-1", validFrom: "2026-05-01T09:00:00Z", validUntil: "2026-12-07T09:00:00Z",
       restrictions: [], limits: [{ kind: "TASK_LIFETIME", limit: "50", unlimited: false }], features: ["projects.basic"], issuedAt: "2026-11-05T10:00:00Z",
     })),
+    // TAS-528.
+    getProjectTaskQuota: vi.fn<B2bTransport["getProjectTaskQuota"]>(async (_bearer, _tenantId, projectId) => ({
+      kind: "TASK_LIFETIME", projectId, used: "47", reserved: "0", limit: "50", unlimited: false, version: "48",
+    })),
+    // TAS-527.
+    requestPasswordRecovery: vi.fn<B2bTransport["requestPasswordRecovery"]>(async () => ({ accepted: true, retryAfterSeconds: 60 })),
+    completePasswordRecovery: vi.fn<B2bTransport["completePasswordRecovery"]>(async () => undefined),
+    changeAccountPassword: vi.fn<B2bTransport["changeAccountPassword"]>(async () => undefined),
+    requestAccountEmailChange: vi.fn<B2bTransport["requestAccountEmailChange"]>(async () => ({
+      challengeId: "challenge-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
+    })),
+    confirmAccountEmailChange: vi.fn<B2bTransport["confirmAccountEmailChange"]>(async () => undefined),
+    // TAS-508.
+    getAccountDeletionPrerequisites: vi.fn<B2bTransport["getAccountDeletionPrerequisites"]>(async () => ({
+      allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false,
+    })),
+    createAccountDeletionChallenge: vi.fn<B2bTransport["createAccountDeletionChallenge"]>(async () => ({
+      challengeId: "deletion-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-20T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
+    })),
+    deleteAccount: vi.fn<B2bTransport["deleteAccount"]>(async () => ({
+      id: "op-delete", type: "deleteAccount", state: "PENDING", createdAt: "2026-11-20T10:00:00Z", updatedAt: "2026-11-20T10:00:00Z",
+    })),
+    // TAS-505.
+    createTenantExport: vi.fn<B2bTransport["createTenantExport"]>(async (_bearer, tenantId) => ({
+      id: EXPORT_ID, tenantId, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z",
+    })),
+    getTenantExport: vi.fn<B2bTransport["getTenantExport"]>(async (_bearer, tenantId, exportId) => ({
+      id: exportId, tenantId, state: "READY", createdAt: "2026-11-20T21:04:00Z", expiresAt: "2026-11-21T21:04:02Z", sizeBytes: "1234",
+    })),
+    downloadTenantExport: vi.fn<B2bTransport["downloadTenantExport"]>(async () => new Blob(["PK"], { type: "application/zip" })),
+    // TAS-524.
+    listTenantActivity: vi.fn<B2bTransport["listTenantActivity"]>(async (_bearer, tenantId) => ({
+      items: [{ id: "record-1", tenantId, createdAt: "2026-11-05T10:00:00Z", actor: { userId: USER, platformAdmin: false }, kind: "TENANT_PAUSED", target: { type: "TENANT", id: tenantId }, outcome: "SUCCEEDED" }],
+    })),
+    // TAS-503.
+    previewTenantInvitation: vi.fn<B2bTransport["previewTenantInvitation"]>(async () => ({
+      status: 200,
+      body: { tenantName: "Northwind", invitedEmailMasked: "a•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true },
+      requestId: "rid-preview",
+    })),
+    acceptTenantInvitation: vi.fn<B2bTransport["acceptTenantInvitation"]>(async () => ({
+      status: 200,
+      body: {
+        membership: { id: "m-9", tenantId: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01", userId: USER, role: "MEMBER", state: "ACTIVE", isOwner: false, version: "1" },
+        grantedProjects: [],
+        skippedProjects: [],
+      },
+      requestId: "rid-accept",
+    })),
     // TAS-509.
     createTenantPersonalToken: vi.fn<B2bTransport["createTenantPersonalToken"]>(async (_bearer, body) => ({
       metadata: { id: "pat-1", tenantId: body.tenantId, name: body.name, scopes: body.scopes, createdAt: "2026-11-20T10:00:00Z", expiresAt: "2026-12-20T10:00:00Z", revoked: false },
@@ -154,6 +207,8 @@ function fakeTransport() {
     })),
   };
 }
+
+const EXPORT_ID = "6f1b8c2a-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
 
 type FakeTransport = ReturnType<typeof fakeTransport>;
 
@@ -1575,5 +1630,516 @@ describe("an app's connection approved for one company (TAS-544, api-contract-gu
     });
     await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(closed.map((event) => [event.reason, event.requestId])).toEqual([["MEMBERSHIP_INACTIVE", "rid-MEMBERSHIP_INACTIVE"]]);
+  });
+});
+
+/* ------------------------------------ the account's own credentials (TAS-527) */
+
+describe("the account's credentials: credentials, bodies, proof and the cross-tab signal (TAS-527)", () => {
+  async function inNorthwind(events: EventTarget | null = null) {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const tab = openTab({ local, events });
+    await tab.client.enterCompany(NORTHWIND);
+    return { ...tab, local };
+  }
+
+  it("the two recovery routes go with no credential, the bodies exactly, and a 401 there renews nothing", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.requestPasswordRecovery("anna@example.com", "key-r")).resolves.toEqual({ retryAfterSeconds: 60 });
+    expect(transport.requestPasswordRecovery).toHaveBeenCalledWith({ email: "anna@example.com" }, "key-r");
+    await client.completePasswordRecovery("t".repeat(43), "a long new password", "key-c");
+    expect(transport.completePasswordRecovery).toHaveBeenCalledWith({ token: "t".repeat(43), newPassword: "a long new password" }, "key-c");
+    expect(Object.keys(transport.completePasswordRecovery.mock.calls[0][0])).toEqual(["token", "newPassword"]);
+
+    const dead = refusal(401, "AUTHENTICATION_REQUIRED");
+    transport.completePasswordRecovery.mockRejectedValueOnce(dead);
+    await expect(client.completePasswordRecovery("t".repeat(43), "a long new password", "key-d")).rejects.toBe(dead);
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
+    expect(client.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+
+  it("every 202 is the acknowledgement; only a whole wait ≥ 0 is read (enumeration safety, B4)", async () => {
+    const { client, transport } = await inNorthwind();
+    for (const [body, wait] of [
+      [{ accepted: true, retryAfterSeconds: 0 }, 0],
+      [{ accepted: true, retryAfterSeconds: 12.5 }, null],
+      [{ accepted: true }, null],
+      [{ accepted: false, retryAfterSeconds: 30, sent: true }, 30],
+      [undefined, null],
+    ] as const) {
+      transport.requestPasswordRecovery.mockResolvedValueOnce(body);
+      await expect(client.requestPasswordRecovery("x@example.com", "k")).resolves.toEqual({ retryAfterSeconds: wait });
+    }
+  });
+
+  it("from inside a company the three commands send WEB_GLOBAL, never the company's, with the caller's key and the bodies exactly", async () => {
+    const { client, transport } = await inNorthwind();
+    await client.changeAccountPassword("old one", "a long new password", "key-p");
+    expect(transport.changeAccountPassword).toHaveBeenCalledWith("g0-access", { currentPassword: "old one", newPassword: "a long new password" }, "key-p");
+    const challenge = await client.requestAccountEmailChange("new@example.com", "old one", "key-e");
+    expect(transport.requestAccountEmailChange).toHaveBeenCalledWith("g0-access", { newEmail: "new@example.com", currentPassword: "old one" }, "key-e");
+    expect(Object.keys(transport.requestAccountEmailChange.mock.calls[0][1])).toEqual(["newEmail", "currentPassword"]);
+    expect(challenge).toEqual({ challengeId: "challenge-1", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com" });
+    // `currentPassword: null` is left out, not sent.
+    await client.requestAccountEmailChange("new@example.com", null, "key-f");
+    expect(transport.requestAccountEmailChange.mock.calls[1][1]).toEqual({ newEmail: "new@example.com" });
+    await client.confirmAccountEmailChange("challenge-1", "12345678", "key-g");
+    expect(transport.confirmAccountEmailChange).toHaveBeenCalledWith("g0-access", { challengeId: "challenge-1", code: "12345678" }, "key-g");
+    expect(client.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+
+  it("a challenge for another purpose, or without an id, is refused as malformed; a strange delivery is kept as sent", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.requestAccountEmailChange.mockResolvedValueOnce({ challengeId: "c", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "m" });
+    await expect(client.requestAccountEmailChange("new@example.com", "p", "k1")).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.requestAccountEmailChange.mockResolvedValueOnce({ purpose: "CHANGE_EMAIL" });
+    const malformed = await client.requestAccountEmailChange("new@example.com", "p", "k2").catch((error: unknown) => error);
+    expect(malformed).toBeInstanceOf(MalformedAnswerError);
+    // Answered, with nothing of anybody's server in it: no status, code, id or words.
+    expect(wasAnswered(malformed)).toBe(true);
+    expect(apiErrorFacts(malformed)).toEqual({ message: null, requestId: null, status: null, code: null, details: null });
+    transport.requestAccountEmailChange.mockResolvedValueOnce({ challengeId: "c", purpose: "CHANGE_EMAIL", expiresAt: "soon", delivery: "PIGEON" });
+    await expect(client.requestAccountEmailChange("new@example.com", "p", "k3")).resolves.toEqual({
+      challengeId: "c",
+      expiresAt: null,
+      delivery: "PIGEON",
+      maskedDestination: null,
+    });
+  });
+
+  it("proof: a 401 that survives a successful rotation is the command's own refusal — the retry's, as it came, nobody signed out (F3)", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    // The first may be an expired access token's; the retry's is the command's own, and its id is the one to show.
+    const first = Object.assign(refusal(401, "AUTHENTICATION_REQUIRED"), { requestId: "rid-expired-token" });
+    const second = Object.assign(refusal(401, "AUTHENTICATION_REQUIRED"), { requestId: "rid-the-command" });
+    transport.changeAccountPassword.mockRejectedValueOnce(first).mockRejectedValueOnce(second);
+    await expect(client.changeAccountPassword("typo", "a long new password", "key-1")).rejects.toBe(second);
+    // Rotated once, sent twice with the same key and body, and the account lives on.
+    expect(transport.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.changeAccountPassword.mock.calls).toEqual([
+      ["g0-access", { currentPassword: "typo", newPassword: "a long new password" }, "key-1"],
+      ["g1-access", { currentPassword: "typo", newPassword: "a long new password" }, "key-1"],
+    ]);
+    expect(expired).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
+    expect(stored(local, WEB_SESSION_KEY)).toEqual(accountRecord("g1"));
+    expect(client.currentWorkspace()?.tenantId).toBe(NORTHWIND);
+  });
+
+  it("without proof the same 401 still ends the account — the rule `proof` is the exception to", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.createTenant
+      .mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"))
+      .mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    await expect(client.createTenant({ name: "Acme", planVersionId: "plan-free" }, "key-x")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused rotation is the account dying, with proof too: every tab signs out, and the command is WorkspaceClosedError", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.confirmAccountEmailChange.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.confirmAccountEmailChange("c", "12345678", "key-2")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it("no answer at all is passed on as it came, with nothing renewed (a retry sends the same key)", async () => {
+    const { client, transport } = await inNorthwind();
+    const lost = new TypeError("Failed to fetch");
+    transport.requestAccountEmailChange.mockRejectedValueOnce(lost);
+    await expect(client.requestAccountEmailChange("new@example.com", "p", "key-3")).rejects.toBe(lost);
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+  });
+
+  it("a 204 writes the data-free signal and tells this tab; another tab of the same account is told by `storage`", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const locks = createLocalLockManager();
+    const eventsB = new EventTarget();
+    const transport = fakeTransport();
+    const a = openTab({ local, locks, transport });
+    const b = openTab({ local, locks, transport, events: eventsB });
+    await a.client.enterCompany(NORTHWIND);
+    await b.client.enterCompany(GLOBEX);
+    const heardA = vi.fn();
+    const heardB = vi.fn();
+    a.client.onAccountChanged(heardA);
+    b.client.onAccountChanged(heardB);
+
+    await a.client.confirmAccountEmailChange("challenge-1", "12345678", "key-4");
+    expect(heardA).toHaveBeenCalledTimes(1);
+    const signal = local.getItem(ACCOUNT_REVISION_KEY);
+    const parsed = JSON.parse(signal ?? "null") as Record<string, unknown>;
+    // A nonce and the account's id — never the address, the password, the code or any answer.
+    expect(Object.keys(parsed).sort()).toEqual(["nonce", "userId"]);
+    expect(parsed.userId).toBe(USER);
+    expect(signal).not.toContain("12345678");
+    expect(signal).not.toContain("challenge-1");
+
+    eventsB.dispatchEvent(new StorageEvent("storage", { key: ACCOUNT_REVISION_KEY, newValue: signal }));
+    expect(heardB).toHaveBeenCalledTimes(1);
+    // Another account's signal, and one that is not a signal, are nothing to this tab.
+    eventsB.dispatchEvent(new StorageEvent("storage", { key: ACCOUNT_REVISION_KEY, newValue: JSON.stringify({ nonce: "n", userId: "someone-else" }) }));
+    eventsB.dispatchEvent(new StorageEvent("storage", { key: ACCOUNT_REVISION_KEY, newValue: "not json" }));
+    expect(heardB).toHaveBeenCalledTimes(1);
+    // Nothing else moved: B keeps its company and its session.
+    expect(b.client.currentWorkspace()?.tenantId).toBe(GLOBEX);
+
+    await a.client.changeAccountPassword("p", "a long new password", "key-5");
+    expect(heardA).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refused command writes no signal and tells nobody", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = vi.fn();
+    client.onAccountChanged(heard);
+    transport.changeAccountPassword.mockRejectedValueOnce(refusal(400, "VALIDATION_FAILED"));
+    await expect(client.changeAccountPassword("p", "short", "key-6")).rejects.toMatchObject({ status: 400 });
+    expect(local.getItem(ACCOUNT_REVISION_KEY)).toBeNull();
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("an answer that lands after signing out is WorkspaceClosedError", async () => {
+    const { client, transport } = await inNorthwind();
+    const held = gate<undefined>();
+    transport.confirmAccountEmailChange.mockReturnValueOnce(held.promise);
+    const asked = client.confirmAccountEmailChange("c", "12345678", "key-7");
+    await vi.waitFor(() => expect(transport.confirmAccountEmailChange).toHaveBeenCalledTimes(1));
+    await client.signOut();
+    held.resolve(undefined);
+    await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
+  });
+});
+
+/* ------------------------------------------- deleting the account (TAS-508) */
+
+describe("deleting the account: credentials, bodies, narrowing and the epoch rule (TAS-508, api-contract-guard B3, B4, B7)", () => {
+  async function inNorthwind(events: EventTarget | null = null, local = new MemoryStorage(), locks = createLocalLockManager(), transport = fakeTransport()) {
+    if (local.getItem(WEB_SESSION_KEY) === null) signedIn(local);
+    const tab = openTab({ local, events, locks, transport });
+    await tab.client.enterCompany(NORTHWIND);
+    return { ...tab, local };
+  }
+
+  it("from inside a company all three send WEB_GLOBAL with the caller's key and the bodies exactly", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.getAccountDeletionPrerequisites()).resolves.toMatchObject({ allowed: true, policyReady: true });
+    expect(transport.getAccountDeletionPrerequisites).toHaveBeenCalledWith("g0-access");
+    await expect(client.createAccountDeletionChallenge("key-c")).resolves.toEqual({
+      challengeId: "deletion-1",
+      expiresAt: "2026-11-20T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "a•••@example.com",
+    });
+    expect(transport.createAccountDeletionChallenge).toHaveBeenCalledWith("g0-access", { channel: "EMAIL" }, "key-c");
+    await expect(client.deleteAccount("deletion-1", "12345678", "key-d")).resolves.toMatchObject({ id: "op-delete", state: "PENDING" });
+    expect(transport.deleteAccount).toHaveBeenCalledWith("g0-access", { challengeId: "deletion-1", code: "12345678", confirmed: true }, "key-d");
+    expect(Object.keys(transport.deleteAccount.mock.calls[0][1])).toEqual(["challengeId", "code", "confirmed"]);
+    // Nobody is signed out by the session layer: the screen does that.
+    expect(client.hasSession()).toBe(true);
+  });
+
+  it("a read that does not narrow and a challenge for another purpose are malformed; a 202 that does not narrow is null, accepted", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.getAccountDeletionPrerequisites.mockResolvedValueOnce({ allowed: "yes", policyReady: true });
+    await expect(client.getAccountDeletionPrerequisites()).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.createAccountDeletionChallenge.mockResolvedValueOnce({ challengeId: "c", purpose: "CHANGE_EMAIL", delivery: "EMAIL" });
+    await expect(client.createAccountDeletionChallenge("k")).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.deleteAccount.mockResolvedValueOnce({ state: "PENDING" });
+    await expect(client.deleteAccount("c", "12345678", "k")).resolves.toBeNull();
+  });
+
+  it("the read and the challenge are ordinary account commands: a refused renewal signs every tab out", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.getAccountDeletionPrerequisites.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.getAccountDeletionPrerequisites()).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("after an unknown answer, a 401 a renewal cannot cure, or after one that did, is unconfirmed — and nobody is expired here", async () => {
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    // Renewal refused: the earlier press may have revoked every session.
+    transport.deleteAccount.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.deleteAccount("c", "12345678", "key-1", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    expect(expired).not.toHaveBeenCalled();
+    expect(client.hasSession()).toBe(true);
+
+    // Renewed, and the retry — same key, same body — still 401 (`proof`).
+    const other = await inNorthwind();
+    other.transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(other.client.deleteAccount("c", "12345678", "key-2", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+    expect(other.transport.deleteAccount.mock.calls.map((call) => call[2])).toEqual(["key-2", "key-2"]);
+  });
+
+  it("on any other press a 401 was refused at authentication — the account commands' way, never unconfirmed (build note 1)", async () => {
+    // A refused renewal signs every tab out, as for TAS-527's commands.
+    const { client, transport } = await inNorthwind();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(client.deleteAccount("c", "12345678", "key-3")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(client.hasSession()).toBe(false);
+
+    // A 401 that survives a renewal that succeeded is the command's own refusal, answered as it came — the retry's.
+    const other = await inNorthwind();
+    const otherExpired = vi.fn();
+    other.client.onSessionExpired(otherExpired);
+    const own = Object.assign(refusal(401, "AUTHENTICATION_REQUIRED"), { requestId: "rid-the-command" });
+    other.transport.deleteAccount.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(own);
+    await expect(other.client.deleteAccount("c", "12345678", "key-4", { afterUnknown: false })).rejects.toBe(own);
+    expect(otherExpired).not.toHaveBeenCalled();
+    expect(other.client.hasSession()).toBe(true);
+
+    // A 401 whose renewal got no answer: as it came too.
+    const third = await inNorthwind();
+    const first = refusal(401, "AUTHENTICATION_REQUIRED");
+    third.transport.deleteAccount.mockRejectedValueOnce(first);
+    third.transport.refreshWebSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(third.client.deleteAccount("c", "12345678", "key-5")).rejects.toBe(first);
+  });
+
+  it("a refusal with a status, and no answer at all, are passed on as they came", async () => {
+    const { client, transport } = await inNorthwind();
+    const wrong = refusal(400, "VALIDATION_FAILED");
+    transport.deleteAccount.mockRejectedValueOnce(wrong);
+    await expect(client.deleteAccount("c", "00000000", "k")).rejects.toBe(wrong);
+    const gone = new TypeError("Failed to fetch");
+    transport.deleteAccount.mockRejectedValueOnce(gone);
+    await expect(client.deleteAccount("c", "12345678", "k")).rejects.toBe(gone);
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+  });
+
+  it("nothing is sent once the tab has signed out", async () => {
+    const { client, transport } = await inNorthwind();
+    await client.signOut();
+    await expect(client.deleteAccount("c", "12345678", "k")).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it("a sibling tab's expiry while a deletion is in flight: the 202 that arrives is honoured, never discarded (B4)", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const locks = createLocalLockManager();
+    const eventsA = new EventTarget();
+    const transport = fakeTransport();
+    const a = await inNorthwind(eventsA, local, locks, transport);
+    // Tab B: the same account, no company — the company list is its request.
+    const b = openTab({ local, locks, transport });
+    const expiredA = vi.fn();
+    a.client.onSessionExpired(expiredA);
+    const held = gate<unknown>();
+    a.transport.deleteAccount.mockReturnValueOnce(held.promise);
+    const asked = a.client.deleteAccount("c", "12345678", "key-x");
+    await vi.waitFor(() => expect(a.transport.deleteAccount).toHaveBeenCalledTimes(1));
+
+    // Tab B's request meets the revocation, its renewal is refused, and it expires the account everywhere.
+    b.transport.listTenants.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    b.transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    await expect(b.client.listTenants()).rejects.toBeInstanceOf(WorkspaceClosedError);
+    eventsA.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(expiredA).toHaveBeenCalledTimes(1);
+    expect(a.client.hasSession()).toBe(false);
+
+    held.resolve({ id: "op-delete", type: "deleteAccount", state: "PENDING", createdAt: "2026-11-20T10:00:00Z", updatedAt: "2026-11-20T10:00:00Z" });
+    await expect(asked).resolves.toMatchObject({ id: "op-delete", state: "PENDING" });
+  });
+
+  it("…and a refusal that arrives after the epoch moved is unconfirmed, never «not deleted»", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const events = new EventTarget();
+    const a = await inNorthwind(events, local);
+    const held = gate<unknown>();
+    a.transport.deleteAccount.mockReturnValueOnce(held.promise);
+    const asked = a.client.deleteAccount("c", "12345678", "key-y");
+    await vi.waitFor(() => expect(a.transport.deleteAccount).toHaveBeenCalledTimes(1));
+    local.removeItem(WEB_SESSION_KEY);
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    held.reject(refusal(409, "LAST_ADMIN"));
+    await expect(asked).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+  });
+});
+
+/* ------------------------------------------ the company's work export (TAS-505) */
+
+describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
+  const remember = (local: MemoryStorage, tenantId: string) =>
+    local.setItem(tenantExportKey(tenantId), JSON.stringify({ v: 1, userId: USER, exportId: EXPORT_ID, includeAttachments: false }));
+
+  async function inNorthwind(events: EventTarget | null = null) {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const tab = openTab({ local, events });
+    await tab.client.enterCompany(NORTHWIND);
+    remember(local, NORTHWIND);
+    remember(local, GLOBEX);
+    local.setItem("taska.unrelated", "kept");
+    return { ...tab, local };
+  }
+
+  const exportKeys = (local: MemoryStorage) => local.keys().filter((key) => key.startsWith("taska.tenantExport.v1:"));
+
+  /** How often the account's boundary was told (the tab's downloads go with it, N2). */
+  function boundary() {
+    let told = 0;
+    const stop = onTenantExportRecordsForgotten(() => {
+      told += 1;
+    });
+    return { told: () => told, stop };
+  }
+
+  it("signing out forgets every company's remembered export, and tells the boundary", async () => {
+    const { client, local } = await inNorthwind();
+    const heard = boundary();
+    await client.signOut();
+    expect(exportKeys(local)).toEqual([]);
+    expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("an account session that dies forgets them too", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
+    transport.refreshWebSession.mockRejectedValue(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.createTenantSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    await expect(
+      client.call("session", async () => {
+        throw refusal(401, "AUTHENTICATION_REQUIRED");
+      }),
+    ).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("another account in a sibling tab forgets them; the same account's rotation does not", async () => {
+    const events = new EventTarget();
+    const { local } = await inNorthwind(events);
+    const heard = boundary();
+    signedIn(local, "g9");
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("g9"), userId: "user-b" }));
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    expect(exportKeys(local)).toEqual([]);
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("signing in as another account over a live one forgets them and tells the boundary; the same account again does not (N5)", async () => {
+    const { client, transport, local } = await inNorthwind();
+    const heard = boundary();
+    await client.signIn({ email: "a@example.com", password: "x" });
+    expect(exportKeys(local)).toHaveLength(2);
+    expect(heard.told()).toBe(0);
+    transport.startWebSession.mockResolvedValueOnce({ ...accessSession("account-session-b", "g5"), userId: "user-b" });
+    await client.signIn({ email: "b@example.com", password: "x" });
+    expect(exportKeys(local)).toEqual([]);
+    expect(local.getItem("taska.unrelated")).toBe("kept");
+    expect(heard.told()).toBe(1);
+    heard.stop();
+  });
+
+  it("a boundary listener that throws neither stops sign-out half-way nor the listeners after it (guard N1)", async () => {
+    const { client, local } = await inNorthwind();
+    const throwing = onTenantExportRecordsForgotten(() => {
+      throw new Error("a listener that throws");
+    });
+    const heard = boundary();
+    await expect(client.signOut()).resolves.toBeUndefined();
+    throwing();
+    heard.stop();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(exportKeys(local)).toEqual([]);
+    expect(client.hasSession()).toBe(false);
+    expect(heard.told()).toBe(1);
+  });
+
+  it("a 202 whose id is not a UUID holds no export, as one with no id: the create fails and nothing is followed", async () => {
+    const { client, transport } = await inNorthwind();
+    transport.createTenantExport.mockResolvedValueOnce({ id: "export-1", tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-2")).rejects.toThrow("The answer held no export.");
+    transport.createTenantExport.mockResolvedValueOnce({ tenantId: NORTHWIND, state: "QUEUED", createdAt: "2026-11-20T21:04:00Z" });
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: false }, "key-3")).rejects.toThrow("The answer held no export.");
+  });
+
+  it("all three go with the tab's company session; the create's body field by field, the key the caller's", async () => {
+    const { client, transport } = await inNorthwind();
+    await expect(client.createTenantExport(NORTHWIND, { includeAttachments: true }, "key-1")).resolves.toMatchObject({ id: EXPORT_ID, state: "QUEUED" });
+    expect(transport.createTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, { includeAttachments: true }, "key-1");
+    await expect(client.getTenantExport(NORTHWIND, EXPORT_ID)).resolves.toMatchObject({ state: "READY", sizeBytes: "1234" });
+    expect(transport.getTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, EXPORT_ID, expect.any(AbortSignal));
+    await expect(client.downloadTenantExport(NORTHWIND, EXPORT_ID)).resolves.toBeInstanceOf(Blob);
+    expect(transport.downloadTenantExport).toHaveBeenCalledWith("t1-access", NORTHWIND, EXPORT_ID, expect.any(AbortSignal), undefined);
+  });
+
+  it("the download is a read: CAPABILITY_DISABLED with a pause marks the company, closes nothing", async () => {
+    const { client, transport } = await inNorthwind();
+    const restricted: WorkspaceRestrictedEvent[] = [];
+    const closed: WorkspaceClosedEvent[] = [];
+    client.onWorkspaceRestricted((event) => restricted.push(event));
+    client.onWorkspaceClosed((event) => closed.push(event));
+    const refused = refusal(403, "CAPABILITY_DISABLED", ["OWNER_PAUSE"]);
+    transport.downloadTenantExport.mockRejectedValueOnce(refused);
+    await expect(client.downloadTenantExport(NORTHWIND, EXPORT_ID)).rejects.toBe(refused);
+    expect(restricted).toEqual([expect.objectContaining({ tenantId: NORTHWIND, restricted: true })]);
+    expect(closed).toEqual([]);
+  });
+
+  it("the caller's Cancel and the context's move both reach the transport's signal", async () => {
+    const { client, transport } = await inNorthwind();
+    let heard: AbortSignal | null = null;
+    transport.downloadTenantExport.mockImplementation((_bearer, _tenantId, _exportId, signal) => {
+      heard = signal;
+      return new Promise<Blob>(() => {});
+    });
+    const cancel = new AbortController();
+    const cancelled = client.downloadTenantExport(NORTHWIND, EXPORT_ID, { signal: cancel.signal });
+    await vi.waitFor(() => expect(heard).not.toBeNull());
+    cancel.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect((heard as AbortSignal | null)?.aborted).toBe(true);
+
+    heard = null;
+    const left = client.downloadTenantExport(NORTHWIND, EXPORT_ID);
+    await vi.waitFor(() => expect(heard).not.toBeNull());
+    await client.leaveCompany();
+    await expect(left).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect((heard as AbortSignal | null)?.aborted).toBe(true);
+  });
+});
+
+describe("a company invitation's answers that are not one (TAS-503, api-contract-guard N1)", () => {
+  it("carry the answer's request id on the client-side error, with no status, code or words", async () => {
+    const { client, transport } = openTab({ local: new MemoryStorage() });
+    transport.previewTenantInvitation.mockResolvedValueOnce({ status: 200, body: { requiresAccount: "yes" }, requestId: "rid-unusable" });
+    const unusable = await client.previewTenantInvitation("t".repeat(43)).catch((error: unknown) => error);
+    expect(unusable).toBeInstanceOf(UnusableInvitationAnswerError);
+    expect(apiErrorFacts(unusable)).toEqual({ message: null, requestId: "rid-unusable", status: null, code: null, details: null });
+    transport.acceptTenantInvitation.mockResolvedValueOnce({ status: 202, body: {}, requestId: "rid-202" });
+    const unconfirmed = await client
+      .acceptTenantInvitation({ kind: "new", token: "t".repeat(43), displayName: "Kai", password: "a long enough password" }, crypto.randomUUID())
+      .catch((error: unknown) => error);
+    expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
+    expect(apiErrorFacts(unconfirmed).requestId).toBe("rid-202");
   });
 });

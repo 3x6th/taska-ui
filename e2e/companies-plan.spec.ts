@@ -1,9 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { COMPANY, LONG_NAME, PLAN, companyPath, inCompany, setHooks, switchCompany } from "./companiesFixtures";
+import { COMPANY, LONG_NAME, PLAN, companyPath, inCompany, openCompanyZone, setHooks, switchCompany } from "./companiesFixtures";
 
 /*
- * Settings › Plan and the workspace's explanations of a restriction in the
- * companies build (TAS-512, DESIGN.md §4.40, §4.34, §4.35) against the third
+ * Company › Plan and the workspace's explanations of a restriction in the
+ * companies build (TAS-512, DESIGN.md §4.40, §4.34, §4.35, §5.10) against the third
  * e2e server's mock: the story's four acceptance criteria — finance only for
  * the owner, with no subscription read for anybody else; a move below usage
  * shows the kept data and READ_ONLY with its reason; exactly the task limit
@@ -14,19 +14,18 @@ import { COMPANY, LONG_NAME, PLAN, companyPath, inCompany, setHooks, switchCompa
 const WEB = "58e93598-ea1a-460d-9d72-f1f201c310e2";
 const LNG = "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c07";
 const HLP = "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c03";
-const planPath = (companyId: string) => companyPath(companyId, "/settings/plan");
+const planPath = (companyId: string) => companyPath(companyId, "/company/plan");
 
 /**
- * Opens Settings › Plan from the rail's «Company» group — third, after General
- * and Members — with the keyboard, as a keyboard reader does: a rail link hands
- * focus to the new heading whatever the input, and a group's link has to take
- * part in that as the area's own do (§5.9).
+ * Opens Company › Plan as a reader does — third in the zone's rail, after
+ * General and Members: «Manage company» (the switcher's, or the profile menu's
+ * on a phone) lands on General (TAS-522), then the rail's Plan with the
+ * keyboard, as a keyboard reader does: a rail link hands focus to the new
+ * heading whatever the input (§5.9).
  */
 async function openPlan(page: Page, companyId: string) {
-  await page.goto(companyPath(companyId, "/settings/profile"));
-  const group = page.getByRole("navigation", { name: "Settings" }).getByRole("group", { name: "Company" });
-  await expect(group.getByRole("link")).toHaveText(["General", "Members", "Plan"]);
-  await group.getByRole("link", { name: "Plan" }).focus();
+  await openCompanyZone(page, companyId);
+  await page.getByRole("navigation", { name: "Company" }).getByRole("link", { name: "Plan" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(planPath(companyId));
   await expect(page.getByRole("heading", { level: 1, name: /Plan/ })).toBeFocused();
@@ -46,8 +45,9 @@ test("AC1: a member of Globex sees its plan and usage — no price, payments or 
   await expect(page.getByText("The plan Globex is on and what it uses. Its price and payments are shown only to its owner.")).toBeVisible();
   await expect(labels(page)).toHaveText(["Plan", "Projects", "Seats", "Storage", "Issues per project"]);
   await expect(fact(page, "Plan")).toHaveText("Free · version 1");
-  // Globex's three projects against the FREE limit of 1 — said as the server counts them, nothing marked.
-  await expect(fact(page, "Projects")).toHaveText("3 used · 1 allowedArchived projects count too.");
+  // Globex's four projects against the FREE limit of 1 — said as the server counts them, nothing marked;
+  // since TAS-503 one of them is the archived ARC, which counts too.
+  await expect(fact(page, "Projects")).toHaveText("4 used · 1 allowedArchived projects count too.");
   await expect(fact(page, "Issues per project")).toHaveText("50 allowedDeleted issues still count.");
   await expect(page.locator(".company-plan")).not.toContainText("€");
   expect(await storedHooks(page)).toMatchObject({ refuseNext: { getSubscription: { code: "DEPENDENCY_UNAVAILABLE" } } });
@@ -180,9 +180,8 @@ test("AC4: a late billing answer of Umbrella is never drawn once the tab is in N
   await expect(page.locator(".company-plan-loading")).toBeVisible();
   await switchCompany(page, "Northwind", isMobile);
   await expect(page).toHaveURL(companyPath(COMPANY.northwind));
-  await page.getByRole("button", { name: /Open profile/ }).click();
-  await page.getByRole("link", { name: "Settings" }).click();
-  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Plan" }).click();
+  // Within the page: a reload would drop Umbrella's late answers by itself.
+  await openCompanyZone(page, COMPANY.northwind, "Plan");
   await expect(page).toHaveURL(planPath(COMPANY.northwind));
   // Northwind's own plan, once its own slow read answers — and past Umbrella's delay, nothing of Umbrella's.
   await expect(fact(page, "Plan")).toHaveText("Free · version 1", { timeout: 10_000 });
@@ -261,7 +260,9 @@ test("Plan › «Try again» in flight keeps the page — no skeleton, every fai
 /**
  * The refusal's sentence and the focused submit both inside the modal body's
  * visible rect (§4.40 «Отказы квоты», art-director B2) — measured in one
- * evaluate, after the fonts, so nothing moves between the reads.
+ * evaluate, after the fonts, so nothing moves between the reads. The refusal's
+ * box is the one holding the live sentence (or the dialog's only box): New
+ * issue may hold the issue counter's failure too (TAS-528, art-director N2).
  */
 async function expectRefusalInView(dialog: Locator, submit: string) {
   const rects = await dialog.evaluate(async (node, name) => {
@@ -273,7 +274,7 @@ async function expectRefusalInView(dialog: Locator, submit: string) {
     const button = [...node.querySelectorAll("button")].find((item) => item.textContent?.trim() === name);
     return {
       body: box(node.querySelector(".modal-body")),
-      note: box(node.querySelector(".error-note")),
+      note: box(node.querySelector('[role="alert"]')?.closest(".error-note") ?? node.querySelector(".error-note")),
       button: box(button),
       viewport: window.innerHeight,
     };
@@ -346,13 +347,12 @@ test("a refused write re-reads the company without a reload: the marker says «r
   if (isMobile) {
     await page.getByRole("button", { name: /Open profile/ }).click();
     await expect(page.locator(".user-profile-company .company-marker")).toHaveText("Northwind is read-only");
+    await page.keyboard.press("Escape");
   } else {
     await expect(page.locator(".company-switcher-trigger .company-marker")).toHaveText("read-only");
-    await page.getByRole("button", { name: /Open profile/ }).click();
   }
   // The company was invalidated with it: Plan reads it again and says the dispute.
-  await page.getByRole("link", { name: "Settings" }).click();
-  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Plan" }).click();
+  await openCompanyZone(page, COMPANY.northwind, "Plan");
   await expect(page).toHaveURL(planPath(COMPANY.northwind));
   await expect(page.getByText("A payment is disputed.")).toBeVisible();
 });
