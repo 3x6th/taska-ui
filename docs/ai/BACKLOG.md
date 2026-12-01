@@ -4770,7 +4770,7 @@ What the native profile changes on routes the live build already calls; nothing 
   `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
   In the same pass: `TaskaApi.ts` ~2371 and `attachments.ts` ~60 date the gateway's `@Max` «from backend PR #147 to
   `d2d9a55d`» — it ran until TAS-365 `e7b85fe0` (last pinned at `a0499412`). Cosmetic (release-reviewer, TAS-548).
-- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `758f8fc6` on main; develop's copy at
+- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `a0499412` on main since #145 merged 2026-12-01, `758f8fc6` before; develop's copy at
   `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
   `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
 - **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
@@ -4890,3 +4890,7 @@ The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-
   to confirm at its next pass over §4.39. A132 would remove the branch.
 - **If the catalogue's REST (TAS-536) ships without `PlanVersion.kind`, no plan is free** — no default, every plan with
   the paid note: the switch-on probe checks `kind` on the wire (api-contract-guard build review).
+- **Companies mock: an upload over 2 MB gets classic's fixed `OUT_OF_RANGE` ceiling** (TAS-548's store rule, reached after
+  `MockTenantServer.meetQuota`), while on the native profile the limit is the plan's `max_attachment_bytes` (`TaskaApi.ts`
+  ~2391). Nobody reaches it today — the panel refuses an over-size file in its own words first. Settle in the switch-on
+  pass (TAS-537). release-reviewer N3 on the #145 merge, 2026-12-01.
