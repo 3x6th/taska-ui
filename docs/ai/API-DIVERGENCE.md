@@ -2646,8 +2646,8 @@ Everything below is the entry as it stood, in the past tense.
   - The account-scope door `/delete-account` (from `/companies`) runs the same three calls with the account session, so a
     reader with no company, or only suspended or closed ones, can reach deletion (WEB_ACCOUNT has no company gate; D249).
   - Sibling tabs reach `/login` through the existing session channel and its «Your session expired» note; no signal says why.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the server record goes to `taska.mockServer.v6` for
-  the new seed; the TAS-527 accounts store `taska.mockAccounts.v1` gains `deleted` and a challenge `purpose`, tolerant of old
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the server record goes to `taska.mockServer.v7` for
+  the new seed (v6 on its own branch; main had reached v6 with TAS-524 by the 2026-12-01 merge train); the TAS-527 accounts store `taska.mockAccounts.v1` gains `deleted` and a challenge `purpose`, tolerant of old
   records):
   - Who blocks: the owner of a company in any lifecycle but DELETED (A156); the only ACTIVE TENANT_ADMIN of a non-DELETED
     company. Ids in (createdAt, id) order, a sample of at most 1000, `hasMore` when either list exceeds it.
@@ -2868,7 +2868,7 @@ Everything below is the entry as it stood, in the past tense.
   failed (`refetchFailedOnFocus`) and only while no «Show more» page is appended, never when it loaded, so the pages
   «Show more» added are dropped only by an entry,
   «Try again», «Start again» or a change of filter.
-- **Mock answers** (`MockTenantServer.ts`, `taska.mockServer.v6`) — the mock's choices; each falls away with TAS-523:
+- **Mock answers** (`MockTenantServer.ts`, `taska.mockServer.v6` when it landed; v7 since TAS-508) — the mock's choices; each falls away with TAS-523:
   the invitations list's check order (TAS-502 `ADMIN_READ`; no restriction refuses it; PROVISIONING 409); a keyset
   cursor on (`createdAt`, the mock's sequence) bound to the reader, the company and the filters, without the 15-minute
   expiry; ties broken by that sequence, not by `id`; names snapshotted at write; Mark (GLOBAL_ADMIN, not a member)
@@ -2964,8 +2964,8 @@ Everything below is the entry as it stood, in the past tense.
   (`api-gateway/src/main/resources/application.yml:79`). Still so for `export.*` at `d2d9a55d`: TAS-542 added only
   `pat.create` to the company answer (`TenantCapabilities.companyActions()`, the gateway's `known` set) and
   `disabledFlags` to the capability.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train —
-  Export bumps nothing: the export store is additive and absent reads as empty; a v6 record missing a required store reseeds):
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train, v7 since TAS-508 —
+  Export bumps nothing: the export store is additive and absent reads as empty; a record missing a required store reseeds):
   - Order for all three: session (401), WEB_GLOBAL 400 `TENANT_REQUIRED`, `refuseNext`, a non-UUID id 400, another
     company 403 `TENANT_MISMATCH`, missing or DELETED 404 `TENANT_NOT_FOUND`, PROVISIONING or closed 409 `INVALID_STATE`
     (outside get/download's listed answers), caller ACTIVE 403 `MEMBERSHIP_INACTIVE`; then create — content gate,

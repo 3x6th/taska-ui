@@ -5106,3 +5106,11 @@ Rulings in `docs/ai/reviews/TAS-508/*.md` (git-ignored); divergence in `API-DIVE
   other account's; sign out only if `currentAccountId()` still names the sender (guard re-verdict note 3, rare).
 - **TAS-527's email and password commands draw a 5xx as «not changed»** — the same deadline → 503 mapping (A160) makes that
   unknown; reversible, so lower stakes (guard re-verdict note 2).
+- **Account deletion leaves no Activity entry.** The mock's deletion removes the person's memberships through
+  `removeMembership` and writes nothing to the company's activity log; the contract proposed on TAS-523 has no kind for an
+  account deleted or a member removed by it. Settle with TAS-523 / the backend (frontend-builder, TAS-508 merge, 2026-12-01).
+- **A deleted account's exports stay in the companies mock's `state.exports`** — unreachable (every route needs that
+  person's session) but never removed. Mock only (frontend-builder, TAS-508 merge).
+- **`CompanyExportSection.test.tsx` «a content refusal: §4.35's turn with the id…» flaked once in CI** (PR #139's run
+  46621148456 on 56e6b7f: `toHaveTextContent` on `null`, the test at 1038 ms — a 1 s `waitFor` under load); green in the
+  local gate on the same code and in main's run on fc150bd (same tree). Watch for a repeat; widen the wait if it recurs.
