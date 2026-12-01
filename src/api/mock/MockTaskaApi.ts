@@ -55,8 +55,10 @@ import {
   ADMIN_WRITE_REASON_MAX_LENGTH,
   ADMIN_WRITE_REASON_REQUIRED_MESSAGE,
   ADMIN_WRITE_REASON_TOO_LONG_MESSAGE,
+  BOARD_CURSOR_CATEGORY_MESSAGE,
   BOARD_CURSOR_PAIR_MESSAGE,
   BOARD_CURSOR_REFUSAL_MESSAGE,
+  BOARD_READ_REFUSAL_MESSAGE,
   DIRECTORY_QUERY_REFUSAL_MESSAGE,
   INVITE_DISPLAY_NAME_MAX_LENGTH,
   INVITE_EMAIL_MAX_LENGTH,
@@ -80,6 +82,7 @@ import type {
   TenantOperation,
   TenantPage,
 } from "../tenants";
+import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import type {
   CreateInvitationInput,
   Invitation,
@@ -88,17 +91,22 @@ import type {
   ListCompanyPageParams,
   Membership,
   MembershipPage,
+  ProjectTaskQuota,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
 import {
   ATTACHMENT_BUCKET,
   ATTACHMENT_MAX_SIZE_BYTES,
   ATTACHMENT_PRESIGNED_TTL_MS,
   ATTACHMENT_STORE_ORIGIN,
   attachmentRefusal,
+  attachmentRefusalKind,
   attachmentSizeRefusalMessage,
 } from "../attachments";
-import { compareBoardIssues } from "../boardOrder";
+import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
+import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import {
@@ -893,11 +901,23 @@ export const MOCK_PROJECT_TRIGGERS = {
 } as const;
 
 /**
- * The years `BoardServiceImpl.listBoardColumnIssues` takes a cursor instant
- * from — 0001-01-01 to 9999-12-31 UTC, in its epoch seconds, as milliseconds.
+ * The years `BoardServiceImpl` takes a board instant from (`validBoardTime` at
+ * develop `e35e143e`: a column page's cursor instants and both routes'
+ * `doneSince`) — 0001-01-01 to 9999-12-31 UTC, in its epoch seconds, as
+ * milliseconds.
  */
 const CURSOR_EARLIEST_MS = -62135596800 * 1000;
 const CURSOR_LATEST_MS = 253402300799 * 1000;
+
+/** Whether `value` is not an instant the gateway's binding parses — `Date.parse`, the mock's reading of it. */
+const unparsedInstant = (value: string | undefined) => value !== undefined && Number.isNaN(Date.parse(value));
+
+/** Whether `value` is an instant outside the years `BoardServiceImpl.validBoardTime` takes. */
+const outOfBoardYears = (value: string | undefined) => {
+  if (value === undefined) return false;
+  const instant = Date.parse(value);
+  return instant < CURSOR_EARLIEST_MS || instant > CURSOR_LATEST_MS;
+};
 
 /**
  * The payload fields a history event names people by, as issue-service reads
@@ -1295,8 +1315,6 @@ const isIssueTypePatchShape = (input: unknown): input is UpdateProjectIssueTypeI
  * issues alone. A workflow with no such status leaves out nothing, and neither
  * does a type whose workflow was not found.
  */
-const BOARD_DONE_CATEGORY = "DONE";
-
 /** One type the board was built from, and its workflow's statuses — `undefined` for a workflow not found. */
 export interface MockBoardType {
   issueType: string;
@@ -1304,25 +1322,48 @@ export interface MockBoardType {
 }
 
 /**
+ * The board's merged statuses (`BoardServiceImpl.mergeStatusesByKey` at
+ * develop `e35e143e`): every found workflow's statuses by key, the first type
+ * to state a key winning (put-if-absent, in the order of `types`), then sorted
+ * stably by `sortOrder`. Its category is the column's — the one that orders it
+ * and decides its cursor (backend TAS-525).
+ */
+function mergedBoardStatuses(types: readonly MockBoardType[]): NonNullable<MockBoardType["statuses"]>[number][] {
+  const statusByKey = new Map<string, NonNullable<MockBoardType["statuses"]>[number]>();
+  for (const { statuses } of types) {
+    for (const status of statuses ?? []) {
+      if (!statusByKey.has(status.statusKey)) statusByKey.set(status.statusKey, status);
+    }
+  }
+  return [...statusByKey.values()].sort((left, right) => left.sortOrder - right.sortOrder);
+}
+
+/**
  * The board, built the way the gateway builds it since backend #205 (TAS-213,
- * `BoardServiceImpl` at develop 562d84de):
+ * `BoardServiceImpl` at develop `e35e143e`):
  *
- * - the columns are the statuses of every type's workflow that was found,
- *   merged by key — the first type to state a key wins (put-if-absent, in the
- *   order of `types`) — then sorted stably by `sortOrder`;
+ * - the columns are `mergedBoardStatuses(types)`;
  * - `includeDone` off drops an issue whose status its **own type's** workflow
  *   files under `DONE`, and keeps every column;
+ * - `doneSince` (backend TAS-525) drops such an issue — own type's workflow,
+ *   `DONE` — when its `updatedAt` is before it, and nothing else: another
+ *   category, a done column reached only through another type's workflow, and
+ *   «Outside their workflow» are never cut (issue-service's `boardFilter`,
+ *   keyed on each type's own done keys);
  * - an issue goes into the column of its status only when its own type's
  *   workflow lists that status; otherwise — a status that is a column only
  *   because another type has it, a status nobody has, or a type whose workflow
  *   was not found — it goes into `unplacedIssues`. The inconsistent-state 500
  *   that stood here before #205 is gone from the server, and from here;
- * - a column and `unplacedIssues` are each in `compareBoardIssues` order
- *   (src/api/boardOrder.ts) — `createdAt`, then `id`, whatever the type, as
- *   the contract states it since backend TAS-392;
+ * - each column is in the order of its **merged** category,
+ *   `boardIssueOrder(column.category)` (src/api/boardOrder.ts) — a `DONE`
+ *   column `updatedAt` then `id`, both descending, any other `createdAt` then
+ *   `id` ascending — and `unplacedIssues` in `compareByCreatedAt` order,
+ *   whatever the type, as the contract states it since backend TAS-525;
  * - then the cap (TAS-392): each merged column, and `unplacedIssues` as one
  *   bucket, keeps its first `pageSizePerColumn` issues (50 when not given),
- *   with `totalCount` — every issue it held before the cut — and `hasMore`.
+ *   with `totalCount` — every issue it held before the cut, after the
+ *   `doneSince` cut — and `hasMore`.
  *
  * A module-level function rather than a method so a test can hand it workflows
  * the seeded store never holds, and a page size small enough to reach the cap.
@@ -1334,41 +1375,35 @@ export function buildMockBoard(
   projectId: string,
   types: readonly MockBoardType[],
   issues: readonly BoardIssue[],
-  params: Pick<BoardParams, "includeDone" | "pageSizePerColumn"> = {},
+  params: Pick<BoardParams, "includeDone" | "pageSizePerColumn" | "doneSince"> = {},
 ): Board {
   const pageSize = params.pageSizePerColumn ?? BOARD_DEFAULT_PAGE_SIZE;
-  const statusByKey = new Map<string, NonNullable<MockBoardType["statuses"]>[number]>();
-  for (const { statuses } of types) {
-    for (const status of statuses ?? []) {
-      if (!statusByKey.has(status.statusKey)) statusByKey.set(status.statusKey, status);
-    }
-  }
-  const columns: BoardColumn[] = [...statusByKey.values()]
-    .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((status) => ({
-      statusKey: status.statusKey,
-      name: status.name,
-      category: status.category,
-      sortOrder: status.sortOrder,
-      issues: [],
-      totalCount: 0,
-      hasMore: false,
-    }));
+  const doneSince = params.doneSince === undefined ? null : Date.parse(params.doneSince);
+  const columns: BoardColumn[] = mergedBoardStatuses(types).map((status) => ({
+    statusKey: status.statusKey,
+    name: status.name,
+    category: status.category,
+    sortOrder: status.sortOrder,
+    issues: [],
+    totalCount: 0,
+    hasMore: false,
+  }));
   const byStatusKey = new Map(columns.map((column) => [column.statusKey, column]));
   const unplacedIssues: BoardIssue[] = [];
 
-  for (const issue of [...issues].sort(compareBoardIssues)) {
+  for (const issue of issues) {
     const own = types.find((type) => type.issueType === issue.issueType)?.statuses;
-    if (
-      !params.includeDone &&
-      own?.some((status) => status.statusKey === issue.statusKey && status.category === BOARD_DONE_CATEGORY)
-    ) {
-      continue;
-    }
+    const ownDone = own?.some((status) => status.statusKey === issue.statusKey && isDoneCategory(status.category)) === true;
+    if (ownDone && !params.includeDone) continue;
+    // `updated_at >= doneSince`: an `updatedAt` that is not an instant is
+    // never at or after anything.
+    if (ownDone && doneSince !== null && !(Date.parse(issue.updatedAt) >= doneSince)) continue;
     const placed = own?.some((status) => status.statusKey === issue.statusKey) ? byStatusKey.get(issue.statusKey) : undefined;
     if (placed) placed.issues.push(issue);
     else unplacedIssues.push(issue);
   }
+  for (const column of columns) column.issues.sort(boardIssueOrder(column.category));
+  unplacedIssues.sort(compareByCreatedAt);
 
   return {
     projectId,
@@ -2368,6 +2403,14 @@ export class MockTaskaStore {
   constructor() {
     const ts = (day: number, minute: number) =>
       `2026-06-${String(day).padStart(2, "0")}T09:${String(minute).padStart(2, "0")}:00Z`;
+    // The board's Done window (TAS-532) cuts done columns at the read's moment
+    // less 14×24 h — real time, so a seed of fixed June dates would empty every
+    // done column by default. The done issues that should be in the window are
+    // stamped relative to the moment this store is built (one page load), and
+    // the ones that should not, far enough back to stay out of it. The same
+    // moment dates the seeded invitations below.
+    const seededAt = Date.now();
+    const hoursAgo = (hours: number) => new Date(seededAt - hours * 60 * 60 * 1000).toISOString();
 
     // Mark is the seed's only GLOBAL_ADMIN so both role displays can be reached
     // by signing in; everyone else, Anna included, is a plain USER.
@@ -2517,7 +2560,6 @@ export class MockTaskaStore {
         createdVia: "SIGNUP",
       },
     ];
-    const seededAt = Date.now();
     const day = 24 * 60 * 60 * 1000;
     this.inviteTokens = [
       { token: MOCK_INVITE_TOKENS.leo, userId: LEO_ID, createdAt: seededAt - 2 * day, expiresAt: seededAt - 2 * day + INVITE_TOKEN_TTL_MS, usedAt: null },
@@ -3033,18 +3075,54 @@ export class MockTaskaStore {
     ];
     // A column longer than one board page (TAS-392): Infra and Ops' Done holds
     // 205 weekly backup checks, so the board — which reads 200 a column — cuts
-    // it, counts all 205 and says so at its foot (DESIGN.md §4.9). Oldest
-    // first from Jan 5, an hour apart, with valid stamps of their own rather
-    // than the seed's minute counter; numbered from 1000 so no key begins with
-    // another seed's (OPS-3); worded to stay out of every search the e2e suite
-    // types.
+    // it, counts all 205 and says so at its foot (DESIGN.md §4.9). Created
+    // oldest first from Jan 5, an hour apart, with valid stamps of their own
+    // rather than the seed's minute counter; numbered from 1000 so no key
+    // begins with another seed's (OPS-3); worded to stay out of every search
+    // the e2e suite types.
+    //
+    // Updated the other way round (TAS-532): week 205 an hour before the seed,
+    // week 1 205 hours before it — all inside the Done window «2 weeks», and in
+    // the done column's order (`updatedAt` newest first, backend TAS-525)
+    // exactly the reverse of the creation order, so a board or a «Show more»
+    // that ordered or continued a done column by `createdAt` cannot pass: the
+    // first page is weeks 205 to 6, and the next one weeks 5 to 1.
     for (let index = 0; index < 205; index += 1) {
-      const at = new Date(Date.UTC(2026, 0, 5, 8 + index)).toISOString();
       this.issues.push({
         ...issue(OPS_PROJECT_ID, "OPS", 1000 + index, "TASK", `Nightly backup verified, week ${index + 1}`, "", "DONE", "LOW", null, ANNA_ID, 1),
-        createdAt: at,
-        updatedAt: at,
+        createdAt: new Date(Date.UTC(2026, 0, 5, 8 + index)).toISOString(),
+        updatedAt: hoursAgo(205 - index),
       });
+    }
+    // And three done issues the window «2 weeks» leaves out (TAS-532): last
+    // touched 20, 50 and 80 days before the seed, so «All» visibly adds them —
+    // Infra and Ops' Done is 205 under «2 weeks» and 208 under «All» — and a
+    // filter for "restore drill" empties the done column under «2 weeks» only.
+    // Their own stamps, as above; worded to stay out of every other search
+    // the e2e suite types.
+    for (const [number, quarter, days] of [
+      [4, "Q1", 80],
+      [5, "Q2", 50],
+      [6, "Q3", 20],
+    ] as const) {
+      this.issues.push({
+        ...issue(OPS_PROJECT_ID, "OPS", number, "TASK", `Quarterly restore drill, ${quarter}`, "", "DONE", "LOW", null, ANNA_ID, 1),
+        createdAt: new Date(Date.UTC(2026, 0, 2, 8 + number)).toISOString(),
+        updatedAt: hoursAgo(days * 24),
+      });
+    }
+    // The other boards' done issues, inside the window (TAS-532): touched two,
+    // four and five days before the seed, so a board under the default «2
+    // weeks» draws them as it did before the window existed — Taska Platform's
+    // TAS-109 still above TAS-104 — and the specs that open them from a card
+    // still find it.
+    for (const [key, hours] of [
+      ["TAS-109", 2 * 24],
+      ["WEB-14", 4 * 24],
+      ["TAS-104", 5 * 24],
+    ] as const) {
+      const done = this.issues.find((item) => item.issueKey === key);
+      if (done) done.updatedAt = hoursAgo(hours);
     }
 
     this.historyByIssue = Object.fromEntries(
@@ -4271,6 +4349,29 @@ export class MockTaskaStore {
   }
 
   /**
+   * The companies build's project ACL for a read (TAS-528): one of this
+   * store's projects, archived ones included, of which the signed-in reader is
+   * a member in any role — or any of them for a company admin, an implicit
+   * project ADMIN. Never called in today's build.
+   */
+  canReadProject(projectId: string, companyAdmin: boolean): boolean {
+    if (!this.projects.some((project) => project.id === projectId)) return false;
+    return companyAdmin || (this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId) ?? false);
+  }
+
+  /**
+   * A new issue's lifecycle check, ahead of the companies build's counter
+   * (TAS-528, api-contract-guard M2): the project's existence and the archive
+   * refusal exactly as `createIssue` makes them, so an archived project at
+   * its limit answers `PROJECT_ARCHIVED`, not `QUOTA_EXCEEDED`. Never called
+   * in today's build.
+   */
+  refuseIssueCreateLifecycle(projectId: string): void {
+    this.getProject(projectId);
+    this.refuseArchivedWrite(projectId);
+  }
+
+  /**
    * A person suspended in, removed from or leaving the company this store is
    * (TAS-502, contracts §8, L03): their project rows go and every issue they
    * were assigned to is unassigned. Reactivating restores none of it. Never
@@ -4296,6 +4397,58 @@ export class MockTaskaStore {
   overrideAccountStatus(userId: string, status: UserStatus): void {
     const user = this.users.find((item) => item.id === userId);
     if (user) user.status = status;
+  }
+
+  /**
+   * An account's address after a confirmed email change (TAS-527), applied by
+   * `MockTenantServer` from its shared record before every operation — so
+   * `GET /users/me`, the member rows, the notification channel and sign-in all
+   * read the new one in every tab, and the old one signs in to nothing. Never
+   * called in today's build.
+   */
+  overrideAccountEmail(userId: string, email: string): void {
+    const user = this.users.find((item) => item.id === userId);
+    if (user) user.email = email;
+  }
+
+  /**
+   * A person only the companies build's fixtures have (TAS-508): appended to
+   * this store's directory, `ACTIVE`, signing in with any password as the
+   * others do — so the seed every other spec reads is unchanged. Never called
+   * in today's build.
+   */
+  addCompaniesAccount(account: { id: string; email: string; displayName: string }): void {
+    if (this.users.some((user) => user.id === account.id)) return;
+    this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
+  }
+
+  /**
+   * An account deleted in the companies build (TAS-508), applied by
+   * `MockTenantServer` from its shared record before every operation: it signs
+   * in to nothing — its address now names nobody, so sign-in answers as for an
+   * unknown one and a sign-up may take the address again — and it leaves the
+   * directory. `BLOCKED` is the store's nearest status for that; it is never on
+   * a wire the companies build reads. The person's name stays where history
+   * holds it (TAS-529 draws a deleted author; this mock asserts nothing about
+   * it). Never called in today's build.
+   */
+  tombstoneAccount(userId: string): void {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return;
+    user.status = "BLOCKED";
+    user.email = `deleted-${userId}@tombstone.invalid`;
+  }
+
+  /**
+   * Who an address belongs to, compared trimmed and without case, with the
+   * account's status — for the companies build's recovery and email change
+   * (TAS-527); `null` for an address nobody holds. Never called in today's
+   * build.
+   */
+  accountByEmail(email: string): { userId: string; email: string; status: UserStatus } | null {
+    const wanted = email.trim().toLowerCase();
+    const user = this.users.find((item) => item.email.trim().toLowerCase() === wanted);
+    return user ? { userId: user.id, email: user.email, status: user.status } : null;
   }
 
   currentUser(): User {
@@ -4760,8 +4913,10 @@ export class MockTaskaStore {
    *   access to this project", whatever their global role — a `GLOBAL_ADMIN`
    *   included — and that is checked before any of the three sub-reads
    *   (members, labels, workflows) starts;
-   * - a sub-read that fails fails the whole read with its own status. The
-   *   context never answers a part it could not read as an empty list.
+   * - a sub-read that fails — `workflows` included since backend TAS-533 —
+   *   fails the whole read with its own status; a type whose workflow is
+   *   NOT_FOUND is left out of a 200. This mock never models a failed sub-read
+   *   of one type.
    *
    * Unlike `getProject` in this store, which answers a non-member, this read
    * keeps the gateway's access rule. The third point has no counterpart here:
@@ -5689,30 +5844,49 @@ export class MockTaskaStore {
    * []}` — after the membership check (`BoardController`, `BoardServiceImpl`
    * at backend `be5085e5`).
    *
+   * `doneSince` (backend TAS-525, `BoardServiceImpl.getBoard` at `e35e143e`):
+   * one that is not an instant is the binding's 400 `INVALID_ARGUMENT`, with
+   * the page size; one outside years 1–9999 is the service's 400 `BAD_REQUEST`
+   * (`BOARD_READ_REFUSAL_MESSAGE`) — after the controller's empty board for a
+   * type it cannot parse, before the access check. `buildMockBoard` cuts by it.
+   *
    * The cards carry what the gateway joins in since #205: the assignee's name
    * and face from the user store (`displayName: null` for an id nobody holds,
    * as the gateway leaves it), and the labels as `id`, `name`, `color`.
    */
   getBoard(projectId: string, params: BoardParams = {}): Board {
     // The gateway's bean validation, before anything else (TAS-392): a page
-    // size outside 1–200, and a `query` under the contract's `minLength: 1`.
-    // `query` is not trimmed: what the reader typed is what is matched, and the
-    // board screen sends none that is blank.
+    // size outside 1–200, a `doneSince` that is not an instant, and a `query`
+    // under the contract's `minLength: 1`. `query` is not trimmed: what the
+    // reader typed is what is matched, and the board screen sends none that is
+    // blank.
     const pageSize = params.pageSizePerColumn;
     if (
       (pageSize !== undefined && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > BOARD_MAX_PAGE_SIZE)) ||
+      unparsedInstant(params.doneSince) ||
       params.query === ""
     ) {
       throw new MockApiError("INVALID_ARGUMENT", "Invalid request parameters");
     }
-    const project = this.projects.find((item) => item.id === projectId);
-    if (!project) throw new MockApiError("NOT_FOUND", "Project not found");
-    if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
-      throw new MockApiError("PERMISSION_DENIED", "Access denied");
+    const empty: Board = { projectId, columns: [], unplacedIssues: [], unplacedTotalCount: 0, unplacedHasMore: false };
+    const access = () => {
+      const project = this.projects.find((item) => item.id === projectId);
+      if (!project) throw new MockApiError("NOT_FOUND", "Project not found");
+      if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
+        throw new MockApiError("PERMISSION_DENIED", "Access denied");
+      }
+    };
+    // The controller's empty board for a type it cannot parse, after the
+    // registry read checks access.
+    if (params.issueType && !isIssueTypeCode(params.issueType)) {
+      access();
+      return empty;
     }
-    if (params.issueType && (!isIssueTypeCode(params.issueType) || !this.inRegistry(projectId, params.issueType))) {
-      return { projectId, columns: [], unplacedIssues: [], unplacedTotalCount: 0, unplacedHasMore: false };
-    }
+    // The service's own check of what the binding let through, before it
+    // reads anything.
+    if (outOfBoardYears(params.doneSince)) throw new MockApiError("BAD_REQUEST", BOARD_READ_REFUSAL_MESSAGE);
+    access();
+    if (params.issueType && !this.inRegistry(projectId, params.issueType)) return empty;
     const types = this.boardTypes(projectId, params.issueType);
     return buildMockBoard(projectId, types, this.boardIssues(projectId, types, params), params);
   }
@@ -5756,32 +5930,39 @@ export class MockTaskaStore {
 
   /**
    * `GET /projects/{projectId}/board/columns/{statusKey}/issues` (backend
-   * TAS-430, `BoardController` and `BoardServiceImpl.listBoardColumnIssues` at
-   * `cbd3f0af`), in the server's order:
+   * TAS-430, TAS-525; `BoardController` and `BoardServiceImpl.listBoardColumnIssues`
+   * at `e35e143e`), in the server's order:
    *
    * 1. the gateway's binding — a page size outside 1–200, an empty `query`, an
-   *    `afterCreatedAt` that is not an instant or an `afterId` that is not a
-   *    UUID: 400 `INVALID_ARGUMENT` "Invalid request parameters";
-   * 2. the controller: half a cursor, 400 `BAD_REQUEST`
-   *    (`BOARD_CURSOR_PAIR_MESSAGE`); then a type filter it cannot parse is an
-   *    empty page once the access check has passed;
-   * 3. the service: a blank status key or a cursor instant outside years
-   *    1–9999, 400 `BAD_REQUEST` (`BOARD_CURSOR_REFUSAL_MESSAGE`);
+   *    `afterCreatedAt`, `afterUpdatedAt` or `doneSince` that is not an
+   *    instant, or an `afterId` that is not a UUID: 400 `INVALID_ARGUMENT`
+   *    "Invalid request parameters";
+   * 2. the controller: anything but `afterId` with exactly one of
+   *    `afterCreatedAt`/`afterUpdatedAt` — both, either alone, `afterId` alone
+   *    — 400 `BAD_REQUEST` (`BOARD_CURSOR_PAIR_MESSAGE`); no cursor at all is
+   *    the first page. Then a type filter it cannot parse is an empty page
+   *    once the access check has passed;
+   * 3. the service: a blank status key, or a cursor instant or `doneSince`
+   *    outside years 1–9999, 400 `BAD_REQUEST` (`BOARD_CURSOR_REFUSAL_MESSAGE`);
    * 4. the board's access check (404, 403). After it nothing is refused for
-   *    being unknown: a type the registry does not hold, or a status no type's
-   *    workflow has, is an empty page.
+   *    being unknown: a type the registry does not hold, or a status that is no
+   *    merged column, is an empty page;
+   * 5. a cursor of the other category's kind for the merged column —
+   *    `afterCreatedAt` on a `DONE` column, `afterUpdatedAt` on any other —
+   *    400 `BAD_REQUEST` (`BOARD_CURSOR_CATEGORY_MESSAGE`), before any issue is
+   *    read.
    *
    * `MOCK_PROJECT_TRIGGERS.columnPagesRefused` in the project's description
-   * makes every page of it refuse once the access check has passed — 503
-   * `UNAVAILABLE` — the failure a reader alone cannot otherwise make.
+   * makes every page of it that would read issues refuse — 503 `UNAVAILABLE`,
+   * after all of the above — the failure a reader alone cannot otherwise make.
    *
    * The column is `buildMockBoard`'s, by the same rules — an issue counts only
-   * when its **own** type's workflow holds the status, and `includeDone` off
-   * drops it when that workflow files the status under `DONE` — in
-   * `compareBoardIssues` order, uncut. The page is what sorts strictly after
-   * the cursor, at most `pageSize` (50 when not given); `totalCount` is the
-   * whole column whatever the cursor, and `hasMore` whether any lies past the
-   * page.
+   * when its **own** type's workflow holds the status, `includeDone` off and
+   * `doneSince` cut it when that workflow files the status under `DONE` — in
+   * the merged column's order (`boardIssueOrder`), uncut. The page is what
+   * sorts strictly after the cursor in that order, at most `pageSize` (50 when
+   * not given); `totalCount` is the whole column whatever the cursor, after the
+   * `doneSince` cut, and `hasMore` whether any lies past the page.
    */
   getBoardColumnPage(projectId: string, statusKey: string, params: BoardColumnPageParams = {}): BoardColumnPage {
     const pageSize = params.pageSize ?? BOARD_DEFAULT_PAGE_SIZE;
@@ -5790,12 +5971,16 @@ export class MockTaskaStore {
       pageSize < 1 ||
       pageSize > BOARD_MAX_PAGE_SIZE ||
       params.query === "" ||
-      (params.afterCreatedAt !== undefined && Number.isNaN(Date.parse(params.afterCreatedAt))) ||
+      unparsedInstant(params.afterCreatedAt) ||
+      unparsedInstant(params.afterUpdatedAt) ||
+      unparsedInstant(params.doneSince) ||
       (params.afterId !== undefined && !UUID_PATTERN.test(params.afterId))
     ) {
       throw new MockApiError("INVALID_ARGUMENT", INVALID_REQUEST_PARAMETERS_MESSAGE);
     }
-    if ((params.afterCreatedAt === undefined) !== (params.afterId === undefined)) {
+    const created = params.afterCreatedAt !== undefined;
+    const updated = params.afterUpdatedAt !== undefined;
+    if ((created && updated) || (created || updated) !== (params.afterId !== undefined)) {
       throw new MockApiError("BAD_REQUEST", BOARD_CURSOR_PAIR_MESSAGE);
     }
     const empty: BoardColumnPage = { statusKey, issues: [], totalCount: 0, hasMore: false };
@@ -5811,29 +5996,45 @@ export class MockTaskaStore {
       access();
       return empty;
     }
-    const instant = params.afterCreatedAt === undefined ? null : Date.parse(params.afterCreatedAt);
-    if (statusKey.trim() === "" || (instant !== null && (instant < CURSOR_EARLIEST_MS || instant > CURSOR_LATEST_MS))) {
+    if (
+      statusKey.trim() === "" ||
+      outOfBoardYears(params.afterCreatedAt) ||
+      outOfBoardYears(params.afterUpdatedAt) ||
+      outOfBoardYears(params.doneSince)
+    ) {
       throw new MockApiError("BAD_REQUEST", BOARD_CURSOR_REFUSAL_MESSAGE);
     }
     const project = access();
+    if (params.issueType && !this.inRegistry(projectId, params.issueType)) return empty;
+    const types = this.boardTypes(projectId, params.issueType);
+    const merged = mergedBoardStatuses(types).find((status) => status.statusKey === statusKey);
+    if (!merged) return empty;
+    const done = isDoneCategory(merged.category);
+    if (params.afterId !== undefined && done !== updated) {
+      throw new MockApiError("BAD_REQUEST", BOARD_CURSOR_CATEGORY_MESSAGE);
+    }
     if (project.description?.includes(MOCK_PROJECT_TRIGGERS.columnPagesRefused)) {
       throw new MockApiError("UNAVAILABLE", "issue-service is unavailable");
     }
-    if (params.issueType && !this.inRegistry(projectId, params.issueType)) {
-      return empty;
-    }
-    const types = this.boardTypes(projectId, params.issueType);
     const board = buildMockBoard(projectId, types, this.boardIssues(projectId, types, params), {
       includeDone: params.includeDone,
+      doneSince: params.doneSince,
       pageSizePerColumn: Number.MAX_SAFE_INTEGER,
     });
     const column = board.columns.find((item) => item.statusKey === statusKey);
     if (!column) return empty;
+    const order = boardIssueOrder(column.category);
+    // The cursor as a card of the column's order: the instant it names in the
+    // field that order reads. The other field is never compared.
     const cursor =
-      params.afterCreatedAt !== undefined && params.afterId !== undefined
-        ? { createdAt: params.afterCreatedAt, id: params.afterId }
-        : null;
-    const after = cursor ? column.issues.filter((issue) => compareBoardIssues(issue, cursor) > 0) : column.issues;
+      params.afterId === undefined
+        ? null
+        : {
+            id: params.afterId,
+            createdAt: params.afterCreatedAt ?? "",
+            updatedAt: params.afterUpdatedAt ?? "",
+          };
+    const after = cursor ? column.issues.filter((issue) => order(issue, cursor) > 0) : column.issues;
     return {
       statusKey,
       issues: after.slice(0, pageSize),
@@ -7011,22 +7212,27 @@ export class MockTaskaStore {
    *
    * **The file is judged before the role, and that is the server's order even
    * though the source reads the other way round.** `createUploadUrl` is
-   * `checkUserHasRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`,
-   * and `Mono.then(Mono other)` evaluates its argument **at assembly** — while
-   * the chain is still being built, before anything subscribes. `S3StorageClient`
-   * calls `validateFileParams` synchronously at the top of
+   * `checkUserHasWriteRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`
+   * (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono other)`
+   * evaluates its argument **at assembly** — while the chain is still being
+   * built, before anything subscribes. `S3StorageClient` calls
+   * `validateFileParams` synchronously at the top of
    * `createPresignedUploadUrl`, before it returns a `Mono` at all, so the
    * `DomainException` escapes into the enclosing `flatMap` in
    * `GrpcAttachmentService` and becomes the answer; the role check never
-   * subscribes. Verified against backend `f53dca38`.
+   * subscribes. Verified against backend `f53dca38` and unchanged on the
+   * legacy path at `d2d9a55d`; only the names have moved since PR #147 merged
+   * (`0bfced0b`), when the chain started at `checkUserHasRoleForIssue` — now
+   * the read-side helper — and the issue was looked up by
+   * `findActiveIssueProjectId`.
    *
    * So leg 1's real order is: field validation (the `Mono.zip` of
    * `GrpcRequestValidators` — 400), then the file (400), then the issue
-   * (404, `findActiveIssueProjectId`), then the role (403,
-   * `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
+   * (404, `findActiveIssue`), then the role (403, `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
    * refuses the file before it sends anything, so this ordering is what keeps
-   * the two answering the same code to the same input rather than `rest`
-   * saying `INVALID_ARGUMENT` where `mock` said `PERMISSION_DENIED`.
+   * the two answering the same code to the same input, rather than `rest`
+   * refusing the file — `INVALID_ARGUMENT` or `OUT_OF_RANGE` — where `mock`
+   * said `PERMISSION_DENIED`.
    *
    * **Leg 3 is genuinely the other way round** and `confirmAttachmentUpload`
    * below is right to check the role first: `confirmUpload` passes no
@@ -7049,19 +7255,24 @@ export class MockTaskaStore {
   ): AttachmentUploadTicket {
     const refusal = attachmentRefusal(input);
     if (refusal) {
-      // One code for all three, as the gateway answers this leg: an unusable
-      // type is INVALID_ARGUMENT from issue-service, and the empty file and the
-      // ceiling are INVALID_ARGUMENT from the gateway's own bean validation
-      // (`minimum: 1`, `maximum: 2097152`), before issue-service is asked. This
-      // store threw OUT_OF_RANGE for the ceiling until TAS-224, from a reading
-      // of backend PR #147's older head `f53dca38`; the head moved to `deeedbf`
+      // The code each arm meets on classic, read in the code at `d2d9a55d`:
+      // an unusable type is INVALID_ARGUMENT from issue-service's
+      // `validateFileParams`; the empty file is INVALID_ARGUMENT from the
+      // gateway's own bean validation (`minimum: 1`, "Invalid request
+      // parameters"), before issue-service is asked; and the ceiling is
+      // OUT_OF_RANGE from `validateFileParams`, in `attachmentSizeRefusalMessage`'s
+      // words, since TAS-365 (`e7b85fe0`) took `maximum: 2097152` out of the
+      // contract and with it the gateway's `@Max`. Between backend PR #147 and
+      // `d2d9a55d` that `@Max` refused the ceiling first as INVALID_ARGUMENT,
+      // and this store threw that. Before TAS-224 it threw OUT_OF_RANGE, from a
+      // reading of PR #147's older head `f53dca38`; the head moved to `deeedbf`
       // (2026-09-09) with the `maximum` and `RestErrorMapper`'s OUT_OF_RANGE row
       // before any gateway served this route, and the 2026-09-12 re-pin updated
       // the YAML half but missed the Java half. `MockApiError` carries no
       // status, so the code is the whole of what this side can express;
       // `refuseAttachment` in RestTaskaApi.ts carries the status and states the
       // chain. Leg 3's re-measure below is still OUT_OF_RANGE.
-      throw new MockApiError("INVALID_ARGUMENT", refusal);
+      throw new MockApiError(attachmentRefusalKind(input) === "size" ? "OUT_OF_RANGE" : "INVALID_ARGUMENT", refusal);
     }
     const issue = this.findIssue(projectId, issueId);
     this.refuseArchivedWrite(projectId);
@@ -9255,7 +9466,8 @@ export class MockTaskaStore {
   /**
    * `upload-attachment-roles: ADMIN,MEMBER`, checked on both legs that reach
    * the gateway — `createUploadUrl` and `confirmUpload` each open with their
-   * own `checkUserHasRoleForIssue` against that same set.
+   * own `checkUserHasWriteRoleForIssue` against that same set (lines 46 and 61
+   * of `AttachmentServiceImpl.java` at `d2d9a55d`).
    *
    * Nothing in the UI can reach either leg as a VIEWER, because the picker is
    * hidden. That is exactly why the mock enforces it: a hidden control is a
@@ -9798,6 +10010,11 @@ export class MockTaskaApi implements TaskaApi {
     return null;
   }
 
+  // TAS-508: the companies build's account session; today's build has none to name.
+  currentAccountId(): string | null {
+    return null;
+  }
+
   // Creating a company (TAS-501): today's build has none, like the list above.
   async listBillingPlans(_params?: ListBillingPlansParams): Promise<PlanVersionPage> {
     throw new TenancyUnavailableError("listBillingPlans");
@@ -9903,6 +10120,75 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("getEntitlement");
   }
 
+  async getProjectTaskQuota(_tenantId: string, _projectId: string): Promise<ProjectTaskQuota> {
+    throw new TenancyUnavailableError("getProjectTaskQuota");
+  }
+
+  // TAS-527: the account's own credentials live in the companies build only
+  // (`createCompaniesMockApi`, MockTenantServer's five routes). Today's build
+  // refuses each without a request, and its account never changes beneath it.
+  async requestPasswordRecovery(_email: string, _idempotencyKey: string): Promise<DeliveryAcknowledgement> {
+    throw new TenancyUnavailableError("requestPasswordRecovery");
+  }
+
+  async completePasswordRecovery(_token: string, _newPassword: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("completePasswordRecovery");
+  }
+
+  async changeAccountPassword(_currentPassword: string, _newPassword: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("changeAccountPassword");
+  }
+
+  async requestAccountEmailChange(_newEmail: string, _currentPassword: string | null, _idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("requestAccountEmailChange");
+  }
+
+  async confirmAccountEmailChange(_challengeId: string, _code: string, _idempotencyKey: string): Promise<void> {
+    throw new TenancyUnavailableError("confirmAccountEmailChange");
+  }
+
+  onAccountChanged(_listener: () => void): () => void {
+    return () => {};
+  }
+
+  // TAS-508: deleting the account lives in the companies build only
+  // (`createCompaniesMockApi`, MockTenantServer's three routes). Today's build
+  // refuses each without a request.
+  async getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites> {
+    throw new TenancyUnavailableError("getAccountDeletionPrerequisites");
+  }
+
+  async createAccountDeletionChallenge(_idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("createAccountDeletionChallenge");
+  }
+
+  async deleteAccount(
+    _challengeId: string,
+    _code: string,
+    _idempotencyKey: string,
+    _options?: DeleteAccountOptions,
+  ): Promise<AccountDeletionOperation | null> {
+    throw new TenancyUnavailableError("deleteAccount");
+  }
+
+  // The company's work export (TAS-505): today's build has none, like the lists above.
+  async createTenantExport(_tenantId: string, _input: CreateExportInput, _idempotencyKey: string): Promise<Export> {
+    throw new TenancyUnavailableError("createTenantExport");
+  }
+
+  async getTenantExport(_tenantId: string, _exportId: string): Promise<Export> {
+    throw new TenancyUnavailableError("getTenantExport");
+  }
+
+  async downloadTenantExport(_tenantId: string, _exportId: string, _options?: DownloadExportOptions): Promise<Blob> {
+    throw new TenancyUnavailableError("downloadTenantExport");
+  }
+
+  /** TAS-524: the company's log — the companies build only; today's build refuses it without a request. */
+  async listTenantActivity(_tenantId: string, _params?: ListTenantActivityParams): Promise<CompanyActivityPage> {
+    throw new TenancyUnavailableError("listTenantActivity");
+  }
+
   async getMeta(): Promise<EnumDictionaries> {
     return wait(this.store.getMeta());
   }
@@ -9984,7 +10270,13 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.getIssueByKey(issueKey));
   }
 
-  async createIssue(projectId: string, input: CreateIssueInput): Promise<Issue> {
+  /**
+   * The key is accepted and not replayed here: this mock never loses an answer
+   * or answers 5xx, so the form never sends one key twice to it (TAS-528, H1).
+   * The companies build's server replays by key in front of this store
+   * (`MockTenantServer.serve`), as the gateway does.
+   */
+  async createIssue(projectId: string, input: CreateIssueInput, _idempotencyKey: string): Promise<Issue> {
     return wait(this.store.createIssue(projectId, input));
   }
 

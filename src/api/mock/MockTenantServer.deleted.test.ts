@@ -5,7 +5,7 @@ import type { TaskaApi } from "../TaskaApi";
 import { readAllPages, seatsOf, type Membership } from "../tenantMembers";
 import { createLocalLockManager } from "../webSession";
 import { MOCK_ACCOUNT_IDS, MOCK_DELETED_ACCOUNT_ID, MOCK_FORMER_ACCOUNT_ID, MOCK_PROJECT_IDS, MockTaskaStore } from "./MockTaskaApi";
-import { MOCK_SERVER_KEY, MOCK_TENANT_HOOKS_KEY, MOCK_TENANT_IDS, MOCK_TENANT_PROJECT_IDS, MockTenantServer } from "./MockTenantServer";
+import { MOCK_ACCOUNTS_KEY, MOCK_SERVER_KEY, MOCK_TENANT_HOOKS_KEY, MOCK_TENANT_IDS, MOCK_TENANT_PROJECT_IDS, MockTenantServer } from "./MockTenantServer";
 import { createCompaniesMockApi } from "./mockCompanies";
 
 /*
@@ -154,7 +154,8 @@ describe("the deletedAccounts hook (Addendum 2)", () => {
     const tas107Before = await historyOf("TAS-107");
     const web12Before = await historyOf("WEB-12");
     const notificationsBefore = (await api.listNotifications()).items.length;
-    const stateKeys = Object.keys(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}") as object).sort();
+    const stateBefore = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}") as { activity?: unknown[] };
+    const stateKeys = Object.keys(stateBefore).sort();
 
     setHooks({ deletedAccounts: [{ userId: sofia }] });
 
@@ -172,11 +173,19 @@ describe("the deletedAccounts hook (Addendum 2)", () => {
     expect((await api.listNotifications()).items.length).toBe(notificationsBefore);
     // Once: a second read finds nothing left to remove, and the server's state keeps its shape and its key.
     expect(seatsOf(await api.getTenantQuotas(NW))).toMatchObject({ used: 3n, reserved: 1n });
-    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}") as { v?: number; memberships?: Array<{ userId: string; tenantId: string; state: string }> };
-    expect(state.v).toBe(5);
+    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}") as {
+      v?: number;
+      memberships?: Array<{ userId: string; tenantId: string; state: string }>;
+      activity?: unknown[];
+    };
+    expect(state.v).toBe(8);
     expect(Object.keys(state).sort()).toEqual(stateKeys);
     expect(state.memberships?.filter((item) => item.userId === sofia && item.state !== "REMOVED")).toEqual([]);
-    expect(JSON.stringify(state)).not.toContain("Sofia");
+    // The company's activity log (TAS-524) keeps the name each record snapshotted when it was written (B8) — and the
+    // cleanup writes no record of its own; outside that log the state holds no name.
+    expect(state.activity).toEqual(stateBefore.activity);
+    const { activity: _activity, ...rest } = state;
+    expect(JSON.stringify(rest)).not.toContain("Sofia");
 
     // Taken out, the account is named again; what the cleanup removed stays removed.
     setHooks({});
@@ -193,5 +202,17 @@ describe("the deletedAccounts hook (Addendum 2)", () => {
     const tas = await api.listMembers(TASKA);
     expect(tas.find((member) => member.userId === anna)).toMatchObject({ user: { displayName: "Anna Ivanova" } });
     expect(tas.some((member) => member.deleted)).toBe(false);
+  });
+});
+
+describe("an account TAS-508's deletion deleted (merge train 2026-12-01)", () => {
+  it("is the mark on every read too — the shared record's `deleted`, with no hook", async () => {
+    const { api, local } = await inCompany("anna@example.com", NW);
+    expect((await panelReads(api, "TAS-107")).comments.items.find((item) => item.authorUserId === sofia)?.author?.displayName).toBe("Sofia Reyes");
+    // What `deleteAccount` leaves in the shared record, written as another tab would have.
+    local.setItem(MOCK_ACCOUNTS_KEY, JSON.stringify({ v: 1, deleted: { [sofia]: Date.now() } }));
+    const tas107 = await panelReads(api, "TAS-107");
+    expect(tas107.comments.items.find((item) => item.authorUserId === sofia)?.author).toEqual(tombstone(sofia));
+    expect(tas107.all).not.toContain("Sofia");
   });
 });

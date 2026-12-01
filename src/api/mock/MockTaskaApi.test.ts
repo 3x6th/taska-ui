@@ -9,7 +9,13 @@ import {
   encodeMockOAuthCode,
 } from "./mockAuthFixtures";
 import type { UpdateIssueInput } from "../TaskaApi";
-import { DIRECTORY_QUERY_REFUSAL_MESSAGE } from "../TaskaApi";
+import {
+  BOARD_CURSOR_CATEGORY_MESSAGE,
+  BOARD_CURSOR_PAIR_MESSAGE,
+  BOARD_CURSOR_REFUSAL_MESSAGE,
+  BOARD_READ_REFUSAL_MESSAGE,
+  DIRECTORY_QUERY_REFUSAL_MESSAGE,
+} from "../TaskaApi";
 import type { Board, BoardIssue, Issue, NotificationType, Project, ProjectIssueType } from "../../domain/types";
 import {
   ATTACHMENT_MAX_SIZE_BYTES,
@@ -23,7 +29,7 @@ import {
   avatarTypeRefusalMessage,
 } from "../avatars";
 import { IssueVersionConflictError, apiErrorFacts } from "../errors";
-import { compareBoardIssues } from "../boardOrder";
+import { compareByCreatedAt, compareByUpdatedAt } from "../boardOrder";
 import { datesOutOfOrderServerMessage } from "../issuePatch";
 import { ObjectStoreError } from "../objectStore";
 import { ESTIMATE_MAX_MESSAGE, STORY_POINTS_RANGE_MESSAGE } from "../planningFields";
@@ -309,16 +315,16 @@ describe("MockTaskaApi", () => {
     it("refuses to create an issue of a type the project does not allow, and creates one it does", async () => {
       const ops = (await api.listProjects()).find((item) => item.projectKey === "OPS")!;
       const input = { summary: "Rotate the keys", description: "", priority: "LOW" as const };
-      await expect(api.createIssue(ops.id, { ...input, issueType: "STORY" })).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, { ...input, issueType: "STORY" }, crypto.randomUUID())).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "Issue type STORY is not defined in this project",
       });
       // A key outside `IssueTypeDto`'s pattern is the gateway's, before the project.
-      await expect(api.createIssue(ops.id, { ...input, issueType: "story" })).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, { ...input, issueType: "story" }, crypto.randomUUID())).rejects.toMatchObject({
         code: "BAD_REQUEST",
         message: "Invalid issue type key",
       });
-      await expect(api.createIssue(ops.id, { ...input, issueType: "BUG" })).resolves.toMatchObject({ issueType: "BUG" });
+      await expect(api.createIssue(ops.id, { ...input, issueType: "BUG" }, crypto.randomUUID())).resolves.toMatchObject({ issueType: "BUG" });
     });
 
     // TAS-173: WEB is the project where values this build does not know can be
@@ -361,11 +367,11 @@ describe("MockTaskaApi", () => {
       const ops = projects.find((item) => item.projectKey === "OPS")!;
       const input = { summary: "Quarterly plan", description: "", priority: "MEDIUM", issueType: "EPIC" };
 
-      await expect(api.createIssue(ops.id, input)).rejects.toMatchObject({
+      await expect(api.createIssue(ops.id, input, crypto.randomUUID())).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "Issue type EPIC is not defined in this project",
       });
-      const epic = await api.createIssue(web.id, input);
+      const epic = await api.createIssue(web.id, input, crypto.randomUUID());
       expect(epic).toMatchObject({ issueType: "EPIC", status: "TODO" });
 
       const workflow = (await api.getProjectContext(web.id)).workflows.EPIC!;
@@ -382,16 +388,16 @@ describe("MockTaskaApi", () => {
       const web = (await api.listProjects()).find((item) => item.projectKey === "WEB")!;
       const base = { summary: "From a column", description: "", priority: "MEDIUM" };
 
-      const epic = await api.createIssue(web.id, { ...base, issueType: "EPIC", statusKey: "IN_REVIEW" });
+      const epic = await api.createIssue(web.id, { ...base, issueType: "EPIC", statusKey: "IN_REVIEW" }, crypto.randomUUID());
       expect(epic).toMatchObject({ issueType: "EPIC", status: "IN_REVIEW" });
       const inReview = (await api.getBoard(web.id, { includeDone: true })).columns.find((c) => c.statusKey === "IN_REVIEW");
       expect(inReview?.issues.map((issue) => issue.id)).toContain(epic.id);
       // Without a status: TODO, as before.
-      await expect(api.createIssue(web.id, { ...base, issueType: "TASK" })).resolves.toMatchObject({ status: "TODO" });
+      await expect(api.createIssue(web.id, { ...base, issueType: "TASK" }, crypto.randomUUID())).resolves.toMatchObject({ status: "TODO" });
 
       // TASK runs on the shared default, which has no In Review.
       const refusal = await api
-        .createIssue(web.id, { ...base, issueType: "TASK", statusKey: "IN_REVIEW" })
+        .createIssue(web.id, { ...base, issueType: "TASK", statusKey: "IN_REVIEW" }, crypto.randomUUID())
         .catch((error: unknown) => error);
       expect(apiErrorFacts(refusal)).toMatchObject({
         code: "FAILED_PRECONDITION",
@@ -400,7 +406,7 @@ describe("MockTaskaApi", () => {
       });
       // The binding's refusal comes before the type key's.
       for (const statusKey of ["in_review", "", "A", "IN REVIEW"]) {
-        await expect(api.createIssue(web.id, { ...base, issueType: "not a type", statusKey })).rejects.toMatchObject({
+        await expect(api.createIssue(web.id, { ...base, issueType: "not a type", statusKey }, crypto.randomUUID())).rejects.toMatchObject({
           code: "INVALID_ARGUMENT",
           message: "Invalid request parameters",
         });
@@ -412,10 +418,10 @@ describe("MockTaskaApi", () => {
 
     it("accepts a priority /meta lists and refuses one it does not, on create and on edit", async () => {
       await expect(
-        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "URGENT", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "URGENT", issueType: "TASK" }, crypto.randomUUID()),
       ).resolves.toMatchObject({ priority: "URGENT" });
       await expect(
-        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "BLOCKER", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Hot fix", description: "", priority: "BLOCKER", issueType: "TASK" }, crypto.randomUUID()),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: "Invalid request parameters" });
 
       const [issue] = (await api.listIssues(project.id)).items;
@@ -568,7 +574,7 @@ describe("MockTaskaApi", () => {
       const meta = await api.getMeta();
       meta.priorities!.length = 0;
       await expect(
-        api.createIssue(project.id, { summary: "Still fine", description: "", priority: "URGENT", issueType: "TASK" }),
+        api.createIssue(project.id, { summary: "Still fine", description: "", priority: "URGENT", issueType: "TASK" }, crypto.randomUUID()),
       ).resolves.toMatchObject({ priority: "URGENT" });
       expect((await api.getMeta()).priorities).toHaveLength(4);
     });
@@ -860,7 +866,7 @@ describe("MockTaskaApi", () => {
       await api.archiveProject(project.id);
       const version = (await api.getIssue(project.id, issue.id)).issue.version;
       const writes: [string, () => Promise<unknown>][] = [
-        ["createIssue", () => api.createIssue(project.id, { issueType: "TASK", summary: "Late", description: "", priority: "LOW" })],
+        ["createIssue", () => api.createIssue(project.id, { issueType: "TASK", summary: "Late", description: "", priority: "LOW" }, crypto.randomUUID())],
         ["updateIssue", () => api.updateIssue(project.id, issue.id, { summary: "Late" }, version)],
         ["transitionIssue", () => api.transitionIssue(project.id, issue.id, "any")],
         ["deleteIssue", () => api.deleteIssue(project.id, issue.id)],
@@ -1211,7 +1217,7 @@ describe("MockTaskaApi", () => {
         summary: "Filed by Anna",
         description: "",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
 
       const { issue, history } = await api.getIssue(project.id, created.id);
       expect(issue.isWatching).toBe(true);
@@ -1709,18 +1715,130 @@ describe("MockTaskaApi", () => {
       expect(cardsOf(board).map((issue) => issue.issueKey).sort()).toEqual([...bugs].sort());
     });
 
-    it("orders a column oldest first, then by id, whatever the type (backend TAS-392)", async () => {
+    it("orders a column oldest first, then by id, whatever the type — and a DONE one by its last change (backend TAS-392, TAS-525)", async () => {
       const board = await api.getBoard(project.id, { includeDone: true });
 
       for (const column of board.columns) {
-        const sorted = [...column.issues].sort(
-          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || (a.id < b.id ? -1 : 1),
-        );
+        const sorted =
+          column.category === "DONE"
+            ? [...column.issues].sort(
+                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() || (a.id < b.id ? 1 : -1),
+              )
+            : [...column.issues].sort(
+                (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() || (a.id < b.id ? -1 : 1),
+              );
         expect(column.issues.map((issue) => issue.id)).toEqual(sorted.map((issue) => issue.id));
       }
       // The seed's To Do holds all three types, so the order is not vacuous.
       const todo = board.columns.find((column) => column.statusKey === "TODO")!;
       expect(new Set(todo.issues.map((issue) => issue.issueType)).size).toBeGreaterThan(1);
+      // Infra and Ops' Done was made week 1 first and touched week 205 first:
+      // its order is the reverse of its creation.
+      const ops = (await api.listProjects()).find((item) => item.projectKey === "OPS")!;
+      const done = (await api.getBoard(ops.id, { includeDone: true, pageSizePerColumn: 200 })).columns.find(
+        (column) => column.statusKey === "DONE",
+      )!;
+      expect(done.issues.slice(0, 2).map((issue) => issue.issueKey)).toEqual(["OPS-1204", "OPS-1203"]);
+      expect(done.issues.at(-1)?.issueKey).toBe("OPS-1005");
+    });
+
+    it("orders a column by the category the merged column takes, the first registry type's for a shared key", () => {
+      // TASK files SHIP under DONE and is read first, so the column is a done
+      // one and runs by the last change; BUG's SHIP is an IN_PROGRESS status,
+      // and its issue still sits in that column in that order.
+      const types = [
+        { issueType: "TASK", statuses: [status("SHIP", "DONE", 10)] },
+        { issueType: "BUG", statuses: [status("SHIP", "IN_PROGRESS", 10)] },
+      ];
+      const board = buildMockBoard(
+        project.id,
+        types,
+        [
+          card({ id: "made-first", issueType: "TASK", statusKey: "SHIP", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-03-01T00:00:00Z" }),
+          card({ id: "bug-touched-last", issueType: "BUG", statusKey: "SHIP", createdAt: "2026-02-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" }),
+          card({ id: "made-last", issueType: "TASK", statusKey: "SHIP", createdAt: "2026-04-01T00:00:00Z", updatedAt: "2026-04-01T00:00:00Z" }),
+          card({ id: "tie-a", issueType: "TASK", statusKey: "SHIP", updatedAt: "2026-01-15T00:00:00Z" }),
+          card({ id: "tie-b", issueType: "TASK", statusKey: "SHIP", updatedAt: "2026-01-15T00:00:00Z" }),
+        ],
+        { includeDone: true },
+      );
+      expect(board.columns[0]).toMatchObject({ statusKey: "SHIP", category: "DONE" });
+      expect(board.columns[0].issues.map((issue) => issue.id)).toEqual([
+        "bug-touched-last",
+        "made-last",
+        "made-first",
+        "tie-b",
+        "tie-a",
+      ]);
+    });
+
+    /**
+     * `doneSince` (backend TAS-525): issue-service keeps an issue in a status
+     * its **own** type's workflow files under DONE only when `updatedAt` is at
+     * or after it, before the cap and the counts; nothing else is cut.
+     */
+    it("cuts done statuses of each issue's own workflow at doneSince, before the cap and the counts", () => {
+      const types = [
+        { issueType: "TASK", statuses: [status("TODO", "TODO", 10), status("SHIP", "DONE", 30)] },
+        // BUG's SHIP is no done status: its issue there is never cut.
+        { issueType: "BUG", statuses: [status("TODO", "TODO", 10), status("SHIP", "IN_PROGRESS", 30)] },
+      ];
+      const issues = [
+        card({ id: "old-todo", issueType: "TASK", statusKey: "TODO", updatedAt: "2026-01-01T00:00:00Z" }),
+        card({ id: "old-done", issueType: "TASK", statusKey: "SHIP", updatedAt: "2026-10-31T23:59:59Z" }),
+        card({ id: "at-the-cut", issueType: "TASK", statusKey: "SHIP", updatedAt: "2026-11-01T03:00:00+03:00" }),
+        card({ id: "new-done", issueType: "TASK", statusKey: "SHIP", updatedAt: "2026-11-10T00:00:00Z" }),
+        card({ id: "old-bug", issueType: "BUG", statusKey: "SHIP", updatedAt: "2026-01-01T00:00:00Z" }),
+        // Outside its workflow, however old: unplaced is never cut.
+        card({ id: "stray", issueType: "TASK", statusKey: "LOST", updatedAt: "2026-01-01T00:00:00Z" }),
+      ];
+      const cut = buildMockBoard(project.id, types, issues, {
+        includeDone: true,
+        doneSince: "2026-11-01T00:00:00Z",
+        pageSizePerColumn: 1,
+      });
+      const ship = cut.columns.find((column) => column.statusKey === "SHIP")!;
+      expect(ship).toMatchObject({ totalCount: 3, hasMore: true });
+      expect(ship.issues.map((issue) => issue.id)).toEqual(["new-done"]);
+      expect(cut.columns.find((column) => column.statusKey === "TODO")).toMatchObject({ totalCount: 1 });
+      expect(cut).toMatchObject({ unplacedTotalCount: 1 });
+
+      const whole = buildMockBoard(project.id, types, issues, { includeDone: true, pageSizePerColumn: 200 });
+      expect(whole.columns.find((column) => column.statusKey === "SHIP")!.issues.map((issue) => issue.id)).toEqual([
+        "new-done",
+        "at-the-cut",
+        "old-done",
+        "old-bug",
+      ]);
+    });
+
+    it("reads the board under doneSince, and refuses one that is not an instant or out of the years it takes", async () => {
+      const ops = (await api.listProjects()).find((item) => item.projectKey === "OPS")!;
+      const recent = await api.getBoard(ops.id, {
+        includeDone: true,
+        pageSizePerColumn: 200,
+        doneSince: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString(),
+      });
+      // The 205 weekly checks are inside two weeks; the three drills are not.
+      expect(recent.columns.find((column) => column.statusKey === "DONE")).toMatchObject({ totalCount: 205, hasMore: true });
+      const all = await api.getBoard(ops.id, { includeDone: true, pageSizePerColumn: 200 });
+      const done = all.columns.find((column) => column.statusKey === "DONE")!;
+      expect(done).toMatchObject({ totalCount: 208, hasMore: true });
+      // The To Do column is not cut, whatever its age.
+      expect(recent.columns.find((column) => column.statusKey === "TODO")?.totalCount).toBe(
+        all.columns.find((column) => column.statusKey === "TODO")?.totalCount,
+      );
+
+      await expect(api.getBoard(ops.id, { doneSince: "last week" })).rejects.toMatchObject({
+        code: "INVALID_ARGUMENT",
+        message: "Invalid request parameters",
+      });
+      // The service's own check, in its words — before the access check.
+      await expect(api.getBoard("11111111-2222-4333-8444-555555555555", { doneSince: "+010000-01-01T00:00:00Z" })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: BOARD_READ_REFUSAL_MESSAGE,
+      });
+      expect(BOARD_READ_REFUSAL_MESSAGE).toBe("pageSizePerColumn must be between 1 and 200");
     });
 
     it("joins in the assignee's name and face and the labels' names and colours", async () => {
@@ -1925,43 +2043,69 @@ describe("MockTaskaApi", () => {
     describe("a column's page", () => {
       const opsProject = async () => (await api.listProjects()).find((item) => item.projectKey === "OPS")!;
 
-      it("continues the column after an exclusive cursor in the board's order, counting the whole column", async () => {
+      it("continues a done column after an exclusive updatedAt cursor in its order, counting the whole column", async () => {
         const ops = await opsProject();
-        const board = await api.getBoard(ops.id, { includeDone: true, pageSizePerColumn: 200 });
+        const doneSince = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        const board = await api.getBoard(ops.id, { includeDone: true, pageSizePerColumn: 200, doneSince });
         const done = board.columns.find((column) => column.statusKey === "DONE")!;
         expect(done).toMatchObject({ totalCount: 205, hasMore: true });
         const last = done.issues.at(-1)!;
 
         const page = await api.getBoardColumnPage(ops.id, "DONE", {
-          afterCreatedAt: last.createdAt,
+          afterUpdatedAt: last.updatedAt,
+          afterId: last.id,
+          includeDone: true,
+          pageSize: 200,
+          doneSince,
+        });
+
+        // Under the same doneSince: the five checks left, none of the drills.
+        expect(page).toMatchObject({ statusKey: "DONE", totalCount: 205, hasMore: false });
+        expect(page.issues.map((issue) => issue.issueKey)).toEqual(["OPS-1004", "OPS-1003", "OPS-1002", "OPS-1001", "OPS-1000"]);
+        const all = [...done.issues, ...page.issues];
+        expect(new Set(all.map((issue) => issue.id)).size).toBe(205);
+        expect([...all].sort(compareByUpdatedAt)).toEqual(all);
+        // Without it, the drills follow, still in the column's order.
+        const rest = await api.getBoardColumnPage(ops.id, "DONE", {
+          afterUpdatedAt: last.updatedAt,
           afterId: last.id,
           includeDone: true,
           pageSize: 200,
         });
-
-        expect(page).toMatchObject({ statusKey: "DONE", totalCount: 205, hasMore: false });
-        expect(page.issues).toHaveLength(5);
-        const all = [...done.issues, ...page.issues];
-        expect(new Set(all.map((issue) => issue.id)).size).toBe(205);
-        expect([...all].sort(compareBoardIssues)).toEqual(all);
+        expect(rest).toMatchObject({ totalCount: 208, hasMore: false });
+        expect(rest.issues.slice(5).map((issue) => issue.issueKey)).toEqual(["OPS-6", "OPS-5", "OPS-4"]);
         // The same cards the board draws, field for field.
         const first = (await api.getBoardColumnPage(ops.id, "DONE", { includeDone: true, pageSize: 1 })).issues[0];
         expect(first).toEqual(done.issues[0]);
       });
 
+      it("continues any other column after an exclusive createdAt cursor, oldest first", async () => {
+        const todo = (await api.getBoard(project.id, { includeDone: true })).columns.find((column) => column.statusKey === "TODO")!;
+        expect(todo.issues.length).toBeGreaterThan(2);
+        const page = await api.getBoardColumnPage(project.id, "TODO", {
+          afterCreatedAt: todo.issues[0].createdAt,
+          afterId: todo.issues[0].id,
+          includeDone: true,
+        });
+        expect(page.issues).toEqual(todo.issues.slice(1));
+        expect([...page.issues].sort(compareByCreatedAt)).toEqual(page.issues);
+      });
+
       it("cuts at the page size, 50 when none is given, and says whether more follow", async () => {
         const ops = await opsProject();
+        // No `doneSince`: the 205 weekly checks and the three drills.
         const fifty = await api.getBoardColumnPage(ops.id, "DONE", { includeDone: true });
-        expect(fifty).toMatchObject({ totalCount: 205, hasMore: true });
+        expect(fifty).toMatchObject({ totalCount: 208, hasMore: true });
         expect(fifty.issues).toHaveLength(50);
         const two = await api.getBoardColumnPage(ops.id, "DONE", { includeDone: true, pageSize: 2 });
+        expect(two.issues.map((issue) => issue.issueKey)).toEqual(["OPS-1204", "OPS-1203"]);
         const next = await api.getBoardColumnPage(ops.id, "DONE", {
           includeDone: true,
           pageSize: 2,
-          afterCreatedAt: two.issues[1].createdAt,
+          afterUpdatedAt: two.issues[1].updatedAt,
           afterId: two.issues[1].id,
         });
-        expect(next.issues.map((issue) => issue.issueKey)).toEqual(["OPS-1002", "OPS-1003"]);
+        expect(next.issues.map((issue) => issue.issueKey)).toEqual(["OPS-1202", "OPS-1201"]);
         expect(next.hasMore).toBe(true);
       });
 
@@ -1971,6 +2115,14 @@ describe("MockTaskaApi", () => {
         await expect(
           api.getBoardColumnPage(ops.id, "DONE", { includeDone: true, query: "week 1", pageSize: 200 }),
         ).resolves.toMatchObject({ totalCount: 111, hasMore: false });
+        // And `doneSince`, as on the board: the drills are older than two weeks.
+        const twoWeeks = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { includeDone: true, query: "restore drill", doneSince: twoWeeks }),
+        ).resolves.toEqual({ statusKey: "DONE", issues: [], totalCount: 0, hasMore: false });
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { includeDone: true, query: "restore drill" }),
+        ).resolves.toMatchObject({ totalCount: 3 });
         // Without `includeDone`, a DONE-category status of the issue's own workflow is left out.
         await expect(api.getBoardColumnPage(ops.id, "DONE", { pageSize: 200 })).resolves.toEqual({
           statusKey: "DONE",
@@ -2016,42 +2168,47 @@ describe("MockTaskaApi", () => {
         await expect(api.getBoardColumnPage(ops.id, "DONE")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
       });
 
-      it("refuses what the gateway's binding refuses, half a cursor in the controller's words, and a project not the reader's", async () => {
+      it("refuses what the gateway's binding refuses, a cursor that is not afterId with one instant in the controller's words, and a project not the reader's", async () => {
         const ops = await opsProject();
+        const id = "7a1b2c3d-0000-4000-8000-000000000101";
         const binding = { code: "INVALID_ARGUMENT", message: "Invalid request parameters" };
         for (const params of [
           { pageSize: 0 },
           { pageSize: 201 },
           { pageSize: 1.5 },
           { query: "" },
-          { afterCreatedAt: "yesterday", afterId: "7a1b2c3d-0000-4000-8000-000000000101" },
+          { afterCreatedAt: "yesterday", afterId: id },
+          { afterUpdatedAt: "yesterday", afterId: id },
+          { doneSince: "last week" },
           { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: "issue-1" },
         ]) {
           await expect(api.getBoardColumnPage(ops.id, "DONE", params)).rejects.toMatchObject(binding);
         }
         // The gateway's controller (`BoardController`): a `ResponseStatusException`,
         // which `GatewayErrorHandler` names by its HTTP status — before access.
-        const half = { code: "BAD_REQUEST", message: "afterCreatedAt and afterId must be supplied together" };
-        await expect(api.getBoardColumnPage(ops.id, "DONE", { afterCreatedAt: "2026-01-05T08:00:00Z" })).rejects.toMatchObject(
-          half,
-        );
-        await expect(
-          api.getBoardColumnPage(ops.id, "DONE", { afterId: "7a1b2c3d-0000-4000-8000-000000000101" }),
-        ).rejects.toMatchObject(half);
-        await expect(
-          api.getBoardColumnPage("no-such-project", "DONE", { afterId: "7a1b2c3d-0000-4000-8000-000000000101" }),
-        ).rejects.toMatchObject(half);
+        const pair = { code: "BAD_REQUEST", message: "Supply afterId with exactly one of afterCreatedAt/afterUpdatedAt" };
+        expect(BOARD_CURSOR_PAIR_MESSAGE).toBe(pair.message);
+        for (const params of [
+          { afterCreatedAt: "2026-01-05T08:00:00Z" },
+          { afterUpdatedAt: "2026-01-05T08:00:00Z" },
+          { afterId: id },
+          { afterCreatedAt: "2026-01-05T08:00:00Z", afterUpdatedAt: "2026-01-05T08:00:00Z", afterId: id },
+        ]) {
+          await expect(api.getBoardColumnPage(ops.id, "DONE", params)).rejects.toMatchObject(pair);
+        }
+        await expect(api.getBoardColumnPage("no-such-project", "DONE", { afterId: id })).rejects.toMatchObject(pair);
         // The service's own checks, also `BAD_REQUEST`, also before access.
-        const service = {
-          code: "BAD_REQUEST",
-          message: "Invalid board cursor or pageSize (1..200); both cursor fields are required",
-        };
+        const service = { code: "BAD_REQUEST", message: "Invalid board cursor, date or pageSize (1..200)" };
+        expect(BOARD_CURSOR_REFUSAL_MESSAGE).toBe(service.message);
         await expect(api.getBoardColumnPage("no-such-project", " ")).rejects.toMatchObject(service);
         await expect(
-          api.getBoardColumnPage(ops.id, "DONE", {
-            afterCreatedAt: "+010000-01-01T00:00:00Z",
-            afterId: "7a1b2c3d-0000-4000-8000-000000000101",
-          }),
+          api.getBoardColumnPage(ops.id, "DONE", { afterUpdatedAt: "+010000-01-01T00:00:00Z", afterId: id }),
+        ).rejects.toMatchObject(service);
+        await expect(
+          api.getBoardColumnPage("no-such-project", "TODO", { afterCreatedAt: "+010000-01-01T00:00:00Z", afterId: id }),
+        ).rejects.toMatchObject(service);
+        await expect(
+          api.getBoardColumnPage("no-such-project", "DONE", { doneSince: "+010000-01-01T00:00:00Z" }),
         ).rejects.toMatchObject(service);
         await expect(api.getBoardColumnPage("no-such-project", "DONE")).rejects.toMatchObject({ code: "NOT_FOUND" });
         await api.login({ email: "priya@example.com", password: "anything" });
@@ -2059,6 +2216,40 @@ describe("MockTaskaApi", () => {
           code: "PERMISSION_DENIED",
           message: "Access denied",
         });
+      });
+
+      // Backend TAS-525: the cursor of the other category's kind — what the
+      // board's «Show more» sent to a done column before TAS-532 — after the
+      // access check, and only for a status that is a merged column.
+      it("refuses a cursor of the other category's kind for the column, after the access check", async () => {
+        const ops = await opsProject();
+        const id = "7a1b2c3d-0000-4000-8000-000000000101";
+        const kind = { code: "BAD_REQUEST", message: "Use afterUpdatedAt/afterId for DONE and afterCreatedAt/afterId otherwise" };
+        expect(BOARD_CURSOR_CATEGORY_MESSAGE).toBe(kind.message);
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: id, includeDone: true }),
+        ).rejects.toMatchObject(kind);
+        await expect(
+          api.getBoardColumnPage(ops.id, "TODO", { afterUpdatedAt: "2026-01-05T08:00:00Z", afterId: id, includeDone: true }),
+        ).rejects.toMatchObject(kind);
+        // Before the trigger's 503: no issue is read for it.
+        await api.updateProject(ops.id, { description: `CI/CD ${MOCK_PROJECT_TRIGGERS.columnPagesRefused}` });
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: id }),
+        ).rejects.toMatchObject(kind);
+        // A status no merged column has, and a type the registry lacks: an empty page, not a refusal.
+        const empty = { issues: [], totalCount: 0, hasMore: false };
+        await expect(
+          api.getBoardColumnPage(ops.id, "NOPE", { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: id }),
+        ).resolves.toMatchObject(empty);
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: id, issueType: "STORY" }),
+        ).resolves.toMatchObject(empty);
+        // After access: a reader who is not on the project is told that first.
+        await api.login({ email: "priya@example.com", password: "anything" });
+        await expect(
+          api.getBoardColumnPage(ops.id, "DONE", { afterCreatedAt: "2026-01-05T08:00:00Z", afterId: id }),
+        ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
       });
     });
   });
@@ -2369,7 +2560,7 @@ describe("MockTaskaApi", () => {
         startDate: "2026-09-01",
         dueDate: "2026-09-30",
         originalEstimateMinutes: 600,
-      });
+      }, crypto.randomUUID());
 
       expect(created).toMatchObject({
         storyPoints: 2.5,
@@ -2388,7 +2579,7 @@ describe("MockTaskaApi", () => {
           priority: "LOW",
           startDate: "2026-09-30",
           dueDate: "2026-09-01",
-        }),
+        }, crypto.randomUUID()),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     });
 
@@ -2457,7 +2648,7 @@ describe("MockTaskaApi", () => {
               summary: `Tiebreak twin ${n}`,
               description: "",
               priority: "LOW",
-            }),
+            }, crypto.randomUUID()),
           );
         }
         const hits = await api.searchIssues({ query: "Tiebreak twin", projectId: project.id, pageSize: 100 });
@@ -2578,7 +2769,7 @@ describe("MockTaskaApi", () => {
         summary: "Unassigned needle for the search",
         description: "Nobody owns this one yet.",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
 
       const { items } = await api.searchIssues({ query: "needle", projectId: project.id, pageSize: 100 });
       const hit = items.find((item) => item.id === created.id);
@@ -2619,7 +2810,7 @@ describe("MockTaskaApi", () => {
         summary: "Doomed haystack entry",
         description: "About to be deleted.",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
       await api.deleteIssue(project.id, created.id);
 
       const { items } = await api.searchIssues({ query: "haystack", projectId: project.id, pageSize: 100 });
@@ -2895,7 +3086,7 @@ describe("MockTaskaApi", () => {
         summary: "Rotate the signing key",
         description: "",
         priority: "LOW",
-      });
+      }, crypto.randomUUID());
       const [createdRow] = (await api.listNotifications()).items;
       expect(createdRow).toMatchObject({
         notificationType: "ISSUE_CREATED",
@@ -4616,12 +4807,15 @@ describe("MockTaskaApi", () => {
         code: "INVALID_ARGUMENT",
         message: "File size must be positive, got: 0",
       });
-      // INVALID_ARGUMENT, not OUT_OF_RANGE: the contract's `maximum: 2097152`
-      // refuses the size in the gateway's own bean validation, before the issue
-      // service that would say OUT_OF_RANGE — as it already did at backend
-      // PR #147's head `deeedbf`, before any gateway served the route.
+      // OUT_OF_RANGE, not INVALID_ARGUMENT: since TAS-365 (`e7b85fe0`, in
+      // `develop` `d2d9a55d`) the contract no longer states `maximum: 2097152`,
+      // so the gateway's own bean validation lets the size through and, on
+      // classic, issue-service's `validateFileParams` refuses it as OUT_OF_RANGE
+      // (read in the code, not measured). From backend PR #147 to `d2d9a55d`
+      // the gateway's `@Max` refused it first as INVALID_ARGUMENT, and this
+      // test asserted that.
       await expect(ask(ATTACHMENT_MAX_SIZE_BYTES + 1)).rejects.toMatchObject({
-        code: "INVALID_ARGUMENT",
+        code: "OUT_OF_RANGE",
         message: attachmentSizeRefusalMessage(ATTACHMENT_MAX_SIZE_BYTES + 1),
       });
       // Inclusive: 2097152 is the largest accepted, not the smallest refused.
@@ -4998,12 +5192,14 @@ describe("MockTaskaApi", () => {
 
     it("judges the file before the role at leg 1, and the role before the object at leg 3", async () => {
       // Not symmetry, and not what this store used to assume. `createUploadUrl`
-      // is `checkUserHasRoleForIssue(...).then(createPresignedUploadUrl(...))`,
-      // and `Mono.then(Mono)` evaluates its argument at assembly — while
+      // is `checkUserHasWriteRoleForIssue(...).then(createPresignedUploadUrl(...))`
+      // (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono)`
+      // evaluates its argument at assembly — while
       // `S3StorageClient.createPresignedUploadUrl` calls `validateFileParams`
       // synchronously before it returns a Mono. So the file refusal escapes
       // before the role check ever subscribes, and leg 1 answers 400 where a
-      // reader would expect 403. Verified against backend `f53dca38`.
+      // reader would expect 403. Verified against backend `f53dca38`, and
+      // unchanged on the legacy path at `d2d9a55d`.
       //
       // `confirmUpload` has no such argument and does check the role first,
       // which is why the two assertions below differ.
@@ -7415,7 +7611,7 @@ describe("MockTaskaApi", () => {
 
         await api.deleteProjectIssueType(id, "BUG", { moveIssuesTo: "TASK", expectedGeneration: generation });
         await api.createProjectIssueType(id, { code: "BUG", name: "Bug", color: "red" });
-        await api.createIssue(id, { issueType: "BUG", summary: "Again", description: "", priority: "MEDIUM" });
+        await api.createIssue(id, { issueType: "BUG", summary: "Again", description: "", priority: "MEDIUM" }, crypto.randomUUID());
         await expect(api.deleteProjectIssueType(id, "BUG", { moveIssuesTo: "TASK" })).rejects.toMatchObject({
           code: "ABORTED",
           details: { reason: "ISSUE_TYPE_GENERATION_REQUIRED" },

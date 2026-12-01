@@ -15,6 +15,24 @@ import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
 import { CREATE_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "../lib/companies";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
+import { refreshAccountReads } from "../lib/accountChange";
+import {
+  ACCOUNT_DELETED_ROUTE,
+  DELETE_ACCOUNT_ROUTE,
+  deletionTakesExpiry,
+  forgetAccountDeletion,
+  onDeletionOutcome,
+  onExpiryHandedBack,
+} from "../lib/accountDeletion";
+import {
+  FORGOT_PASSWORD_ROUTE,
+  RESET_PASSWORD_ROUTE,
+  holdRecoveryToken,
+  isPasswordResetPath,
+  isResetPasswordPath,
+  recoveryTokenOf,
+} from "../lib/recoveryLink";
+import { AccountDeletedScreen } from "./AccountDeletedScreen";
 import { AdminAuditSection } from "./admin/AdminAuditSection";
 import { AdminDataSection } from "./admin/AdminDataSection";
 import { AdminEventsProblems } from "./admin/AdminEventsProblems";
@@ -29,17 +47,25 @@ import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BoardScreen } from "./BoardScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
+import { DeleteAccountScreen } from "./DeleteAccountScreen";
+import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
 import { IssueKeyScreen } from "./IssueKeyScreen";
 import { LoginScreen } from "./LoginScreen";
 import { NotFoundScreen } from "./NotFoundScreen";
 import { ProjectsScreen } from "./ProjectsScreen";
+import { ResetPasswordScreen } from "./ResetPasswordScreen";
 import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection";
 import { SettingsProfileSection } from "./settings/SettingsProfileSection";
+import { SettingsAccountSection } from "./settings/SettingsAccountSection";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { SettingsConnectedAppsSection } from "./settings/SettingsConnectedAppsSection";
-import { SettingsCompanySection } from "./settings/SettingsCompanySection";
-import { SettingsMembersSection } from "./settings/SettingsMembersSection";
-import { SettingsPlanSection } from "./settings/SettingsPlanSection";
+import { CompanyActivitySection } from "./company/CompanyActivitySection";
+import { CompanyExportSection } from "./company/CompanyExportSection";
+import { CompanyGeneralSection } from "./company/CompanyGeneralSection";
+import { CompanyMembersSection } from "./company/CompanyMembersSection";
+import { CompanyPlanSection } from "./company/CompanyPlanSection";
+import { CompanyScreen } from "./company/CompanyScreen";
+import { companySections, movedCompanySections } from "./company/sections";
 import { SettingsTokensSection } from "./settings/SettingsTokensSection";
 
 export interface ScreenProps {
@@ -47,6 +73,16 @@ export interface ScreenProps {
   toggleTheme: () => void;
   onLogout: () => void;
   logoutPending: boolean;
+}
+
+/**
+ * Replaces this address with `path`, keeping the query, the hash and the
+ * router state (TAS-522, §5.10): a section's old address, and `/company`
+ * itself, whose arrival from «Manage company» asks for the heading's focus.
+ */
+function MovedTo({ path }: { path: string }) {
+  const location = useLocation();
+  return <Navigate replace state={location.state} to={{ pathname: path, search: location.search, hash: location.hash }} />;
 }
 
 export function App() {
@@ -64,6 +100,8 @@ export function App() {
       queryClient.clear();
       // Known only until the account signs out (DESIGN.md §4.36, TAS-501).
       forgetFreeUsed();
+      // Nor does a lost deletion of the account outlive it (TAS-508).
+      forgetAccountDeletion();
       navigate("/login", { replace: true });
     },
   });
@@ -78,16 +116,27 @@ export function App() {
   // expiry returns to the same company; identical to the router path in today's.
   const from = appPath;
   // The public auth routes, where no session is there to die: `/auth/callback`
-  // (TAS-426) exchanges a code without the session and then replaces it.
+  // (TAS-426) exchanges a code without the session and then replaces it; in
+  // the companies build the two pages of a password reset (TAS-527), sent with
+  // no credential, whose completion signs this browser out by itself.
   const onAuthRoute =
-    location.pathname === "/login" || location.pathname === "/invite" || location.pathname === "/auth/callback";
+    location.pathname === "/login" ||
+    location.pathname === "/invite" ||
+    location.pathname === "/auth/callback" ||
+    (companies !== null && isPasswordResetPath(location.pathname));
   // An invitation link that reached a running app (DESIGN.md §4.27): on the
   // hash build, `#/invite?token=…` typed or pasted into this tab is a hash
   // change, not a page load, so `captureInviteLink` in main.tsx never sees it
   // and the router does. Held and taken out of the address the same way, on
   // any path. The first render under it does no harm: every route reads it as
   // an unknown parameter, and the replace lands before anything is asked.
-  const routedInviteToken = inviteTokenIn({ search: location.search, hash: "" });
+  // In the companies build, never on `/reset-password` — with its trailing
+  // slash too, which the router matches to the same page (TAS-527, F2): there
+  // the `?token=` is a recovery link's, held for its own form and taken out of
+  // the address the same way.
+  const onRecoveryRoute = companies !== null && isResetPasswordPath(location.pathname);
+  const routedInviteToken = onRecoveryRoute ? null : inviteTokenIn({ search: location.search, hash: "" });
+  const routedRecoveryToken = onRecoveryRoute ? recoveryTokenOf(location.search) : null;
 
   useEffect(() => {
     if (routedInviteToken === null) return;
@@ -96,17 +145,50 @@ export function App() {
   }, [routedInviteToken, navigate]);
 
   useEffect(() => {
+    if (routedRecoveryToken === null) return;
+    holdRecoveryToken(routedRecoveryToken);
+    navigate(RESET_PASSWORD_ROUTE, { replace: true });
+  }, [routedRecoveryToken, navigate]);
+
+  // The account's password or email changed — here or in another tab of the
+  // same account (TAS-527, api-contract-guard §6): the account's own client
+  // reads it again. A company's client is the gate's to refresh.
+  useEffect(() => taskaApi.onAccountChanged(() => refreshAccountReads(queryClient)), [queryClient]);
+
+  // The account's deletion has an outcome — a 202, or one this tab cannot
+  // confirm (TAS-508, art-director R11, R12): `/account-deleted`, replacing
+  // the page it was asked from, across the company prefix if need be. The
+  // page signs this browser out once it is on screen. Never in today's build.
+  useEffect(() => onDeletionOutcome(() => navigate(ACCOUNT_DELETED_ROUTE, { replace: true })), [navigate]);
+
+  useEffect(() => {
     // A session dies in one place — a 401 the refresh could not repair — so it
     // is answered in one place too, instead of every screen reading its own
     // error. Resubscribed on navigation so `from` is the page the user was
     // actually looking at at that moment.
     if (onAuthRoute) return;
-    return taskaApi.onSessionExpired(() => {
+    const expire = () => {
       // Cached answers belong to a session that no longer exists.
       queryClient.clear();
       forgetFreeUsed();
       navigate("/login", { replace: true, state: { from, expired: true } satisfies LoginRedirectState });
+    };
+    const offExpired = taskaApi.onSessionExpired(() => {
+      // A deletion of the account is out, or its answer was lost (TAS-508,
+      // api-contract-guard B4): this is not «Your session expired» — the
+      // deletion's answer decides, or the unconfirmed variant of
+      // `/account-deleted` is opened by the listener above.
+      if (deletionTakesExpiry()) return;
+      expire();
     });
+    // An expiry the deletion took and then had no outcome for — a FAILED 202,
+    // or nothing sent — comes back here, and is the session's as ever
+    // (release-reviewer N1a). Never in today's build.
+    const offHandedBack = onExpiryHandedBack(expire);
+    return () => {
+      offExpired();
+      offHandedBack();
+    };
   }, [from, onAuthRoute, navigate, queryClient]);
 
   if (companies !== null) {
@@ -142,6 +224,24 @@ export function App() {
                   </RequireSession>
                 }
               />
+              {/* TAS-527: the two pages of a password reset — public, and not
+                  behind `RedirectSignedIn`: a link opened while signed in
+                  works, and Settings › Account links here. */}
+              <Route path={FORGOT_PASSWORD_ROUTE} element={<ForgotPasswordScreen theme={theme} toggleTheme={toggleTheme} />} />
+              <Route path={RESET_PASSWORD_ROUTE} element={<ResetPasswordScreen theme={theme} toggleTheme={toggleTheme} />} />
+              {/* TAS-508: the account's deletion from outside every company
+                  (art-director R17) — behind the account session, and the page
+                  after the 202, public and drawn only from what this tab holds
+                  in memory (R11). The same card, its contents changed in place. */}
+              <Route
+                path={DELETE_ACCOUNT_ROUTE}
+                element={
+                  <RequireSession>
+                    <DeleteAccountScreen theme={theme} toggleTheme={toggleTheme} />
+                  </RequireSession>
+                }
+              />
+              <Route path={ACCOUNT_DELETED_ROUTE} element={<AccountDeletedScreen theme={theme} toggleTheme={toggleTheme} />} />
               {/* TAS-501, §4.36: the same card, its contents changed in place. */}
               <Route
                 path={CREATE_COMPANY_ROUTE}
@@ -154,7 +254,7 @@ export function App() {
             </Route>
             <Route path="/invite" element={<LoginScreen {...screenProps} initialMode="invite" />} />
             <Route path="/auth/callback" element={<AuthCallbackScreen theme={theme} toggleTheme={toggleTheme} />} />
-            {["/projects/*", "/browse/*", "/settings/*"].map((path) => (
+            {["/projects/*", "/browse/*", "/settings/*", "/company/*"].map((path) => (
               <Route
                 key={path}
                 path={path}
@@ -178,6 +278,12 @@ export function App() {
             {OUTSIDE_COMPANY_ROUTES.map((path) => (
               <Route key={path} path={`${path}/*`} element={<LeaveCompanyPrefix />} />
             ))}
+            {/* Where the company's sections lived in Settings until they got a
+                zone of their own (TAS-522, §5.10): the old address is replaced
+                by the new one, nothing of Settings drawn on the way. */}
+            {movedCompanySections.map(({ from, to }) => (
+              <Route key={from} path={from} element={<MovedTo path={to} />} />
+            ))}
             <Route
               element={
                 <RequireSession>
@@ -197,13 +303,29 @@ export function App() {
               <Route path="/settings" element={<SettingsScreen {...screenProps} setTheme={setTheme} />}>
                 <Route index element={<Navigate to="/settings/profile" replace />} />
                 <Route path="/settings/profile" element={<SettingsProfileSection />} />
+                {/* The account's email and password (TAS-527) — this build only. */}
+                <Route path="/settings/account" element={<SettingsAccountSection />} />
                 <Route path="/settings/tokens" element={<SettingsTokensSection />} />
                 <Route path="/settings/connected-apps" element={<SettingsConnectedAppsSection />} />
                 <Route path="/settings/appearance" element={<SettingsAppearanceSection />} />
-                {/* The company itself (TAS-504, §4.39), its members (TAS-502, §4.38) and its plan (TAS-512, §4.40) — this build only. */}
-                <Route path="/settings/company" element={<SettingsCompanySection />} />
-                <Route path="/settings/members" element={<SettingsMembersSection />} />
-                <Route path="/settings/plan" element={<SettingsPlanSection />} />
+              </Route>
+              {/* The Company zone (TAS-522, §5.10), this build only: the company
+                  itself (TAS-504, §4.39), its members (TAS-502, §4.38), its
+                  plan (TAS-512, §4.40), its work export (TAS-505, §4.46) and
+                  its log (TAS-524, §4.41). An area like /settings, for every role
+                  of the company; an address inside /company that matches no
+                  section falls through to the `*` route below. The index carries
+                  the router state into General, so «Manage company» lands with
+                  focus on the heading (§4.34). */}
+              <Route path="/company" element={<CompanyScreen {...screenProps} />}>
+                <Route index element={<MovedTo path={companySections[0].path} />} />
+                <Route path="/company/general" element={<CompanyGeneralSection />} />
+                <Route path="/company/members" element={<CompanyMembersSection />} />
+                <Route path="/company/plan" element={<CompanyPlanSection />} />
+                <Route path="/company/export" element={<CompanyExportSection />} />
+                {/* TAS-524 (§4.41): the company's log. Not gated or redirected by
+                    the client — a member who opens it gets the server's 403. */}
+                <Route path="/company/activity" element={<CompanyActivitySection />} />
               </Route>
             </Route>
             <Route path="*" element={<NotFoundScreen />} />

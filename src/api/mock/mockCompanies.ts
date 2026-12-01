@@ -73,6 +73,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   onWorkspaceLeft: "session",
   onWorkspaceRestricted: "session",
   lastCompanyHint: "session",
+  // TAS-508: what the tab holds, never a request.
+  currentAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -104,6 +106,32 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // TAS-512: every member's plan read, with the tab's company session, picked
   // by the session layer as for the REST leg.
   getEntitlement: "session",
+  // TAS-528: the project's issue counter, with the tab's company session,
+  // picked by the session layer as for the REST leg.
+  getProjectTaskQuota: "session",
+  // TAS-527: the session layer picks the credential — none for the two
+  // recovery routes, the account session for the three commands — as for the
+  // REST leg; `MockTenantServer` answers them the blueprint's way.
+  requestPasswordRecovery: "session",
+  completePasswordRecovery: "session",
+  changeAccountPassword: "session",
+  requestAccountEmailChange: "session",
+  confirmAccountEmailChange: "session",
+  onAccountChanged: "session",
+  // TAS-508: the account session for all three, picked by the session layer
+  // as for the REST leg — the deletion's epoch rule with it.
+  getAccountDeletionPrerequisites: "session",
+  createAccountDeletionChallenge: "session",
+  deleteAccount: "session",
+  // TAS-505: the company's work export, with the tab's company session, picked
+  // by the session layer as for the REST leg — the read and the download as
+  // reads (`{read: true}`), the create as a command.
+  createTenantExport: "session",
+  getTenantExport: "session",
+  downloadTenantExport: "session",
+  // TAS-524: the company's log (proposed on TAS-523), with the tab's company
+  // session, picked by the session layer as for the REST leg.
+  listTenantActivity: "session",
   getMeta: "account",
   listProjects: "tenant-read",
   createProject: "tenant-write",
@@ -223,6 +251,7 @@ type SessionMethods = Pick<
   | "onWorkspaceLeft"
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
+  | "currentAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -245,6 +274,20 @@ type SessionMethods = Pick<
   | "transferTenantOwnership"
   | "getSubscription"
   | "getEntitlement"
+  | "getProjectTaskQuota"
+  | "requestPasswordRecovery"
+  | "completePasswordRecovery"
+  | "changeAccountPassword"
+  | "requestAccountEmailChange"
+  | "confirmAccountEmailChange"
+  | "onAccountChanged"
+  | "getAccountDeletionPrerequisites"
+  | "createAccountDeletionChallenge"
+  | "deleteAccount"
+  | "createTenantExport"
+  | "getTenantExport"
+  | "downloadTenantExport"
+  | "listTenantActivity"
 >;
 
 type AnyMethod = (...args: unknown[]) => unknown;
@@ -301,6 +344,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceLeft: (listener) => web.onWorkspaceLeft(listener),
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
+    currentAccountId: () => web.currentAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -324,6 +368,20 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
       web.transferTenantOwnership(tenantId, newOwnerUserId, version, key),
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
+    getProjectTaskQuota: (tenantId, projectId) => web.getProjectTaskQuota(tenantId, projectId),
+    requestPasswordRecovery: (email, key) => web.requestPasswordRecovery(email, key),
+    completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
+    changeAccountPassword: (currentPassword, newPassword, key) => web.changeAccountPassword(currentPassword, newPassword, key),
+    requestAccountEmailChange: (newEmail, currentPassword, key) => web.requestAccountEmailChange(newEmail, currentPassword, key),
+    confirmAccountEmailChange: (challengeId, code, key) => web.confirmAccountEmailChange(challengeId, code, key),
+    onAccountChanged: (listener) => web.onAccountChanged(listener),
+    getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
+    createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
+    deleteAccount: (challengeId, code, key, options) => web.deleteAccount(challengeId, code, key, options),
+    createTenantExport: (tenantId, input, key) => web.createTenantExport(tenantId, input, key),
+    getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),
+    downloadTenantExport: (tenantId, exportId, options) => web.downloadTenantExport(tenantId, exportId, options),
+    listTenantActivity: (tenantId, params) => web.listTenantActivity(tenantId, params),
   };
 
   const api: Record<string, unknown> = {};
