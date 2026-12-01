@@ -131,18 +131,30 @@ describe("the routes", () => {
     }
   });
 
-  it("TAS-503's three stores are additive as well: a v9 record without them is kept, and reads them as empty", async () => {
-    const { local } = browser();
-    await raw(local, "anna@example.com");
-    edit(local, (state) => {
-      const record = state as unknown as Record<string, unknown> & { tenants: Array<{ id: string; name: string }> };
-      record.tenants.find((tenant) => tenant.id === NW)!.name = "Foreign";
-      for (const store of ["accounts", "granted", "inviteReceipts"]) delete record[store];
-    });
-    await raw(local, "anna@example.com");
-    const saved = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
-    expect((saved.tenants as Array<{ id: string; name: string }>).find((tenant) => tenant.id === NW)?.name).toBe("Foreign");
-    expect([saved.accounts, saved.granted, saved.inviteReceipts]).toEqual([[], [], {}]);
+  it("TAS-503's three stores arrived with the v9 bump: a v9 record lacking or misshaping any of them is another build's, and is reseeded", async () => {
+    const cases: ReadonlyArray<readonly [string, unknown]> = [
+      ["accounts", undefined],
+      ["accounts", {}],
+      ["granted", undefined],
+      ["granted", {}],
+      ["inviteReceipts", undefined],
+      ["inviteReceipts", []],
+    ];
+    for (const [store, value] of cases) {
+      const { local } = browser();
+      await raw(local, "anna@example.com");
+      edit(local, (state) => {
+        const record = state as unknown as Record<string, unknown> & { tenants: Array<{ id: string; name: string }> };
+        record.tenants.find((tenant) => tenant.id === NW)!.name = "Foreign";
+        if (value === undefined) delete record[store];
+        else record[store] = value;
+      });
+      const label = `${store}: ${JSON.stringify(value ?? "missing")}`;
+      await raw(local, "anna@example.com");
+      const saved = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
+      expect((saved.tenants as Array<{ id: string; name: string }>).find((tenant) => tenant.id === NW)?.name, label).not.toBe("Foreign");
+      expect([saved.accounts, saved.granted, saved.inviteReceipts], label).toEqual([[], [], {}]);
+    }
   });
 });
 

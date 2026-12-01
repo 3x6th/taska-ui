@@ -60,7 +60,7 @@ function renderAt(path: string, companies?: { companyId: string | null; go?: Com
     ) : (
       children
     );
-  render(<QueryClientProvider client={client}>{withCompanies(routed)}</QueryClientProvider>);
+  return render(<QueryClientProvider client={client}>{withCompanies(routed)}</QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -80,18 +80,31 @@ describe("today's build", () => {
     expect(calls.previews).toBe(0);
   });
 
-  it("takes a ?token= on /join as the platform invitation's, as it always has", async () => {
-    renderAt(`/join?token=${TOKEN}`);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/invite$/));
-    expect(heldInviteToken()).toBe(TOKEN);
-    expect(heldCompanyInvite().token).toBeNull();
-    expect(calls.previews).toBe(0);
+  it("takes a ?token= on /join — with its trailing slash too — as the platform invitation's, as it always has", async () => {
+    for (const path of ["/join", "/join/"]) {
+      resetCompanyInvite();
+      forgetInviteToken();
+      const { unmount } = renderAt(`${path}?token=${TOKEN}`);
+      await waitFor(() => expect(screen.getByTestId("where"), path).toHaveTextContent(/^\/invite$/));
+      expect(heldInviteToken(), path).toBe(TOKEN);
+      expect(heldCompanyInvite().token, path).toBeNull();
+      expect(calls.previews, path).toBe(0);
+      unmount();
+    }
   });
 });
 
 describe("the companies build", () => {
   it("routes /join under neither guard, and takes a routed ?token= on it for the company invitation", async () => {
     renderAt(`/join?token=${TOKEN}`, { companyId: null });
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/join$/));
+    expect(heldCompanyInvite().token).toBe(TOKEN);
+    expect(heldInviteToken()).toBeNull();
+    await waitFor(() => expect(calls.previews).toBe(1));
+  });
+
+  it("takes a routed ?token= on /join/ — the trailing slash the router matches to the same page — for the company invitation too", async () => {
+    renderAt(`/join/?token=${TOKEN}`, { companyId: null });
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/join$/));
     expect(heldCompanyInvite().token).toBe(TOKEN);
     expect(heldInviteToken()).toBeNull();

@@ -13,7 +13,7 @@ import type { LoginRedirectState } from "../components/RequireSession";
 import { DEFAULT_SIGNED_IN_ROUTE, RequireSession } from "../components/RequireSession";
 import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
-import { CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed } from "../lib/companies";
+import { CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed, isJoinPath } from "../lib/companies";
 import { holdCompanyInviteToken } from "../lib/companyInviteLink";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { refreshAccountReads } from "../lib/accountChange";
@@ -142,8 +142,10 @@ export function App() {
   // The companies build only (TAS-503, §4.44): a token on `/join` is a company
   // invitation's, held for that screen instead. Inside a company the entry is
   // first moved out of the prefix, query and all (`LeaveCompanyPrefix`), and
-  // the router outside takes it from there. Today's build: `null`, unchanged.
-  const joinCompanyId = companies !== null && location.pathname === JOIN_COMPANY_ROUTE ? companies.companyId : undefined;
+  // the router outside takes it from there. With its trailing slash too, which
+  // the router matches to the same page (release-reviewer N2). Today's build:
+  // `undefined`, unchanged.
+  const joinCompanyId = companies !== null && isJoinPath(location.pathname) ? companies.companyId : undefined;
 
   useEffect(() => {
     if (routedInviteToken === null) return;

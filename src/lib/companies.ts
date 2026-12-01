@@ -22,6 +22,13 @@ export const CREATE_COMPANY_ROUTE = "/companies/new";
 export const JOIN_COMPANY_ROUTE = "/join";
 
 /**
+ * Whether a router path is the company invitation's landing — with its
+ * trailing slash too, which react-router matches to the same route, as
+ * `isResetPasswordPath` does (release-reviewer N2, merge train).
+ */
+export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE || pathname === `${JOIN_COMPANY_ROUTE}/`;
+
+/**
  * Router state of a move from one card of the sign-in shell to another across
  * the company prefix (TAS-501, §3): the form's 202 to the company's address,
  * the never-opened card to the picker or the form, a picker row to a company.

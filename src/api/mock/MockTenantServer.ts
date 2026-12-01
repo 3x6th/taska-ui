@@ -63,7 +63,8 @@ import {
  * 2026-12-01), whose seed adds the invitations' link tokens, five more
  * pending invitations and Globex's archived ARC project, and whose state adds
  * the accounts an invitation created, the granted project rows and the
- * acceptances' receipts — a v8 record lacks them. Each bump re-seeds, signing
+ * acceptances' receipts — a v8 record lacks them, and a v9 record without
+ * them was another branch's build's and is re-seeded. Each bump re-seeds, signing
  * every mock account out once. TAS-505 did **not** bump it: its two stores are
  * additive and a record without them reads them as empty. Nor did TAS-528: it
  * persists nothing new — the counter it reads and moves is TAS-512's
@@ -817,23 +818,24 @@ interface ServerState {
 }
 
 /**
- * The stores a record may lack and read as empty — each empty in a fresh seed
- * and filled only by the operations that write it: TAS-505's two (a record
- * written before Export lacked both) and TAS-503's three (the accounts an
- * invitation created, the granted project rows, the acceptances' receipts).
+ * The stores a record may lack and read as empty — TAS-505's two: Export did
+ * not bump the key, so a v9 record written before it lacks both. TAS-503's
+ * three (the accounts an invitation created, the granted project rows, the
+ * acceptances' receipts) arrived **with** the v9 bump, so every v9 record this
+ * build wrote carries them: they are required (release-reviewer N1, merge train).
  */
-type AdditiveStore = "exports" | "exportReceipts" | "accounts" | "granted" | "inviteReceipts";
+type AdditiveStore = "exports" | "exportReceipts";
 
 /** The record as stored: the additive stores may be absent, and read as empty. */
 type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, AdditiveStore>>;
 
 /**
  * Every store a v9 record must carry, by shape — all of them were in the
- * record since TAS-508's first v7 write, and neither v8 (TAS-529) nor v9
- * (TAS-503, whose own three stores are additive) added one, so a record under
- * the same key that lacks one, or holds it in another shape, was written by
- * another branch's build (api-contract-guard, merge train) and is read as
- * absent: reseeded. Keyed by the type, so a store added to `ServerState`
+ * record since TAS-508's first v7 write, v8 (TAS-529) added none, and v9
+ * (TAS-503) added its own three with the bump, so a record under the same key
+ * that lacks one, or holds it in another shape, was written by another
+ * branch's build (api-contract-guard, release-reviewer N1, merge train) and is
+ * read as absent: reseeded. Keyed by the type, so a store added to `ServerState`
  * cannot be left out of the check. The additive stores read as empty instead.
  */
 const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | AdditiveStore>, "array" | "record"> = {
@@ -853,6 +855,9 @@ const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | AdditiveStore>, "
   taskLifetime: "record",
   lifetimeApplied: "record",
   activity: "array",
+  accounts: "array",
+  granted: "array",
+  inviteReceipts: "record",
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -5039,9 +5044,6 @@ export class MockTenantServer {
             ...parsed,
             exports: Array.isArray(parsed.exports) ? parsed.exports : [],
             exportReceipts: isPlainRecord(parsed.exportReceipts) ? parsed.exportReceipts : {},
-            accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
-            granted: Array.isArray(parsed.granted) ? parsed.granted : [],
-            inviteReceipts: isPlainRecord(parsed.inviteReceipts) ? parsed.inviteReceipts : {},
           };
         }
       }

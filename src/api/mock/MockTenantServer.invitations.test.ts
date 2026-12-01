@@ -54,7 +54,11 @@ const state = (local: MemoryStorage) =>
     invitations: Array<{ id: string; state: string; token: string }>;
     inviteReceipts: Record<string, { hash: string }>;
     accounts: Array<{ email: string }>;
+    activity: Array<{ tenantId: string; kind: string; actor: { userId: string; email?: string }; target: { type: string; email?: string } }>;
   };
+/** The company log's INVITATION_ACCEPTED records about the invitation sent to `email` (TAS-524, B8). */
+const acceptedRecords = (local: MemoryStorage, email: string) =>
+  state(local).activity.filter((record) => record.kind === "INVITATION_ACCEPTED" && record.target.email === email);
 
 async function signedIn(email: string, setup?: (local: MemoryStorage) => void) {
   const { local, open } = browser();
@@ -162,6 +166,29 @@ describe("an existing identity (Q4, Q8)", () => {
     expect(after.granted).toEqual(was.granted);
   });
 
+  it("logs INVITATION_ACCEPTED once per acceptance, by the accepting account — a replay or a refused retry writes none (B8)", async () => {
+    const { api, local, open } = await signedIn("nina@example.com");
+    expect(acceptedRecords(local, "nina@example.com")).toEqual([]);
+    const sent = key();
+    const answer = await api.acceptTenantInvitation({ kind: "existing", token: T.nina }, sent);
+    const once = [
+      expect.objectContaining({ tenantId: GX, actor: expect.objectContaining({ userId: MOCK_ACCOUNT_IDS.nina, email: "nina@example.com" }) }),
+    ];
+    expect(answer.membership?.userId).toBe(MOCK_ACCOUNT_IDS.nina);
+    expect(acceptedRecords(local, "nina@example.com")).toEqual(once);
+    await api.acceptTenantInvitation({ kind: "existing", token: T.nina }, sent);
+    await caught(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, key()));
+    expect(acceptedRecords(local, "nina@example.com")).toEqual(once);
+    // Another acceptance is another record, by its own account.
+    const tom = open();
+    await tom.signIn({ email: "tom@example.com", password: "x" });
+    await tom.acceptTenantInvitation({ kind: "existing", token: T.tom }, key());
+    expect(acceptedRecords(local, "tom@example.com")).toEqual([
+      expect.objectContaining({ tenantId: GX, actor: expect.objectContaining({ userId: MOCK_ACCOUNT_IDS.tom, email: "tom@example.com" }) }),
+    ]);
+    expect(acceptedRecords(local, "nina@example.com")).toEqual(once);
+  });
+
   it("Anna opening Nina's link is 422 INVITATION_EMAIL_MISMATCH — nothing changes and she stays signed in", async () => {
     const { api } = await signedIn("anna@example.com");
     const refused = await caught(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, key()));
@@ -263,11 +290,17 @@ describe("a new identity (Q4, Q8)", () => {
     const sent = key();
     const input = newIdentity(T.kai);
     expect(apiErrorFacts(await caught(api.acceptTenantInvitation(input, sent))).status).toBeNull();
+    // Applied with the answer lost: the log has the acceptance once, by the account it created.
+    expect(acceptedRecords(local, "kai@example.com")).toHaveLength(1);
     const confirmed: TenantInvitationAcceptance = await api.acceptTenantInvitation(input, sent);
     expect(confirmed.membership?.email).toBe("kai@example.com");
+    expect(acceptedRecords(local, "kai@example.com")).toEqual([
+      expect.objectContaining({ tenantId: NW, actor: expect.objectContaining({ userId: confirmed.membership?.userId, email: "kai@example.com" }) }),
+    ]);
     expect(facts(await caught(api.previewTenantInvitation(T.kai)))).toEqual({ status: 409, code: "INVALID_STATE" });
     expect(facts(await caught(api.acceptTenantInvitation(input, key())))).toEqual({ status: 409, code: "INVALID_STATE" });
     expect(state(local).accounts.filter((account) => account.email === "kai@example.com")).toHaveLength(1);
+    expect(acceptedRecords(local, "kai@example.com")).toHaveLength(1);
     const owner = open();
     await owner.signIn({ email: "anna@example.com", password: "x" });
     await owner.enterCompany(NW);
