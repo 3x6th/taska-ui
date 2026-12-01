@@ -4478,19 +4478,23 @@ describe("RestTaskaApi attachments", () => {
       api.createAttachmentUploadUrl(PROJECT, ISSUE, { fileName: "a.txt", contentType: "text/plain", sizeBytes: 0 }),
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", status: 400 });
 
-    // The one that used to be odd, and pinned as a fact about the gateway rather
-    // than as a preference: `maximum: 2097152` on the request DTO makes the
-    // gateway's bean validation refuse the size first, 400 INVALID_ARGUMENT like
-    // its siblings (read at `develop` `1cfe4d79f074`). This test asserted a 500
-    // until TAS-224, which no gateway ever answered: it was a reading of backend
-    // PR #147's older head `f53dca38`, with no `maximum` and no OUT_OF_RANGE row
-    // in `RestErrorMapper`. The head moved to `deeedbf` (2026-09-09) with both,
-    // before any gateway served the route; the 2026-09-12 re-pin updated the
-    // YAML half and missed the Java half.
+    // The odd one out, and pinned as a fact about the server rather than as a
+    // preference: TAS-365 (`e7b85fe0`, in `develop` `d2d9a55d`) took
+    // `maximum: 2097152` off the request DTO, so the gateway's bean validation
+    // no longer refuses the size, and on classic issue-service's
+    // `validateFileParams` does — 400 OUT_OF_RANGE, in the sentence
+    // `attachmentSizeRefusalMessage` produces (read in the code, not measured).
+    // From backend PR #147 to `d2d9a55d` the gateway's `@Max` refused it first,
+    // 400 INVALID_ARGUMENT like its siblings, and this test asserted that. It
+    // asserted a 500 until TAS-224, which no gateway ever answered: a reading
+    // of PR #147's older head `f53dca38`, with no `maximum` and no OUT_OF_RANGE
+    // row in `RestErrorMapper`. The head moved to `deeedbf` (2026-09-09) with
+    // both, before any gateway served the route; the 2026-09-12 re-pin updated
+    // the YAML half and missed the Java half.
     await expect(
       api.createAttachmentUploadUrl(PROJECT, ISSUE, { fileName: "a.txt", contentType: "text/plain", sizeBytes: ATTACHMENT_MAX_SIZE_BYTES + 1 }),
     ).rejects.toMatchObject({
-      code: "INVALID_ARGUMENT",
+      code: "OUT_OF_RANGE",
       status: 400,
       message: attachmentSizeRefusalMessage(ATTACHMENT_MAX_SIZE_BYTES + 1),
     });

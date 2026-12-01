@@ -4728,7 +4728,7 @@ A43–A52 went to Jira as comments on TAS-319, TAS-359, TAS-460, TAS-480 and TAS
   `GET /projects/{id}` and the context's `project` — carry no `version` (only create, `PATCH` and
   archive answers do), so a restore cannot take its `If-Match` from them there; what native's reads
   send is to be read in `TenantProjectApi` first (release-reviewer B1).
-- **`SettingsCompanySection.test.tsx` flakes at :585** («transfer … the 200 keeps the modal in
+- ~~**`SettingsCompanySection.test.tsx` flakes at :585**~~ — fixed in TAS-537 (the `routeState` assertion now waits: `reenterCompany` bumps `reentered` before the navigation's effect writes the state). («transfer … the 200 keeps the modal in
   flight…», `routeState` null): pre-existing — release-reviewer reproduced it on a `git archive` of
   `d90f12e`, 5 of 8 isolated runs under load; 1 of 5 here. Likely an unawaited `routeState`
   assertion right after a `waitFor` on `reentered`. Companies code — the companies session's line.
@@ -4736,10 +4736,55 @@ A43–A52 went to Jira as comments on TAS-319, TAS-359, TAS-460, TAS-480 and TAS
   ~30 (suite 17.9 min against 9.6) and passed alone with `--last-failed`.
 - **Token probe for the classic restore answer** — `POST /projects/{random uuid}/restore` with
   `If-Match: "0"` and a UUID `Idempotency-Key`: classic 501, native 404. Read in Java only.
-- **`ApiError.reasons` comment is false** (`RestTaskaApi.ts` ~1027-1030, «empty for every answer the
+- ~~**`ApiError.reasons` comment is false**~~ — fixed in TAS-537. (`RestTaskaApi.ts` ~1027-1030, «empty for every answer the
   stand serves»): since TAS-316 classic fills `reasons` from `details.reason`
   (`GatewayErrorHandler`). Every reader is behind `VITE_TASKA_TENANTS` — the companies session's
   line (api-contract-guard, non-blocking 1).
+
+### Left by TAS-548 (catch-up to backend develop `d2d9a55d`, 2026-11-30)
+
+What the native profile changes on routes the live build already calls; nothing here bites while the stand is classic
+(api-contract-guard pre-build, `docs/ai/reviews/TAS-548/`). The companies build (TAS-537) reconciles them.
+
+- **Native `download-url` is a relative gateway path** (`/api/v1/projects/…/attachments/{id}/content`), not a presigned
+  URL. `isUsableDownloadUrl` (`objectStore.ts` ~116-123) refuses it, so every Open and Download would say «No link came
+  back». It needs resolving against the gateway origin and a Bearer token, which a new tab cannot carry — a fetch to a
+  blob, or a short-lived link from the backend.
+- **Native `/content` answers `Content-Disposition: attachment`** and supports Range / 416, so TAS-253's «no
+  Content-Disposition, Open displays inline» becomes classic-only.
+- **Native `upload-url` replays on `Idempotency-Key`** (else on `X-Request-Id`); the live client sends neither, so a retry
+  after a 503 is a new reservation. One key per chosen file, replayed with the body unchanged.
+- **Trusted-mode `upload-url` answers 503 `DEPENDENCY_UNAVAILABLE`** (problem+json) where legacy answers 504, and «timeout
+  не подтверждает отсутствие reservation» — offer a retry with the same key.
+- **`refusalCode` (`errors.ts` ~545-550) must read `details.code` before `details.reason`** on native (TAS-541).
+- **Storage quota details use dotted keys** (`quota.kind`, `quota.used`, `quota.reserved`, `quota.limit`) while
+  TASK_LIFETIME uses `quotaKind` plus a top-level `quota` object (`GatewayErrorHandler.java` ~111-125). Do not assume one shape.
+- **The native attachment limit is the plan's `max_attachment_bytes`**: `ATTACHMENT_MAX_SIZE_BYTES` and «Up to 2 MB» are
+  classic-only. Native delete really cleans S3, so `TaskaApi.ts` ~2482-2488 («the object is left in the bucket») is
+  classic-only too.
+- **Native PUT window ≤ 300 s** (`AttachmentUploadStore.java:91`): `ATTACHMENT_PRESIGNED_TTL_MS`, the mock's expiry and
+  the «fifteen-minute clock» (`TaskaApi.ts` ~2354, `attachments.ts` ~110-129) are classic-only. Removed by
+  `expiresInSeconds` on `upload-url` (TAS-549). The allowlist and the byte-identical `Content-Type` do apply on native.
+- **«No env override» on the 2 MB ceiling is too strong** (`attachments.ts` ~41-44, API-DIVERGENCE limits entry):
+  `StorageProperties` is `@ConfigurationProperties(prefix = "storage")`, so relaxed binding lets an env var
+  `STORAGE_MAXFILESIZEBYTES` override the literal; no deploy file in the backend sets it. Reword next time either is touched.
+  In the same pass: `TaskaApi.ts` ~2371 and `attachments.ts` ~60 date the gateway's `@Max` «from backend PR #147 to
+  `d2d9a55d`» — it ran until TAS-365 `e7b85fe0` (last pinned at `a0499412`). Cosmetic (release-reviewer, TAS-548).
+- **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `a0499412` on main since #145 merged 2026-12-01, `758f8fc6` before; develop's copy at
+  `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
+  `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
+- **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
+  `appId` and Disconnect revokes in every company; key by `(appId, tenantId)` and send `?tenantId=` on revoke. The native
+  PAT list includes company-bound tokens with `tenantId`, shown today without a company label (TAS-509's line).
+- **`exchange()` sends `Accept: application/json` only** (`RestTaskaApi.ts` ~4058) while native answers its named
+  refusals as problem+json; parsing works either way — name both once the stand is native. Low.
+- **Token probes, not run** (need the owner's token): `POST upload-url` with `sizeBytes` 2097153 on an uploadable issue →
+  expect 400 `OUT_OF_RANGE` with the service's sentence; `GET …/download-url` → an absolute presigned URL (proves
+  issue-service is legacy — a native issue-service behind a classic gateway would break attachments outright).
+- **`MockTaskaApi.test.ts` «archiving a project › keeps every read open, to every member» sits on the 5 s limit**:
+  ~36 sequential mock calls at `wait()`'s 140 ms default latency (`MockTaskaApi.ts` ~977); 5079–5265 ms on an untouched
+  `f9980a2` copy, so it times out under load regardless of change. Zero the latency in that test or raise its timeout
+  (frontend-builder, TAS-548).
 
 ### Left by TAS-512 review (company plan and usage, build review of `994ec25`, 2026-11-05)
 
@@ -4749,9 +4794,9 @@ into the fix round.
 - **develop moved past the pin** (`cb9a028c`: TAS-313 catalogue and TAS-314 subscriptions merged). Its
   `ListBillingPlans` lists only the latest published version of each code, so a company on an older version reads
   «This plan isn't in Taska's plan list.» and its owner sees no price — ask A43 is now required for the flag-on PR. Its
-  `PlanVersion.kind` FREE | PAID answers A16: `toPlanVersion` reads `kind`, the eligibility `isFreePlan` in
-  `CreateCompanyScreen.tsx:128-131` (TAS-501) switches to it, the mock catalogue sends `kind` and stops listing RETIRED
-  rows — in the pass that takes develop past `758f8fc6` (guard N1).
+  `PlanVersion.kind` FREE | PAID answers A16: ~~`toPlanVersion` reads `kind`, the eligibility `isFreePlan` in
+  `CreateCompanyScreen.tsx:128-131` (TAS-501) switches to it, the mock catalogue sends `kind`~~ — done in TAS-537; the
+  mock catalogue still lists RETIRED rows (guard N1).
 - **The quota and restriction sentences** on New issue, New project and attachments are not gated on a company: inert
   on the stand (`openapi.yml` has no `QUOTA_EXCEEDED`, `READ_ONLY` or `CAPABILITY_DISABLED`), but a legacy task limit
   (TAS-460) would speak of «its plan's limit» (guard N4, art-director 8).
@@ -4863,3 +4908,42 @@ Non-blocking notes (`docs/ai/reviews/TAS-522/`, git-ignored).
   on the stacked billing branches, Billing → invoice and invoice → replacement invoice stay in one section, so a tap
   there rings the heading in WebKit (release-reviewer, TAS-537 round 2); a «seen a press since mount» ref, or the
   module-scope tracker, covers those too.
+
+### Left by TAS-537 (companies build against develop `a0499412`, blueprint re-pinned, 2026-11-20)
+
+The pre-build pass and the asks reconciliation (`docs/ai/reviews/TAS-537/`, git-ignored; the asks in
+`docs/ai/B2B-ASKS.md`). Each line waits for the switch-on pass unless it says otherwise.
+
+- **`Tenant.membership` is not read.** listTenants and a member's getTenant carry it (A1, A26 answered), but rename,
+  pause, resume, cancel and transfer answer without it, and `applyTenant` (`SettingsCompanySection.tsx`) and
+  `learnTenant` (`webSession.ts`) replace the cached company wholesale — reading it first needs a merge rule that keeps
+  the row's membership. Then General and Plan can gate on `membership.isOwner` instead of `/users/me`, which removes
+  «A failed `/users/me` on Plan» above; drawing the role in the picker is art-director's call (guard C, N2).
+- **Trusted-mode `message` is often the code itself** (`UNAVAILABLE`, `POLICY_NOT_CONFIGURED`): it is printed as the
+  server's words under «couldn't confirm», and a 503 `POLICY_NOT_CONFIGURED` — a definite refusal — reads as a lost
+  answer worth retrying (guard N1).
+- **Every 200 `Tenant` on General also re-reads `listTenants`**, though the answer is already upserted (guard N2).
+- **A content read under a pause or block with the read flag off** answers 403 `READ_ONLY` with the reason on develop
+  (`tenant-service/RESTRICTIONS.md`, A2c «answered differently»), while the «content closed» mark keys on
+  `CAPABILITY_DISABLED`. Unreachable while `READ_WHILE_RESTRICTED` keeps its default `true`; decide in the switch-on PR.
+- **The mock, where develop differs and nothing reaches it yet:** an `AWAITING_PAYMENT` company's commands answer 409
+  `INVALID_STATE` where `requireWorking` answers 409 `PAYMENT_PENDING` with `PENDING_FIRST_PAYMENT`; rename's 400 still
+  carries `violations`; credential refusals answer `TENANT_MISMATCH` / `MEMBERSHIP_INACTIVE` where trusted-mode develop
+  answers 403 `SCOPE_DENIED` (A127); pause's 422 `CONFIRMATION_REQUIRED`, 401 `TOKEN_REVOKED` and 503
+  `POLICY_NOT_CONFIGURED` are not modelled. `SettingsCompanySection.test.tsx` still drives resume-under-block with the
+  blueprint's `READ_ONLY` shape (develop's shape is covered in `companyGeneralText.test.ts`).
+- **Ask numbering:** two different asks carry «A17» (TAS-310 comment 14150, creation rate limit; TAS-312 comment 14154,
+  the one the record means); A28 and A105 exist only in branch docs (TAS-524, TAS-527), never in Jira; A117–A119 were
+  never used. `docs/ai/B2B-ASKS.md` lists them; new asks continue from A133.
+- **When the B2B PRs reach main** (release-reviewer, merge review): the TAS-513 stack carries stale «To Do» ledger rows
+  for TAS-527/528/529/530 that #138–#140 carry newer versions of elsewhere in the table — git may keep both; DESIGN.md
+  §4.41 is used by both TAS-513 (Billing) and TAS-524 (Activity), and §4.42 by TAS-527 — renumber on the meeting.
+- ~~**DESIGN.md §4.39's table names only `READ_ONLY` for the block and dispute sentences**~~ — aligned in TAS-537 under
+  the rule above the table (`READ_ONLY` or `CAPABILITY_DISABLED` with non-empty reasons → the reason's phrase); art-director
+  to confirm at its next pass over §4.39. A132 would remove the branch.
+- **If the catalogue's REST (TAS-536) ships without `PlanVersion.kind`, no plan is free** — no default, every plan with
+  the paid note: the switch-on probe checks `kind` on the wire (api-contract-guard build review).
+- **Companies mock: an upload over 2 MB gets classic's fixed `OUT_OF_RANGE` ceiling** (TAS-548's store rule, reached after
+  `MockTenantServer.meetQuota`), while on the native profile the limit is the plan's `max_attachment_bytes` (`TaskaApi.ts`
+  ~2391). Nobody reaches it today — the panel refuses an over-size file in its own words first. Settle in the switch-on
+  pass (TAS-537). release-reviewer N3 on the #145 merge, 2026-12-01.

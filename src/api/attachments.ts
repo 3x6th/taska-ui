@@ -17,15 +17,19 @@
  */
 
 /**
- * The largest file the server will store, **2 MB exactly** — and stated in two
- * places on the backend, which agree.
+ * The largest file the server will store **on the classic profile — the one
+ * the stand runs — 2 MB exactly**, and stated in one place on the backend.
  *
- * **The contract states it**: `CreateAttachmentUploadUrlRequestDto.sizeBytes`
- * carries `maximum: 2097152` in `docs/contract/openapi.yml`, since backend PR
- * #147 merged, and that is the source this constant is pinned from. **The
- * service states it too**, in `issue-service/src/main/resources/application.yml`
- * — read at PR #147's head `f53dca38`, an earlier head than the `deeedbf` it
- * merged from — where the line is
+ * **The contract no longer states it.** `CreateAttachmentUploadUrlRequestDto.sizeBytes`
+ * carried `maximum: 2097152` from backend PR #147 until TAS-365 (`e7b85fe0`,
+ * in `develop` `d2d9a55d`) removed it. The field keeps `minimum: 1` and now
+ * says the permitted size is checked against the current version of the plan
+ * — which is the native profile, where the limit is the plan's
+ * `max_attachment_bytes` and this constant does not apply.
+ *
+ * **The only source is issue-service**, in
+ * `issue-service/src/main/resources/application.yml` (line 131 at
+ * `d2d9a55d`), where the line is
  *
  * ```yaml
  * storage:
@@ -35,21 +39,29 @@
  * — a bare YAML literal with **no `${…}` env override**, as
  * `allowed-content-types` below is too; `presigned-url-ttl`, `bucket`,
  * `endpoint` and `public-url` take one. So this number cannot be moved by
- * configuration and is the same in every environment, which is what makes
- * pinning it here safe.
+ * configuration and is the same wherever the classic profile runs, which is
+ * what makes pinning it here safe.
  *
- * **It becomes a lie the moment either one changes**, and nothing on this side
+ * **It becomes a lie the moment that line changes**, and nothing on this side
  * will notice: the frontend would refuse a file the server would have taken, or
  * — worse, and the direction that costs a round trip and an orphaned object —
  * accept one the server refuses at `confirm` after the bytes are already in the
- * bucket. Re-read both whenever the `develop` commit pinned in
+ * bucket. With the contract silent on it, that line is now the only place a
+ * change would show, so re-read it whenever the `develop` commit pinned in
  * `docs/contract/openapi.yml` moves.
  *
- * Checked twice on the server, not once: the gateway's bean validation refuses
- * an over-size *request* at leg 1, before issue-service is asked (400
- * `INVALID_ARGUMENT`; `S3StorageClient.validateFileParams` one layer down would
- * refuse it too), and `validateAndGetUploadedObjectMetadata` re-measures the
- * stored object at leg 3 and deletes it if it is over (400 `OUT_OF_RANGE`).
+ * Checked twice on the server, not once, and **both checks are issue-service's;
+ * neither is the gateway's.** At leg 1, `S3StorageClient.validateFileParams`
+ * runs after the gateway's field checks and before the issue lookup and the
+ * role check, and refuses an over-size request with 400 `OUT_OF_RANGE` in the
+ * sentence `attachmentSizeRefusalMessage` produces. At leg 3,
+ * `validateAndGetUploadedObjectMetadata` re-measures the stored object,
+ * deletes it if it is over, and answers 400 `OUT_OF_RANGE` too. Between
+ * backend PR #147 and `d2d9a55d` the gateway's generated `@Max(2097152)`
+ * refused the request first, as 400 `INVALID_ARGUMENT`, and leg 1's check in
+ * issue-service was never reached. Read in the code at `d2d9a55d`, not
+ * measured.
+ *
  * This constant exists so neither of those is ever the first time anybody
  * hears about the limit.
  */
@@ -58,8 +70,8 @@ export const ATTACHMENT_MAX_SIZE_BYTES = 2097152;
 /**
  * The thirteen MIME types the server accepts, **verbatim and in the order the
  * YAML lists them** (`storage.allowed-content-types`, same file and same
- * commit). Unlike the ceiling above, the contract does not state this list: the
- * YAML is its only source.
+ * commit). Like the ceiling above since TAS-365 (`e7b85fe0`), the contract
+ * does not state this list: the YAML is its only source.
  *
  * `S3StorageClient.validateFileParams` tests them with
  * `List.contains(contentType)` — an exact string comparison. There is no
@@ -109,7 +121,8 @@ export const ATTACHMENT_ALLOWED_CONTENT_TYPES = [
  * and used twenty minutes later is a 403 the person cannot explain.
  *
  * Unlike the size ceiling this one *is* env-overridable
- * (`${MINIO_PRESIGNED_URL_TTL:15m}`), so it is used for wording and for the
+ * (`${STORAGE_PRESIGNED_URL_TTL:15m}`, line 130 of issue-service's
+ * `application.yml` at `d2d9a55d`), so it is used for wording and for the
  * mock's own expiry — never as a client-side gate that would refuse a link the
  * server would still have honoured.
  */
