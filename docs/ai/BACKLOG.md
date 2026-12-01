@@ -4885,4 +4885,8 @@ into the fix round.
   and photo. Keep in mind on TAS-503/508/509 rebases.
 - **`e2e/companies-profile.spec.ts` hard-codes Northwind's «201.6 KB used · 100 MB allowed»**: a branch that changes
   Northwind's seeded attachments or the Free limit must update it.
+- **The row rewrite after a refused confirm checks `["me"]`'s id, not the uploader's** (release-reviewer re-verdict 1):
+  A signs out and B signs in while A's confirm is out; the re-read answers B, the outcome reads «saved» against A's
+  snapshot, and B's face goes onto A's rows in B's cache until the next read. Add `profile.id === user?.id` beside
+  `written` in `useOwnPhoto.ts`. Practically unreachable; was worse before TAS-507's row gate.
 
