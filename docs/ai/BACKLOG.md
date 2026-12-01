@@ -5200,3 +5200,6 @@ into the fix round.
 - **A flag-on build ahead of deployment shows the generic «could not be opened» card** on the static 404; `isUndeployedRoute`
   (`src/api/errors.ts`) could say «not available yet» instead. Moot once the flag waits for the routes, as it must
   (api-contract-guard N3).
+- **`AuthShell.tsx` (~123, ~126) holds the entrance only on an exact `/join`** — `/join/` skips the hold (the token itself
+  routes right since `isJoinPath`, #146 merge). Entrance animation only; use `isJoinPath` there too (frontend-builder,
+  2026-12-01).
