@@ -1,3 +1,4 @@
+import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
 import type { IssuedAccessToken } from "../domain/types";
 import { toIssuedTenantToken, type AccessTokenScopes } from "./accessTokens";
@@ -32,12 +33,13 @@ import {
   type DeletionChallengeBody,
   type DeletionPrerequisites,
 } from "./accountDeletion";
-import { WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
+import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
   CreateTenantAccessTokenInput,
   LoginInput,
   SignInResult,
+  TenantOAuthConsentInput,
   Workspace,
   WorkspaceClosedEvent,
   WorkspaceLeftEvent,
@@ -351,6 +353,28 @@ export interface B2bTransport {
    * `Idempotency-Key` — 201 `PersonalTokenCreated` (TAS-509).
    */
   createTenantPersonalToken(bearer: string | null, body: TenantPersonalTokenBody, idempotencyKey: string): Promise<unknown>;
+
+  /**
+   * `POST /auth/tenant-oauth-consents` `{clientId, tenantId, scopes,
+   * authorizationRequestId, approved}`, in that order, with that company's
+   * WEB_TENANT and the caller's `Idempotency-Key` — 201 `OAuthConsentResult`
+   * (TAS-544). Answers the body and the response's `X-Request-Id` (`null` when
+   * there was none), so a 201 that fails the answer check still names itself.
+   */
+  approveTenantOAuthGrant(
+    bearer: string | null,
+    body: TenantOAuthConsentBody,
+    idempotencyKey: string,
+  ): Promise<{ body: unknown; requestId: string | null }>;
+}
+
+/** `OAuthConsentRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
+export interface TenantOAuthConsentBody {
+  clientId: string;
+  tenantId: string;
+  scopes: readonly ["read"] | readonly ["read", "write"];
+  authorizationRequestId: string;
+  approved: true;
 }
 
 /** `PersonalTokenRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
@@ -1596,6 +1620,46 @@ export class WebSessionClient {
       await this.inCompany(tenantId, (bearer) => this.transport.createTenantPersonalToken(bearer, body, idempotencyKey)),
       tenantId,
     );
+  }
+
+  /* ------------------------------------- an app's connection for one company (TAS-544) */
+
+  /**
+   * `POST /auth/tenant-oauth-consents` (api-contract-guard's TAS-544 ruling 1):
+   * with the tab's company session of `tenantId` only (`inCompany`) — the
+   * account's is refused `SESSION_REQUIRED`, another company's
+   * `TENANT_MISMATCH`, which would close the tab's own. A write: no `read`
+   * option, so `CAPABILITY_DISABLED` rejects this one call and closes nothing;
+   * the closing codes every request has close the company as anywhere.
+   *
+   * Refused without a request when the build has no valid authorization-server
+   * origin (`oauthOrigin`): an approval uses up the request for the account,
+   * and an answer that cannot be checked or followed must not be asked for
+   * (B2). The body is built once, field by field, and `send` is one closure,
+   * so the automatic retry after a 401 renewal sends the same bytes with the
+   * same key. The answer is checked here, once for both implementations
+   * (`checkApprovalAnswer`); one that fails rejects `MismatchedApprovalError`.
+   */
+  async approveTenantOAuthGrant(
+    tenantId: string,
+    input: TenantOAuthConsentInput,
+    idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant> {
+    const origin = oauthOrigin();
+    if (origin === null) throw new TenancyUnavailableError("approveTenantOAuthGrant");
+    const body: TenantOAuthConsentBody = {
+      clientId: input.clientId,
+      tenantId,
+      scopes: [...input.scopes] as TenantOAuthConsentBody["scopes"],
+      authorizationRequestId: input.authorizationRequestId,
+      approved: true,
+    };
+    const { body: answer, requestId } = await this.inCompany(tenantId, (bearer) =>
+      this.transport.approveTenantOAuthGrant(bearer, body, idempotencyKey),
+    );
+    const grant = checkApprovalAnswer(answer, { tenantId, state: input.authorizationRequestId, origin });
+    if (grant === null) throw new MismatchedApprovalError(requestId);
+    return grant;
   }
 
   private tenantAnswer(answer: unknown): Tenant {

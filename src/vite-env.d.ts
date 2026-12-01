@@ -13,4 +13,15 @@ interface ImportMetaEnv {
    * `src/lib/tenancy.ts`.
    */
   readonly VITE_TASKA_TENANTS?: string;
+  /**
+   * The authorization server's origin (oauth-server), for the companies
+   * build's «Choose a company» step for an app (TAS-544, DESIGN.md §4.51):
+   * where Continue and Cancel send the reader back to. Build-time and public.
+   * An `https:` origin with nothing after it (`http:` only for localhost);
+   * anything else counts as unset. Set it only for a build whose stand's
+   * consent page already hands the reader to `/connect` (TAS-543) — unset, the
+   * step and Settings → Connected apps say this version can't connect apps to
+   * a company yet. Read only by `src/lib/connectRequest.ts`.
+   */
+  readonly VITE_TASKA_OAUTH_ORIGIN?: string;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toTenant, type Tenant } from "../api/tenants";
 import {
+  OUTSIDE_COMPANY_ROUTES,
   chooseCompanyRoute,
   closedCompanyReason,
   closedCompanyWords,
@@ -117,6 +118,20 @@ describe("where a tab goes (§4.33 «Когда», §5.1)", () => {
   const northwind = tenant("n", "Northwind");
   const globex = tenant("g", "Globex");
   const closed = tenant("c", "Closed Co", "AUTO_CLOSED");
+
+  it("a remembered /connect comes before everything (TAS-544): the step chooses the company itself", () => {
+    expect(chooseCompanyRoute({ remembered: "/connect", hint: "n", tenants: [northwind], refusedThisVisit: none })).toEqual({
+      route: "/connect",
+    });
+    expect(chooseCompanyRoute({ remembered: "/connect", hint: null, tenants: [], refusedThisVisit: none })).toEqual({ route: "/connect" });
+    // Only the literal route — never an address carrying anything.
+    expect(chooseCompanyRoute({ remembered: "/connect?state=x", hint: "n", tenants: [northwind], refusedThisVisit: none })).toEqual({
+      route: "/c/n/projects",
+    });
+    expect(OUTSIDE_COMPANY_ROUTES).toContain("/connect");
+    expect(isOutsideCompanies("/connect")).toBe(true);
+    expect(inCompanyRest("/connect")).toBeNull();
+  });
 
   it("the remembered address that names a company comes first, whatever the list says", () => {
     expect(

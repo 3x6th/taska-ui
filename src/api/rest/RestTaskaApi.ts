@@ -1,9 +1,11 @@
+import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
   AddIssueWorklogInput,
   AuthTokens,
   CreateAccessTokenInput,
   CreateTenantAccessTokenInput,
+  TenantOAuthConsentInput,
   BoardColumnPageParams,
   BoardParams,
   ConfirmAttachmentUploadInput,
@@ -1447,6 +1449,15 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("createTenantAccessToken").createTenantAccessToken(tenantId, input, idempotencyKey);
   }
 
+  /** TAS-544: the session layer sends it with the tab's company session, for that company only. Today's build: no request. */
+  async approveTenantOAuthGrant(
+    tenantId: string,
+    input: TenantOAuthConsentInput,
+    idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant> {
+    return this.companies("approveTenantOAuthGrant").approveTenantOAuthGrant(tenantId, input, idempotencyKey);
+  }
+
   hasSession(): boolean {
     if (this.web) return this.web.hasSession();
     // `||`, not `??`: an empty-string access token is not a credential, and with
@@ -2001,6 +2012,27 @@ export class RestTaskaApi implements TaskaApi {
           },
           bearer,
         ),
+      // TAS-544: the body field by field in the blueprint's order, `approved`
+      // always true, so a retry with the same key sends the same bytes; the
+      // answer with its `X-Request-Id`, checked by the session layer.
+      approveTenantOAuthGrant: async (bearer, body, idempotencyKey) => {
+        const answer = await this.transmit<unknown>(
+          "/auth/tenant-oauth-consents",
+          {
+            method: "POST",
+            body: {
+              clientId: body.clientId,
+              tenantId: body.tenantId,
+              scopes: [...body.scopes],
+              authorizationRequestId: body.authorizationRequestId,
+              approved: true,
+            },
+            headers: key(idempotencyKey),
+          },
+          bearer,
+        );
+        return { body: answer.data, requestId: answer.requestId };
+      },
     };
   }
 
@@ -4373,8 +4405,9 @@ export class RestTaskaApi implements TaskaApi {
    * the request id from the header, then the body, then the nested `error`,
    * and the Problem's `reasons` and `violations` when it carried them. An
    * answer's own `X-Request-Id` comes back beside it (TAS-503: the company
-   * invitation's 2xx that is not an answer names it); every other caller
-   * ignores it.
+   * invitation's 2xx that is not an answer names it; TAS-544, api-contract-guard
+   * N2: an app connection's 201 the client cannot accept names itself); every
+   * other caller ignores it.
    */
   private async readAnswer<T>(response: Response): Promise<{ status: number; data: T; requestId: string | null }> {
     if (response.status === 204) {

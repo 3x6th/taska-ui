@@ -15,6 +15,7 @@ import type { Theme } from "../hooks/useTheme";
 import { useTheme } from "../hooks/useTheme";
 import { ACCOUNT_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, OUTSIDE_COMPANY_ROUTES, forgetFreeUsed, isJoinPath } from "../lib/companies";
 import { holdCompanyInviteToken } from "../lib/companyInviteLink";
+import { CONNECT_ROUTE, forgetConnectRequest } from "../lib/connectRequest";
 import { holdInviteToken, inviteTokenIn } from "../lib/inviteLink";
 import { refreshAccountReads } from "../lib/accountChange";
 import {
@@ -48,6 +49,7 @@ import { AppFailureScreen } from "./AppFailureScreen";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BoardScreen } from "./BoardScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
+import { ConnectScreen } from "./ConnectScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
 import { DeleteAccountScreen } from "./DeleteAccountScreen";
 import { ForgotPasswordScreen } from "./ForgotPasswordScreen";
@@ -105,6 +107,9 @@ export function App() {
       forgetFreeUsed();
       // Nor does a lost deletion of the account outlive it (TAS-508).
       forgetAccountDeletion();
+      // An app's request to choose a company goes with a deliberate sign-out
+      // (§4.51) — not with a session that died, which comes back to it.
+      if (companies !== null) forgetConnectRequest();
       navigate("/login", { replace: true });
     },
   });
@@ -282,6 +287,11 @@ export function App() {
                   session, and the screen says which. Not one of `onAuthRoute`'s:
                   an account session that dies here takes §5.1's way and comes back. */}
               <Route path={JOIN_COMPANY_ROUTE} element={<JoinCompanyScreen {...screenProps} />} />
+              {/* TAS-544, §4.51: an app's connection chooses its one company —
+                  the same card. No session guard here: the step checks the
+                  origin and the request first, which are about the address,
+                  and sends a reader without a session to sign in itself. */}
+              <Route path={CONNECT_ROUTE} element={<ConnectScreen theme={theme} toggleTheme={toggleTheme} />} />
             </Route>
             <Route path="/invite" element={<LoginScreen {...screenProps} initialMode="invite" />} />
             <Route path="/auth/callback" element={<AuthCallbackScreen theme={theme} toggleTheme={toggleTheme} />} />

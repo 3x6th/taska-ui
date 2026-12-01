@@ -3,6 +3,7 @@ import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tenants";
 import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "./accountDeletion";
+import { CONNECT_ROUTE } from "./connectRequest";
 import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "./recoveryLink";
 
 /*
@@ -58,8 +59,10 @@ export const isContinuedShell = (state: unknown): boolean =>
  * app lives inside it. Since TAS-527 the two pages of a password reset too —
  * public, with no company to be in, and reached from Settings inside one —
  * since TAS-508 the account's deletion page and the page after it, since
- * TAS-503 a company invitation's `/join` (§4.44), and since TAS-509 the
- * tokens and apps of every company, `/account` (§4.45).
+ * TAS-503 a company invitation's `/join` (§4.44), since TAS-509 the
+ * tokens and apps of every company, `/account` (§4.45), and since TAS-544
+ * `/connect` (§4.51): choosing one company for an app's connection — the step
+ * itself enters the company.
  */
 export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/login",
@@ -72,6 +75,7 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   ACCOUNT_DELETED_ROUTE,
   JOIN_COMPANY_ROUTE,
   ACCOUNT_ROUTE,
+  CONNECT_ROUTE,
 ];
 
 /** Where a company's address opens when nothing more specific was asked for. */
@@ -198,6 +202,9 @@ export function orderTenants(tenants: readonly Tenant[], refusedThisVisit: Reado
  * Where a tab goes once the reader is signed in, or once it meets an address
  * without a company (§4.33 «Когда», §5.1), the first that applies:
  *
+ * 0. the remembered address is `/connect` (§4.51, TAS-544) — there, before
+ *    every other rule: the step chooses the company itself, and neither
+ *    `taska.lastCompany` nor a single working company passes it by;
  * 1. the remembered address names a company — there;
  * 2. the `taska.lastCompany` hint names a company in the list — there;
  * 3. exactly one company in the first group — there, even with others in the
@@ -214,6 +221,7 @@ export function chooseCompanyRoute(input: {
   refusedThisVisit: ReadonlySet<string>;
 }): { route: string } | { picker: true; from: string | null } {
   const { remembered, hint, tenants, refusedThisVisit } = input;
+  if (remembered === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
   if (remembered !== null && splitCompanyRoute(remembered) !== null) return { route: remembered };
   const rest = remembered === null ? null : inCompanyRest(remembered);
   if (hint !== null && tenants.some((tenant) => tenant.id === hint)) return { route: companyRoute(hint, rest ?? COMPANY_HOME) };

@@ -81,12 +81,56 @@ describe("Connected apps, companies build", () => {
     expect(claude[1]).toHaveAccessibleDescription("Company: Northwind");
   });
 
-  it("Connect an AI app keeps its heading and says in one line it can't connect one to a company yet", async () => {
+  it.each([
+    ["", "http://localhost:8087/mcp"],
+    ["https://oauth.example/consent", ""],
+  ])(
+    "without the authorization server's origin (%j, MCP %j) Connect an AI app keeps its heading and says in one line it can't connect one to a company yet",
+    async (origin, mcp) => {
+      vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", origin);
+      // The line whatever the MCP address (§5.9).
+      vi.stubEnv("VITE_TASKA_MCP_URL", mcp);
+      draw();
+      const guide = await screen.findByRole("region", { name: "Connect an AI app" });
+      expect(within(guide).getByText("This version of Taska can’t connect apps to a company yet.")).toBeVisible();
+      expect(within(guide).queryByRole("group", { name: "App" })).toBeNull();
+      expect(within(guide).queryByRole("list")).toBeNull();
+      expect(within(guide).queryByText(/The MCP server is not available yet/)).toBeNull();
+      expect(within(guide).getByRole("link", { name: "create an access token" })).toHaveAttribute("href", "/settings/tokens");
+    },
+  );
+
+  it("with the origin and the MCP address (TAS-544, §5.9): the B2B lead, the app choice and each app's last step with the company", async () => {
+    vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", "https://oauth.example");
     draw();
     const guide = await screen.findByRole("region", { name: "Connect an AI app" });
-    expect(within(guide).getByText("This version of Taska can’t connect apps to a company yet.")).toBeVisible();
+    expect(
+      within(guide).getByText(
+        "Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska, choose one company for the app and what to allow, and the app then appears in this list.",
+      ),
+    ).toBeVisible();
+    expect(within(guide).queryByText("This version of Taska can’t connect apps to a company yet.")).toBeNull();
+    const steps = () => within(guide).getByRole("list");
+    expect(within(steps()).getByText("Choose Connect, sign in to Taska, choose a company and allow access.")).toBeVisible();
+    fireEvent.click(within(guide).getByRole("button", { name: "ChatGPT" }));
+    expect(
+      within(steps()).getByText("Set authentication to OAuth and create the plugin, then sign in to Taska, choose a company and allow access."),
+    ).toBeVisible();
+    fireEvent.click(within(guide).getByRole("button", { name: "Cursor" }));
+    expect(
+      within(steps()).getByText("In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska, choose a company and allow access."),
+    ).toBeVisible();
+    expect(within(guide).getByRole("link", { name: "create an access token" })).toBeVisible();
+  });
+
+  it("with the origin and no MCP address: the B2B lead, «not available yet» and the note", async () => {
+    vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", "https://oauth.example");
+    vi.stubEnv("VITE_TASKA_MCP_URL", "");
+    draw();
+    const guide = await screen.findByRole("region", { name: "Connect an AI app" });
+    expect(within(guide).getByText(/You sign in to Taska, choose one company for the app and what to allow/)).toBeVisible();
+    expect(within(guide).getByText("The MCP server is not available yet.")).toBeVisible();
     expect(within(guide).queryByRole("group", { name: "App" })).toBeNull();
-    expect(within(guide).queryByRole("list")).toBeNull();
     expect(within(guide).getByRole("link", { name: "create an access token" })).toHaveAttribute("href", "/settings/tokens");
   });
 

@@ -1,3 +1,4 @@
+import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
 import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "./accountDeletion";
@@ -1088,6 +1089,19 @@ export interface CreateTenantAccessTokenInput {
   expiresInDays: number;
 }
 
+/**
+ * `OAuthConsentRequest` as a caller hands it to `approveTenantOAuthGrant`
+ * (TAS-544): the captured request's `client_id` byte for byte, its scopes
+ * mapped (`approvalScopes`: `["read"]` or `["read","write"]`), and its `state`
+ * as `authorizationRequestId`. `tenantId` is the call's own argument and
+ * `approved` is always `true` — neither is the caller's to set.
+ */
+export interface TenantOAuthConsentInput {
+  clientId: string;
+  scopes: readonly ["read"] | readonly ["read", "write"];
+  authorizationRequestId: string;
+}
+
 export interface ListNotificationsParams {
   unreadOnly?: boolean;
   pageSize?: number;
@@ -1479,6 +1493,37 @@ export interface TaskaApi {
     input: CreateTenantAccessTokenInput,
     idempotencyKey: string,
   ): Promise<IssuedAccessToken>;
+
+  /**
+   * An app's OAuth connection approved for one company (TAS-544, DESIGN.md
+   * §4.51): `POST /auth/tenant-oauth-consents` (approveTenantOAuthGrant) on the
+   * B2B blueprint at develop `d2d9a55d`, `x-policy` WEB_TENANT — not on the
+   * gateway yet (docs/ai/API-DIVERGENCE.md «TAS-544»). Sent with the tab's
+   * company session of `tenantId` only, after `enterCompany(tenantId)`: a tab
+   * not holding that company is refused without a request
+   * (`WorkspaceClosedError`). Today's build, and a build without a valid
+   * `VITE_TASKA_OAUTH_ORIGIN` — whose answer could not be checked or followed
+   * — refuse it without a request (`TenancyUnavailableError`).
+   *
+   * The body is `{clientId, tenantId, scopes, authorizationRequestId,
+   * approved: true}` in that order; `idempotencyKey` is the caller's, one per
+   * request and company and the same on every retry — the session layer's
+   * automatic 401 renewal included, which sends the same bytes. The 201 is
+   * checked once, in the session layer, for both implementations
+   * (`checkApprovalAnswer`): one that fails rejects `MismatchedApprovalError`
+   * (with the response's request id when the transport has one) and nothing of
+   * it. `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `TENANT_REQUIRED` and 404
+   * `TENANT_NOT_FOUND` close the tab's company (the call then rejects
+   * `WorkspaceClosedError` and `onWorkspaceClosed` says which); every other
+   * refusal — `SESSION_REQUIRED`, `SCOPE_DENIED`, `CAPABILITY_DISABLED` with
+   * `details.disabledFlags`, `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, 409
+   * `INVALID_STATE`, 429, 503 — rejects this call only.
+   */
+  approveTenantOAuthGrant(
+    tenantId: string,
+    input: TenantOAuthConsentInput,
+    idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant>;
 
   /**
    * Synchronous by design: the route guard reads it during render, so it cannot

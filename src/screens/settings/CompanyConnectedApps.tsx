@@ -311,7 +311,8 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
         </ul>
       ) : null}
       {/* How an app gets here — in the companies build one line until the
-          company-choice step exists (TAS-544); never on `/account`. */}
+          build has the authorization server's origin, then the steps with
+          the company chosen on `/connect` (TAS-544, §5.9); never on `/account`. */}
       {!account && read?.available ? (
         <>
           <hr className="settings-divider" />

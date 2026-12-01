@@ -5,6 +5,7 @@ import { BrowserRouter, HashRouter } from "react-router-dom";
 import { AccountClientProvider, CompanyRouter } from "./components/CompanyRouter";
 import { ROUTER_MODE } from "./lib/appLinks";
 import { captureCompanyInviteLink } from "./lib/companyInviteLink";
+import { captureConnectRequest } from "./lib/connectRequest";
 import { captureInviteLink } from "./lib/inviteLink";
 import { captureOAuthCallback } from "./lib/oauthCallback";
 import { createQueryClient } from "./lib/queryClient";
@@ -40,6 +41,15 @@ if (tenantsEnabled) captureRecoveryLink(window, import.meta.env.BASE_URL, ROUTER
 // the platform capture below, which then finds no token in it. Today's build
 // never runs it.
 if (tenantsEnabled) captureCompanyInviteLink(window, import.meta.env.BASE_URL, ROUTER_MODE);
+
+// The companies build only (TAS-544, DESIGN.md §4.51): oauth-server's consent
+// page hands an app's connection to `{base}connect?state=…&client_id=…&scope=…`
+// to choose its one company. The query is validated, kept in the tab's
+// sessionStorage and taken out of the address before the router reads it;
+// without the flag there is no such route, and nothing is read. Only on that
+// path, so it never meets the three captures above; and before the platform
+// capture below, which reads `?token=` on any path and so finds none here.
+if (tenantsEnabled) captureConnectRequest(window, import.meta.env.BASE_URL, ROUTER_MODE);
 
 // Before the router reads the address (TAS-208, DESIGN.md §4.27): the invitation
 // email's `?token=` is a query the hash build's router never sees, so it is

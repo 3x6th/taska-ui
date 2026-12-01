@@ -3,36 +3,45 @@ import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 
 /**
- * Where the provider sign-in lands on GitHub Pages (TAS-426, DESIGN.md §4.31).
+ * Where an address at the root of the UI's origin lands on GitHub Pages.
  *
- * The backend sends the browser back to `/auth/callback?code=…` at the root of
- * the UI's origin, whatever the build's base. Pages serves files, not routes:
- * without a file there the return is Pages' 404. `auth/callback/index.html`
- * is that file — Pages answers `/auth/callback?code=…` with a 301 to
- * `/auth/callback/?code=…`, query kept (measured on another Pages site,
- * 2026-10-27), then 200 with this copy — and src/main.tsx takes the code out
- * of the address before the router mounts. No `404.html`: an unknown address
- * stays a 404.
+ * - **The provider sign-in's return** (TAS-426, DESIGN.md §4.31): the backend
+ *   sends the browser back to `/auth/callback?code=…` at the root of the UI's
+ *   origin, whatever the build's base.
+ * - **An app's connection choosing a company** (TAS-544, DESIGN.md §4.51; the
+ *   companies build only): oauth-server's consent page sends the reader to
+ *   `{base}connect?state=…` — TAS-543's proposal, not built there yet.
+ *
+ * Pages serves files, not routes: without a file there the arrival is Pages'
+ * 404. `<path>/index.html` is that file — Pages answers `/auth/callback?code=…`
+ * with a 301 to `/auth/callback/?code=…`, query kept (measured on another Pages
+ * site, 2026-10-27), then 200 with this copy — and src/main.tsx takes the query
+ * out of the address before the router mounts. No `404.html`: an unknown
+ * address stays a 404.
  *
  * A copy of the **built** `index.html`, byte for byte, made after the bundle is
  * written — never of the source page, whose script tag points at `src/` — and
  * read back to prove it. It works only with `VITE_BASE_PATH=/`: the built page
- * loads its assets from `${base}assets/…`, which from `/auth/callback/` must be
- * absolute at the root.
+ * loads its assets from `${base}assets/…`, which from a directory below the
+ * root must be absolute at the root.
  *
  * Since TAS-503 the companies build (`VITE_TASKA_TENANTS=true`) gets a second
  * copy, `join/index.html`, the same way and for the same reason: a company
  * invitation's email links to `/join?token=…` (ask A127), and src/main.tsx
  * takes the token out before the router mounts (src/lib/companyInviteLink.ts).
- * Today's build writes no such file.
+ * TAS-544 adds a third, `connect/index.html`, also the companies build only.
+ * Today's build writes neither.
  */
 export const CALLBACK_LANDING_PATH = "auth/callback/index.html";
 
 /** The company invitation's landing (TAS-503) — the companies build only. */
 export const JOIN_LANDING_PATH = "join/index.html";
 
-/** Copies `<outDir>/index.html` to `path` under it and throws unless the two are byte-equal. */
-function writeLandingCopy(outDir: string, path: string): string {
+/** `/connect` (TAS-544): written only by the companies build (`VITE_TASKA_TENANTS=true`). */
+export const CONNECT_LANDING_PATH = "connect/index.html";
+
+/** Copies `<outDir>/index.html` to `<outDir>/<path>` and throws unless the two are byte-equal. */
+export function writeLanding(outDir: string, path: string): string {
   const source = join(outDir, "index.html");
   const target = join(outDir, path);
   mkdirSync(dirname(target), { recursive: true });
@@ -43,22 +52,33 @@ function writeLandingCopy(outDir: string, path: string): string {
   return target;
 }
 
-/** Copies `<outDir>/index.html` to the landing path and throws unless the two are byte-equal. */
+/** The provider sign-in's landing. */
 export function writeCallbackLanding(outDir: string): string {
-  return writeLandingCopy(outDir, CALLBACK_LANDING_PATH);
+  return writeLanding(outDir, CALLBACK_LANDING_PATH);
 }
 
 /** The same for `/join` (TAS-503). */
 export function writeJoinLanding(outDir: string): string {
-  return writeLandingCopy(outDir, JOIN_LANDING_PATH);
+  return writeLanding(outDir, JOIN_LANDING_PATH);
 }
 
 /**
- * The build step: after every file is written, the landing copies — the
- * callback's always, `/join`'s only when `join` (the companies build). Build
- * only — the dev server serves the page itself.
+ * The landings a build writes: the callback always; `/join` (TAS-503) and
+ * `/connect` (TAS-544) only in the companies build.
  */
-export function callbackLanding(options: { join?: boolean } = {}): Plugin {
+export function landingPaths(options: { companies: boolean }): string[] {
+  return options.companies
+    ? [CALLBACK_LANDING_PATH, JOIN_LANDING_PATH, CONNECT_LANDING_PATH]
+    : [CALLBACK_LANDING_PATH];
+}
+
+/**
+ * The build step: after every file is written, the landing copies. Build only
+ * — the dev server serves the page itself. `companies` is the build flag
+ * (`VITE_TASKA_TENANTS === "true"`): without it there is no `/join` or
+ * `/connect` at all, not even a file (api-contract-guard B6).
+ */
+export function callbackLanding(options: { companies: boolean } = { companies: false }): Plugin {
   let outDir = "dist";
   return {
     name: "taska-oauth-callback-landing",
@@ -67,8 +87,7 @@ export function callbackLanding(options: { join?: boolean } = {}): Plugin {
       outDir = resolve(config.root, config.build.outDir);
     },
     writeBundle() {
-      writeCallbackLanding(outDir);
-      if (options.join) writeJoinLanding(outDir);
+      for (const path of landingPaths(options)) writeLanding(outDir, path);
     },
   };
 }

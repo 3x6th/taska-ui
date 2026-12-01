@@ -2,10 +2,12 @@
  * SHA-256 of a string's UTF-8 bytes, as lowercase hex — synchronous, because
  * the companies mock reads and writes its shared state inside one synchronous
  * step (`MockTenantServer.write`) and Web Crypto's `subtle.digest` is a
- * promise. Used for one thing: an invitation acceptance's durable receipt
+ * promise. Used for two things: an invitation acceptance's durable receipt
  * (TAS-503, api-contract-guard Q5) keeps a digest of the canonical request,
  * never the request — the token and a new identity's password must not land
- * in `localStorage` in clear. Mock-only; nothing on the wire depends on it.
+ * in `localStorage` in clear; and an app connection's approval (TAS-544)
+ * keeps the authorization request's `state` only as its digest. Mock-only;
+ * nothing on the wire depends on it.
  */
 
 const K = new Uint32Array([

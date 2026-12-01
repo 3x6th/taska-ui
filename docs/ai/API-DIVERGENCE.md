@@ -3302,6 +3302,105 @@ Everything below is the entry as it stood, in the past tense.
   TAS-536, TAS-316/317, TAS-323 and A127 — plus `/account`'s credential (the A127 bullet above).
 - **Removal:** delete with the flag, after the probe.
 
+### TAS-544: choosing one company for an app's OAuth connection ships ahead of the gateway and of the consent page's hand-off
+
+- **Endpoint, at the pass's pin develop `d2d9a55d`** (read in develop's `docs/b2b/contracts/b2b-openapi.yaml`; the
+  repository's vendored copy is pinned at `758f8fc6` and TAS-537 owns re-pinning it): `POST
+  /api/v1/auth/tenant-oauth-consents` (approveTenantOAuthGrant, `x-policy` WEB_TENANT, `Idempotency-Key`, body
+  `OAuthConsentRequest` `{clientId, tenantId, scopes, authorizationRequestId, approved}`, 201 `OAuthConsentResult`
+  `{grantId, tenantId, redirectPath}`). Delta from `758f8fc6` (all from TAS-542, `b06d16ed`): `clientId` `maxLength`
+  300 → 2048; `x-policy` WEB_ACCOUNT → WEB_TENANT; `scopes` now says read is mandatory and write never without read.
+  Sent with the chosen company's session after `enterCompany` — the account session is refused `SESSION_REQUIRED`,
+  another company's `TENANT_MISMATCH` (`TenantOAuthGrantGrpcService.tenantSession`). Not in `openapi.yml` at
+  `d2d9a55d`; the gateway lists the path in `RestErrorContract.COMPANY_PATHS` and routes nothing to it.
+  Backend: TAS-498 (gRPC, merged), TAS-542 (`admitOAuth`, merged); the route and the consent page are
+  [TAS-543](https://jira.ozero.dev/browse/TAS-543) (To Do, no branch or PR).
+- **Observed (2026-11-30, no token):** `POST` → 404 «No static resource» (rids `61effe4f-df5c-4881-b302-8c5d7fe9cf75`,
+  `9a014948-9932-407a-810b-c4aa12e64341`; `GET` the same, `2a183dfc-f2de-47dd-8105-b0dc11251eb5`) — not deployed, as on
+  2026-11-20 (`cdaf73e2-544e-4943-b32a-04a4eca14e9d`). oauth-server's `consent.js` (static, develop) reads only `state`
+  from its address: it never hands the reader to the app and never posts `tenant_grant`, so in company mode
+  (`OAUTH_TENANT_GRANTS_ENABLED`) every Allow is refused `access_denied` by `TenantGrantConsentProvider`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): no `/connect` route, no capture in
+  `main.tsx`, no `dist/connect/index.html`, and `approveTenantOAuthGrant` throws `TenancyUnavailableError` without a
+  request in both implementations; no screen changes. On: the step is built against the blueprint and the mock; it
+  cannot run end to end anywhere until TAS-543 is deployed.
+- **What the UI assumes where nothing is stated — the frontend's proposal in TAS-543, kept in one module
+  (`src/lib/connectRequest.ts`), each removable:**
+  - **Entry.** The consent page in company mode, without `tenant_grant`, sends the reader with `location.replace` to the
+    app's `{base}connect?state=…&client_id=…&scope=…` (an absolute URL from oauth-server's configuration —
+    `https://taska.ozero.dev/connect` on the stand; a path and a query, never a fragment; values `encodeURIComponent`;
+    `scope` the pending request's scopes, space-separated). The app captures it before the router (precedent
+    `/auth/callback`, TAS-426), validates it, and clears the query. Pages serves the path from a copy of `index.html`
+    in `dist/connect/` (companies build only).
+  - **Exit.** After the approval, `location.assign(new URL(redirectPath, origin))` — the consent page then posts
+    `tenant_grant` with `decision=allow` (not built: TAS-543). **Cancel** sends nothing to the gateway and goes to
+    `{origin}/consent?state=…&tenant_choice=cancelled` — a parameter oauth-server does not know.
+  - **The oauth-server origin** comes from a new build variable, `VITE_TASKA_OAUTH_ORIGIN` (an `https:` origin with
+    nothing after it; `http:` only for localhost). The blueprint says nothing about where the app gets it. Unset or
+    invalid: the step neither enters a company nor approves, and Settings → Connected apps keeps TAS-509's one line. The
+    variable is set only for a build whose stand's consent page already hands off. If TAS-543 adds the origin to the
+    answer, it is compared with the variable and a mismatch refused.
+  - **Inbound validation before any row is drawn** (an approval uses up the request for the account: a second one, even
+    for another company, is 409 `INVALID_STATE`, `TenantOAuthGrantStore.replay`): `state` `^[A-Za-z0-9_.~=-]{1,256}$`;
+    `client_id` 1–2048 characters, no surrounding space, passed through byte for byte; `scope` non-empty unique
+    space-separated tokens from read, write, offline_access, **read required** (oauth-server refuses an authorization
+    request without read; the store refuses an approval without it). Body scopes: read → `["read"]`, read write →
+    `["read","write"]`, offline_access dropped (the consent provider exempts it).
+  - **The request and its keys live in the tab's `sessionStorage`** (one key, `taska.connectRequest`), not in memory
+    as the story's REST section said: memory cannot keep the step on a reload, and a reload after a committed approval
+    would become a 409 the reader cannot recover from while an unclaimed grant waits on the server. One key per pair
+    of request and company; a 401 renewal resends the same bytes. Dropped on Cancel, on 409 `INVALID_STATE`, ten
+    minutes after capture, on sign-out and when a new capture replaces it; kept through the hand-off, so Back from the
+    consent page replays the same key and gets the same grant. Never in the DOM, router state, the remembered address
+    (`/login` remembers only `/connect`), localStorage or the console.
+  - **The answer is checked** (both implementations, one place): `grantId` a lowercase canonical UUID; `tenantId` the
+    chosen company; `redirectPath` 1–2000 characters starting `/consent?`, no backslash, `#`, control character or `//`;
+    resolved against the origin it keeps the origin and the path `/consent`, and its query is exactly `state` and
+    `tenant_grant`, once each, whose decoded values equal the captured state and `grantId` (Java's `URLEncoder` writes
+    `~` as `%7E`). A 201 that fails is not followed; the choice stays locked, because an approval now exists.
+  - **Refusals are read per call.** Entering: `MEMBERSHIP_INACTIVE` marks the row for the visit; 404
+    `TENANT_NOT_FOUND` and the mock's 409 `INVALID_STATE` are a company that can't be opened; a failed entry approves
+    nothing. Approving: 409 `INVALID_STATE` is a used-up or expired request; `CAPABILITY_DISABLED` carries
+    `details.disabledFlags` (MCP, FREE_MCP), never `reasons`; 503 may follow a commit (DEADLINE_EXCEEDED → 503
+    `DEPENDENCY_UNAVAILABLE`), so it locks the choice like any 5xx and the retry reuses the key and body. The tab's
+    company is closed by `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `TENANT_REQUIRED`, `TENANT_NOT_FOUND` from either call
+    — on the row, never by leaving `/connect`. The code is read from the Problem body: the path is in `COMPANY_PATHS`,
+    which answers Problem in trusted mode — the mode the approval RPC itself needs.
+- **Found on develop `d2d9a55d`, recorded, not compensated:**
+  - The approval does not check the pending authorization: the account of oauth-server's session, the client and the
+    scopes are judged only when the consent page claims the grant, after the request is used up — a mismatch shows as
+    `access_denied` / `invalid_scope` there, which the step cannot foresee. Ask (TAS-543 addition): auth-service checks
+    the pending request (by a state digest from oauth-server, or a short-lived hand-off ticket oauth-server signs), the
+    body shrinks to `{tenantId, authorizationRequestId}`, and a mismatched account is a new 403 `ACCOUNT_MISMATCH`.
+  - `admitOAuth` checks only the plan and the MCP flags: a paused, blocked or not-yet-paid company still gets a grant
+    that every MCP operation then refuses. Ask (new, low): `CAPABILITY_DISABLED` with `reasons` OWNER_PAUSE,
+    PLATFORM_BLOCK, PENDING_FIRST_PAYMENT.
+  - FREE_MCP **is** checked at approval since TAS-542 (K9): «TAS-509»'s «approval checks no MCP availability» is out of
+    date.
+- **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`; shared server state
+  `taska.mockServer.v11` since the 2026-12-01 merge train — v7 on its own branch) — the mock's choices:
+  - Order: 401 without a live session → the `refuseNext` hook → body and key (a canonical lowercase UUID, `approved`
+    true, scopes with read) else 400 `VALIDATION_FAILED` — where the body is invalid the mock refuses earlier than the
+    service, which validates the client, the state and the read rule only inside the store, after membership → the
+    account session `SESSION_REQUIRED`, another company's `TENANT_MISMATCH` → a missing or DELETED company 404
+    `TENANT_NOT_FOUND`, which closes the tab's company (TAS-509's precedent; the service has no such step — a deleted
+    company's session already fails the session check; unreachable from the UI) → flags (`MCP` false, or a FREE plan with `FREE_MCP` false — the default) 403
+    `CAPABILITY_DISABLED` with `details.disabledFlags` → membership not ACTIVE `MEMBERSHIP_INACTIVE` → replay by (user,
+    key): another body 409 `IDEMPOTENCY_CONFLICT`, past the window 409 `INVALID_STATE`, else the same grant → an existing
+    (user, state) approval 409 `INVALID_STATE` → a new grant with a ten-minute claim window.
+  - Any well-formed state counts as pending and the client and account as matching — only oauth-server could judge
+    them. The state is stored only as a SHA-256 digest. No connected-app row is created: only the consent page's claim
+    makes one.
+  - Hooks: `refuseNext`, `delayMs`, `loseAnswer` for `approveTenantOAuthGrant`; `platformFlags.MCP` / `FREE_MCP`;
+    `consentClaimWindowMs`.
+- **Turning the flag on** additionally needs TAS-543 deployed (the gateway route in `openapi.yml`, the consent page's
+  hand-off, `tenant_grant`, `tenant_choice=cancelled`, `tenant_name`), `TASKA_B2B_TENANT_OAUTH_ENABLED` and
+  `OAUTH_TENANT_GRANTS_ENABLED` on together, legacy unbound connections revoked (they stop working when the oauth-server
+  flag goes on), and `VITE_TASKA_OAUTH_ORIGIN` set for that build.
+- **Removal:** the entry and exit bullets go when TAS-543 lands with whatever its ADR decides (the capture module and the
+  cancel address are rewired if it differs); the inbound scope mapping and the mock's «any state is pending» go with the
+  pending-request check; the rest is deleted with the flag, after the probe.
+
 ### Closed by TAS-388 (backend PR #219, merged `ce189843` and deployed 2026-10-23): `login` left `GET /users/me`, `actorLogin` left the audit log
 
 - **Endpoints:** `GET /api/v1/users/me` (`ValidateAccessTokenResponseDto`);

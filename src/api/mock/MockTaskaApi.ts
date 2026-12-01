@@ -1,3 +1,4 @@
+import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
   AddIssueWorklogInput,
@@ -6,6 +7,7 @@ import type {
   BoardParams,
   CreateAccessTokenInput,
   CreateTenantAccessTokenInput,
+  TenantOAuthConsentInput,
   ConfirmAttachmentUploadInput,
   ConfirmAvatarUploadInput,
   CreateAttachmentUploadUrlInput,
@@ -10011,6 +10013,17 @@ export class MockTaskaApi implements TaskaApi {
     _idempotencyKey: string,
   ): Promise<IssuedAccessToken> {
     throw new TenancyUnavailableError("createTenantAccessToken");
+  }
+
+  // TAS-544: an app's connection for one company is the companies build's
+  // (`createCompaniesMockApi`, answered by `MockTenantServer`); today's build
+  // has no company to approve one for.
+  async approveTenantOAuthGrant(
+    _tenantId: string,
+    _input: TenantOAuthConsentInput,
+    _idempotencyKey: string,
+  ): Promise<ApprovedOAuthGrant> {
+    throw new TenancyUnavailableError("approveTenantOAuthGrant");
   }
 
   hasSession(): boolean {
