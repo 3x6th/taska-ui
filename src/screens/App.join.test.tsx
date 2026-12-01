@@ -21,6 +21,8 @@ const { fakeApi, calls } = vi.hoisted(() => {
   const api = {
     hasSession: () => false,
     onSessionExpired: () => () => {},
+    // TAS-527: App listens for the account's own changes.
+    onAccountChanged: () => () => {},
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     previewInvitation: () => new Promise(() => {}),
     previewTenantInvitation: () => {

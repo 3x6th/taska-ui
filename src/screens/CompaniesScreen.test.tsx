@@ -187,3 +187,35 @@ describe("Choose a company", () => {
     expect(go).toHaveBeenCalledWith("/c/g/projects", { state: { continuedShell: true } });
   });
 });
+
+describe("the account's door to its deletion (TAS-508, art-director R17)", () => {
+  it("«Delete account» after Log out in the foot, in the list, the empty and the failed card alike — a plain link, no danger", async () => {
+    const check = async () => {
+      const link = await screen.findByRole("link", { name: "Delete account" });
+      expect(link).toHaveAttribute("href", "/delete-account");
+      expect(link).toHaveClass("auth-ghost");
+      expect(link.closest(".companies-footer")).not.toBeNull();
+      const order = [...document.querySelectorAll("a, button")].map((node) => node.textContent);
+      expect(order.indexOf("Delete account")).toBe(order.indexOf("Log out") + 1);
+    };
+    state.tenants = [tenant("n", "Northwind")];
+    const first = companiesHarness({ path: "/companies" });
+    const list = render(<CompaniesScreen {...props} />, { wrapper: first.wrapper });
+    await screen.findByRole("list", { name: "Companies" });
+    await check();
+    list.unmount();
+
+    state.tenants = [];
+    const second = companiesHarness({ path: "/companies" });
+    const empty = render(<CompaniesScreen {...props} />, { wrapper: second.wrapper });
+    await screen.findByRole("heading", { level: 1, name: "You’re not in a company yet" });
+    await check();
+    empty.unmount();
+
+    state.refusal = Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE", requestId: "rid-1" });
+    const third = companiesHarness({ path: "/companies" });
+    render(<CompaniesScreen {...props} />, { wrapper: third.wrapper });
+    await screen.findByText("Your companies could not be loaded.");
+    await check();
+  });
+});

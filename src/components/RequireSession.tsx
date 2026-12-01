@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { metaQueryOptions } from "../hooks/useMeta";
 import type { ProviderRefusal } from "../screens/authText";
+import { accountDeletionOpen, subscribeAccountDeletion } from "../lib/accountDeletion";
 import { useAppPath } from "../lib/companyAddress";
 
 /** What the login screen is told about the navigation that sent the user there. */
@@ -18,6 +19,12 @@ export interface LoginRedirectState {
    * for the email.
    */
   activated?: boolean;
+  /**
+   * True when a password reset was just completed (TAS-527): the server ended
+   * every session of the account and this browser's with it, so the form says
+   * the password is reset and waits for the email — read once, like `activated`.
+   */
+  recovered?: boolean;
   /**
    * A provider sign-in that did not finish (DESIGN.md §4.31): the refusal the
    * callback met, with its request id, carried to the form that draws it —
@@ -65,8 +72,18 @@ export function RequireSession({ children }: { children: ReactNode }) {
   // 401 from it would end one. Above the early return, because hooks may not
   // be conditional.
   useQuery({ ...metaQueryOptions, enabled: signedIn });
+  // Subscribed, not read once (TAS-508, release-reviewer B1): Back from
+  // `/account-deleted` draws this guard while the page's outcome is still
+  // held, and the page lets go of it only as it unmounts — then this draws
+  // again, into `/login`, instead of staying blank.
+  const deletionOpen = useSyncExternalStore(subscribeAccountDeletion, accountDeletionOpen, accountDeletionOpen);
 
   if (!signedIn) {
+    // A deletion of the account is out, or its answer was lost (TAS-508,
+    // api-contract-guard B4): the session that just went may have gone with the
+    // account, and where the tab lands is the deletion's to say —
+    // `/account-deleted`, which `App` opens. No `/login` frame on the way.
+    if (deletionOpen) return null;
     // A bare visit to "/" lands here too, as the /projects it redirects into,
     // and needs no special case: /projects is where a visitor with nothing
     // specific in mind goes anyway, so returning them there is the same

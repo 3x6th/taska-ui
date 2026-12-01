@@ -2180,14 +2180,88 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-537: seven company routes are in the gateway contract (develop `a0499412`) and unreachable on the stand
+
+- **Endpoints** (develop's `api-gateway/src/main/resources/static/openapi.yml` at `a0499412`, vendored at that commit
+  since TAS-540): `GET /api/v1/tenants` (listTenants, TAS-338),
+  `GET` / `PATCH /api/v1/tenants/{tenantId}` (getTenant, renameTenant, TAS-338, TAS-333), `PUT` / `DELETE …/pause`
+  (pauseTenant, resumeTenant, TAS-480), `PUT /api/v1/admin/tenants/{tenantId}/platform-block` (setPlatformBlock,
+  TAS-480), `GET …/capabilities` (getTenantCapabilities, TAS-497). Every other route of the blueprint is still absent:
+  the static-resource 404, except createTenant — `POST /api/v1/tenants` answers 405 `METHOD_NOT_ALLOWED`, the path being
+  mapped for GET (no token, 2026-11-20, rid `161cad67-9e98-499e-97b0-14732bc37e33`).
+  Read in the Java: gateway `TenantController`, `TenantRestrictionController`, `TenantCapabilitiesController`,
+  `TenantRegistryClient`, `GatewayContextFactory`, `GatewayErrorHandler`, `RestErrorMapper`; auth-service
+  `GatewayCredentialResolver`; tenant-service `TenantRenameService`, `TenantRestrictionService`. The full reading is
+  api-contract-guard's pre-build pass of 2026-11-20 (`docs/ai/reviews/TAS-537/`, local).
+- **Observed (2026-11-20, the owner's signed-in tab, today's sign-in token, GET only):** `GET /tenants` 503
+  `{"code":"UNAVAILABLE","message":"UNAVAILABLE"}` (rid `5df84191-6d47-45a0-81ea-36ec15971019`); `GET /tenants/{uuid}`
+  503 (`5b6341c5-8374-4c36-9514-bb2242f8eaed`); `GET …/capabilities` 503 (`7b7f713d-5acd-4ef5-98a5-c359f70ecdae`);
+  `GET /tenants` without a token 401 (`49f1e005-12e5-4af0-a510-da20986f491c`); `GET …/members` 404 "No static
+  resource" (`ce1146e6-bede-441e-b164-08f33346237d`); control `GET /users/me` 200
+  (`f27261c4-991c-4165-8807-bb72224e3c87`). Writes were not probed.
+- **Why 503:** `taska.rpc.context.enabled` is off on the stand and tenant-service is not in `docker-compose.yml`, so the
+  gateway has no verified context and `TenantRegistryClient` answers UNAVAILABLE. The body is the legacy envelope
+  (`code` = the gRPC status name, `message` = the code when there is no description), built by `GatewayErrorHandler`'s
+  legacy branch.
+- **Who may call them (read in the Java):** only with trusted mode on, and only with a B2B Ed25519 session JWT (`kind`
+  `WEB_GLOBAL` or `WEB_TENANT`) or a tenant-bound PAT. The list needs `WEB_GLOBAL` with `tenants:select` and no tenant
+  binding; getTenant, renameTenant, pauseTenant, resumeTenant and getTenantCapabilities need a `WEB_TENANT` bound to
+  the path's company (`read` for the two reads, `write` for the commands), and all but capabilities also accept a
+  `GLOBAL_ADMIN`'s `WEB_GLOBAL` that the resolver binds to the target after `ADMIN_EMAIL_MFA`
+  (`GatewayCredentialResolver.java:212-241`); setPlatformBlock needs `WEB_GLOBAL` + `GLOBAL_ADMIN` + `ADMIN_EMAIL_MFA`. No REST route
+  issues those tokens yet (TAS-536). Trusted mode refuses today's HMAC sign-in tokens and unbound PATs on **every**
+  route, so the backend cutover and the frontend switch-on are one step, not two.
+- **What the companies build sends:** conforms on path, parameters, headers (a lowercase UUID `Idempotency-Key`, a
+  quoted `If-Match`) and bodies. With the flag on today it never reaches them: sign-in (`POST /auth/web-sessions`) is a
+  404.
+- **What the Java does that the blueprint did not say — Compensation: none for each:**
+  - Refusals in trusted mode: `code` = `details.code`, else `details.reason`, else the status's problem code
+    (`RestErrorMapper.problemCode`); the HTTP status is recomputed (`problemStatus`); `reasons` holds at most one value
+    (`details.reason`); a validation refusal carries `details.field` / `details.reason` and no `violations`;
+    `application/problem+json` with `status` and `title`. `refusalCode` reads `code` and needs no change.
+  - **Credential refusals lose their code** (`GatewayCredentialResolver`, `GrpcMembershipAuthority`):
+    `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH` and `MFA_REQUIRED` arrive as 403 `SCOPE_DENIED` with the real code only in
+    `message`. The client's closing codes never fire on these routes, so a suspended member's tab would not close and the
+    switch-on probe «a suspended membership closes its tab» fails. The client does not parse `message`. Ask A127 on
+    TAS-536.
+  - **Trusted mode rewrites `code` on every legacy route too** (`GatewayErrorHandler.java:74-92`): `PROJECT_ARCHIVED`
+    becomes the code itself, last-admin becomes 409 `LAST_ADMIN`, a bare `FAILED_PRECONDITION` 409 `INVALID_STATE`,
+    `NOT_FOUND` `RESOURCE_NOT_FOUND`, `PERMISSION_DENIED` `SCOPE_DENIED` — against the yml's own text. `isProjectArchived`,
+    `isLastAdmin`, `isCommandPending`, `isDisplayNameInvalid`, `isTransitionConflict` and `isAccountLocked` would stop
+    matching at the cutover, in every build. Filed as [TAS-541](https://jira.ozero.dev/browse/TAS-541) (blocks TAS-537).
+  - renameTenant has no restriction gate (`TenantRenameService.java:150-182`): a paused or blocked company is renamed
+    with 200. The mock keeps the blueprint's rule (access-matrix `tenant.update`, lifecycle policy NORMAL: 403
+    `READ_ONLY` with the restrictions). Ask A128 on TAS-333.
+  - pauseTenant / resumeTenant (`TenantRestrictionService.java:66-200`): a replay with the same key answers the saved
+    response before any business gate; `PLATFORM_BLOCK` or `PAYMENT_DISPUTE` → 403 `CAPABILITY_DISABLED` with that one
+    reason (block first); pause with the flag off → 403 `CAPABILITY_DISABLED` without reasons; a missing flag definition
+    → 503 `POLICY_NOT_CONFIGURED`; not confirmed → 422 `CONFIRMATION_REQUIRED`; already paused / not paused → 200 at the
+    same version; a stale `If-Match` → 412 even for a no-op. The client and the mock follow this since TAS-537, except
+    that the mock models neither the 422 nor the 503. With the owner-pause flag off, a new-key pause of a company already
+    paused is 403, not 200 — the gates run before the no-op (`TenantRestrictionService.java:130,182-199`).
+  - **The idempotency receipt of rename, pause and resume is scoped by the credential**, session id included
+    (`TenantRenameService.java:67-77`, `TenantRestrictionService.java:95-105`, contracts §1); the mock keys it by actor.
+    So a pause whose answer was lost, retried with the same key after the tab's company session was re-selected (a
+    refused renewal), is a new request on develop and answers 412 although the company is paused; the mock replays the
+    200. The re-read shows the company paused; recorded, not compensated.
+  - Mutation answers (rename, pause, resume) carry no `membership`; `TenantDto` drops the proto's `creationOperationId`,
+    `creationKind` and `planVersionId` (`TenantRegistryClient.toRestTenant`). Carrying them would remove TAS-501's
+    sessionStorage record of the operation id (A11). Ask A129 on TAS-536.
+  - `Tenant.name` is up to 128 code points on the wire; requests are 1–120 (`TenantName`, no leading or trailing
+    whitespace, no ISO control character). The client's rule already matches.
+- **Turning the flag on** additionally needs trusted mode on and tenant-service deployed together with TAS-536's session
+  routes and the isolation stories (ask A130 on TAS-536), A127 answered and TAS-541 merged.
+- **Removal:** with the flag.
+
 ### TAS-500: companies and per-tab workspaces ship ahead of the gateway, on the B2B blueprint
 
-- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; none in `openapi.yml`):
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`):
   `POST /api/v1/auth/web-sessions` (startWebSession), `POST /api/v1/auth/web-sessions/refresh`
   (refreshWebSession, both families), `GET /api/v1/tenants` (listTenants), `POST /api/v1/auth/tenant-sessions`
-  (createTenantSession), `DELETE /api/v1/auth/tenant-sessions/{sessionId}` (revokeTenantSession). Backend:
-  TAS-315 (PR #288 open — auth-service gRPC only, off by default, no REST route), TAS-338 (list, not started),
-  TAS-316, TAS-340, TAS-328.
+  (createTenantSession), `DELETE /api/v1/auth/tenant-sessions/{sessionId}` (revokeTenantSession). Since develop
+  `a0499412` listTenants is in the gateway contract (TAS-338) and answers 503 on the stand — see «TAS-537»; the four
+  session routes are still absent (TAS-536 for three of them, TAS-328 for startWebSession). Backend: TAS-315, TAS-316
+  and TAS-340 are Done over gRPC only.
 - **Observed (2026-11-04, no token, api-contract-guard):** `GET /api/v1/tenants` 404 "No static resource
   api/v1/tenants…" (rid `2d5fd14c-9308-426a-a9c6-1295131050f4`); `GET /api/v1/auth/web-sessions/refresh` the
   same (rid `75884062-3998-40a0-bbc9-c33a1aedd6a7`); control `GET /api/v1/projects` 401 (rid
@@ -2206,7 +2280,11 @@ Everything below is the entry as it stood, in the past tense.
   - The list is the reader's active memberships, and entering one may still be refused (a closed company, a
     pause or block the server enforces at entry); no role or membership state shown; lifecycle and restrictions
     are a state line and an order — and, since TAS-501, a never-opened lifecycle picks the §4.37 card instead of
-    the app shell; opening always asks the server. Removal: ask A1 on TAS-338, A2 on TAS-315.
+    the app shell; opening always asks the server. Removal: ask A2 on TAS-315. **A1 is answered** (TAS-338, develop
+    `a0499412`): each listed company carries the caller's `membership` (`role`, `state`, `isOwner`, `version`), the list
+    is every ACTIVE membership in any lifecycle but `DELETED`, ordered `(createdAt, id)`. The build does not read
+    `membership` yet — drawing a role is a design decision, and rename, pause and resume answer without it, so a cached
+    company would lose it on the next write (BACKLOG «Left by TAS-537»).
   - A revoke of the tab's company session (switch, leave, close) is fire-and-forget, and its own 401 never signs the
     account out: backend PR #288 answers 401 for an unknown session id where contracts §6 says 404, so a 401 there is
     not evidence the account session died (the client renews the account once and retries). Removal: the PR #288
@@ -2221,7 +2299,10 @@ Everything below is the entry as it stood, in the past tense.
     with that session. Removal: ask A14. **And, since TAS-504,** a read refused with `OWNER_PAUSE` or
     `PLATFORM_BLOCK` (and not `PENDING_FIRST_PAYMENT`) keeps the session and marks the tab "content closed" — see
     «TAS-504». REST counts every GET as a read, the mock its company content routes. For the other reasons the rule
-    stays broad because contracts §5 does not say which reasons a read can carry. Removal: ask A2c on TAS-316.
+    stays broad because contracts §5 does not say which reasons a read can carry. A2c is answered differently (develop
+    `a0499412`): reads under a restriction are allowed by default (`READ_WHILE_RESTRICTED`), and with that flag off a
+    content read under a pause or block is 403 `READ_ONLY` with the reason, not `CAPABILITY_DISABLED` — such a read is
+    then rejected alone, without the «content closed» mark; BACKLOG «Left by TAS-537».
     The mock reaches it through the hook `contentReadUnderRestriction: false` in `taska.mockTenantHooks`.
   - Sign-out revokes the tab's tenant session and drops the global record locally; the global family and sibling
     tabs' families stay live until expiry. Removal: ask A4 on TAS-315.
@@ -2235,24 +2316,27 @@ Everything below is the entry as it stood, in the past tense.
     then the frontend in [TAS-521](https://jira.ozero.dev/browse/TAS-521).
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
-- **Turning the flag on** needs TAS-315, TAS-338, TAS-316 and TAS-340 deployed, and the enabling PR carries the
+- **Turning the flag on** needs TAS-315, TAS-338, TAS-316 and TAS-340 deployed — and, since TAS-537, everything
+  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541) — and the enabling PR carries the
   stand probe: two companies, a project in each, two tabs; each lists only its own, a foreign project id answers
   404, a suspended membership closes its tab. Before TAS-316 and TAS-340 the flag is **unsafe**, not merely early:
   a gateway that issues tenant sessions but does not scope data routes would show the same projects in every
   company's tab, and the UI cannot tell.
-- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v5` since
-  TAS-512; `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
+- **Mock:** the flag-on mock enforces sessions through a shared localStorage server (`taska.mockServer.v8` since
+  TAS-529 and `v7` in TAS-508 (both in the 2026-12-01 merge train); `v6` in TAS-524, `v5` in TAS-512, `v4` in TAS-504, `v3` in TAS-502, `v2` in TAS-501, `v1` before it); this
   narrows "The mock has a session flag but no session enforcement" for the flag-on build only.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `mockCompanies.ts`) — the
   mock's choices, not the blueprint's behaviour; each falls away with the ask named:
   - Entry to a closed company (`AUTO_CLOSED`, `OWNER_CANCELLED`, `DELETING`) answers 409 `INVALID_STATE`; `DELETED`
     answers 404. Ask A2 on TAS-315.
-  - The company list is every ACTIVE membership whatever the lifecycle; SUSPENDED and REMOVED are not listed. Ask A1
-    on TAS-338.
+  - The company list is every ACTIVE membership in any lifecycle but `DELETED`; SUSPENDED and REMOVED are not listed —
+    develop's rule since TAS-338 (A1 answered; the mock left `DELETED` out from TAS-537). The mock's rows carry no
+    `membership`.
   - Any restriction makes every company write 403 `READ_ONLY` with all restrictions as `reasons` — stricter than
     contracts §5, where a financial READ_ONLY still allows some admin actions; the reader's own notifications,
     notification settings and Telegram are not stopped (TAS-325). Content reads under a restriction are allowed:
-    `MOCK_PROJECT_CONTENT_READ_UNDER_RESTRICTION = true`, the "separate global flag" of contracts §5. Ask A2c. With
+    `MOCK_PROJECT_CONTENT_READ_UNDER_RESTRICTION = true`, the "separate global flag" of contracts §5 (A2c answered:
+    develop's `READ_WHILE_RESTRICTED`, default true; flag off answers 403 `READ_ONLY` with the reason). With
     the flag off (`contentReadUnderRestriction: false`), since TAS-504 only `OWNER_PAUSE` and `PLATFORM_BLOCK` close
     content (access-matrix CONTENT_READ's conditionalDeny), with every current restriction as `reasons`; a financial
     restriction alone stays readable.
@@ -2272,22 +2356,31 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-501: self-service company creation ships ahead of the gateway, on the B2B blueprint
 
-- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; none in `openapi.yml`):
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`):
   `GET /api/v1/billing/plans` (listBillingPlans), `POST /api/v1/tenants` (createTenant),
   `GET /api/v1/tenants/{tenantId}` (getTenant), `GET /api/v1/tenants/{tenantId}/operations/{operationId}`
-  (getTenantOperation), `POST /api/v1/tenants/{tenantId}/cancel-creation` (cancelTenantCreation). Backend:
-  TAS-310 (create/get over gRPC merged, no REST), TAS-337, TAS-472, TAS-313, TAS-478 (not started), TAS-315
-  (PR #288 open).
+  (getTenantOperation), `POST /api/v1/tenants/{tenantId}/cancel-creation` (cancelTenantCreation). Since develop
+  `a0499412` getTenant is in the gateway contract and answers 503 on the stand (see «TAS-537»); the other four are
+  still absent — REST in TAS-536. Backend: TAS-310, TAS-337, TAS-472, TAS-313 and TAS-478 are Done over gRPC only.
 - **Observed (2026-11-04, no token, api-contract-guard):** all five 404 "No static resource" — rids
   `1790ae06-205c-4455-b4c9-43b3182be561`, `510547c1-62de-42a5-ba53-2627bb405b82`,
   `e0b1df21-e04d-498a-a2a9-f50133e4c197`, `261df0dc-ec4a-44d9-9c51-1ffc396f444d`,
   `b67d4807-a0dc-499b-a6c3-7bd5efedc8f2`; control `GET /api/v1/projects` 401
   (`e5474c61-b818-4e56-b436-45d73ec32f7a`).
 - **Compensation: none.** Behind `VITE_TASKA_TENANTS`. No eligibility, deadline or closure is computed
-  client-side. The free plan is read as the zero-priced one (DESIGN.md §4.36: the default choice, the row marked used
-  after a 409 and the rows without the paid-plan note — never the right to it; the order is by price). Removal: ask A16 (`kind FREE|PAID` on PlanVersion). One state is read from a refusal rather than from the company: until `getTenant` answers, a content
+  client-side. The free plan is the one whose `PlanVersion.kind` is `FREE` (DESIGN.md §4.36: the default choice, the
+  row marked used after a 409 and the rows without the paid-plan note — never the right to it; the order is by price).
+  A16 is answered — `kind FREE | PAID` is required in the blueprint since TAS-313 — and since TAS-537 the client reads
+  it; a plan without `kind` is not free. Before TAS-537 the free plan was the zero-priced one. One state is read from a
+  refusal rather than from the company: until `getTenant` answers, a content
   read refused with `PENDING_FIRST_PAYMENT` shows the card as «Awaiting first payment» — develop attaches that reason
-  to closed creations too, so the line can be wrong for a moment until `getTenant` answers. Removal: ask A14.
+  to closed creations too, so the line can be wrong for a moment until `getTenant` answers. A14 has **two answers** in
+  merged code (TAS-537's read of `a0499412`): the blueprint (contracts «Unpaid creation errors», TAS-478) and the tenant
+  member RPC give a working-content read of an `AWAITING_PAYMENT` company 409 `PAYMENT_PENDING` with reason
+  `PENDING_FIRST_PAYMENT` and of a `PROVISIONING` one 409 `INVALID_STATE`, while the shared capability evaluator behind
+  project reads gives 403 `READ_ONLY` / `INVALID_STATE` for the same states (`CapabilityEvaluator.java:311-320,365`). The
+  client keys on the reason or the code `PAYMENT_PENDING`, never on the status, so either answer with the reason shows
+  the card; the mock's 403 `CAPABILITY_DISABLED` changes when paid creation comes back (outside the MVP). Still open.
 - **What the UI assumes where the blueprint is silent — each removable:**
   - FREE eligibility is unknown until createTenant answers 409 `FREE_ELIGIBILITY_USED`; the free plan is always
     offered, and the refusal is remembered in memory until sign-out (the right never comes back). The story's
@@ -2307,7 +2400,9 @@ Everything below is the entry as it stood, in the past tense.
     never-opened card (DESIGN.md §4.37) instead of closing the company — the exception to the TAS-500 close rule
     above. Removal: ask A14.
   - Name and plan refusals share one sentence (400 `VALIDATION_FAILED` without violations); the client limit is
-    120 characters, trimmed, no control characters. Removal: ask A13.
+    120 code points, trimmed, no control characters. A13 is answered: `TenantName` is 1–120 code points with no
+    leading or trailing whitespace and no ISO control character on create and rename, while a stored name may be up to
+    128 on the wire (develop `a0499412`, gateway and blueprint alike).
   - The never-opened card shows no plan or price; payment and invoices are TAS-513/514.
 - **Mock answers where the blueprint is silent** (`src/api/mock/MockTenantServer.ts`, `mockCompanies.ts`):
   - A `PENDING_FIRST_PAYMENT` company refuses content reads 403 `CAPABILITY_DISABLED` with the reason whatever
@@ -2323,13 +2418,14 @@ Everything below is the entry as it stood, in the past tense.
     actor answers 404; Nina is ACTIVE in every company store so a company she creates works.
 - **Turning the flag on** additionally needs TAS-310/337/472/313/478 on the gateway, asks A9 and A15 answered,
   and **TAS-513 deployed, or paid plans withheld** — otherwise paid companies are created that cannot be paid and
-  auto-close after the deadline.
+  auto-close after the deadline. The MVP (owner, 2026-11-20, TAS-267) has no payments, so the stand's catalogue must
+  publish FREE plans only; the client does not filter the catalogue (TAS-537).
 - **Removal:** delete with the flag, after a stand probe: FREE create → ACTIVE; paid → AWAITING_PAYMENT with a
   deadline and refused content; cancel; a replay with the same key returns the same company id.
 
 ### TAS-502: company members and invitations ship ahead of the gateway, on the B2B blueprint
 
-- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; none in `openapi.yml`):
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; none of these is in the gateway contract at `a0499412`):
   `GET /api/v1/tenants/{tenantId}/members` (listTenantMembers), `PATCH …/members/{userId}/role`
   (setTenantMemberRole), `PATCH …/members/{userId}/state` (setTenantMemberState), `DELETE …/members/{userId}`
   (removeTenantMember), `POST …/leave` (leaveTenant), `GET` / `POST …/invitations` (listTenantInvitations,
@@ -2412,6 +2508,13 @@ Everything below is the entry as it stood, in the past tense.
   and the quotas are never refused by a restriction; the SEAT quota row carries `version`; suspend, remove and
   leave revoke the person's sessions and pending invitations, a demotion only their pending invitations (contracts §99
   names suspend and remove as the generation-revoking changes).
+- **At develop `a0499412` (TAS-537's read, gRPC only — REST in TAS-536):** A17 is answered (a role change or suspension of
+  a non-ACTIVE target, a reactivation of a non-SUSPENDED one and a removal of a REMOVED one answer 409 `INVALID_STATE`,
+  the mock's rule), A18 is answered (a stale membership generation is refused 401 at the edge — `TOKEN_REVOKED`, which
+  in trusted mode arrives as `AUTHENTICATION_REQUIRED` with the code in `message`, A127 — so the tab renews and
+  re-enters rather than closing), A20 is answered (leave takes no `If-Match`); A19 waits on
+  TAS-321, and A27 is open and now collides with A18 — the same edge check refuses a lost leave's replay. Each ask's row
+  is in `docs/ai/B2B-ASKS.md`.
 - **Turning the flag on** additionally needs TAS-321, TAS-322, TAS-323, TAS-335 and TAS-339 on the gateway and **asks
   A17–A20 answered** (without A17 and A18 an admin's own company closes on ordinary member changes), with A27 decided
   together with A18 (a stale generation refused at the edge would also refuse a lost leave's replay), and BACKLOG's
@@ -2420,9 +2523,256 @@ Everything below is the entry as it stood, in the past tense.
   it; the owner and the last admin are refused; a self-demotion keeps the tab open.
 - **Removal:** delete with the flag, after the probe.
 
+### TAS-527: account password change, email change and password recovery ship ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, unchanged at `43d6c89d`; none in `openapi.yml`):
+  `POST /api/v1/auth/password-recovery` (requestPasswordRecovery) and `POST /api/v1/auth/password-recovery/complete`
+  (completePasswordRecovery), TAS-327; `PUT /api/v1/account/password` (changeAccountPassword), TAS-477; `POST
+  /api/v1/account/email-changes` (requestAccountEmailChange) and `POST /api/v1/account/email-changes/confirm`
+  (confirmAccountEmailChange), TAS-479. Backend: no controller, proto or service for any of the five (waves 8–11).
+- **Observed (2026-11-11T09:33:57Z, no token, no body):** all five 404 «No static resource» — recovery
+  `be13d386-5ad3-496c-97a1-25290007566b`, complete `8fdca228-c3a1-4eed-b4bc-b19f5d4d57b8`, PUT password
+  `673a337b-8393-4e49-89d6-e849048e7783`, email-changes `9488d62f-4b43-4cf8-bfff-bbdcbe0abac0`, confirm
+  `f7b5f1cb-f7af-4cac-9614-a4417a4c3cdd`; control `GET /projects` 401 `66607594-434f-4174-b094-8a480f5ae2b9`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off: no link, no forms, no request.
+- **Not delivered, because the contract has no code:** the story's «own sentences» for a wrong current password and for an
+  address in use (A98, A100); the server's `violations` or the generic refusal with its id are shown instead. The story's
+  «confirm the email by a link» is not built: the contract confirms by an 8-digit code typed in Settings (A105, owner's
+  call; the contract wins).
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - Account commands go with the global web session (WEB_GLOBAL) through the account path, with a `proof` option: a 401 on
+    the retry after a successful rotation rejects with the retry's own error (and id) instead of expiring the account (A98,
+    A103). A 201 without a challenge counts as answered: «Your email was not changed.», the next press with a new key.
+  - Field refusals are the server's `violations` in the ErrorNote; a field is marked only on an exact contract field name.
+  - One dead-link sentence for 401 (any code), 422 `CONFIRMATION_EXPIRED` or a `token` violation on complete; one dead-code
+    sentence for 422 `CONFIRMATION_EXPIRED` and 404 on confirm; any other 422 takes the generic row (A101).
+  - The recovery link is `/reset-password?token=…` at the app's base, captured before the invitation capture, stripped from
+    the address, held in memory only (A99). A routed `?token=` on `/reset-password` or `/reset-password/` in a running
+    hash app, and a fresh hash load of `#/reset-password(/)?token=`, are held the same way. A lost-answer reset retried with the
+    same key may meet a spent token on a real server (A108).
+  - Recovery success signs this browser out locally (contracts §8) and the lead says access tokens and connected apps are
+    disconnected too (contracts.md:146).
+  - No pre-validation beyond «required»; the hint says only «At least 12 characters.» (A102; the deployed validator differs).
+  - A missing `retryAfterSeconds` → a 60 s client countdown (§4.31); 0 → none.
+  - No passwordless path (provider sign-in is hidden in this build; A107 with A8). «Start over» re-requests with a new key
+    (A104).
+  - Cross-tab: a data-free `taska.accountRevision` storage signal; every tab re-reads `GET /users/me` (and, where My profile
+    is on screen, the notification preferences that print the address) — client coordination, no synthesis.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; own keys `taska.mockAccounts.v1`,
+  `taska.mockMailbox.v1`; `taska.mockServer` stays v5):
+  - Validation messages per field (`email`, `newEmail`, `newPassword` 12–128, `currentPassword` 1–128, `token` 32–512, `code`
+    8 digits, `challengeId` UUID), code `INVALID`; a missing `Idempotency-Key` 400 with no violations.
+  - Wrong current password: 400 violation on `currentPassword`, code `MISMATCH`, «The current password is not correct.» — only
+    once TAS-527 has set a password (before that any current password is accepted, like sign-in); an email change without
+    `currentPassword` is accepted unless a password has been set.
+  - Address in use: 409 `INVALID_STATE` «This email is already in use»; the account's own address «This is already the
+    account's email»; checked again at confirm.
+  - Dead token: 401 `AUTHENTICATION_REQUIRED` «Invalid or expired token». Wrong code: 400 violation on `code`, `MISMATCH`.
+    The fifth wrong code and an expired code: 422 `CONFIRMATION_EXPIRED`, after which even the right code is refused. Unknown,
+    another account's, used or superseded challenge: 404 `RESOURCE_NOT_FOUND` «Challenge not found». A new start supersedes
+    open challenges; a successful recovery or password change spends every open link of the account.
+  - A password change keeps the presenting family (WEB_GLOBAL and its children) and revokes every other session; a recovery
+    revokes every session; an email change revokes none.
+  - The 202 is always `{accepted: true, retryAfterSeconds: 60}`; no server rate limit (429 only via `refuseNext`).
+    `delivery: "EMAIL"`, `maskedDestination` masks the new address as MFA does; the code goes to the new address. Mail only to
+    an existing ACTIVE account; the mailbox keeps the last 50 entries; the link is `{origin}{BASE_URL}reset-password?token=<43
+    base64url>`; a link lives 15 minutes and a code 10, on the lifecycle clock (`clockOffsetMs` expires them).
+  - Receipts keyed `{op}:{actor|public}:{key}` with a body digest; another body → 409 `IDEMPOTENCY_CONFLICT`; refusals never
+    stored; pruned after 24 h. The accounts record holds only one-way digests of passwords, tokens, codes and bodies.
+    `refuseNext`, `delayMs`, `loseAnswer` work on all five.
+- **Turning the flag on** needs TAS-477, TAS-327 and TAS-479 deployed, A98 and A99 answered, and a Pages landing at
+  `reset-password/`. Probe: recovery for an unknown and a known address answer identically; a link works once; a wrong current
+  password is not 401; an email change shows in a second tab.
+- **Removal:** delete with the flag, after the probe. Asks A98–A107 on TAS-327 (14534), TAS-477 (14535), TAS-479 (14536).
+
+### TAS-508: account deletion ships ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; the three routes and their schemas are
+  byte-identical at `a0499412` and at `d2d9a55d`, whose only change nearby is an optional `Problem.details` map this build does
+  not read; TAS-537 owns the re-pin; none in `openapi.yml`): `GET /api/v1/account/deletion-prerequisites`
+  (getAccountDeletionPrerequisites), `POST /api/v1/account/deletion-challenges` (createAccountDeletionChallenge),
+  `POST /api/v1/account/deletion` (deleteAccount) — TAS-461 and TAS-494, both To Do. Backend: proto messages only
+  (`docs/b2b/contracts/b2b.proto` 446, 1279–1291, 1614–1616) and the `ACCOUNT_DELETE` capability in `CapabilityEvaluator`; no
+  controller or service.
+- **Observed (2026-11-20, no token):** all three 404 «No static resource» — prerequisites
+  `433c3ef0-7207-48fb-b68f-604f9fa84e6b`, challenges `5ff4f84e-370b-4230-9ae4-0ebec5579b63`, deletion
+  `aa920ad7-2b6a-4645-881b-8b0a95b93916`; control `GET /users/me` 401 `05e778be-9694-4400-b7ac-c12cce599ee7`. api-contract-guard's
+  own probe the same evening: `40c56b4b-f939-4f99-b984-2d5b7e0f2f30`, `5da6819e-21d6-4fa1-a9c7-b0539f6d64da`,
+  `68f1df22-b716-477e-aa52-1db4576ce372`; control `d0fc3fa8-031f-4266-922c-ad0c86072dbe`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off: no zone in Settings › Account, no link on `/companies`,
+  `/delete-account` and `/account-deleted` fall to `*`, no request; both implementations refuse the three methods without one.
+- **Not delivered, because the blueprint has no way to it:** the code by Telegram (A152 — no read says which channels exist,
+  and the only Telegram link the product has is a company's notification setting; the body is always `{channel: "EMAIL"}`);
+  the story's «agreed path to financial documents» (A158 — contracts §10 names only the internal operator CLI of TAS-482;
+  the UI states the facts and names no contact); the operation's later states (no route reads an account operation, and the
+  session is gone); «Deleted user» in history is TAS-529 (PR #140), not this branch.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - The read is narrowed whole: `allowed` and `policyReady` booleans, both id lists arrays, both counts decimal strings;
+    anything else is a failed read. The client never computes `allowed`: it continues only on `allowed === true`,
+    `policyReady === true` and both counts `"0"`; zero counts beside a non-empty sample are a refusal. `hasMore` is one flag
+    for both lists and is not used to say which was cut.
+  - Company names are a join of two published reads (TAS-512 precedent): the account's companies list (`useCompanies`), read
+    in parallel with the prerequisites; never a read per id; «and N more» = the count − the rows shown (A157). No owned
+    company is called FREE: the rule is stated once, statically (A156).
+  - Blocker refusals on either command: 409 `OWNER_MEMBERSHIP_PROTECTED` (access-control.md:113, `CapabilityEvaluator`
+    558–561) and 409 `LAST_ADMIN` → «something changed since Taska checked» and a fresh read (A151); 409 `INVALID_STATE` →
+    neutral words and a fresh read, never «not deleted» (it may mean a deletion under way, A155); 409 `IDEMPOTENCY_CONFLICT` →
+    the generic refusal, a new key next press.
+  - Codes (A150): violations by exact field name; 422 `CONFIRMATION_EXPIRED` and 404 → dead code, start over; any other 422
+    (`CONFIRMATION_REQUIRED` may be the wrong-code answer, access-control.md:115) → the generic refusal with the step live.
+    A 201 whose `purpose` is not `DELETE_ACCOUNT` is malformed: «couldn't be read», never «no code was sent», a new key next.
+  - The 202 (A153): any state but `FAILED`, an unknown one, and a body that does not narrow → this tab signs out locally and
+    shows `/account-deleted` from a module-level holder (not router state, which survives a reload); the words are «being
+    deleted / started», never «deleted»; `FAILED` → not deleted, no sign-out, a fresh read. `Operation.type` is never read.
+  - Unknown outcomes (A154, A160): on Delete account an answer with no HTTP status, a 408, or any 5xx but 503
+    `POLICY_NOT_CONFIGURED` is unknown — the gateway maps a gRPC deadline to 503 `DEPENDENCY_UNAVAILABLE`
+    (`RestErrorMapper.java:25-26`), so it may come after the command was accepted (README §7). It is drawn «may or may not
+    have been deleted» with the server's words and id when there was an answer, never «not deleted»; the code step stays and
+    the next press sends the same key and body. After an unknown answer only 400, 404, 409, 422 and 503
+    `POLICY_NOT_CONFIGURED` are definite; 403, 408, 429 and 5xx keep it unknown. Send code follows the same unknown rule
+    («may or may not have been sent», same key). From send until the page shows, a deleteAccount answer is never discarded
+    because the account epoch moved — a 202 that arrives is honoured. The «couldn't confirm» variant comes only after an
+    epoch move, an account replaced, any 401 or refused renewal after an unknown answer, or an expiry while an unknown
+    deletion of the same account is open. A first-press 401 (nothing unknown before it, epoch unchanged) was refused at
+    authentication and takes the account commands' path: a refused renewal signs every tab out, a 401 after a good renewal
+    is «not deleted» with its id. The unknown deletion stays open until a definite answer, an outcome, a deliberate log out
+    or the tab's account changing to another; an expiry that arrives while the deletion is in flight is held back and, when
+    the send ends with no outcome (202 `FAILED`, a definite refusal, nothing sent), handed back to the ordinary expiry path.
+  - `policyReady: false` → «Taska can't delete accounts yet» before any blocker, and 503 `POLICY_NOT_CONFIGURED` on either
+    command the same way (contracts §10).
+  - Retention words follow ES_V1 literally: active copies within 30 days; backups deleted within 35 days **of being made**
+    (A159: a backup taken late still holds the profile); invoices and payment records and anything under a legal hold are
+    kept separately and are not deleted with the account; they are released only after Taska verifies who is asking.
+  - The account-scope door `/delete-account` (from `/companies`) runs the same three calls with the account session, so a
+    reader with no company, or only suspended or closed ones, can reach deletion (WEB_ACCOUNT has no company gate; D249).
+  - Sibling tabs reach `/login` through the existing session channel and its «Your session expired» note; no signal says why.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`; the server record goes to `taska.mockServer.v7` for
+  the new seed (v6 on its own branch; main had reached v6 with TAS-524 by the 2026-12-01 merge train); the TAS-527 accounts store `taska.mockAccounts.v1` gains `deleted` and a challenge `purpose`, tolerant of old
+  records):
+  - Who blocks: the owner of a company in any lifecycle but DELETED (A156); the only ACTIVE TENANT_ADMIN of a non-DELETED
+    company. Ids in (createdAt, id) order, a sample of at most 1000, `hasMore` when either list exceeds it.
+  - Both commands re-check: owner → 409 `OWNER_MEMBERSHIP_PROTECTED` first, then 409 `LAST_ADMIN`; a blocker 409 leaves the
+    challenge open.
+  - Policy: provisioned unless the hook `accountDeletionPolicyReady: false` (then `policyReady: false` and 503
+    `POLICY_NOT_CONFIGURED` on both commands); `accountDeletionAllowed: false` gives `allowed: false` with zero counts — the
+    only way to reach that state.
+  - Channel: EMAIL to the account's own address (mailbox kind `ACCOUNT_DELETION_CODE`); TELEGRAM → 409 `INVALID_STATE`
+    always; any other value → 400 violation on `channel`.
+  - Codes: wrong → 400 violation `code` `MISMATCH`; the fifth wrong code or one past 10 minutes → 422 `CONFIRMATION_EXPIRED`;
+    unknown, used, superseded or another purpose's challenge → 404 `RESOURCE_NOT_FOUND`; `confirmed !== true` → 400 violation
+    on `confirmed`. A challenge stores its purpose; one without a purpose reads as `CHANGE_EMAIL`; a new challenge
+    supersedes only its own purpose — a TAS-527 email code never deletes, a deletion code never changes the email.
+  - Order on deleteAccount: session (with `refuseNext`), key and receipt, body, policy, challenge, code, blockers. On the
+    challenge: body, policy, blockers, then the channel.
+  - 202 `{id, type: "deleteAccount", state: "PENDING", createdAt = updatedAt}`; no later state anywhere. At the 202 the
+    account is tombstoned and every session revoked, so a same-key replay is 401 `TOKEN_REVOKED` (the session is checked
+    before the receipt).
+  - The tombstone: ACTIVE and SUSPENDED memberships end as a removal does (seat freed, company sessions, invitations sent,
+    project rows, assignments); pending invitations sent by or to the account revoked; TAS-527's password, links and
+    challenges closed; the store user turns `BLOCKED` (out of the directory) and its address becomes
+    `deleted-{id}@tombstone.invalid`, so the old address signs in as an unknown one and sign-up may reuse it; companies,
+    projects, issues and comments stay; the old name in history is the mock's, not the server's (TAS-529).
+  - Fixtures: Dana Novak (`dana@example.com`, companies build only), a MEMBER of Pied Piper (paid Team plan, owner and only
+    admin Mark, one project PIP with one issue assigned to Dana) — the one seeded account that can delete with a company;
+    Nina (no companies) deletes from `/delete-account`; Anna stays blocked. `refuseNext`, `delayMs`, `loseAnswer` on all three.
+- **Turning the flag on** needs TAS-461 and TAS-494 deployed, A151, A153, A154 and A160 answered, and TAS-529 (PR #140)
+  merged for «shown as from a deleted user». Probe: the read for an owner, a
+  last admin and a plain member; a wrong, an expired and an email-change code refused; a same-key replay after a lost answer;
+  sessions dead in every tab and company after the 202; the address reusable for sign-up.
+- **Removal:** delete with the flag, after the probe. Asks A150–A153 and A155–A159 on TAS-461 (comment 15119), A154 on TAS-494
+  (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
+
+### TAS-528: the project's issue counter ships ahead of the gateway; permanent project deletion waits for TAS-459
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, unchanged for these at `43d6c89d`; none in
+  `openapi.yml`): `GET /api/v1/tenants/{tenantId}/projects/{projectId}/task-quota` (getProjectTaskQuota, TENANT_PROJECT_ACL,
+  `QuotaUsage` of kind TASK_LIFETIME), new; createIssue refusals as TAS-512's. Not called: permanent deletion — the blueprint
+  has no operation (TAS-459 `operations: []`) and `DELETE /projects/{projectId}` is archive; split to **TAS-531** (blocked by
+  TAS-459; asks A112, A113 on TAS-459, comments 14531, 14533).
+- **Backend at `43d6c89d`:** issue-service implements the read and the counter (TAS-460, `issue-service/TASK-QUOTAS.md`) in
+  the `tenant-storage` profile only; no gateway route. No deletion RPC; a DB trigger closes physical deletion until TAS-459.
+- **Observed (2026-11-11, no token):** task-quota 404 «No static resource» `4d7cce1c-d1d2-4001-b9f0-2eeaa8be9cc1`; guessed
+  `POST …/projects/{id}/deletion` 404 `7ce11be5-1035-46cc-aab7-b1af93c0ecc5`; control `GET /projects/not-a-uuid` 401
+  `61d63ed3-4a67-4557-ba73-75ae48153a52`.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. One read for one project, only when New issue or Edit project opens.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - The counter never gates creation; the refusal is the create's own (contracts §8).
+  - `used` is shown as sent, never incremented; after the reader's own successful create the cached counter is removed (the
+    next open reads again); after a QUOTA_EXCEEDED, READ_ONLY or CAPABILITY_DISABLED refusal it is re-read once in place; never polled. Removal:
+    A115 / A45 (the counter on the project's reads and in the create answer).
+  - A failed re-read keeps the shown value only for an indefinite failure (no status, 408, 429, 5xx); a definite 4xx or an
+    answer naming another project drops it. 429 is not retried automatically.
+  - `version` and `reserved` are not read (A116).
+- **Found on develop, recorded, not compensated:** the create refusals reach the gateway as 409 `INVALID_STATE` (trusted mode; legacy mode 400
+  `FAILED_PRECONDITION`) with the code only in `message` (A110) — the UI shows the server's words and does not parse them; a paid company past its period gets 503
+  on the read and on create (A111; read from code, not run); `GetTenantQuotas` sends a TASK_LIFETIME row (the highest counter) that the blueprint's
+  `QuotaSnapshot` forbids, and Plan skips it silently (`companyPlanText.ts`, A114); the read locks the company's quota row and
+  may write (A116); `projects.version` isn't on the wire (A113). Asks A110, A111, A114, A115, A116 on TAS-460 (comment 14532).
+- **Create idempotency (both builds, a client fix, not a divergence):** the New issue form keeps one `Idempotency-Key` per
+  draft (reused only after an indefinite answer for the same body; new after any definite answer, any edit, success). The
+  gateway contract already requires the key (`openapi.yml` createIssue).
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, no persisted change — rides main's key, `taska.mockServer.v7` at the 2026-12-01 merge train):
+  `used` is the shared lifetime counter createIssue meets; a project never created in answers `"0"`; archived projects answer;
+  `version` = count + 1; a non-UUID project id 400 `VALIDATION_FAILED`; read access = a project member in any role, or the
+  company's admin or owner for any project, else a concealed 404 `RESOURCE_NOT_FOUND` (also for another company's project);
+  refused only by the lifecycle and content-read gates (409 PAYMENT_PENDING, 409 INVALID_STATE, 403 CAPABILITY_DISABLED), never
+  for OVER_QUOTA, PAYMENT_EXPIRED or a dispute; Problem titles «Project not found», «The company awaits its first payment»,
+  «The key was used for another request»; createIssue checks archived before the counter, replays a key in memory (same body →
+  same issue, counter unmoved; other body → 409 `IDEMPOTENCY_CONFLICT`; refusals store no receipt) and honours `refuseNext` /
+  `loseAnswer`, and checks the company's restrictions before the key receipt (develop replays a succeeded key first — a
+  same-key retry after a lost answer under a new READ_ONLY answers 403 on the mock, 201 on develop); hooks `refuseNext`, `delayMs`, `loseAnswer` take getProjectTaskQuota; a test-only `count: [op]` hook tallies
+  calls per operation in the hooks key.
+- **Turning the flag on** additionally needs TAS-460's gateway route, TAS-343, A110 and A111.
+- **Removal:** delete with the flag, after the probe (47/50 shown; a create moves it; 50/50 refused with 422; a paid company
+  past its period reads 200).
+
+### TAS-529: a deleted author ships ahead of the gateway, on a proposed tombstone marker
+
+- **Endpoints:** `GET /api/v1/issues/{issueId}` (assignee, reporter, watchers, attachments' uploader, history actor and
+  participants), comments, worklogs, attachments, watchers, the board and its column page, the project context, members and
+  `GET /project-stats`; blueprint `GET /tenants/{tenantId}/members`. Company Activity (proposed on TAS-523) is TAS-524's.
+  Backend: TAS-496 (owner), TAS-461, TAS-477, TAS-487, TAS-494 — none started at develop `43d6c89d`.
+- **Observed (2026-11-11 10:23Z, no token):** `GET /account/deletion-prerequisites` 404 «No static resource»
+  `77792e61-4160-44a1-9c79-36564ca6df68`; `GET /admin/accounts/not-a-uuid` 404 `050aa888-26a4-40c9-ab13-828399683e49`; `GET
+  /tenants/not-a-uuid/members` 404 `4ac1cfcd-7a40-430a-a8f6-a0b51075b95e`; control `GET /projects` 401
+  `e4502ec0-bf8f-4902-a548-7bcba3d904b6`. The deployed `/v3/api-docs` has no `DELETED`; develop has no `DELETED` in proto
+  `UserStatus` and no `deleted_at` on `auth.users`.
+- **The contract is silent:** no person DTO carries a deletion marker; the backend's documents fix only the display
+  («Удалённый пользователь», contracts §10). A tombstone left out of `GetUserDetailsByIds` would arrive as today's «not named»
+  spellings (`""`, `null`, absent, `author: null`) — the auth-service-down case (see the «unnamed person» entry, #2, below;
+  this rule keeps it «Unknown»).
+- **What the UI does:** reads a proposed `deleted === true` on `UserSummaryDto`, `NullableUserSummaryDto`, `BoardUserDto`,
+  `IssueWatcherResponseDto`, `ProjectMemberDetailsDto` and `Membership`; such a person is «Deleted user» with a neutral avatar
+  (DESIGN §4.4) — no name, email, avatar or colour from the wire or any cache, `personFor` skips the member list; a blank or
+  absent name stays «Unknown» and is never read as deleted; no string comparison, no polling, no per-id read, no directory
+  filter; deleted rows offer no controls (a presentation choice: the contract defines no refusal; develop's project-member and
+  watcher routes would accept such writes). **The board remembers a mark:** an id a board read marks stays «Deleted user» for the screen's life, across project switches, and wins over any older cached read that still names the person — this rests on deletion being final and an id never being reused (`target-data-model.md:36`, contracts §10 / README:19), so A120 must state that the mark never returns to `false`; the mock's hook unmarks on removal only as a test convenience, seen after a remount. **Not behind a flag:** the REST mappers read the mark in both builds, and no
+  gateway sends it yet — the day A120 ships, today's build shows «Deleted user» too; only the mock marks anyone, and only in
+  the companies build. Three changes ship in today's build already: the panel's current assignee outside the member list is
+  one active, disabled chip after «None» (with the mark «Deleted user»; unmarked, the name the server's summary gives, or
+  «Unknown» when it names nobody); the reporter's unnamed avatar is labelled «Unknown»; assignee
+  chips are `aria-pressed` with a decorative avatar (no duplicated name).
+- **Compensation: none.** The mock's marks and fixtures are behind `VITE_TASKA_TENANTS`; the reading of the mark is not
+  (see above).
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts` / `MockTaskaApi.ts`; `taska.mockServer.v8` since the
+  2026-12-01 merge train, because the seed persists the tombstone's REMOVED Initech membership a v7 record lacks; an account
+  deleted through TAS-508's «Delete account» is drawn as deleted too; the company activity log keeps a name as it was
+  written — whether the backend's audit keeps it is ask A125): the static tombstone `MOCK_DELETED_ACCOUNT_ID` (never in `users`, never named, its Initech membership
+  REMOVED) is the reporter, a comment and a work log author, an attachment's uploader, a history actor and an ASSIGNED
+  participant on Initech's HLP-3, beside an «Unknown»; the wire is `{id, deleted: true, displayName: "Deleted user",
+  avatarUrl: null}`, never an email (field name and string invented, A120, A121). The hook `deletedAccounts: [{userId,
+  cleanup}]` marks a seeded account at read time: `cleanup: true` (default) runs the existing removal once (after the
+  cleanup), `cleanup: false` runs nothing (the window: still assignee, watcher, project member and ACTIVE company member). The
+  directory never finds a deleted account. In the window, inviting a marked account's former email answers 409 «This email
+  belongs to a member of the tenant» (invented; the contract is silent, A122/A124). Under A122's preferred option the server would omit a deleted account's company
+  membership, so the window's company row may not exist on REST.
+- **Removed by:** A120 (field, TAS-496), A121 (English string), A122 (Membership), A123 (directory statement); A124 (cleanup of
+  assignments and watchers, refusals), A125 (audit snapshots), A126 (Activity proposal) on TAS-496 (comment 14540). If the
+  backend names the field differently, each mapper changes in one place.
+
 ### TAS-512: the company plan, usage and the explanation of restrictions ship ahead of the gateway, on the B2B blueprint
 
-- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; none in `openapi.yml`):
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; none of its B2B routes is in the gateway contract at `a0499412`):
   `GET /api/v1/tenants/{tenantId}/billing/entitlement` (getEntitlement, every member, new), `GET …/quotas`
   (getTenantQuotas, now SEAT, PROJECT and STORAGE_BYTES), `GET …/billing/subscription` (getSubscription, owner only,
   now with `scheduledPlanVersionId` / `scheduledEffectiveAt`), `GET /api/v1/billing/plans` (listBillingPlans, the
@@ -2481,21 +2831,24 @@ Everything below is the entry as it stood, in the past tense.
   in Taska's plan list.» and its owner sees no price — an honest failure, not compensated; ask A43 (a plan snapshot in
   `Subscription` / `Entitlement`) is now required for the flag-on PR, not optional. The mock catalogue still lists
   RETIRED rows, so the e2e «Team · version 1, €15» cannot happen against develop. develop adds `PlanVersion.kind`
-  FREE | PAID, which answers A16; the frontend follow-ups are in BACKLOG «Left by TAS-512 review». The subscription view
+  FREE | PAID, which answers A16; the frontend follow-ups are in BACKLOG «Left by TAS-512 review», and TAS-537 took the
+  `kind` one (the blueprint re-pinned to `a0499412`; `getTenantCapabilities` is in the gateway contract since then,
+  still not called — see «TAS-537»). The subscription view
   switches at a paid boundary without a write (`billing-service/SUBSCRIPTIONS.md`), which the boundary re-read already
   expects; A49's ETag must be boundary-aware.
 - **Removal:** delete with the flag, after the probe.
 
 ### TAS-504: company name, owner transfer and pause ship ahead of the gateway, on the B2B blueprint
 
-- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; none in `openapi.yml`):
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; renameTenant, pauseTenant and resumeTenant are in the gateway contract at `a0499412`, see «TAS-537»):
   `PATCH /api/v1/tenants/{tenantId}` (renameTenant), `PUT` / `DELETE …/pause` (pauseTenant, resumeTenant),
   `POST …/ownership-transfer` (transferTenantOwnership), `GET …/billing/subscription` (getSubscription, owner only);
   reused: `GET /api/v1/tenants/{tenantId}` (getTenant), `listTenants`, `listTenantMembers` (the recipient picker),
   `reenterCompany` after a transfer. Not called: `getTenantCapabilities` (TAS-497), `getEntitlement` (its `validUntil`
   is not paid-through), `setPlatformBlock` (GLOBAL_ADMIN; the mock's `platformBlock` hook stands in). Backend: TAS-333,
-  TAS-473, TAS-480 (no PR), TAS-314 (subscription, not started); develop has only CreateTenant, GetTenant and
-  ListTenantMembers over gRPC.
+  TAS-473, TAS-480, TAS-314. Since develop `a0499412` (blueprint re-pinned there by TAS-537) renameTenant, pauseTenant,
+  resumeTenant, setPlatformBlock, getTenant and getTenantCapabilities are in the gateway contract and answer 503 on the
+  stand — what their Java does is in «TAS-537»; transferTenantOwnership (TAS-473) and getSubscription are still absent.
 - **Observed (2026-11-05, no token, api-contract-guard):** all answer 404 "No static resource" — rename
   `2bdcb0e7-fa80-46db-99c6-6a09f1b5dd44`, pause `9a7d6889-fdbb-4461-9fe8-2fc569fa4370`, resume
   `48fed019-80ae-4c1a-981e-aa232ea9a8d2`, transfer `aa5b87b9-38b1-47a5-a6af-f23b50b50c80`, getTenant
@@ -2504,17 +2857,19 @@ Everything below is the entry as it stood, in the past tense.
   `b3fea109-cf54-4b42-93de-b5358a9ae2ed`; control `GET /api/v1/projects` 401 (`f9bfd3be-0f5b-4a3f-b588-84625cdd26c0`).
 - **Compensation: none.** Behind `VITE_TASKA_TENANTS`.
 - **What the UI assumes where the blueprint is silent — each removable:**
-  - `If-Match` on the four commands is `Tenant.version` from the last `getTenant`; develop keeps a separate
-    `restriction_version` off the wire. Removal: ask A31 (one version source).
+  - `If-Match` on the four commands is `Tenant.version` from the last `getTenant`. A31 is answered (develop
+    `a0499412`): `Tenant.version` advances on name, owner, restrictions or lifecycle, and the restriction commands take
+    it.
   - No capabilities are read: controls are gated by `Tenant.ownerId` = the reader only; pause and transfer are always
     offered to the owner, a static sentence states the transfer rule (a paid company with a current paid period), and
-    the server's refusal decides. The story's «show transfer only for paid + flag» is unmet. Removal: asks A30
-    (capability registry) and A32 (a distinct FREE / no-coverage refusal).
+    the server's refusal decides. The story's «show transfer only for paid + flag» is unmet. A30 is answered by the
+    registry (`getTenantCapabilities`, TAS-497, a closed `CapabilityAction` enum) — not reading it stays the UI's
+    choice until a screen needs it; A32 (a distinct FREE / no-coverage refusal) is open.
   - A transfer whose answer was lost twice is resolved by re-reading `getTenant`: `ownerId` = the chosen recipient →
     success; a 403 `OWNER_REQUIRED` is never itself read as success. Removal: ask A33 (replay the stored 200).
   - A content read refused `CAPABILITY_DISABLED` with `OWNER_PAUSE` or `PLATFORM_BLOCK` (and not
     `PENDING_FIRST_PAYMENT`) keeps the company session and marks the tab "content closed": §4.35 replaces content
-    routes only, never Settings, so the owner can reach Resume. This narrows TAS-500's closure rule to the blueprint's
+    routes only, never Settings or the Company zone (§5.10, TAS-522), so the owner can reach Resume in Company › General. This narrows TAS-500's closure rule to the blueprint's
     meaning; it is not a compensation. REST decides whether a successful read lifts the mark by path: every GET is
     content except `/users/me*`, `/meta`, `/notifications*` and `/auth/*` (mirroring the mock's account and tenant-self
     routes); marking itself keys on the server's reasons. Change requested: ask A35 (the control plane — session,
@@ -2522,33 +2877,228 @@ Everything below is the entry as it stood, in the past tense.
     DIRECTORY and INBOX inherit CONTENT_READ, so with the read flag off the members list — the transfer picker,
     Members, Leave — and the inbox are closed too; the mock follows the blueprint).
   - `getSubscription` is requested only for the owner; an absent or failed `paidThrough` is drawn as nothing, never
-    «free», never computed; it is read as an instant, the exclusive end of coverage. Removal: ask A37.
-  - A pause or resume answer that was lost is repeated with the same key and no re-read. Removal: ask A34 (idempotent
-    200 for pause-paused / resume-unpaused).
+    «free», never computed; it is read as an instant, the exclusive end of coverage. A37 is answered (blueprint and
+    TAS-314: `paidThrough` is the exclusive end of the current paid coverage, absent for FREE and before the first
+    payment, and its presence alone grants nothing); the reading stays as it is.
+  - A pause or resume answer that was lost is repeated with the same key and no re-read. A34 is answered (TAS-480,
+    `TenantRestrictionService`): a replay with the same key answers the saved response, and pause-paused /
+    resume-unpaused answer 200 at the current version.
   - After one's own transfer, or a 403 `OWNER_REQUIRED` whose re-read names another owner, the tab drops the
     subscription cache and re-enters the company (the client's own cache rule, as TAS-502's own-row change).
   - A non-owner sees the owner's name only from the cached members list, else a «See Members» link. Removal: ask A39.
-- **Found on develop, recorded, not compensated:** `restriction_version` off the wire (`0001-registry.sql:13`); the
-  signed-context action is the operationId (`TenantMembershipService.java:107`) while contracts §5 names matrix actions
-  (`tenant.transfer_ownership`); create's name rule is 128 code points and refuses an untrimmed name
-  (`TenantRegistryService.java:82-85`) against the blueprint's 1–120; `Tenant.restrictions` only ever carries
-  `PENDING_FIRST_PAYMENT` (`TenantRegistryService.java:326-327`).
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v4`): order of checks as
-  TAS-502 (session, tenant, lifecycle, caller ACTIVE, owner, policy NORMAL / OWNER_CONTROL / TRANSFER with reasons in a
-  stable order, flags, coverage, receipt, body, version); a transfer on FREE or without coverage and to a non-ACTIVE
+- **Found on develop, recorded, not compensated:** at `cb9a028c` (2026-11-05) — a separate `restriction_version` off
+  the wire, create's name rule of 128 code points, and `Tenant.restrictions` carrying only `PENDING_FIRST_PAYMENT`. **None
+  holds at `a0499412`** (TAS-537's read): one version is the precondition (A31) — `restriction_version` is still kept
+  and bumped together with `version`, but is no longer a separate one — `TenantName` 1–120 on create and rename
+  (`TenantRegistryService.validateName`), and the TAS-480 restrictions on the wire. The signed-context `action` being the
+  operationId is now the blueprint's own rule (contracts §5: the transport assertion names the RPC, the business action
+  comes from `CapabilityAction`). New at `a0499412` — rename without a restriction gate, pause and resume under a block —
+  is in «TAS-537».
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v4`): order of checks — since TAS-537 develop's for rename, pause and resume, as the block comment above
+  `renameTenant` in the mock spells it (session and tenant, then key / If-Match / body, then membership, owner and
+  lifecycle, then the receipt, then restrictions and the pause flag, then the version); transfer keeps TAS-502's order
+  after the shared owner check; a transfer on FREE or without coverage and to a non-ACTIVE
   recipient → 409 `INVALID_STATE`; pause-paused and resume-unpaused → 200 no-op; resume under a platform block refused
-  per the access matrix; a transfer replay after success → 403 `OWNER_REQUIRED` (contracts.md:89); the
+  (403 `CAPABILITY_DISABLED` with `PLATFORM_BLOCK` since TAS-537, as develop answers); a transfer replay after success → 403 `OWNER_REQUIRED` (contracts.md:89); the
   `platformBlock`, `ownerPauseEnabled`, `ownershipTransferEnabled` hooks; paid periods expire by the lifecycle clock
   (`PAYMENT_EXPIRED`, never lifted by resume, D131); a paid period of 30 days starts on the first or late payment
   confirmation hook (the blueprint has a calendar month with an anchor day), with the anchor day from its end; Hooli's
-  autopay is seeded `SUSPENDED`; pause checks the owner-pause flag before its receipt, resume never checks it; a
+  autopay is seeded `SUSPENDED`; since TAS-537 rename, pause and resume check the receipt before the business gates and
+  pause and resume answer a block or dispute 403 `CAPABILITY_DISABLED` with that one reason, as develop does (rename and
+  transfer keep READ_ONLY with every restriction, the blueprint's rule); resume never checks the owner-pause flag; a
   transfer revokes no session; the subscription is never on the `Tenant` wire; the reader's notifications stay readable
   under a flag-off pause or block (the mock's tenant-self routes, older than TAS-504), contrary to the blueprint's INBOX
   (ask A42).
-- **Turning the flag on** additionally needs TAS-333, TAS-473, TAS-480 and TAS-314 on the gateway and **asks A31, A32,
-  A34, A35 and A36 answered**; a platform that runs with the read flag off (default on, D82) also needs A42, or its
+- **Turning the flag on** additionally needs TAS-333, TAS-473, TAS-480 and TAS-314 on the gateway and **asks A32, A35
+  and A36 answered** (A31 and A34 are, at `a0499412`), plus A128 decided either way; a platform that runs with the read flag off (default on, D82) also needs A42, or its
   owners cannot pick a transfer recipient and its members cannot reach Leave under a pause.
 - **Removal:** delete with the flag, after the probe.
+
+### TAS-524: the company's activity ships ahead of the gateway, on a contract proposed by the frontend, awaiting TAS-523 — not in the blueprint
+
+- **Endpoint** — contract proposed by the frontend, awaiting [TAS-523](https://jira.ozero.dev/browse/TAS-523) — not in
+  the blueprint (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6` has no such route; none in `openapi.yml`):
+  `GET /api/v1/tenants/{tenantId}/activity?limit&cursor&actorUserId&kind…` (listTenantActivity) → `{items, nextCursor?}`,
+  newest first, with the company session, for the company's admins and owner. The shape is the one posted on TAS-523 as
+  a labelled proposal on 2026-11-05. Backend: TAS-523 (To Do, no PR). develop `7ae29a1a` — and `8ebcf0c1`, rechecked at the build review on 2026-11-05 — has no route, and no open PR names TAS-523; it has no RPC,
+  access-matrix action or table for it, and the target data model has no company-scoped journal: the platform audit
+  stays hidden from tenant roles (`target-data-model.md:26`, `:2327`; `access-control.md:55`), the tenant outbox is kept
+  for replay only, and `tenant_operations` is mutable.
+- **Observed (2026-11-05, no token, api-contract-guard):** 404 "No static resource"
+  (`f91a5cee-298a-4421-aa26-a54da11b6fa5`); control `GET /api/v1/projects` 401 (`470c9632-178c-46d1-9489-e5e83409af95`).
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off: no `/company` routes (DESIGN.md §5.10), and
+  `listTenantActivity` is refused without a request (`TenancyUnavailableError`) in both implementations. On:
+  `RestTaskaApi` calls exactly the proposed route; on the stand the section shows the 404 as its error. No journal is
+  derived on the client — not from members, invitations, `Tenant` versions, operations or notifications; no record is
+  added after one's own write; records are never sorted, merged, grouped, counted or hidden; pages are appended in
+  server order.
+- **What the UI assumes where the proposal is open — each removable:**
+  - The rail's «Activity» is drawn only for a reader the tab already knows to be the owner or an ACTIVE company admin:
+    their own row of the cached members list (ACTIVE, and TENANT_ADMIN or `isOwner`), else `Tenant.ownerId` from the
+    cached `getTenant`, else from the reader's cached companies list — watched with `enabled: false`, so no read is made
+    for it — and always, as current, while `/company/activity` is open. The address is never gated: a member who opens
+    it gets the server's 403 `SCOPE_DENIED`, drawn with its request id. Removal: ask A26 (TAS-338).
+  - Kind labels and the kind filter's options are this build's; an unknown kind reads «Other action», keeps its code,
+    and is not offered as a filter. Removal: ask A28.
+  - Names come from the record only: a missing name or email draws the unnamed-person fallback, never a members-list
+    lookup. An author with `platformAdmin: true` and neither a name nor an email is written «A Taska administrator» («a
+    Taska administrator» inside a sentence) with no mark; one with a name or an email carries the meta mark «Taska
+    administrator»; the mark only on `platformAdmin: true`.
+  - An `outcome` that is present and not `SUCCEEDED` (the proposal sends no other) is drawn «Not done: …»; a missing
+    `outcome` is drawn as done (art-director N1); an unknown target `type` draws the target without its type.
+  - A 400 on a continuation page keeps the rows shown and offers «Start again from the newest»; on the first page with
+    filters it offers clearing them.
+- **The client's own rules (not compensations):** a control-plane read — its refusal marks nothing and its success
+  lifts no pause mark (TAS-504); `/company/activity` is not a content route and stays open under a pause or a block; a
+  record naming another company fails the whole page (`ForeignCompanyAnswerError`, TAS-512); every re-read is the first
+  page only. One retry, for an answer that never came (no status, 408, 5xx) — never for a 429, whose wait is said, a
+  refusal, or another company's answer. The first page is re-read on return to the tab or on reconnect only when it
+  failed (`refetchFailedOnFocus`) and only while no «Show more» page is appended, never when it loaded, so the pages
+  «Show more» added are dropped only by an entry,
+  «Try again», «Start again» or a change of filter.
+- **Mock answers** (`MockTenantServer.ts`, `taska.mockServer.v6` when it landed; v7 since TAS-508) — the mock's choices; each falls away with TAS-523:
+  the invitations list's check order (TAS-502 `ADMIN_READ`; no restriction refuses it; PROVISIONING 409); a keyset
+  cursor on (`createdAt`, the mock's sequence) bound to the reader, the company and the filters, without the 15-minute
+  expiry; ties broken by that sequence, not by `id`; names snapshotted at write; Mark (GLOBAL_ADMIN, not a member)
+  without name or email; a record only when a mock write takes effect — never on a replay, a no-op or a refusal; a
+  removal's when its operation succeeds; a platform block or unblock when the `platformBlock` hook changes it; none for
+  acceptance (no mock route), cancellation, plan, dispute or expiry; seeded records per company; no `DENIED`; the newest
+  500 kept; `refuseNext`, `delayMs` and `loseAnswer` take `listTenantActivity`; a malformed `tenantId` in the path is a 400
+  without a violation (the members routes' shared check; unreachable through the session layer).
+- **Turning the flag on** additionally needs TAS-523 deployed with this shape, or the frontend moved to the agreed one,
+  and its dependencies TAS-321, TAS-323, TAS-333, TAS-335, TAS-336, TAS-339, TAS-473 and TAS-480.
+- **Removal:** delete when the route is in the vendored contract and the stand probe passes: an admin reads only their
+  company; a member gets 403; another company's session is refused; each action appears once after it is done; a filter
+  without a match is an empty page.
+
+### TAS-505: the company's work export ships ahead of the gateway, on the B2B blueprint
+
+- **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, identical for these at `a0499412` — the
+  TAS-537 re-pin changes nothing here; none in `openapi.yml`): `POST /api/v1/tenants/{tenantId}/exports`
+  (createTenantExport, `Idempotency-Key`, body `{includeAttachments, format: "JSON_ZIP"}`, 202 `Export`),
+  `GET …/exports/{exportId}` (getTenantExport), `GET …/exports/{exportId}/content` (downloadTenantExport,
+  `application/zip`). No list operation exists. Not called: `getTenantCapabilities` (gateway `openapi.yml`), which never
+  carries `export.*` (below). Backend: TAS-372 (To Do, no code — only the blueprint and `docs/b2b/contracts/b2b.proto`
+  CreateTenantExport / GetTenantExport / DownloadTenantExport → `stream DownloadChunk`); platform flag `EXPORT`, default
+  true (D101/D102), owner issue-service (`tenant-service/PLATFORM-FLAGS.md:18`). DESIGN.md §4.46.
+- **Observed (2026-11-20, no token):** all three answer 404 "No static resource" — orchestrator 20:07Z: create
+  `b3de6067-43cb-4751-82bf-c353dc052948`, get `13ffc176-1200-4e07-b928-cffa0c136d1c`, content
+  `ea39b1c0-2c53-4175-bc5c-e106c49b9d6c`; api-contract-guard 20:19Z with UUID paths: create
+  `a33de1b7-19b0-490b-b4fa-ae1a78e99d41`, get `61c95d66-3b50-4309-b2de-2f270690e217`, content
+  `323d5165-523c-4ebc-93f0-616a968bb212`; `GET …/capabilities` with a UUID 401 (`d7910ee2-99d6-4999-9609-3db9051fcc7f`,
+  deployed; 503 with a token on the classic profile, TAS-537); control `GET /api/v1/projects` 401
+  (`711aa0b0-8dcd-4e6c-990f-e8409b74f285`). Re-probed at build review, 2026-11-30 12:18Z, no token, UUID paths —
+  unchanged: create 404 `NOT_FOUND` "No static resource" (`fbf27dd8-3962-4667-aa95-66037b3b3014`), get 404
+  (`330105d9-1842-44a9-a8fb-05782edb0bcd`), content 404 (`94a2c058-0810-40a8-8aba-e49a98b367ae`); capabilities 401
+  (`d8fb654f-8adf-4ac7-80f6-53edd109e606`); control `/projects` 401 (`baf9c197-0c09-49ff-9934-cd4b84b01508`).
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. Off (the stand): no Export section, none of these is called. On:
+  `RestTaskaApi` calls exactly the blueprint routes through the session layer; on the stand the first action fails
+  with the 404.
+- **What the UI assumes where the blueprint is silent — each removable:**
+  - «Start export» is offered to every member and nothing is read before the click; the create refusal decides. D90's
+    «unavailable when the flag is off» is unmet: `getTenantCapabilities` never carries `export.create`. Removal: ask A181.
+  - No role gate although createTenantExport says `x-policy: TENANT_ADMIN_OR_ADMIN_WRITE`: the access matrix, the
+    capability registry in code, D168/D169 and TAS-372 let every member export their permitted subset; 403
+    `SCOPE_DENIED` reads «You can't start an export in {Company}». Removal: ask A180.
+  - The export this browser started is remembered in `localStorage` `taska.tenantExport.v1:{tenantId}`
+    `{v, userId, exportId, includeAttachments}` — written after a 202 whose `tenantId` is the path's or absent
+    (`ofCompany`'s rule; a present other one is rejected) and whose `id` is a UUID, also when the section has unmounted
+    meanwhile; read only for the same account (another account's record, or one this build cannot read — a non-UUID
+    `exportId` included — is removed unread); replaced by the next 202; forgotten on a 404 that names no closing code
+    (`RESOURCE_NOT_FOUND` or any other) of the read or of the download's follow-up read, and — every key at once — on
+    sign-out, session expiry, a sign-in as another account or another account in a sibling tab, where the tab's
+    downloads in flight and their untold outcomes go too (`onTenantExportRecordsForgotten`). The section shows nothing
+    else and never says there are no exports; one started elsewhere, one whose 202 was lost before a reload, or one
+    whose 202 arrived after the tab had left the company (the session layer drops an older context's answer) is
+    invisible. While it is QUEUED or RUNNING, Start is not offered (one remembered export). Removal: ask A182.
+  - A refusal is read by its reasons, then its code: `OWNER_PAUSE` / `PLATFORM_BLOCK` (with `CAPABILITY_DISABLED` or
+    `READ_ONLY`) — content closed; `PENDING_FIRST_PAYMENT` / `PAYMENT_PENDING` — not open yet; `CAPABILITY_DISABLED`
+    without them, on create — new exports switched off (D101). Reads go `{read: true}`, so §4.35's shell rules apply;
+    their success lifts no mark.
+  - Expiry is never computed: at `expiresAt` the section re-reads once (again after 60 s if still READY); a refused
+    download re-reads `getTenantExport` once to tell expired, unavailable and failed apart. Removal: ask A183.
+  - A non-closing 403 on a read is «This export is no longer available to you.» with the record kept and polling
+    stopped; a 404 of the read forgets it. On a download, a non-closing 403 or a 404 is decided by the follow-up read
+    above; still READY, the download's own code words it (`SCOPE_DENIED`: «Your access in {Company} has changed since
+    this export was made…»). Removal: ask A184.
+  - FAILED says only that it failed; no scope is drawn — one sentence for every role (the projects and issues you can
+    open; billing documents are never included); «Attachments» is drawn from the browser's own record of the request.
+    Removal: asks A185, A186.
+  - Create's 409 `INVALID_STATE` and any 422 get the section's own sentence, never the server's words. Removal: ask A187.
+  - The archive is read whole into memory and saved as «{Company} export {UTC date of createdAt}.zip» («Taska export …»
+    without a company name; anything but letters, digits, space, «.», «-» and «_» becomes «-»; at most 80 characters) —
+    the gateway's CORS does not expose `Content-Disposition`, and `blob.type` is not read; `downloadPath` is not read —
+    the path is built from the ids. A 401 renews the company session and asks again from the first byte. Removal:
+    asks A188, A189.
+  - One `Idempotency-Key` per press, re-sent with the same body only after no answer (no status, 408, 5xx — also an
+    answer that held no export or named another company); kept in the section's memory only, so a lost answer then a
+    reload, or leaving the section and coming back, may leave a second job. Removal: ask A182.
+  - The client's own rules: an answer whose `tenantId` differs from the requested company, or whose `id` differs from
+    the requested export, is a failed read (TAS-512); one without `tenantId` is the requested company's (`ofCompany`);
+    one without `id`, with an `id` that is not a UUID, or without `state` holds no export — a failed read, and on a
+    create «couldn't confirm» with the same key on the next press; a state outside the five is drawn as it came and
+    stops the poll; polling at 1, 2, 4, 8 s then every 10 s while QUEUED or RUNNING, one read at a time, paused while
+    hidden, stopped after 5 minutes with «Check again» or after three failures in a row; a 429 waits `Retry-After`
+    (capped at the longest timer) — mid-poll it then goes on, on arrival «could not be loaded» stands with «Try again»
+    held until the wait ends and one read by itself after it; `sizeBytes` kept as a decimal string and drawn with
+    `formatBytes`.
+- **Found on develop (`a0499412`), recorded, not compensated:** no Java implements export; `getTenantCapabilities`
+  answers only TENANT / TENANT_FINANCE actions (`CapabilityEvaluator.java:101-108`, `TenantCapabilities.java:299`) and
+  the gateway answers 503 to any other (`TenantCapabilitiesClient.java`, `validate`), while `export.*` are
+  TENANT_PROJECT_SUBSET (`grpc-common-lib/…/capability/actions.json:833-858`); the shared evaluator refuses a
+  content-closed export `READ_ONLY` with the reason and a flag-off one `CAPABILITY_DISABLED`, the lower-numbered code
+  first and one reason only (`CapabilityEvaluator.java:365, 517-520`; `TenantDecisionFacts.java:309-330`;
+  `GatewayErrorHandler.java:74-88`); CORS exposes `X-Request-Id, ETag, Retry-After` only
+  (`api-gateway/src/main/resources/application.yml:79`). Still so for `export.*` at `d2d9a55d`: TAS-542 added only
+  `pat.create` to the company answer (`TenantCapabilities.companyActions()`, the gateway's `known` set) and
+  `disabledFlags` to the capability.
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train, v7 since TAS-508 —
+  Export bumps nothing: the export store is additive and absent reads as empty; a record missing a required store reseeds):
+  - Order for all three: session (401), WEB_GLOBAL 400 `TENANT_REQUIRED`, `refuseNext`, a non-UUID id 400, another
+    company 403 `TENANT_MISMATCH`, missing or DELETED 404 `TENANT_NOT_FOUND`, PROVISIONING or closed 409 `INVALID_STATE`
+    (outside get/download's listed answers), caller ACTIVE 403 `MEMBERSHIP_INACTIVE`; then create — content gate,
+    receipt, flag, body; get and download — the caller's own export (else 404 `RESOURCE_NOT_FOUND`), content gate,
+    access (403 `SCOPE_DENIED`), and for download READY before `expiresAt` (else 404 `RESOURCE_NOT_FOUND`).
+  - Content gate: `PENDING_FIRST_PAYMENT` always, `OWNER_PAUSE` / `PLATFORM_BLOCK` with `contentReadUnderRestriction:
+    false` — 403 `CAPABILITY_DISABLED` with only those reasons (the mock's content code since TAS-500; develop sends
+    `READ_ONLY`, A2c).
+  - Every ACTIVE member may create (D169); a TENANT_ADMIN's export is recorded company-wide, anyone else's as their
+    projects, never on the wire; a company-wide export of someone demoted since, or one named in `exportAccessLost`,
+    answers 403 `SCOPE_DENIED`.
+  - `exportEnabled` (default true): false refuses a new create 403 `CAPABILITY_DISABLED`, reasons [], after the receipt
+    — a replay of an accepted create still answers its export (D101); reads and downloads ignore it.
+  - QUEUED for `exportStepMs` (default 1200), RUNNING as long again, then READY or `exportOutcome: "FAILED"`;
+    `expiresAt` = first READY + `exportTtlMs` (default 24 h), fixed, on the lifecycle clock; from `expiresAt` the state
+    reads EXPIRED; `sizeBytes` and `downloadPath` only on READY.
+  - Receipts per (actor, company, key): the same body replays the export as it now is; another body 409
+    `IDEMPOTENCY_CONFLICT`; a non-canonical key 400. No 422 and no concurrency limit unless `refuseNext` says so.
+  - The content is a small valid zip of one stored `manifest.json` (format, ids, `createdAt`, `includeAttachments`) as
+    `application/zip` — it lists no projects: the scope (`COMPANY` / `PERMITTED_PROJECTS`) is recorded and only decides
+    `SCOPE_DENIED`, so «a member's archive holds only their projects» is the enabling probe's to show; `sizeBytes` is
+    that zip's length, fixed at READY. `delayMs`, `refuseNext` and `loseAnswer` take `createTenantExport` (committed,
+    then answered like a dropped connection — the same key replays it), `getTenantExport` (read, then the answer
+    dropped) and `downloadTenantExport` — its `delayMs` is spent sending the archive after the checks, half the bytes
+    reported half-way, and a lost one is a body cut off with no status.
+- **Asks** (A180–A189 — first posted as A150–A159, renumbered 2026-11-30 because TAS-508 had taken A150–A160 minutes
+  earlier; posted on TAS-372, A181 also on
+  TAS-497): A180 createTenantExport's x-policy against the matrix and D168/D169 (doc-only); A181 `export.create` knowable
+  before the click (preferred inside A182's answer; or an `export.create` item in the company's capabilities answer
+  with `disabledFlags: [EXPORT]` when the flag is off — the shape TAS-542 gave `pat.create` on develop after this pass's
+  freeze, `b06d16ed`; unverified for a TENANT_PROJECT_SUBSET action without a project target; refinement posted on
+  TAS-372 and TAS-497 2026-11-30); A182 list the caller's own
+  exports (`GET …/exports` → page with optional `create` capability); A183 the code for an expired or not-ready download,
+  state computed at read time, the code for a non-ACTIVE company on get/download; A184 the code for lost access (403
+  `SCOPE_DENIED` own vs 404 another actor's; metadata still readable?); A185 a failure reason on FAILED
+  (`failureCode`, the `Operation.failureCode` precedent); A186 scope on the wire (`includeAttachments` echoed, scope,
+  project count); A187 what create's 409 and 422 mean (does a running export block a new one; replay after the flag goes
+  off); A188 download delivery — (a) `Content-Disposition` in the CORS exposed headers, (b) a single-use download ticket
+  of at most 60 s so the browser streams to disk instead of holding the archive in memory; A189 `downloadPath` defined
+  (present exactly when READY and before expiry, relative to the API origin) or dropped.
+- **Turning the flag on** additionally needs TAS-372's three routes on the gateway and asks A180, A183 and A184
+  answered. The enabling PR carries the stand probe: an admin's export → READY → the zip holds every project; a member's
+  holds only theirs; removing the member from a project refuses their ready archive; flag off → create 403
+  `CAPABILITY_DISABLED` while the ready one still downloads; after `expiresAt` the download is refused (code recorded);
+  the same key twice → the same export id; another member's export id → 404.
 
 ### TAS-503: accepting a company invitation ships ahead of the gateway, on the B2B blueprint
 
@@ -2599,7 +3149,7 @@ Everything below is the entry as it stood, in the past tense.
     accept never carries and never signs out a foreign session — the reader signs out by pressing «Sign in» after success,
     or «Log out and switch account» after its 401 (an account has the address);
     `invitedEmailMasked` is printed as sent and never compared; expiry is never computed from `expiresAt`.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v6`): the codes above; the
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v9` since the 2026-12-01 merge train — v6 on its own branch): the codes above; the
   order of checks — accept: key format, body shape, bearer, token lookup, receipt, `refuseNext`, invitation state,
   identity, company (DELETED/DELETING 404, not ACTIVE 409, INVITE_ACCEPT restrictions 403 `READ_ONLY` with the blocking
   reasons in §3's order), effect; at the effect, a person already ACTIVE or SUSPENDED in the company → 409
@@ -4509,6 +5059,9 @@ The entry as it stood:
   reads it from the backend side first.
 
 ### GET /issues/{issueId}: a failed part arrives as [] and an unnamed person as a blank or absent displayName
+
+- **TAS-529:** a person the server marks deleted (proposed `deleted === true`) is drawn «Deleted user» and never takes
+  the member-list fallback below; an unmarked blank name still does (see «TAS-529» above).
 
 **Measured 2026-10-07 20:03 UTC** (owner's session, GET only, 25 issues across 12 projects; first request id `4ce3d29e-776e-46d8-9d33-32d8da87ab5d`): every `GET /issues/{id}` answered 200 with `{issue, history}`; `reporter` and `assignee` are `{id, displayName, avatarUrl}` objects; `version` is a number and equals the list read's; `links[].target` is present; a watcher whose user has no profile (the Swagger example id `3fa85f64-…`) arrives with `displayName: null` — explicitly null, not absent and not `""`; no blank `displayName` was seen on reporter or assignee (auth-service was up); comments carry `author` with a non-empty name. A key in place of the UUID answers 400 INVALID_ARGUMENT "body.issueId must be a valid UUID"; a missing UUID answers 404 NOT_FOUND "Issue not found: …". No issue on the stand had attachments, so `uploadedByUser` and the `[]`-for-a-failed-part claim stay code-read.
 
@@ -6500,6 +7053,13 @@ entry asks for is still the removal.
 
 ### Closed by backend PR #147's head move: the over-size attachment 500 was a reading of an older head
 
+- **Superseded at develop `d2d9a55d` (TAS-548, 2026-11-30, read in the code, not
+  measured):** TAS-365 `e7b85fe0` removed `maximum` from `sizeBytes`, so the
+  gateway's `@Max(2097152)` is gone. On classic an over-size file at leg 1 now
+  reaches issue-service and gets storage-lib `validateFileParams`' **400**
+  `OUT_OF_RANGE` with the service's sentence — `RestErrorMapper` keeps the
+  `OUT_OF_RANGE` row, so it is not a 500 again. The client throws that code for
+  its size refusal since TAS-548; type and empty file stay `INVALID_ARGUMENT`.
 - **Closed 2026-09-16**, recorded in TAS-224. PR #147 shipped both conditions in
   this entry's `Removed by` line: `RestErrorMapper.java:12` maps `OUT_OF_RANGE` to
   400, and `CreateAttachmentUploadUrlRequestDto.sizeBytes` carries
@@ -6565,10 +7125,14 @@ siblings. Raised on TAS-131.
 
 ### The attachment limits are pinned from the backend's YAML, not from the contract
 
-The contract stated neither until PR #147 merged. Since develop `1cfe4d7` it
-states the ceiling — `maximum: 2097152` on `CreateAttachmentUploadUrlRequestDto.sizeBytes`
-— and still not the allowlist. `issue-service/src/main/resources/application.yml`
-does, unchanged: a **2 MB** ceiling exactly (`2097152`), as a YAML literal with **no env
+The contract stated neither until PR #147 merged, stated the ceiling from
+develop `1cfe4d7` — `maximum: 2097152` on `CreateAttachmentUploadUrlRequestDto.sizeBytes`
+— and **states neither again since develop `d2d9a55d`**: TAS-365 `e7b85fe0`
+removed the `maximum`, and the field now says only «допустимый размер
+проверяется по актуальной версии тарифа», which is the native profile, where
+the limit is the plan's `max_attachment_bytes`. The classic profile the stand
+runs is not described at all. `issue-service/src/main/resources/application.yml`
+states both, unchanged at `d2d9a55d` (line 131 for the ceiling): a **2 MB** ceiling exactly (`2097152`), as a YAML literal with **no env
 override** unlike every neighbouring storage property, and a **thirteen-entry
 MIME allowlist** matched by exact string with no wildcards and no case folding.
 
@@ -6588,16 +7152,34 @@ chosen rather than refusing one after; the ticket is requested when the file is
 chosen rather than when the panel opens; and a 403 on the PUT is read as an
 expired window rather than as a permission failure.
 
-**Removed by:** the contract stating the limits. Until then each constant is a
-snapshot of a YAML line and says so — the 2 MB becomes a lie the moment that
-line changes, and nothing here would notice. **Half removed by PR #147:** the
-ceiling is contract now, and the allowlist and the TTL are still YAML only.
+**Removed by:** the contract stating the classic limits (asked in TAS-549,
+2026-11-30, from TAS-548), or a read that serves them per profile — the service's
+values on classic, the plan's `max_attachment_bytes` on native. Until then each
+constant is a snapshot of a YAML line and says so — the 2 MB becomes a lie the
+moment that line changes, and nothing here would notice. **Half removed by PR
+#147, re-opened by TAS-365 at `d2d9a55d`:** the ceiling was contract from
+`1cfe4d7` to `a0499412` and is YAML only again; the allowlist and the TTL never
+left the YAML. On native the ceiling is the plan's `max_attachment_bytes` and
+the PUT link is signed for at most 300 s (`AttachmentUploadStore.java:91`,
+`S3UploadObjects.presign`), not 15 minutes; the allowlist is the same YAML list
+(`IssueApiConfiguration.java:79` → `AttachmentUploadStore.java:76`) and the
+`Content-Type` must still match byte for byte. The window is asked as
+`expiresInSeconds` on `upload-url` in TAS-549.
 
 ### `projectId` in the attachment paths is not an access check, and the mock is stricter
 
-`IssueAttachmentController` says so in its own comment — *«projectId в пути
+**Wording updated at develop `d2d9a55d` (TAS-548), behaviour on the stand
+unchanged.** The gateway now forwards `projectId` on every attachment RPC and
+`issueId` on download and delete, and `IssueAttachmentController`'s comment
+says «Native RPC проверяет tenant и все идентификаторы REST-иерархии». Only the
+native issue-service reads them. The legacy path the stand runs
+(`AttachmentServiceImpl`, no diff in the window) still looks up by `issueId` or
+`attachmentId` alone, so everything below still holds on classic. Removed by:
+the stand switching to native (TAS-537).
+
+Until `a0499412` the controller said so in its own comment — *«projectId в пути
 используется только для REST-иерархии/читаемости URL и не участвует в
-авторизации»* — and forwards only `issueId` and `attachmentId`. The real gate is
+авторизации»* — and forwarded only `issueId` and `attachmentId`. The real gate is
 a project-role check inside issue-service: upload and confirm are ADMIN+MEMBER,
 list and download add VIEWER, and deleting **someone else's** attachment is
 ADMIN only.
