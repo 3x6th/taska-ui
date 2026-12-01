@@ -118,8 +118,8 @@ describe("the fixtures (§7)", () => {
       expect(tenant).not.toHaveProperty("entitlementVersion");
       expect(tenant).not.toHaveProperty("quotaBreach");
     }
-    // v7 since TAS-508's fresh seed (Pied Piper and its two members); v6 was TAS-524's (the companies' activity logs).
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(7);
+    // v8 since TAS-529's seed (the deleted account's REMOVED Initech membership); v7 was TAS-508's (Pied Piper and its two members).
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(8);
   });
 
   it("keeps TAS-500's directory: Northwind's ACTIVE people are Anna, Sofia and Tom", async () => {

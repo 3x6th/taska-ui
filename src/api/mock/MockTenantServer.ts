@@ -14,7 +14,14 @@ import {
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
 import type { DeleteAccountBody, DeletionChallengeBody } from "../accountDeletion";
 import type { B2bTransport } from "../webSession";
-import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed } from "./MockTaskaApi";
+import {
+  MOCK_ACCOUNT_IDS,
+  MOCK_DELETED_ACCOUNT_ID,
+  MOCK_FORMER_ACCOUNT_ID,
+  MOCK_PROJECT_IDS,
+  MockTaskaStore,
+  type MockTenantSeed,
+} from "./MockTaskaApi";
 
 /*
  * The companies build's mock server (TAS-500, api-contract-guard §7, B7): the
@@ -25,7 +32,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v7`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v8`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -35,9 +42,11 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * each company's activity log, and since TAS-505 the work exports and their
  * durable receipts — read and written on every operation, so a second tab —
  * or a duplicated one — meets the same server. (v1 was TAS-500's, v2
- * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's; v7 is
+ * TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's, v6 TAS-524's, v7
  * TAS-508's (merge train 2026-12-01), whose seed adds Pied Piper and its two
- * members — a v6 record lacks them. Each bump re-seeds, signing every mock
+ * members — a v6 record lacks them; v8 is TAS-529's (merge train 2026-12-01),
+ * whose seed adds the deleted account's REMOVED Initech membership — a v7
+ * record lacks it. Each bump re-seeds, signing every mock
  * account out once. TAS-505 did **not** bump it: its two stores are additive
  * and a record without them reads them as empty. Nor did TAS-528: it persists
  * nothing new — the counter it reads and moves is TAS-512's `taskLifetime`, and
@@ -50,7 +59,7 @@ import { MOCK_ACCOUNT_IDS, MOCK_PROJECT_IDS, MockTaskaStore, type MockTenantSeed
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v7";
+export const MOCK_SERVER_KEY = "taska.mockServer.v8";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -211,6 +220,25 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v7";
  *   (`TENANT_BLOCKED`, `TENANT_UNBLOCKED`), by Mark as an administrator of
  *   Taska, without his name or email.
  *
+ * A deleted account (TAS-529, api-contract-guard §6 and Addendum 2):
+ *
+ * - `deletedAccounts`: `[{"userId": "…", "cleanup": true}]` — the account is
+ *   deleted from now on: every summary of it on every read is the mark alone
+ *   (`deleted: true`, no name, address or picture), its memberships come back
+ *   marked, and the directory never finds it. `cleanup` (default `true`) is
+ *   the deletion's second half, done once: each ACTIVE or SUSPENDED membership
+ *   of the account removed — its seat, sessions, pending invitations, project
+ *   rows and assignments with it (`removeMembership`), and nothing written in
+ *   any history or inbox. `cleanup: false` is the window between the two
+ *   halves (`state-machines.md:132`): marked on every read, nothing removed.
+ *   It models a deletion the server accepted, so an account that owns a
+ *   company is not one to give it (an owner cannot be deleted); nothing here
+ *   checks. Taking an entry out unmarks the account — what the cleanup removed
+ *   stays removed.
+ *
+ * `MOCK_DELETED_ACCOUNT_ID` is deleted whatever the hooks say: the seed's own
+ * account after its cleanup (Initech's HLP-3).
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -288,6 +316,7 @@ export interface MockTenantHooks {
   exportTtlMs?: number;
   exportOutcome?: string;
   exportAccessLost?: string[];
+  deletedAccounts?: Array<{ userId: string; cleanup?: boolean }>;
 }
 
 /** The fixture companies' ids (fixed, `createdAt` ascending in this order). */
@@ -628,7 +657,7 @@ interface StoredActivity {
 }
 
 interface ServerState {
-  v: 7;
+  v: 8;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -681,10 +710,11 @@ interface ServerState {
 type StoredState = Omit<ServerState, "exports" | "exportReceipts"> & Partial<Pick<ServerState, "exports" | "exportReceipts">>;
 
 /**
- * Every store a v7 record must carry, by shape — all of them were in the v7
- * record from TAS-508's first write, so a record under the same key that lacks
- * one, or holds it in another shape, was written by another branch's build
- * (api-contract-guard, merge train) and is read as absent: reseeded. Keyed by
+ * Every store a v8 record must carry, by shape — all of them were in the
+ * record since TAS-508's first v7 write, and v8 (TAS-529) added none, so a
+ * record under the same key that lacks one, or holds it in another shape, was
+ * written by another branch's build (api-contract-guard, merge train) and is
+ * read as absent: reseeded. Keyed by
  * the type, so a store added to `ServerState` cannot be left out of the
  * check. The two TAS-505 stores are additive and read as empty instead.
  */
@@ -709,9 +739,9 @@ const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | "exports" | "expo
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A parsed record is this version's only when it is v7 and every required store is there in its shape. */
+/** A parsed record is this version's only when it is v8 and every required store is there in its shape. */
 function isStoredState(parsed: unknown): parsed is StoredState {
-  if (!isPlainRecord(parsed) || parsed.v !== 7) return false;
+  if (!isPlainRecord(parsed) || parsed.v !== 8) return false;
   return Object.entries(REQUIRED_STORES).every(([store, shape]) => (shape === "array" ? Array.isArray(parsed[store]) : isPlainRecord(parsed[store])));
 }
 
@@ -1270,6 +1300,8 @@ function seedTenants(seedAt: number): Pick<ServerState, "tenants" | "memberships
       member(ids.globex, anna, "MEMBER"),
       member(ids.initech, sofia, "TENANT_ADMIN"),
       member(ids.initech, anna, "MEMBER"),
+      // TAS-529: the deleted account's membership, ended by its deletion's cleanup — listed nowhere, holding no seat.
+      member(ids.initech, MOCK_DELETED_ACCOUNT_ID, "MEMBER", "REMOVED", 2),
       member(ids.umbrella, tom, "TENANT_ADMIN"),
       member(ids.umbrella, priya, "TENANT_ADMIN"),
       member(ids.umbrella, anna, "MEMBER", "SUSPENDED"),
@@ -1547,6 +1579,35 @@ const TENANT_SEEDS: Readonly<Record<string, MockTenantSeed>> = {
             assigneeId: sofia,
             reporterId: sofia,
           },
+          // TAS-529: HLP-3, the issue of a deleted account (`MOCK_DELETED_ACCOUNT_ID`), as it reads after the
+          // deletion's cleanup: reporter, assignee once, author of a comment, a work log entry and an
+          // attachment — and, beside it, an account nobody can name, drawn «Unknown». The assignment is
+          // gone (the cleanup writes no history), its ASSIGNED row stays.
+          {
+            summary: "Move the office VPN to the new gateway",
+            issueType: "TASK",
+            status: "IN_PROGRESS",
+            priority: "MEDIUM",
+            assigneeId: null,
+            reporterId: MOCK_DELETED_ACCOUNT_ID,
+            story: [
+              { minutesAfter: 10, kind: "history", eventType: "ASSIGNED", actorId: sofia, payload: { previousAssigneeId: null, assigneeId: MOCK_DELETED_ACCOUNT_ID } },
+              { minutesAfter: 30, kind: "history", eventType: "TRANSITIONED", actorId: MOCK_DELETED_ACCOUNT_ID, payload: { from: "TODO", to: "IN_PROGRESS" } },
+              { minutesAfter: 35, kind: "comment", authorId: MOCK_DELETED_ACCOUNT_ID, body: "The new gateway takes the old client profiles. Testing with two laptops first." },
+              {
+                minutesAfter: 50,
+                kind: "attachment",
+                uploadedBy: MOCK_DELETED_ACCOUNT_ID,
+                fileName: "vpn-client-profiles.txt",
+                contentType: "text/plain",
+                sizeBytes: 1824,
+                checksum: "6512bd43d9caa6e02c990b0a82652dca",
+              },
+              { minutesAfter: 70, kind: "worklog", authorId: MOCK_DELETED_ACCOUNT_ID, minutes: 120, workDate: "2026-06-09", comment: "Both laptops connect." },
+              { minutesAfter: 90, kind: "worklog", authorId: MOCK_FORMER_ACCOUNT_ID, minutes: 30, workDate: "2026-06-09", comment: null },
+              { minutesAfter: 120, kind: "comment", authorId: anna, body: "Thanks — I will roll it out to the rest of the floor." },
+            ],
+          },
         ],
       },
     ],
@@ -1750,6 +1811,7 @@ export class MockTenantServer {
     args: readonly unknown[] = [],
   ): Promise<T> {
     await this.delay(operation, 0);
+    const deleted = this.deletedAccountIds();
     const { grant, members, cleared } = this.read((state) => {
       const granted = this.authorize(state, bearer, kind);
       const tenantId = granted.tenantId;
@@ -1768,6 +1830,7 @@ export class MockTenantServer {
     if (grant.tenantId !== null && store !== this.accountStore) this.applyClears(grant.tenantId, cleared);
     if (!store.restoreSession(grant.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
     if (store !== this.accountStore) store.scopeDirectory(members);
+    store.markDeletedAccounts(deleted);
     if (grant.tenantId === null || store === this.accountStore) return run(store);
     if (operation === "createIssue") return this.createIssueOnce(grant.tenantId, grant.userId, args, store, run);
     const counted = this.meetQuota(grant.tenantId, operation, args, store);
@@ -3235,7 +3298,10 @@ export class MockTenantServer {
 
   /** `Membership` as the blueprint has it (its to-be — develop sends no profile, TAS-321); never `avatarPath`. */
   private wireMembership(state: ServerState, tenant: StoredTenant, membership: StoredMembership): unknown {
-    const profile = this.accountStore.accountProfile(membership.userId);
+    // A deleted account (TAS-529): the membership and the mark — no name, no
+    // address (ask A122's second option, which the blueprint cannot express).
+    const deleted = this.deletedAccountIds().has(membership.userId);
+    const profile = deleted ? null : this.accountStore.accountProfile(membership.userId);
     return {
       id: membership.id,
       tenantId: membership.tenantId,
@@ -3244,6 +3310,7 @@ export class MockTenantServer {
       state: this.membershipState(state, membership.tenantId, membership.userId) ?? membership.state,
       isOwner: tenant.ownerId === membership.userId,
       ...(profile ? { displayName: profile.displayName, email: profile.email } : {}),
+      ...(deleted ? { deleted: true } : {}),
       version: String(membership.version),
     };
   }
@@ -4444,7 +4511,7 @@ export class MockTenantServer {
     }
     const seedAt = this.now();
     return {
-      v: 7,
+      v: 8,
       ...seedTenants(seedAt),
       activity: seedActivity(seedAt, (userId) => this.accountStore.accountProfile(userId)),
       lifetimeApplied: {},
@@ -4574,6 +4641,18 @@ export class MockTenantServer {
       state.lifetimeApplied[projectId] = count;
       changed = true;
     }
+    // TAS-529: a deleted account's cleanup, once — a membership it removed is
+    // REMOVED, so a second load finds nothing left to remove.
+    for (const entry of Array.isArray(hooks.deletedAccounts) ? hooks.deletedAccounts : []) {
+      if (typeof entry?.userId !== "string" || entry.cleanup === false) continue;
+      for (const membership of state.memberships) {
+        if (membership.userId !== entry.userId || (membership.state !== "ACTIVE" && membership.state !== "SUSPENDED")) continue;
+        const tenant = state.tenants.find((item) => item.id === membership.tenantId);
+        if (!tenant) continue;
+        this.removeMembership(state, tenant, membership);
+        changed = true;
+      }
+    }
     // TAS-512: an announced plan once its date has passed, a plan the hook
     // applies, a payment dispute, and the quota kinds a company is over.
     const plans = typeof hooks.applyPlan === "object" && hooks.applyPlan !== null ? hooks.applyPlan : {};
@@ -4656,6 +4735,18 @@ export class MockTenantServer {
     } catch {
       this.memory = state;
     }
+  }
+
+  /**
+   * The accounts deleted now (TAS-529): the seed's own, every `deletedAccounts`
+   * hook entry, and (merge train 2026-12-01) every account TAS-508's
+   * `deleteAccount` deleted in any tab — the shared record's `deleted` — so a
+   * deletion made through the product is drawn by its mark like a hooked one.
+   */
+  private deletedAccountIds(): ReadonlySet<string> {
+    const entries = this.hooks().deletedAccounts;
+    const hooked = Array.isArray(entries) ? entries.flatMap((entry) => (typeof entry?.userId === "string" ? [entry.userId] : [])) : [];
+    return new Set([MOCK_DELETED_ACCOUNT_ID, ...hooked, ...Object.keys(this.readAccounts().deleted)]);
   }
 
   private hooks(): MockTenantHooks {

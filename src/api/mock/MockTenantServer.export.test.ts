@@ -12,7 +12,7 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  * docs/ai/API-DIVERGENCE.md «TAS-505»): the order of checks, the receipts,
  * the platform's flag, the content gate, the access, the lifecycle clock and
  * the archive itself — and the store staying additive on the shared record
- * (`taska.mockServer.v7` since TAS-508; Export bumps nothing).
+ * (`taska.mockServer.v8` since TAS-529, v7 since TAS-508; Export bumps nothing).
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
@@ -82,8 +82,8 @@ describe("the routes", () => {
     await expect(api.downloadTenantExport(NW, NO_SUCH)).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("stays additive on taska.mockServer.v7: a record without the exports reads them as none, and takes one", async () => {
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v7");
+  it("stays additive on taska.mockServer.v8: a record without the exports reads them as none, and takes one", async () => {
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v8");
     const { api, local } = await inCompany("anna@example.com", NW);
     edit(local, (state) => {
       delete (state as Record<string, unknown>).exports;
@@ -92,10 +92,10 @@ describe("the routes", () => {
     const made = await api.createTenantExport(NW, { includeAttachments: false }, key());
     expect(made).toMatchObject({ tenantId: NW, state: "QUEUED" });
     expect(storedExports(local)).toHaveLength(1);
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(7);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(8);
   });
 
-  it("a v7 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
+  it("a v8 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
     const cases: ReadonlyArray<readonly [string | null, unknown]> = [
       [null, undefined],
       ["activity", undefined],

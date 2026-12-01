@@ -25,7 +25,7 @@ const record = (page: Page) =>
   page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "null") as { exportId: string; userId: string } | null, `taska.tenantExport.v1:${COMPANY.northwind}`);
 /** The mock server's stored exports. */
 const storedExports = (page: Page) =>
-  page.evaluate(() => (JSON.parse(window.localStorage.getItem("taska.mockServer.v7") ?? "{}").exports ?? []) as unknown[]);
+  page.evaluate(() => (JSON.parse(window.localStorage.getItem("taska.mockServer.v8") ?? "{}").exports ?? []) as unknown[]);
 
 /** Northwind's Export as a reader reaches it: «Manage company», then the rail — focus on the heading. */
 async function openExport(page: Page, hooks: Record<string, unknown> | null = null) {
