@@ -270,7 +270,7 @@ function ConnectStep({
   const chosenId = preselected !== null && available.some((row) => row.id === preselected) ? preselected : null;
 
   const inFlight = phase !== "idle";
-  const locked = lock !== "none";
+  const locked = lock !== "none" || spent;
   /**
    * Continue steadily unavailable: the request is used up, an approval did not
    * match, no row is left (BL2) — or the one company an approval may exist for

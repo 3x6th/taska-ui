@@ -87,8 +87,15 @@ describe("entering the company refused — nothing is locked", () => {
       text: "Too many attempts. Try again in 30 seconds.",
       effect: "none",
     });
-    expect(enterRefusal(network(), "A", true)).toEqual({ text: CONNECT_UNKNOWN_TEXT, serverWords: null, requestId: null, effect: "none" });
+    expect(enterRefusal(network(), "A", true)).toEqual({
+      text: "Taska couldn’t open A right now. Press Continue to try again.",
+      serverWords: null,
+      requestId: null,
+      effect: "none",
+    });
+    expect(enterRefusal(network(), null, false).text).toBe("Taska couldn’t open this company right now. Press Continue to try again.");
     expect(enterRefusal(problem(503, "DEPENDENCY_UNAVAILABLE"), "A", true)).toMatchObject({
+      text: "Taska couldn’t open A right now. Press Continue to try again.",
       serverWords: "server words for DEPENDENCY_UNAVAILABLE",
       effect: "none",
     });

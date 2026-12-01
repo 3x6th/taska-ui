@@ -113,10 +113,11 @@ export function enterRefusal(error: unknown, company: string | null, another: bo
   if (status === 429 || code === "RATE_LIMITED") {
     return { text: tooManyAttemptsText(refusalRetryAfter(error)), serverWords: null, requestId, effect: "none" };
   }
-  // The session was not confirmed: no approval was asked for, so the choice
-  // stays free — and pressing again cannot choose twice either.
+  // The company was not opened: no approval was asked for, so the choice stays
+  // free and nothing is promised about an approval that never happened.
   if (isIndefinite(status)) {
-    return { text: CONNECT_UNKNOWN_TEXT, serverWords: status === null ? null : message, requestId, effect: "none" };
+    const text = `Taska couldn’t open ${inside(company)} right now. Press Continue to try again.`;
+    return { text, serverWords: status === null ? null : message, requestId, effect: "none" };
   }
   return { ...other, requestId };
 }

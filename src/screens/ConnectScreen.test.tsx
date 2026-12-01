@@ -358,6 +358,26 @@ describe("Continue", () => {
     expect(continueButton()).toHaveClass("is-unavailable");
     fireEvent.click(continueButton());
     expect(api.approveTenantOAuthGrant).toHaveBeenCalledTimes(1);
+    // The choice is locked: no radio takes a change, the fieldset is not-allowed.
+    expect(document.querySelector(".connect-companies")).toHaveClass("is-locked");
+    expect(radio(/Globex/)).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(radio(/Globex/));
+    expect(radio(/Initech/)).toBeChecked();
+  });
+
+  it("a definite refusal of the retry after an unknown outcome keeps the lock and the stored company", async () => {
+    api.approveTenantOAuthGrant.mockRejectedValueOnce(problem(503, "DEPENDENCY_UNAVAILABLE")).mockRejectedValueOnce(problem(400, "VALIDATION_FAILED"));
+    draw();
+    fireEvent.click(await screen.findByRole("radio", { name: /Initech/ }));
+    fireEvent.click(continueButton());
+    await screen.findByText("words of DEPENDENCY_UNAVAILABLE");
+    expect(readConnectRequest()?.lockedTenantId).toBe(ids.initech);
+    fireEvent.click(continueButton());
+    await waitFor(() => expect(api.approveTenantOAuthGrant).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/^The app was not connected to Initech\.$/));
+    expect(readConnectRequest()?.lockedTenantId).toBe(ids.initech);
+    expect(document.querySelector(".connect-companies")).toHaveClass("is-locked");
+    expect(radio(/Globex/)).toHaveAttribute("aria-disabled", "true");
   });
 
   it("an unknown outcome locks the choice, says the server's words, and the retry sends the same key and body", async () => {
