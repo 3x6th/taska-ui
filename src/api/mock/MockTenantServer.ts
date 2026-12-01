@@ -5562,12 +5562,17 @@ export class MockTenantServer {
     let store = this.stores.get(tenantId);
     if (!store) {
       store = new MockTaskaStore();
-      // Nina signs in here (the constructor's note) — and since TAS-501 she can
-      // create a company and work in it, so every store knows her as ACTIVE.
-      store.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
-      for (const account of Object.values(MOCK_COMPANIES_ACCOUNTS)) store.addCompaniesAccount(account);
+      // One profile per account (TAS-507), first: the company's people and
+      // their photos are the account store's rows, never a copy of its own —
+      // so Nina's ACTIVE status and the companies build's own people (TAS-508),
+      // which the constructor gave the account store, are here already, and
+      // the seed's member rows below can name everyone they list.
+      store.shareAccountProfiles(this.accountStore);
       store.applyTenantSeed(TENANT_SEEDS[tenantId] ?? EMPTY_SEED);
-      // The accounts invitations created (TAS-503), so the people a company has are people this store knows.
+      // The accounts invitations created (TAS-503), confirmed addresses (TAS-527)
+      // and deleted accounts (TAS-508/529). Since TAS-507 these write the shared
+      // rows the account store already carries them on (`applyAccounts`,
+      // `syncAccounts`), so each is a no-op kept as the store's own guarantee.
       for (const account of this.knownAccounts) store.adoptAccount(account);
       const accounts = this.readAccounts();
       for (const [userId, email] of Object.entries(accounts.emails)) store.overrideAccountEmail(userId, email);

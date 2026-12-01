@@ -5873,6 +5873,83 @@ describe("MockTaskaApi", () => {
       });
     });
 
+    /*
+     * TAS-507 (DESIGN.md §5.9 «Confirm отказал»): the confirm that refuses
+     * after it has written, the one that refuses before, and the profile read
+     * the photo controls make after either.
+     */
+    describe("a refused confirm", () => {
+      const caught = (promise: Promise<unknown>) =>
+        promise.then(
+          () => {
+            throw new Error("expected a refusal");
+          },
+          (error: unknown) => error,
+        );
+
+      it("refuses before writing for confirm-fails: the profile still holds what it held, and the refusal has an id", async () => {
+        const first = await upload(imageFile("face.png"));
+        const refusal = await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.confirmFails}.png`)));
+        expect(apiErrorFacts(refusal)).toMatchObject({
+          code: "UNAVAILABLE",
+          message: "The avatar could not be recorded. Please try again.",
+          requestId: expect.any(String),
+        });
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarId: first.id, avatarUnavailable: false });
+      });
+
+      it("writes and then refuses for presign-fails: the next read shows the new photo, the old object is gone", async () => {
+        const first = await upload(imageFile("face.png"));
+        const refusal = await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite}.png`)));
+        // `S3ExceptionHandler`'s sentence for a storage it could not reach.
+        expect(apiErrorFacts(refusal)).toMatchObject({
+          code: "UNAVAILABLE",
+          message: "Storage service unavailable",
+          requestId: expect.any(String),
+        });
+        const after = await api.getCurrentUser();
+        expect(after.avatarId).toEqual(expect.any(String));
+        expect(after.avatarId).not.toBe(first.id);
+        expect(after).toMatchObject({ avatarUrl: expect.stringMatching(/^data:image\/png;base64,/), avatarUnavailable: false });
+        // The member rows name the new photo too: the row was written.
+        const members = await api.listMembers(project.id);
+        expect(members.find((member) => member.userId === after.id)?.user?.avatarUrl).toBe(after.avatarUrl);
+      });
+
+      it("writes, loses the object and refuses for presign-fails with object-lost: the next read cannot show a photo", async () => {
+        await caught(
+          upload(
+            imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarConfirmFailsAfterWrite}-${MOCK_ATTACHMENT_TRIGGERS.avatarObjectLost}.png`),
+          ),
+        );
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUrl: null, avatarId: null, avatarUnavailable: true });
+      });
+
+      it("refuses the one profile read after it for profile-read-fails, and only that one", async () => {
+        const me = await api.getCurrentUser();
+        await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)));
+        const refused = await caught(api.getCurrentUser());
+        expect(apiErrorFacts(refused)).toMatchObject({ code: "UNAVAILABLE", requestId: expect.any(String) });
+        // The confirm had written, as presign-fails does.
+        const after = await api.getCurrentUser();
+        expect(after).toMatchObject({ id: me.id, avatarUrl: expect.stringMatching(/^data:/), avatarUnavailable: false });
+      });
+
+      it("refuses before writing and refuses the next read for confirm-fails with profile-read-fails", async () => {
+        await caught(
+          upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.confirmFails}-${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)),
+        );
+        await caught(api.getCurrentUser());
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUrl: null, avatarId: null, avatarUnavailable: false });
+      });
+
+      it("leaves a rename's answer alone: only GET /users/me takes the armed refusal", async () => {
+        await caught(upload(imageFile(`${MOCK_ATTACHMENT_TRIGGERS.avatarProfileReadFails}.png`)));
+        await expect(api.updateMyDisplayName("Anna Renamed")).resolves.toMatchObject({ displayName: "Anna Renamed" });
+        await caught(api.getCurrentUser());
+      });
+    });
+
     it("draws the seeded face through the same read as an uploaded one", async () => {
       // Sofia's seeded row has its object in the bucket, so the HEAD a read
       // presigns through finds it — a row with nothing behind it is the broken

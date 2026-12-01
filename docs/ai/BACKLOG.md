@@ -2457,11 +2457,10 @@ is what recurs.
   already raised on TAS-131. Whether the stand's environment overrides any of it
   is unknown, and the first upload from taska.ozero.dev after the deploy is the
   measurement, not another reading.
-- **An avatar confirm can fail after it has committed** (`api-contract-guard`,
-  2026-09-14). The presign and its HEAD run after the transaction. When they
-  fail, the new avatar is saved, yet the menu says nothing was saved and does
-  not re-read — which the attachments panel does. The backend half would be to
-  answer with `downloadUrl: null` rather than fail.
+- ~~**An avatar confirm can fail after it has committed**~~ (`api-contract-guard`,
+  2026-09-14) — **graduated by TAS-507** (2026-11-30): the client half (one re-read,
+  DESIGN.md §5.9 «Confirm отказал») ships with it; the backend half is A165 on TAS-366
+  (comment 15609), tracked in API-DIVERGENCE «TAS-507».
 - **The PUT-leg tests never assert that `isUndeployedRoute` is false against an
   `ObjectStoreError`** (`RestTaskaApi.test.ts` around 3157 and 3409), and the
   avatar block has no blocked-preflight case of its own (`api-contract-guard`,
@@ -5282,3 +5281,43 @@ into the fix round.
   build ships, and only once TAS-543 is deployed (release-reviewer residual).
 - **`/connect` can be framed on Pages** (no `frame-ancestors` header there; release-reviewer residual): bounded — Allow
   lives on oauth-server, the claim needs the same principal, storage is partitioned in a frame. Revisit with hosting.
+
+### Left by TAS-507 pre-build (one account profile across companies, develop `d2d9a55d`, 2026-11-30)
+- **One person, two fills on the mock** (art-director N1): the mock-only `color` rides on project member and
+  stats rows but not on the board assignee or tenant member rows, so Sofia is pink on project cards and green on
+  the board and company Members (§4.38 «один человек — один цвет»). Mock only — the server sends no colour.
+- **A successful photo upload is silent for screen readers** (art-director N2): «Uploading…» is not live and
+  success has no status line, unlike «Your name is now {name}.». A hidden `role="status"` «Your photo is saved.»
+  on a 200 from confirm would close it. Predates TAS-507.
+- **The parked half of TAS-507** — the 2,000,000 bound, the upload-flag capability and the named avatar refusals
+  (A162–A164 on TAS-366) — comes back as the rest of TAS-507 once TAS-366 puts them in the contract.
+
+### Left by TAS-507 review (build `39b09b8`, wave 1–2, 2026-12-01)
+- **A snapshot after a case-4 outcome can mislead the next failed confirm** (release-reviewer 3): case 4 keeps the
+  old face while the server may hold the new one; the next refused-before-write confirm then compares against it and
+  reads «saved». Narrowed by the case-4 fix (an answer with the avatar field is now cached); goes with A165.
+- **A 401 on confirm still costs a re-read that cannot succeed** (api-contract-guard 2): the gateway authenticates
+  before the RPC, so a 401 is always before the write. Skip `afterFailedConfirm` on 401 and use `writeFailureText`.
+- **The mock's pre-write `confirm-fails` sentence is not develop's** (api-contract-guard 3): «The avatar could not
+  be recorded. Please try again.» vs develop's «Storage service unavailable»; case 2 prints it. Predates TAS-507.
+- **`presign-fails` + `object-lost` refuses 503 where develop's HEAD answers 404 `NOT_FOUND`** (api-contract-guard);
+  no UI effect, the case is decided from the re-read.
+- **Most mock refusals carry no request id while every REST refusal does** (api-contract-guard). Predates TAS-507.
+- **At 282px the request-id line splits the uuid over two rows and overflows by ≈4px** (art-director 3): the
+  existing `RequestId` recipe; case 2 now shows it on the mock too.
+- **No test covers «deleting a company keeps the profile»** (release-reviewer); true by construction on the mock.
+- **S1 shares by reference** (api-contract-guard residual): a later `this.users = …`, `this.avatars = …` or
+  `this.avatarObjects = …` in either store silently forks the profile again; the S1 unit test only covers rename
+  and photo. Keep in mind on TAS-503/508/509 rebases.
+- **`e2e/companies-profile.spec.ts` hard-codes Northwind's «201.6 KB used · 100 MB allowed»**: a branch that changes
+  Northwind's seeded attachments or the Free limit must update it.
+- **The row rewrite after a refused confirm checks `["me"]`'s id, not the uploader's** (release-reviewer re-verdict 1):
+  A signs out and B signs in while A's confirm is out; the re-read answers B, the outcome reads «saved» against A's
+  snapshot, and B's face goes onto A's rows in B's cache until the next read. Add `profile.id === user?.id` beside
+  `written` in `useOwnPhoto.ts`. Practically unreachable; was worse before TAS-507's row gate.
+- **Stale comments after the #151 merge:** `MockTaskaApi.ts` above `overrideAccountStatus` (~4501) and `addCompaniesAccount`
+  (~4524) read as if each company store calls them; only the `MockTenantServer` constructor does since TAS-507 shares
+  one profile. The `adoptAccount` / `overrideAccountEmail` / `tombstoneAccount` loops in `tenantStore()` are idempotent on
+  shared rows and could go (release-reviewer N2, frontend-builder).
+- **Companies mock: an admin's status change in one company changes the shared row in every company** (`MockTaskaApi.ts`
+  ~8663) since TAS-507's one profile. Mock only (release-reviewer N3, #151 merge).
