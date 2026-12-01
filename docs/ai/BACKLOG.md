@@ -5405,3 +5405,7 @@ into the fix round.
 - **The six-link company strip is 652 wide** (owner with Billing, Export, Activity — measured 2026-12-01, §5.10); at 320
   a current Activity pushes General off the left edge. Accepted by §5.8's strip rule; revisit if a seventh section
   (TAS-506) lands.
+- **Three sign-out paths from main forget `forgetFreeUsed()` but not TAS-515's subscription intents:**
+  `AccountDeletedScreen.tsx` ~51, `JoinCompanyScreen.tsx` ~222 (`signOutHere`), `ResetPasswordScreen.tsx` ~83. The intents
+  are in memory, keyed by account and filtered by session, so nothing leaks — they live until a reload. Call
+  `forgetSubscriptionIntents()` beside `forgetFreeUsed()` there (release-reviewer N1, #135 merge, 2026-12-01).
