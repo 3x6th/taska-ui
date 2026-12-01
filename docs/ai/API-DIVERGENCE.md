@@ -2840,8 +2840,8 @@ Everything below is the entry as it stood, in the past tense.
   (TAS-514). An answer about another company, invoice or checkout is a failed read (`ForeignCompanyAnswerError`).
   Only `https:` redirect addresses are followed (the mock's own origin too). Billing is owner only in the UI although
   `listInvoices` is `OWNER_OR_ADMIN_READ`.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `mockCompanies.ts`, `taska.mockServer.v6` —
-  every mock session is signed out once): Umbrella's seeded RENEWAL is OPEN at €20, issued a day before the seed and
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `mockCompanies.ts`, `taska.mockServer.v12` since the
+  2026-12-01 merge train — v6 on its own branch; every mock session is signed out once): Umbrella's seeded RENEWAL is OPEN at €20, issued a day before the seed and
   due 7 days after its paid-through (earlier than a real 7-day lead would issue it); a checkout lives 30 min;
   settlement is two steps, SUCCEEDED then PAID after 2.5 s; the late 3-D Secure success comes after 20 s; «Bank
   doesn't answer» stays UNKNOWN until the `resolveCheckout` hook; checkout off is the `checkoutOff` hook (503

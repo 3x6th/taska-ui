@@ -4962,7 +4962,7 @@ Rulings in `docs/ai/reviews/TAS-513-*.md` (git-ignored); the divergence entries 
 - **Records that reached the provider accumulate until sign-out** when their invoices are never read again: the
   return screen's «several» list grows, and `/billing/cancel` marks only the newest. They close on an invoice read as
   PAID/EXPIRED/VOID and on the company opening; A54 removes the guesswork (api-contract-guard).
-- **Voice in two §4.41 lines** (art-director, optional): «We’re confirming this payment with the bank.» →
+- **Voice in two §4.52 lines** (Billing — §4.41 on its branch; art-director, optional): «We’re confirming this payment with the bank.» →
   «Taska is confirming…», «We can’t find a payment…» → «Taska can’t find…». Kept as built in TAS-513.
 - **The list does not re-read while a row reads `confirming`**: only the invoice page polls; the row updates on the
   next visit or reload (release-reviewer, by design until A57 + A58 give the list one read).
@@ -5366,3 +5366,8 @@ into the fix round.
   shared rows and could go (release-reviewer N2, frontend-builder).
 - **Companies mock: an admin's status change in one company changes the shared row in every company** (`MockTaskaApi.ts`
   ~8663) since TAS-507's one profile. Mock only (release-reviewer N3, #151 merge).
+- **Billing's empty list says it twice:** «Invoices 0» above «No invoices yet.» — drop the count at zero (only the heading,
+  as in the loading state). Taste note, §4.52 does not exclude zero (art-director, #134 merge, 2026-12-01).
+- **The six-link company strip is 652 wide** (owner with Billing, Export, Activity — measured 2026-12-01, §5.10); at 320
+  a current Activity pushes General off the left edge. Accepted by §5.8's strip rule; revisit if a seventh section
+  (TAS-506) lands.
