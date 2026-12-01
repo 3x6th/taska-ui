@@ -2805,8 +2805,8 @@ Everything below is the entry as it stood, in the past tense.
   (`api-gateway/src/main/resources/application.yml:79`). Still so for `export.*` at `d2d9a55d`: TAS-542 added only
   `pat.create` to the company answer (`TenantCapabilities.companyActions()`, the gateway's `known` set) and
   `disabledFlags` to the capability.
-- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, still `taska.mockServer.v5` — the export store is
-  additive and absent reads as empty; v6–v9 are taken by TAS-524 / 513 / 515 / 514 / 516 with other shapes):
+- **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, on TAS-524's `taska.mockServer.v6` since the 2026-12-01 merge train —
+  Export bumps nothing: the export store is additive and absent reads as empty; a v6 record missing a required store reseeds):
   - Order for all three: session (401), WEB_GLOBAL 400 `TENANT_REQUIRED`, `refuseNext`, a non-UUID id 400, another
     company 403 `TENANT_MISMATCH`, missing or DELETED 404 `TENANT_NOT_FOUND`, PROVISIONING or closed 409 `INVALID_STATE`
     (outside get/download's listed answers), caller ACTIVE 403 `MEMBERSHIP_INACTIVE`; then create — content gate,

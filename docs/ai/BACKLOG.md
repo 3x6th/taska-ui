@@ -5056,3 +5056,7 @@ also on [TAS-497](https://jira.ozero.dev/browse/TAS-497) (15122); API-DIVERGENCE
     heading bump); it ends on the h1 as §4.46 says, a screen reader may briefly start on the status line (frontend-builder,
     fix round 3); confirmed by art-director (`focusin`: status line, then h1). Smallest fix: `retry()` sets a ref while its
     read is out and `setPhase` skips the read-refusal clause while it is set.
+- **The company strip's current pill stops flush at the viewport edge** when scrolled into view (Activity at 390 and 320,
+  Export at 320), its rounded corner touching the screen edge — as §5.10 already accepted for Activity alone.
+  `scroll-padding-inline: 12px` on the strip (its own inner padding) would leave a 12px gap. Optional (art-director note 1
+  on the #150 merge, 2026-12-01). With Billing the strip reaches 652 at 320.
