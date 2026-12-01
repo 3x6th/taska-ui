@@ -145,6 +145,10 @@ function fakeTransport() {
       id: exportId, tenantId, state: "READY", createdAt: "2026-11-20T21:04:00Z", expiresAt: "2026-11-21T21:04:02Z", sizeBytes: "1234",
     })),
     downloadTenantExport: vi.fn<B2bTransport["downloadTenantExport"]>(async () => new Blob(["PK"], { type: "application/zip" })),
+    // TAS-524.
+    listTenantActivity: vi.fn<B2bTransport["listTenantActivity"]>(async (_bearer, tenantId) => ({
+      items: [{ id: "record-1", tenantId, createdAt: "2026-11-05T10:00:00Z", actor: { userId: USER, platformAdmin: false }, kind: "TENANT_PAUSED", target: { type: "TENANT", id: tenantId }, outcome: "SUCCEEDED" }],
+    })),
   };
 }
 

@@ -11,7 +11,8 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  * The companies mock's work export (TAS-505, api-contract-guard ruling 9,
  * docs/ai/API-DIVERGENCE.md «TAS-505»): the order of checks, the receipts,
  * the platform's flag, the content gate, the access, the lifecycle clock and
- * the archive itself — and the store staying on `taska.mockServer.v5`.
+ * the archive itself — and the store staying on `taska.mockServer.v6`
+ * (TAS-524's key; Export bumps nothing).
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
@@ -81,8 +82,8 @@ describe("the routes", () => {
     await expect(api.downloadTenantExport(NW, NO_SUCH)).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("stays on taska.mockServer.v5: a v5 record from before TAS-505 reads its exports as none, and takes one", async () => {
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v5");
+  it("stays on taska.mockServer.v6: a v6 record from before TAS-505 reads its exports as none, and takes one", async () => {
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v6");
     const { api, local } = await inCompany("anna@example.com", NW);
     edit(local, (state) => {
       delete (state as Record<string, unknown>).exports;
@@ -91,7 +92,7 @@ describe("the routes", () => {
     const made = await api.createTenantExport(NW, { includeAttachments: false }, key());
     expect(made).toMatchObject({ tenantId: NW, state: "QUEUED" });
     expect(storedExports(local)).toHaveLength(1);
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(5);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(6);
   });
 });
 

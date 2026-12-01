@@ -1,7 +1,7 @@
 # Vendored snapshot of the API Gateway contract.
 # Source: https://github.com/VladislavYurin/taska-backend/blob/develop/api-gateway/src/main/resources/static/openapi.yml
-# Backend commit: a0499412 (develop, 2026-11-18)
-# Fetched: 2026-11-20
+# Backend commit: d2d9a55d (develop, 2026-11-25)
+# Fetched: 2026-11-30
 #
 # The backend repository is the single source of truth for this contract.
 # This copy exists so read-only reviewers without network access can audit
@@ -19,6 +19,12 @@ info:
     Авторитетный контракт API — этот документ /openapi.yml.
     /v3/api-docs публикует тот же контракт в JSON; совпадение проверяется в CI.
     /v3/api-docs/generated — справочная модель springdoc из Java-аннотаций.
+    Включение taska.rpc.context.enabled не меняет code, HTTP-статус и details.reason
+    существующих REST-операций. Доменный код при наличии дополнительно доступен в details.code.
+    Маршруты компаний (/tenants, /admin/tenants), сессий компаний, tenant-tokens и
+    tenant-oauth-consents используют Problem (application/problem+json) в доверенном режиме.
+    Ошибки VERSION_CONFLICT и IDEMPOTENCY_CONFLICT архивирования/восстановления проекта
+    сохраняют опубликованные статусы 412/428 и 409 соответственно.
 
 servers:
   - url: /
@@ -76,7 +82,7 @@ paths:
       x-pat-scope: session
       operationId: listConnectedApps
       summary: Подключённые OAuth-приложения
-      description: Только JWT-сессия. Одна строка на приложение по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
+      description: Только JWT-сессия. Одна строка на приложение по активным grants; scopes объединены и отсортированы. Порядок connectedAt desc, appId desc, tenantId nulls first. OAuth выключен — available false и пустой items. lastUsedAt — последняя выдача access token (код или refresh), точность 10 минут. Ответ не кэшируется.
       tags: [connected-apps]
       security: [{bearerAuth: []}]
       responses:
@@ -109,6 +115,11 @@ paths:
         - name: appId
           in: path
           required: true
+          schema: {type: string, format: uuid}
+        - name: tenantId
+          in: query
+          required: false
+          description: Отозвать только подключение этой компании; без параметра — во всех компаниях.
           schema: {type: string, format: uuid}
       responses:
         '204':
@@ -2762,6 +2773,13 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Ключ повтора нативной загрузки. Повтор использует тот же ключ и неизменное тело; иначе конфликт. Без заголовка используется X-Request-Id, который клиент обязан сохранить и передать при повторе. Новый X-Request-Id означает новую загрузку.
+          schema:
+            type: string
+            maxLength: 128
       requestBody:
         required: true
         content:
@@ -2786,6 +2804,34 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+        '422':
+          description: В доверенном режиме used bytes и reservations исчерпали STORAGE_BYTES; code=QUOTA_EXCEEDED, details содержит quota.kind, quota.used, quota.reserved и quota.limit.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+
+        '503':
+          description: В доверенном режиме dependency UNAVAILABLE или DEADLINE_EXCEEDED возвращает DEPENDENCY_UNAVAILABLE без внутренней диагностики. Повторить исходный Idempotency-Key (либо X-Request-Id) и неизменное тело; timeout не подтверждает отсутствие reservation. Legacy-профиль сохраняет JSON UNAVAILABLE.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-RequestId-Header'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
+        '504':
+          description: Legacy-профиль сохраняет прежний ответ DEADLINE_EXCEEDED; в доверенном режиме dependency deadline возвращает 503.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestErrorResponse'
 
   /api/v1/projects/{projectId}/issues/{issueId}/attachments/confirm:
     post:
@@ -2834,10 +2880,135 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/projects/{projectId}/issues/{issueId}/attachments/{attachmentId}/content:
+    get:
+      x-pat-scope: read
+      operationId: readAttachmentContent
+      summary: Авторизованное чтение закреплённой версии вложения (native)
+      description: Повторная проверка доступа во время потока. Требуется Bearer; S3 URL не выдаётся. Ответ private, no-store.
+      tags: [ attachment-content ]
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: issueId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Range
+          in: header
+          description: Одиночный диапазон bytes=start-end, bytes=start- либо bytes=-suffix. Несколько диапазонов не поддерживаются.
+          schema: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: Содержимое файла (HEAD возвращает только заголовки)
+          headers:
+            Accept-Ranges:
+              schema: { type: string, enum: [ bytes ] }
+            Content-Length:
+              schema: { type: integer, format: int64 }
+            Content-Disposition:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '206':
+          description: Запрошенный диапазон (HEAD возвращает только заголовки)
+          headers:
+            Content-Range:
+              schema: { type: string }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '416':
+          description: Недопустимый диапазон; проверяется после авторизации
+          headers:
+            Content-Range:
+              schema: { type: string }
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    head:
+      x-pat-scope: read
+      operationId: headAttachmentContent
+      summary: Авторизованное чтение закреплённой версии вложения (native)
+      description: Повторная проверка доступа во время потока. Требуется Bearer; S3 URL не выдаётся. Ответ private, no-store.
+      tags: [ attachment-content ]
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: issueId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Range
+          in: header
+          description: Одиночный диапазон bytes=start-end, bytes=start- либо bytes=-suffix. Несколько диапазонов не поддерживаются.
+          schema: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: Содержимое файла (HEAD возвращает только заголовки)
+          headers:
+            Accept-Ranges:
+              schema: { type: string, enum: [ bytes ] }
+            Content-Length:
+              schema: { type: integer, format: int64 }
+            Content-Disposition:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '206':
+          description: Запрошенный диапазон (HEAD возвращает только заголовки)
+          headers:
+            Content-Range:
+              schema: { type: string }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '416':
+          description: Недопустимый диапазон; проверяется после авторизации
+          headers:
+            Content-Range:
+              schema: { type: string }
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/v1/projects/{projectId}/issues/{issueId}/attachments/{attachmentId}/download-url:
     get:
       x-pat-scope: read
-      summary: Получение Presigned URL для скачивания файла
+      summary: Получение пути для скачивания файла
+      description: Native возвращает относительный authenticated gateway path; legacy возвращает presigned URL. Для native GET/HEAD нужен Bearer и текущий ACL.
       operationId: getAttachmentDownloadUrl
       tags:
         - attachments
@@ -2909,7 +3080,7 @@ paths:
             format: uuid
       responses:
         '204':
-          description: Вложение успешно удалено
+          description: Удаление принято и вложение скрыто. Native очистка S3 выполняется повторяемо; bytes освобождаются только после подтверждённой очистки.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-RequestId-Header'
@@ -4657,7 +4828,7 @@ paths:
           description: Идентификатор пользователя, чей аватар запрашивается
       responses:
         '200':
-          description: Presigned URL для скачивания успешно сгенерирован
+          description: Native authenticated gateway path или legacy presigned URL успешно сгенерирован
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-RequestId-Header'
@@ -5079,6 +5250,36 @@ paths:
         default:
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/account/tenant-tokens:
+    post:
+      operationId: createTenantPersonalToken
+      tags: [tenant-personal-token]
+      x-pat-scope: session
+      summary: Выпустить PAT для одной компании
+      description: >-
+        Только WEB_TENANT сессия той же компании. Idempotency-Key — канонический UUID.
+        Повтор в течение 60 секунд возвращает тот же секрет после текущей авторизации;
+        поздний повтор или отозванный токен даёт 409. Ответы не кэшируются.
+        Просмотр метаданных и отзыв — GET /users/me/access-tokens и DELETE /users/me/access-tokens/{tokenId}.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TenantPersonalTokenRequestDto'}
+      responses:
+        '201':
+          description: Токен выпущен; секрет доступен в пределах окна идемпотентности.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TenantPersonalTokenCreatedDto'}
+        default: {$ref: '#/components/responses/ErrorResponse'}
+
   /api/v1/tenants:
     get:
       operationId: listTenants
@@ -5394,12 +5595,15 @@ components:
 
   responses:
     ErrorResponse:
-      description: Единая схема ошибки гейтвея
+      description: Единая схема ошибки гейтвея; формат и коды определяет контракт операции.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-RequestId-Header'
       content:
         application/json:
+          schema:
+            $ref: '#/components/schemas/RestErrorResponse'
+        application/problem+json:
           schema:
             $ref: '#/components/schemas/RestErrorResponse'
 
@@ -5709,6 +5913,10 @@ components:
       additionalProperties: false
       required: [action, allowed, denialCodes, restrictions]
       properties:
+        disabledFlags:
+          type: array
+          description: Ключи выключенных флагов, объясняющие CAPABILITY_DISABLED для pat.create.
+          items: {type: string}
         action:
           $ref: '#/components/schemas/CapabilityAction'
         allowed: {type: boolean}
@@ -5758,6 +5966,7 @@ components:
       type: object
       required: [appId, name, host, scopes, connectedAt, lastUsedAt, expiresAt]
       properties:
+        tenantId: {type: string, format: uuid, nullable: true, description: 'Компания токена/подключения; отсутствует у прежних без компании.'}
         appId: {type: string, format: uuid}
         name: {type: string}
         host: {type: string, description: 'Host адреса возврата клиента; при нескольких — лексикографически первого URI.'}
@@ -5770,6 +5979,96 @@ components:
         connectedAt: {type: string, format: date-time, description: 'Минимум времени выдачи authorization code активных grants.'}
         lastUsedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
+    TenantPersonalTokenRequestDto:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scopes:
+          description: write включает read; сервис сохраняет и возвращает канонический набор read,write.
+          type: array
+          items:
+            type: string
+            enum:
+            - read
+            - write
+          maxItems: 2
+          minItems: 1
+          uniqueItems: true
+        expiresInDays:
+          type: integer
+          minimum: 1
+          maximum: 90
+      required:
+      - tenantId
+      - name
+      - scopes
+      - expiresInDays
+    TenantPersonalTokenDto:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+            - read
+            - write
+          maxItems: 2
+          minItems: 1
+          uniqueItems: true
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        tokenPrefix:
+          type: string
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+        revoked:
+          type: boolean
+      required:
+      - id
+      - tenantId
+      - name
+      - scopes
+      - createdAt
+      - expiresAt
+      - revoked
+    TenantPersonalTokenCreatedDto:
+      type: object
+      additionalProperties: false
+      properties:
+        metadata:
+          $ref: '#/components/schemas/TenantPersonalTokenDto'
+        secret:
+          type: string
+          minLength: 32
+          maxLength: 512
+      required:
+      - metadata
+      - secret
     PersonalAccessTokenScopeDto:
       type: string
       enum: [read, write]
@@ -5799,6 +6098,7 @@ components:
       type: object
       required: [id, name, tokenPrefix, scopes, createdAt, expiresAt]
       properties:
+        tenantId: {type: string, format: uuid, nullable: true, description: 'Компания токена/подключения; отсутствует у прежних без компании.'}
         id: {type: string, format: uuid}
         name: {type: string}
         tokenPrefix:
@@ -8160,8 +8460,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-          maximum: 2097152
-          description: Размер файла в байтах (максимум 2 МБ)
+          description: Размер файла в байтах; допустимый размер проверяется по актуальной версии тарифа.
 
     CreateAttachmentUploadUrlResponseDto:
       type: object
@@ -8503,14 +8802,14 @@ components:
 
         downloadUrl:
           type: string
-          description: Presigned URL для скачивания аватара
+          description: Native authenticated gateway path или legacy presigned URL аватара
 
     GetAvatarDownloadUrlResponseDto:
       type: object
       properties:
         url:
           type: string
-          description: Presigned URL для скачивания аватара (отсутствует, если у пользователя нет аватара)
+          description: Native authenticated gateway path или legacy presigned URL аватара (отсутствует, если у пользователя нет аватара)
           example: "https://s3.example.com/bucket/path?X-Amz-Algorithm=..."
           nullable: true
 

@@ -65,7 +65,7 @@ import {
   B2B_TENANCY,
   LEGACY_TENANCY,
 } from "../TaskaApi";
-import { attachmentRefusal } from "../attachments";
+import { attachmentRefusal, attachmentRefusalKind } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
 import {
@@ -126,6 +126,7 @@ import type {
   QuotaSnapshot,
 } from "../tenantMembers";
 import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
+import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
 import type {
   AccessToken,
@@ -1026,8 +1027,9 @@ export class ApiError extends Error {
     public readonly details: ErrorDetails | null = null,
     /**
      * `Problem.reasons` (B2B blueprint, TAS-500): the restrictions behind a
-     * `READ_ONLY` or `CAPABILITY_DISABLED`, as they came. Empty for every
-     * answer that is not a `Problem` — every answer the stand serves.
+     * `READ_ONLY` or `CAPABILITY_DISABLED`, as they came. Empty for an
+     * answer that is not a `Problem`; the gateway's classic path fills it with
+     * at most one value, `details.reason` (backend TAS-316).
      */
     public readonly reasons: readonly string[] = [],
     /** `Problem.violations`, the fields a `VALIDATION_FAILED` refused. Empty otherwise. */
@@ -1618,6 +1620,15 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("downloadTenantExport").downloadTenantExport(tenantId, exportId, options);
   }
 
+  /**
+   * TAS-524: the company's log — a route proposed on TAS-523, not in the
+   * blueprint; the session layer sends it with the tab's company session, for
+   * that company only. Today's build: no request.
+   */
+  async listTenantActivity(tenantId: string, params: ListTenantActivityParams = {}): Promise<CompanyActivityPage> {
+    return this.companies("listTenantActivity").listTenantActivity(tenantId, params);
+  }
+
   /** The session layer, or the refusal today's build gives a company operation — without a request. */
   private companies(operation: string): WebSessionClient {
     if (this.web === null) throw new TenancyUnavailableError(operation);
@@ -1625,10 +1636,10 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   /**
-   * The blueprint's five session routes (`docs/contract/b2b/b2b-openapi.yaml`
-   * at develop `758f8fc6`), sent bare: the session layer chooses each one's
-   * credential and decides what a refusal means, and the answers are narrowed
-   * there, once for both implementations.
+   * The blueprint's routes (`docs/contract/b2b/b2b-openapi.yaml` at develop
+   * `a0499412`; which of them the gateway has: src/api/tenants.ts), sent bare:
+   * the session layer chooses each one's credential and decides what a refusal
+   * means, and the answers are narrowed there, once for both implementations.
    */
   private b2bTransport(): B2bTransport {
     const send = async (path: string, options: RequestOptions, bearer: string | null, signal?: AbortSignal) =>
@@ -1784,6 +1795,10 @@ export class RestTaskaApi implements TaskaApi {
         send(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}`, {}, bearer, signal),
       downloadTenantExport: (bearer, tenantId, exportId, signal, onProgress) =>
         this.transmitBinary(`${tenantPath(tenantId)}/exports/${this.segment(exportId)}/content`, bearer, signal, onProgress),
+      // TAS-524 — proposed on TAS-523: `limit`, `actorUserId`, `kind` repeated
+      // (sorted, de-duplicated), `cursor`, in that order.
+      listTenantActivity: (bearer, tenantId, params, signal) =>
+        send(`${tenantPath(tenantId)}/activity${this.query(activitySearch(params))}`, {}, bearer, signal),
     };
   }
 
@@ -4949,25 +4964,35 @@ function refusePlanningFields(input: PlanningFieldsInput): void {
 
 /**
  * The file refusals from src/api/attachments.ts, thrown as the gateway's own
- * answer so a file stopped here is indistinguishable from one stopped there.
- * All three arms share that answer: **400** `INVALID_ARGUMENT` (read at
- * `develop` `1cfe4d79f074`).
+ * answer on the classic profile — the one the stand runs — so a file stopped
+ * here is indistinguishable from one stopped there. Each arm has its own
+ * chain, read in the code at `develop` `d2d9a55d`, not measured:
  *
- * - **disallowed type** — reaches `S3StorageClient.validateFileParams`, which
- *   raises `DomainStatus.INVALID_ARGUMENT`. `RestErrorMapper` maps that to
- *   **400** and `GatewayErrorHandler` writes the gRPC code's own name into
- *   `code` (read at PR #147's head `f53dca38`).
- * - **empty file** and **over-size** — never reach issue-service at all.
- *   `sizeBytes` carries `minimum: 1` and `maximum: 2097152` in the contract,
- *   and the gateway generates its interfaces with `useValidation`, so `@Min(1)`
- *   or `@Max(2097152)` fails first and `GatewayValidationExceptionHandler`
- *   answers **400** `INVALID_ARGUMENT` with its fixed
- *   `"Invalid request parameters"`. This throws `validateFileParams`'s sentence
- *   for both instead, which is the one part of the gateway's answer it does not
- *   reproduce — nobody reads it: the panel refuses both in its own words before
- *   this is reached.
+ * - **disallowed type** — passes the gateway and reaches
+ *   `S3StorageClient.validateFileParams` in issue-service, which raises
+ *   `DomainStatus.INVALID_ARGUMENT` with `"Content type not allowed: …"`.
+ *   `RestErrorMapper` maps that to **400** and `GatewayErrorHandler` writes the
+ *   status's own name into `code`, so **400** `INVALID_ARGUMENT`.
+ * - **empty file** — never reaches issue-service. `sizeBytes` carries
+ *   `minimum: 1` in the contract and the gateway generates its interfaces with
+ *   `useValidation`, so `@Min(1)` fails first and
+ *   `GatewayValidationExceptionHandler` answers **400** `INVALID_ARGUMENT` with
+ *   its fixed `"Invalid request parameters"`. This throws `validateFileParams`'s
+ *   sentence instead, which is the one part of the gateway's answer it does not
+ *   reproduce.
+ * - **over-size** — **400** `OUT_OF_RANGE` from issue-service since
+ *   `d2d9a55d`. TAS-365 (`e7b85fe0`) removed `maximum: 2097152` from the
+ *   contract, so the gateway no longer refuses the size, and
+ *   `validateFileParams` does — `"File size N bytes exceeds maximum allowed
+ *   size of 2097152 bytes"`, which is `attachmentSizeRefusalMessage` word for
+ *   word — while `AttachmentServiceImpl.createUploadUrl` assembles its chain,
+ *   before the issue lookup and the role check. `RestErrorMapper` maps
+ *   `OUT_OF_RANGE` to **400**. Between backend PR #147 and `d2d9a55d` the
+ *   gateway's generated `@Max(2097152)` refused it first, as **400**
+ *   `INVALID_ARGUMENT` "Invalid request parameters", and this threw
+ *   `INVALID_ARGUMENT` to match.
  *
- * The ceiling used to be the odd one out here, synthesised as a **500** that no
+ * The ceiling was once synthesised here as a **500** that no
  * gateway ever answered. It was a reading of backend PR #147's older head
  * `f53dca38`, where the DTO stated no `maximum`, so an over-size file reached
  * `validateFileParams` and was refused `OUT_OF_RANGE` — which `RestErrorMapper`
@@ -4976,20 +5001,27 @@ function refusePlanningFields(input: PlanningFieldsInput): void {
  * (`OUT_OF_RANGE` → 400), which removed the 500 before any gateway served these
  * routes. This repository re-pinned that head on 2026-09-12 and updated the
  * YAML half — the extract gained the `maximum` — but missed the Java half, and
- * kept synthesising the 500 until TAS-224 caught it. The leg-3 re-measure still
- * refuses an oversized object with `OUT_OF_RANGE`, on 400.
+ * kept synthesising the 500 until TAS-224 caught it. `d2d9a55d` puts the
+ * over-size request back on `f53dca38`'s chain, with the row in place this
+ * time, so it answers 400. The leg-3 re-measure still refuses an oversized
+ * object with `OUT_OF_RANGE`, on 400.
  *
- * Nothing reads the status that changed: the panel takes
- * `apiErrorFacts(error).message`, and the only `status >= 500` readers in this
- * build are `userWriteFailure` (src/screens/admin/users.ts) and `AdminError`
- * (src/screens/admin/), which no attachment failure reaches.
+ * Nothing reads the code or the status of any of these, the size arm's change
+ * from `INVALID_ARGUMENT` to `OUT_OF_RANGE` included: the panel refuses all
+ * three arms in its own words through `attachmentRefusalKind` before it asks
+ * for leg 1, so it never meets this throw, and for a refusal the gateway does
+ * send it prints `apiErrorFacts(error).message`. The code readers on its leg-1
+ * path — `rereadContextAfterRefusal`, `writeRefusalText`, `quotaRefusalText`
+ * and `refreshAfterRefusal` — read neither `INVALID_ARGUMENT` nor
+ * `OUT_OF_RANGE`.
  */
 function refuseAttachment(input: CreateAttachmentUploadUrlInput): void {
   const refusal = attachmentRefusal(input);
   if (!refusal) return;
-  // One code for all three arms, as `MockTaskaStore.createAttachmentUploadUrl`
+  // The code each arm meets on classic, as `MockTaskaStore.createAttachmentUploadUrl`
   // throws it, so the two implementations answer the same file the same way.
-  throw new ApiError(refusal, "INVALID_ARGUMENT", 400);
+  const code = attachmentRefusalKind(input) === "size" ? "OUT_OF_RANGE" : "INVALID_ARGUMENT";
+  throw new ApiError(refusal, code, 400);
 }
 
 /**

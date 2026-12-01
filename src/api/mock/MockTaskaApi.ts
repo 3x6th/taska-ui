@@ -93,12 +93,14 @@ import type {
   MembershipPage,
   QuotaSnapshot,
 } from "../tenantMembers";
+import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
 import {
   ATTACHMENT_BUCKET,
   ATTACHMENT_MAX_SIZE_BYTES,
   ATTACHMENT_PRESIGNED_TTL_MS,
   ATTACHMENT_STORE_ORIGIN,
   attachmentRefusal,
+  attachmentRefusalKind,
   attachmentSizeRefusalMessage,
 } from "../attachments";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
@@ -7046,22 +7048,27 @@ export class MockTaskaStore {
    *
    * **The file is judged before the role, and that is the server's order even
    * though the source reads the other way round.** `createUploadUrl` is
-   * `checkUserHasRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`,
-   * and `Mono.then(Mono other)` evaluates its argument **at assembly** — while
-   * the chain is still being built, before anything subscribes. `S3StorageClient`
-   * calls `validateFileParams` synchronously at the top of
+   * `checkUserHasWriteRoleForIssue(...).then(storageClient.createPresignedUploadUrl(...))`
+   * (`AttachmentServiceImpl.java:46` at `d2d9a55d`), and `Mono.then(Mono other)`
+   * evaluates its argument **at assembly** — while the chain is still being
+   * built, before anything subscribes. `S3StorageClient` calls
+   * `validateFileParams` synchronously at the top of
    * `createPresignedUploadUrl`, before it returns a `Mono` at all, so the
    * `DomainException` escapes into the enclosing `flatMap` in
    * `GrpcAttachmentService` and becomes the answer; the role check never
-   * subscribes. Verified against backend `f53dca38`.
+   * subscribes. Verified against backend `f53dca38` and unchanged on the
+   * legacy path at `d2d9a55d`; only the names have moved since PR #147 merged
+   * (`0bfced0b`), when the chain started at `checkUserHasRoleForIssue` — now
+   * the read-side helper — and the issue was looked up by
+   * `findActiveIssueProjectId`.
    *
    * So leg 1's real order is: field validation (the `Mono.zip` of
    * `GrpcRequestValidators` — 400), then the file (400), then the issue
-   * (404, `findActiveIssueProjectId`), then the role (403,
-   * `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
+   * (404, `findActiveIssue`), then the role (403, `ProjectRoleChecker`). `RestTaskaApi.createAttachmentUploadUrl` already
    * refuses the file before it sends anything, so this ordering is what keeps
-   * the two answering the same code to the same input rather than `rest`
-   * saying `INVALID_ARGUMENT` where `mock` said `PERMISSION_DENIED`.
+   * the two answering the same code to the same input, rather than `rest`
+   * refusing the file — `INVALID_ARGUMENT` or `OUT_OF_RANGE` — where `mock`
+   * said `PERMISSION_DENIED`.
    *
    * **Leg 3 is genuinely the other way round** and `confirmAttachmentUpload`
    * below is right to check the role first: `confirmUpload` passes no
@@ -7084,19 +7091,24 @@ export class MockTaskaStore {
   ): AttachmentUploadTicket {
     const refusal = attachmentRefusal(input);
     if (refusal) {
-      // One code for all three, as the gateway answers this leg: an unusable
-      // type is INVALID_ARGUMENT from issue-service, and the empty file and the
-      // ceiling are INVALID_ARGUMENT from the gateway's own bean validation
-      // (`minimum: 1`, `maximum: 2097152`), before issue-service is asked. This
-      // store threw OUT_OF_RANGE for the ceiling until TAS-224, from a reading
-      // of backend PR #147's older head `f53dca38`; the head moved to `deeedbf`
+      // The code each arm meets on classic, read in the code at `d2d9a55d`:
+      // an unusable type is INVALID_ARGUMENT from issue-service's
+      // `validateFileParams`; the empty file is INVALID_ARGUMENT from the
+      // gateway's own bean validation (`minimum: 1`, "Invalid request
+      // parameters"), before issue-service is asked; and the ceiling is
+      // OUT_OF_RANGE from `validateFileParams`, in `attachmentSizeRefusalMessage`'s
+      // words, since TAS-365 (`e7b85fe0`) took `maximum: 2097152` out of the
+      // contract and with it the gateway's `@Max`. Between backend PR #147 and
+      // `d2d9a55d` that `@Max` refused the ceiling first as INVALID_ARGUMENT,
+      // and this store threw that. Before TAS-224 it threw OUT_OF_RANGE, from a
+      // reading of PR #147's older head `f53dca38`; the head moved to `deeedbf`
       // (2026-09-09) with the `maximum` and `RestErrorMapper`'s OUT_OF_RANGE row
       // before any gateway served this route, and the 2026-09-12 re-pin updated
       // the YAML half but missed the Java half. `MockApiError` carries no
       // status, so the code is the whole of what this side can express;
       // `refuseAttachment` in RestTaskaApi.ts carries the status and states the
       // chain. Leg 3's re-measure below is still OUT_OF_RANGE.
-      throw new MockApiError("INVALID_ARGUMENT", refusal);
+      throw new MockApiError(attachmentRefusalKind(input) === "size" ? "OUT_OF_RANGE" : "INVALID_ARGUMENT", refusal);
     }
     const issue = this.findIssue(projectId, issueId);
     this.refuseArchivedWrite(projectId);
@@ -9287,7 +9299,8 @@ export class MockTaskaStore {
   /**
    * `upload-attachment-roles: ADMIN,MEMBER`, checked on both legs that reach
    * the gateway — `createUploadUrl` and `confirmUpload` each open with their
-   * own `checkUserHasRoleForIssue` against that same set.
+   * own `checkUserHasWriteRoleForIssue` against that same set (lines 46 and 61
+   * of `AttachmentServiceImpl.java` at `d2d9a55d`).
    *
    * Nothing in the UI can reach either leg as a VIEWER, because the picker is
    * hidden. That is exactly why the mock enforces it: a hidden control is a
@@ -9928,6 +9941,11 @@ export class MockTaskaApi implements TaskaApi {
 
   async downloadTenantExport(_tenantId: string, _exportId: string, _options?: DownloadExportOptions): Promise<Blob> {
     throw new TenancyUnavailableError("downloadTenantExport");
+  }
+
+  /** TAS-524: the company's log — the companies build only; today's build refuses it without a request. */
+  async listTenantActivity(_tenantId: string, _params?: ListTenantActivityParams): Promise<CompanyActivityPage> {
+    throw new TenancyUnavailableError("listTenantActivity");
   }
 
   async getMeta(): Promise<EnumDictionaries> {
