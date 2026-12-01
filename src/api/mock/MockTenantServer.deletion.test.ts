@@ -65,11 +65,11 @@ async function deletionCode(api: TaskaApi, local: MemoryStorage) {
 }
 
 describe("the three routes", () => {
-  it("are the session layer's, and the server's record is v13 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts", () => {
+  it("are the session layer's, and the server's record is v14 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts, v14 for TAS-514's bank receipts and refunds", () => {
     for (const name of ["getAccountDeletionPrerequisites", "createAccountDeletionChallenge", "deleteAccount"] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v13");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v14");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
   });
 });
@@ -93,9 +93,10 @@ describe("the prerequisites (§4: owners in any lifecycle but DELETED, the only 
     const { open } = browser();
     const api = await signedIn(open(), "tom@example.com");
     const answer = await api.getAccountDeletionPrerequisites();
-    expect(answer.ownedTenantIds).toEqual([ids.umbrella, ids.massive, ids.stark, ids.wayne]);
+    // TAS-514's Cyberdyne Systems (created 40 days before the seed) is Tom's too, with Priya its second admin.
+    expect(answer.ownedTenantIds).toEqual([ids.umbrella, ids.massive, ids.cyberdyne, ids.stark, ids.wayne]);
     expect(answer.lastAdminTenantIds).toEqual([ids.massive, ids.stark, ids.wayne]);
-    expect([answer.ownedTenantCount, answer.lastAdminTenantCount, answer.allowed]).toEqual(["4", "3", false]);
+    expect([answer.ownedTenantCount, answer.lastAdminTenantCount, answer.allowed]).toEqual(["5", "3", false]);
   });
 
   it("Sofia's deleted Vandelay does not count; Nina, in no company, and Dana, a plain member, may delete", async () => {

@@ -122,6 +122,11 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getInvoice: "session",
   createCheckout: "session",
   getCheckout: "session",
+  // TAS-514: the document and the refunds (the owner's) and the durations
+  // (every member's), with the tab's company session, as for the REST leg.
+  getInvoiceDocument: "session",
+  listRefunds: "session",
+  getTenantCapabilities: "session",
   // TAS-528: the project's issue counter, with the tab's company session,
   // picked by the session layer as for the REST leg.
   getProjectTaskQuota: "session",
@@ -304,6 +309,9 @@ type SessionMethods = Pick<
   | "getInvoice"
   | "createCheckout"
   | "getCheckout"
+  | "getInvoiceDocument"
+  | "listRefunds"
+  | "getTenantCapabilities"
   | "getProjectTaskQuota"
   | "requestPasswordRecovery"
   | "completePasswordRecovery"
@@ -415,6 +423,9 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     getInvoice: (tenantId, invoiceId) => web.getInvoice(tenantId, invoiceId),
     createCheckout: (tenantId, invoiceId, returnTarget, key) => web.createCheckout(tenantId, invoiceId, returnTarget, key),
     getCheckout: (tenantId, checkoutId) => web.getCheckout(tenantId, checkoutId),
+    getInvoiceDocument: (tenantId, invoiceId) => web.getInvoiceDocument(tenantId, invoiceId),
+    listRefunds: (tenantId, params) => web.listRefunds(tenantId, params),
+    getTenantCapabilities: (tenantId) => web.getTenantCapabilities(tenantId),
     getProjectTaskQuota: (tenantId, projectId) => web.getProjectTaskQuota(tenantId, projectId),
     requestPasswordRecovery: (email, key) => web.requestPasswordRecovery(email, key),
     completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
