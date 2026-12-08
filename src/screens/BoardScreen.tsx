@@ -6323,6 +6323,24 @@ function CommentsSection({
   const sentDelete = useRef<SentIntent | null>(null);
   const refusalCompany = useAddressedCompanyName();
 
+  /**
+   * The comment whose open editor takes focus after the next render — a save
+   * refused because the comment changed elsewhere (§4.54) — by the editor's
+   * id, the work log's recipe for its refused date (`IssueWorklogSection`). An
+   * editor closed meanwhile is simply not found.
+   */
+  const pendingEditorFocus = useRef<string | null>(null);
+  const editorId = (commentId: string) => `${sectionId}-edit-${commentId}`;
+  useEffect(() => {
+    const commentId = pendingEditorFocus.current;
+    if (commentId === null) return;
+    pendingEditorFocus.current = null;
+    const editor = document.getElementById(editorId(commentId));
+    if (!(editor instanceof HTMLTextAreaElement)) return;
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  });
+
   const addComment = useMutation({
     mutationFn: (body: string) =>
       sendIntent(sentAdd, JSON.stringify([issueId, body]), (key) => taskaApi.addComment(projectId, issueId, body, key)),
@@ -6341,9 +6359,12 @@ function CommentsSection({
       await refresh();
     },
     // The editor stays open with the reader's text (§4.54); the list behind it
-    // is read again, and saving again carries the version it read.
+    // is read again, and saving again carries the version it read. Focus goes
+    // into the editor, the caret after the text (art-director B2): Save is off
+    // in flight, so without this it is left on <body>.
     onError: async (error, { commentId }) => {
       if (!commentChangedElsewhere(error)) return;
+      pendingEditorFocus.current = commentId;
       await refresh();
       const latest = queryClient
         .getQueryData(commentsRead.queryKey)
@@ -6497,6 +6518,7 @@ function CommentsSection({
           editing={editingId === comment.id}
           confirming={confirmingId === comment.id}
           confirmId={`${sectionId}-confirm-${comment.id}`}
+          editorId={editorId(comment.id)}
           pending={updateComment.isPending || deleteComment.isPending}
           onStartEdit={() => {
             setConfirmingId(null);
@@ -6532,6 +6554,7 @@ function CommentItem({
   editing,
   confirming,
   confirmId,
+  editorId,
   pending,
   onStartEdit,
   onCancelEdit,
@@ -6547,6 +6570,8 @@ function CommentItem({
   /** This row's Delete has asked, and its strip is open. */
   confirming: boolean;
   confirmId: string;
+  /** The editor's id, by which a refused save puts focus back in it (§4.54). */
+  editorId: string;
   pending: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -6607,6 +6632,7 @@ function CommentItem({
             <textarea
               // A comment being edited holds the panel open on Esc (§4.10).
               data-unsaved-text={body !== "" ? "true" : undefined}
+              id={editorId}
               onChange={(event) => setBody(event.target.value)}
               // Only after an archive landed mid-edit (§5.7): the reader's
               // text stays, and nothing can send it.

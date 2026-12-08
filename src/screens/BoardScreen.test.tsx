@@ -5520,7 +5520,31 @@ describe("a comment changed elsewhere (§4.54, TAS-556)", () => {
     expect(await panel.findByText("My edit.")).toBeVisible();
   });
 
-  it("a delete refused 409: not deleted, the list read again, and the row stays", async () => {
+  it("an edit refused 409 puts focus in the editor, the caret after the text — Save is off in flight (art-director B2)", async () => {
+    api.updateComment = vi.fn(async () => {
+      seedComments([{ ...anna, body: "Changed elsewhere.", version: 4 }]);
+      throw aborted();
+    });
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    fireEvent.click(await row.findByRole("button", { name: "Edit" }));
+    const editor = panel.getByRole("button", { name: "Save" }).closest(".comment-item") as HTMLElement;
+    const box = within(editor).getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "My edit, kept." } });
+    const save = within(editor).getByRole("button", { name: "Save" });
+    save.focus();
+    // The caret anywhere but the end, so the test shows it is put there.
+    box.setSelectionRange(0, 0);
+    fireEvent.click(save);
+
+    expect(await panel.findByText(/^Your edit to this comment was not saved/)).toBeVisible();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.value).toBe("My edit, kept.");
+    expect(box.selectionStart).toBe(box.value.length);
+    expect(box.selectionEnd).toBe(box.value.length);
+  });
+
+  it("a delete refused 409: not deleted, the list read again, the row stays, and focus stays on the heading", async () => {
     failCommentDelete(aborted());
     renderBoard(ISSUE_PATH);
     const { panel, row } = await openRow();
@@ -5533,6 +5557,7 @@ describe("a comment changed elsewhere (§4.54, TAS-556)", () => {
     await waitFor(() => expect(sectionReads().comments).toBeGreaterThan(reads));
     expect(panel.getByText(anna.body)).toBeVisible();
     expect(deletedComments()).toEqual([]);
+    expect(panel.getByRole("heading", { name: /^Comments/ })).toHaveFocus();
   });
 });
 

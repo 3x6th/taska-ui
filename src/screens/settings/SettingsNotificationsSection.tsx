@@ -50,7 +50,7 @@ const WAITING_STATUSES = ["PENDING", "AWAITING_CONFIRMATION"];
 const TELEGRAM_NOTE_ID = "notification-telegram-note";
 
 /** A channel the platform has off (the companies build, TAS-556): the row's description, its switch steadily unavailable. */
-const CHANNEL_OFF_TEXT = "Taska has turned these notifications off for now.";
+const CHANNEL_OFF_TEXT = "Taska has turned these notifications off for now. Your choice is kept for when they’re back.";
 
 /** Personal delivery choices. Inbox remains independent of both channels. */
 export function SettingsNotificationsSection({ userId }: { userId: string }) {
@@ -423,7 +423,11 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
         Notifications
       </h2>
       <p className="settings-lead">
-        Choose where to receive updates about your work. Notifications in Taska are always kept.
+        {/* The companies build (TAS-556): «In Taska» has a switch here, so the
+            inbox is not «always kept» — the lead names the tab's company instead. */}
+        {companies
+          ? `Choose where to receive updates about your work in ${companyName ?? "this company"}.`
+          : "Choose where to receive updates about your work. Notifications in Taska are always kept."}
       </p>
       {data ? choices(data) : firstRead()}
       <div className={notice?.error ? "settings-notification-live admin-write-failure" : "settings-notification-live"}>

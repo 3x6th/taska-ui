@@ -116,6 +116,8 @@ describe("the B2B refusal classifier (B6)", () => {
     expect(refusalCode(failure({ code: "FAILED_PRECONDITION", status: 400, details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME" } }))).toBe(
       "QUOTA_EXCEEDED",
     );
+    // Both a blueprint code: details.code is the one read, not the reason.
+    expect(refusalCode(failure({ code: "FAILED_PRECONDITION", details: { code: "READ_ONLY", reason: "LAST_ADMIN" } }))).toBe("READ_ONLY");
     // A details.code that is none of the blueprint's gives way to a reason that is.
     expect(refusalCode(failure({ code: "FAILED_PRECONDITION", details: { code: "SOMETHING_NEW", reason: "LAST_ADMIN" } }))).toBe("LAST_ADMIN");
     // A Problem's own code still wins.

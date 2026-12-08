@@ -233,7 +233,12 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v16";
  *   `requestAccountEmailChange` and `confirmAccountEmailChange` — a lost
  *   command is applied and then answered like a dropped connection, once;
  * - `clockOffsetMs` also expires recovery links (15 minutes) and email-change
- *   codes (10 minutes).
+ *   codes (10 minutes);
+ * - `passwordUnset` (TAS-556): `true` — `GET /users/me`, and the `PATCH` that
+ *   answers the same profile, say `passwordSet: false`, the account having no
+ *   password yet (§4.42 «Пароля нет»), until a password is set here through
+ *   the routes above — then `true`, as a native session's would. Absent, the
+ *   field is left out, as before.
  *
  * Deleting the account (TAS-508, api-contract-guard §4, B5, N3):
  *
@@ -572,6 +577,7 @@ export interface MockTenantHooks {
   consentClaimWindowMs?: number;
   consentAccountMismatch?: boolean;
   notificationChannelsOff?: string[];
+  passwordUnset?: boolean;
   checkoutOff?: MockRefusalHook;
   settlementDelayMs?: number;
   checkoutTtlMs?: number;
@@ -3175,6 +3181,9 @@ const SHARED_ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set([
   "revokeConnectedApp",
 ]);
 
+/** `GET` and `PATCH /users/me`: both answer the account's profile, whose `passwordSet` the `passwordUnset` hook speaks for (TAS-556). */
+const PROFILE_OPERATIONS: ReadonlySet<string> = new Set(["getCurrentUser", "updateMyDisplayName"]);
+
 /**
  * Each company's projects. Northwind is today's seed's TAS, WEB and MOB — with
  * Anna, its admin, on all three, Sofia on WEB only, Tom a viewer of TAS and
@@ -3643,7 +3652,11 @@ export class MockTenantServer {
     );
     if (store !== this.accountStore) store.scopeDirectory(members);
     store.markDeletedAccounts(deleted);
-    if (grant.tenantId === null || store === this.accountStore) return run(store);
+    if (grant.tenantId === null || store === this.accountStore) {
+      const passwordSet = PROFILE_OPERATIONS.has(operation) ? this.hookedPasswordSet(grant.userId) : null;
+      if (passwordSet === null) return run(store);
+      return { ...((await run(store)) as object), passwordSet } as T;
+    }
     if (operation === "createIssue") return this.createIssueOnce(grant.tenantId, grant.userId, args, store, run);
     const subresource = Object.hasOwn(SUBRESOURCE_WRITES, operation) ? SUBRESOURCE_WRITES[operation] : undefined;
     if (subresource !== undefined) return this.subresourceWriteOnce(grant.tenantId, grant.userId, operation, subresource, args, run, store);
@@ -8613,6 +8626,16 @@ export class MockTenantServer {
     const entries = this.hooks().deletedAccounts;
     const hooked = Array.isArray(entries) ? entries.flatMap((entry) => (typeof entry?.userId === "string" ? [entry.userId] : [])) : [];
     return new Set([MOCK_DELETED_ACCOUNT_ID, ...hooked, ...Object.keys(this.readAccounts().deleted)]);
+  }
+
+  /**
+   * `passwordUnset` (TAS-556): the profile's `passwordSet` — `false` until the
+   * account has set a password here (TAS-527's record), then `true`; `null`
+   * without the hook, the field left out as before.
+   */
+  private hookedPasswordSet(userId: string): boolean | null {
+    if (this.hooks().passwordUnset !== true) return null;
+    return Object.hasOwn(this.readAccounts().passwords, userId);
   }
 
   private hooks(): MockTenantHooks {

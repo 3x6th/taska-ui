@@ -112,17 +112,28 @@ export function SettingsAccountSection() {
     setSuccess((last) => ({ key: (last?.key ?? 0) + 1, text }));
     closeForm(form, true);
   };
+  // No password yet (§4.42 «Пароля нет», TAS-556, art-director B1): `false`
+  // only — `null` or absent reads as a password set, and nothing changes.
+  const noPassword = user?.passwordSet === false;
 
   return (
     <div className="settings-plane">
       <div className="settings-column settings-account">
-        <p className="settings-lead">This email and password sign you in to every company you belong to.</p>
+        <p className="settings-lead">
+          {noPassword
+            ? "This email signs you in to every company you belong to."
+            : "This email and password sign you in to every company you belong to."}
+        </p>
         <ul className="settings-rows">
           <li className="settings-row">
             <div className="settings-row-text">
               <h2 className="settings-row-title">Email</h2>
               {user ? (
-                <p className="settings-row-description settings-account-email">{user.email}</p>
+                <>
+                  <p className="settings-row-description settings-account-email">{user.email}</p>
+                  {/* The change asks for the current password, which this account does not have. */}
+                  {noPassword ? <p className="settings-row-description">Set a password first to change your email.</p> : null}
+                </>
               ) : meQuery.isError ? (
                 // A state found on arrival, not an answer to a press: not live.
                 <p className="settings-account-unloaded">Your email could not be loaded.</p>
@@ -133,7 +144,7 @@ export function SettingsAccountSection() {
                 </p>
               )}
             </div>
-            {user && open !== "email" ? (
+            {user && !noPassword && open !== "email" ? (
               <button
                 aria-disabled={busy || undefined}
                 className="secondary-button compact-button settings-account-trigger"
@@ -144,7 +155,7 @@ export function SettingsAccountSection() {
                 Change email
               </button>
             ) : null}
-            {user && open === "email" ? (
+            {user && !noPassword && open === "email" ? (
               <EmailChangeForm
                 email={user.email}
                 onCancel={() => closeForm("email", false)}
@@ -153,7 +164,7 @@ export function SettingsAccountSection() {
               />
             ) : null}
           </li>
-          {user?.passwordSet === false ? (
+          {user && noPassword ? (
             // No password yet (§4.42 «Пароля нет», TAS-556): the change needs
             // the current one, so there is no form — the recovery link sets
             // the first password. `null` or absent reads as a password set.

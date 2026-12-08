@@ -147,6 +147,26 @@ describe("password recovery (requestPasswordRecovery, completePasswordRecovery)"
   });
 });
 
+describe("the passwordUnset hook (TAS-556, DESIGN.md §4.42 «Пароля нет»)", () => {
+  it("absent, the profile leaves passwordSet out; true, GET and PATCH /users/me say false — until the link sets a password", async () => {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    expect(await api.getCurrentUser()).not.toHaveProperty("passwordSet");
+
+    hooks(local, { passwordUnset: true });
+    await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "anna@example.com", passwordSet: false });
+    await expect(api.updateMyDisplayName("Anna Petrova")).resolves.toMatchObject({ displayName: "Anna Petrova", passwordSet: false });
+
+    // The recovery link sets the first password: from then on the profile says there is one.
+    await api.requestPasswordRecovery("anna@example.com", "key-1");
+    await api.completePasswordRecovery(tokenOf(mailbox(local)[0]), PASSWORD, "key-2");
+    const fresh = open();
+    await signedIn(fresh, "anna@example.com", PASSWORD);
+    await expect(fresh.getCurrentUser()).resolves.toMatchObject({ passwordSet: true });
+  });
+});
+
 describe("the password change (changeAccountPassword)", () => {
   it("bounds as violations; once set, a wrong current password is a violation on currentPassword (never a 401)", async () => {
     const { open } = browser();

@@ -646,12 +646,30 @@ describe("the companies build's choices (Notifications «Сборка компа
     await screen.findByRole("switch", { name: "In Taska" });
     for (const name of ["In Taska", "Email", "Telegram"]) {
       const control = screen.getByRole("switch", { name });
-      expect(control, name).toHaveAccessibleDescription("Taska has turned these notifications off for now.");
+      expect(control, name).toHaveAccessibleDescription(
+        "Taska has turned these notifications off for now. Your choice is kept for when they’re back.",
+      );
       expect(control, name).toHaveAttribute("aria-disabled", "true");
       expect(control, name).toHaveAttribute("data-unavailable", "true");
       fireEvent.click(control);
     }
     expect(api.updateNotificationPreferences).not.toHaveBeenCalled();
+  });
+
+  it("the lead names the tab's company — «this company» until its name is read — and says nothing of an inbox always kept", async () => {
+    let answer: (value: unknown) => void = () => {};
+    api.listTenants.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    drawInCompany();
+    expect(screen.getByText("Choose where to receive updates about your work in this company.")).toBeVisible();
+    await act(async () =>
+      answer({ items: [{ id: NORTHWIND, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: null, version: "1" }] }),
+    );
+    expect(await screen.findByText("Choose where to receive updates about your work in Northwind.")).toBeVisible();
+    expect(screen.queryByText(/always kept/)).toBeNull();
   });
 
   it("true or absent availability keeps each row as it was", async () => {

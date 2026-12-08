@@ -174,24 +174,48 @@ describe("an account with no password yet (§4.42 «Пароля нет», TAS-5
     expect(screen.getByTestId("forgot")).toHaveTextContent('{"email":"anna@example.com"}');
   });
 
+  it("the lead says the email alone signs in (art-director B1)", async () => {
+    state.passwordSet = false;
+    open();
+    expect(await screen.findByText("This email signs you in to every company you belong to.")).toBeInTheDocument();
+    expect(screen.queryByText("This email and password sign you in to every company you belong to.")).not.toBeInTheDocument();
+  });
+
+  it("the Email row has no Change email — its form asks for a current password — and says so under the address", async () => {
+    state.passwordSet = false;
+    open();
+    expect(await within(emailRow()).findByText("anna@example.com")).toBeInTheDocument();
+    expect(within(emailRow()).queryByRole("button", { name: "Change email" })).not.toBeInTheDocument();
+    const why = within(emailRow()).getByText("Set a password first to change your email.");
+    // The row's own second-line recipe (11.5/400 `--fg-2`), after the address.
+    expect(why).toHaveClass("settings-row-description");
+    expect(within(emailRow()).getByText("anna@example.com").compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("true, or the flag absent, keeps the change", async () => {
     for (const passwordSet of [true, undefined]) {
       state.passwordSet = passwordSet;
       open();
       expect(await within(emailRow()).findByText("anna@example.com")).toBeInTheDocument();
+      expect(screen.getByText("This email and password sign you in to every company you belong to.")).toBeInTheDocument();
+      expect(within(emailRow()).getByRole("button", { name: "Change email" })).toBeInTheDocument();
+      expect(within(emailRow()).queryByText("Set a password first to change your email.")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Change password" })).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Set a password" })).not.toBeInTheDocument();
       cleanup();
     }
   });
 
-  it("refuses while a write of the email form is out", async () => {
+  it("refuses while a write of the deletion panel is out", async () => {
     state.passwordSet = false;
-    state.answers.push(() => new Promise(() => {}));
     open();
-    await toCodeStep().catch(() => null);
-    const link = await within(passwordRow()).findByRole("link", { name: "Set a password" });
-    expect(link).toHaveAttribute("aria-disabled", "true");
+    await within(emailRow()).findByText("anna@example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    const send = await screen.findByRole("button", { name: "Send code" });
+    state.answers.push(() => new Promise(() => {}));
+    fireEvent.click(send);
+    const link = within(passwordRow()).getByRole("link", { name: "Set a password" });
+    await waitFor(() => expect(link).toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(link);
     expect(screen.queryByTestId("forgot")).toBeNull();
   });
