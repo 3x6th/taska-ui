@@ -5508,6 +5508,15 @@ From api-contract-guard's post-build pass (APPROVE WITH NOTES, no blockers; B1�
   can also answer a link create 409 `ABORTED` and a comment write 409 `ALREADY_EXISTS` (key reuse). Neither is reachable
   today; match on the code alone when this is next touched.
 
+From art-director's verdict (BLOCK on B1–B3, fixed in this story; these were non-blocking):
+
+- **`/connect` footer goes blank on fast keyboard input** (TAS-544, predates TAS-556): Continue pressed while `["me"]` is
+  still loading leaves «Signed in as {email}» empty for the rest of the visit and drops Northwind's «Owner» tag. Read
+  `["me"]` and the company list through `useAccountQueryClient`, or re-read them after the company entry. Probes in the
+  art-director's scratch `ad556/bin/probe-connect3.mjs`.
+- **§4.40 «New terms» third line** reads «They apply on their own from that date.»; proposed «They take effect
+  automatically on that date.» (and «…once the date is set.»). Copy only.
+
 From frontend-builder's build report:
 
 - **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.
