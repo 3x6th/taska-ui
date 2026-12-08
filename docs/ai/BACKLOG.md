@@ -5496,3 +5496,22 @@ the stand is classic.
   company inbox row's `tenantId` can differ from the tab's company (TENANT-INBOX.md says it should not — the route
   follows `tenantId` either way).
 
+From frontend-builder's build report:
+
+- **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.
+  A backend ask, with BA1–BA7 when TAS-558 is next read.
+- **Members' `avatarPath` is not drawn** in the companies member list.
+- **The companies mock still refuses createProject and attachment quotas as Problem 422**, not the trusted profile's
+  400 legacy envelope (the task quota moved).
+- **The mock inbox is per user only for the seeded notices**; other mock notifications are shared.
+- **The avatar's "15 minutes" is hard-coded**; it does not read `expiresInSeconds` as attachments now do.
+- **The mock checks only the 8–128 password length**, not the character classes or the 72-byte cap.
+- **The issue-link picker hides every already-linked issue** — stricter than the backend, which allows a second link of
+  another type.
+- **`passwordSet` is not re-read right after a password is set**; it stays stale until `["me"]` is read again.
+- **`e2e/companies-wire.spec.ts` dates** (lines ~69, ~123, the first date on ~342) break from about Dec 25, when the
+  7-day due date falls in the next year; TAS-556 made only the 30-day one year-tolerant.
+- **`CompanyExportSection.test.tsx`'s heading-focus check** failed once under full-suite load; it now waits (TAS-505's file).
+- **A `node_modules/node_modules` self-link in a worktree** loads two copies of React and breaks e2e (memory: parallel
+  session and worktree).
+

@@ -6071,7 +6071,8 @@ Email: там он назначение канала, а не факт об ак
 строками; слева `h3.settings-row-title` 13/600 `--fg` и `.settings-row-description` 11.5 `--fg-2`
 (адрес переносится где угодно), справа переключатель §4.29. В отличие от Appearance строки не встают
 стопкой уже 560: переключатель 32 умещается справа и на 320. Inbox в Taska от каналов не зависит,
-своего переключателя у него нет — без флага сборки.
+своего переключателя у него нет — без флага сборки. Лид без флага — «Choose where to receive updates about
+your work. Notifications in Taska are always kept.»
 
 **Сборка компаний** (TAS-556, TAS-325). Настройки — компании вкладки: `inAppEnabled` гейтвей хранит на
 компанию. Первой строкой, до Email, тем же рецептом — «In Taska», описание «Notifications in your Taska
@@ -6081,7 +6082,9 @@ inbox for {Company}.», переключатель на `inAppEnabled` (запи
 `telegramNotificationsAvailable` — Telegram): описание строки — «Taska has turned these notifications off
 for now.», переключатель стойко недоступен (§4.29) и показывает сохранённое значение; у Telegram это
 предложение стоит вместо описания привязки, блок привязки под строкой остаётся. `true`, `null` или нет
-поля — строка как раньше. `policyVersion` не читается.
+поля — строка как раньше. `policyVersion` не читается. Лид в этой сборке — «Choose where to receive updates about your work in
+{Company}.» (имя не прочиталось — «in this company»): второе предложение о вечном inbox здесь неправда,
+у In Taska есть переключатель.
 
 Описание Telegram — одно из четырёх: привязка есть (`CONNECTED` или `UNAVAILABLE`) — аккаунт «{name}
 · @{username}» (без имени — «@{username}»); привязки нет и Telegram недоступен — «Telegram
@@ -6452,36 +6455,38 @@ instead.», где «create an access token» — ссылка роутера н
 «Access: …» / даты. Лид: «Each app you connect works only in the company you chose for it, with the access
 you gave it.»
 
-Отключение — **на всё приложение** в обеих реализациях: гейтвей не принимает компанию в `DELETE` и
-лишний query не отвергает, так что запрос «по компании» молча снял бы приложение везде (бэк-аск K6 в
-TAS-542); `?tenantId=` не шлётся никогда. Ответ остаётся «Disconnect app»; вопрос говорит, что сделает
-запрос:
-- у приложения одна строка без компании — как сейчас: «Disconnect {App}? Its access will stop and it will
+Отключение (TAS-556, develop `51aeb232`, K6 закрыт: гейтвей принимает компанию строки в `DELETE` как
+`?tenantId=`). Строка с `tenantId` отключается **только в своей компании**: запрос с её `tenantId`,
+остальные строки приложения остаются. Строка без компании может уйти только без `tenantId`, а такой
+запрос снимает приложение во всех компаниях (BA6, TAS-558) — поэтому её вопрос называет «every company».
+Личный раздел без компании (`SettingsConnectedAppsSection`) шлёт без `tenantId`, как TAS-414. Ответ
+остаётся «Disconnect app»; вопрос говорит, что сделает запрос:
+- у приложения одна строка без компании — как TAS-414: «Disconnect {App}? Its access will stop and it will
   need your permission to connect again.»;
-- одна строка с `tenantId` — «Disconnect {App} from every company? Its connection to {item} stops at once,
-  and it will need your permission to connect again.»;
-- две строки — «Disconnect {App} from every company? Taska can’t disconnect it from one company at a time,
-  so both of its connections stop at once: {items}. It will need your permission to connect again.»;
-- три и больше — «…so all {n} of its connections stop at once: {items}. …» («all 2» в разрушающем
-  вопросе читается как ошибка шаблона — art-director BL2).
+- строка с `tenantId` — «Disconnect {App} from {item}? Its access there stops at once, and it will need your
+  permission to connect again.»;
+- строка без компании у приложения с несколькими строками — «Disconnect {App} from every company? A
+  connection that names no company can’t be disconnected on its own, so both of its connections stop at
+  once: {items}. It will need your permission to connect again.»; три и больше — «…so all {n} of its
+  connections stop at once: {items}. …» («all 2» в разрушающем вопросе читается как ошибка шаблона —
+  art-director BL2).
 {items}: сначала названные компании по имени в порядке сервера, затем безымянные в таком порядке —
 «one in a company you can’t open» / «{k} in companies you can’t open»; «one in a company whose name didn’t
 load» / «{k} in companies whose names didn’t load»; «one that names no company» / «{k} that name no
 company»; соединение «A, B and C» без оксфордской запятой (как «Claude, ChatGPT and Cursor»; не
 `Intl.ListFormat('en')` — он её ставит). {item} одной строки — «{Company}», «a company you can’t open» или
-«a company whose name didn’t load». Пример: «…so all 3 of its connections stop at once: Northwind, Initech
-and one that names no company.»
+«a company whose name didn’t load».
 
-Видимая подпись триггера — «Disconnect»; доступное имя на каждой строке приложения с несколькими
-строками и на любой строке с `tenantId` — «Disconnect {App} from every company», `aria-describedby` —
-строка компании этой строки; на единственной строке без компании — «Disconnect {App}». Все такие
-строки делают одно и то же, поэтому одинаковое имя честно. Подтверждение оптимистично убирает все
-строки этого `appId`; фокус — на первую оставшуюся строку после нажатой, иначе на последнюю оставшуюся
-до неё, иначе на лид (§7 «Программный фокус после указателя»). Отказ возвращает все строки на места и
-перечитывает список; под нажатой строкой `ErrorNote` «The server could not confirm that {App} was
-disconnected from every company. Refresh the list to check.» Скрытый status: «{App} was disconnected from
-every company.» / «Could not confirm that {App} was disconnected from every company.»; для единственной
-строки без компании — слова TAS-414. Отказ отключения (и отзыва токена) — со словами сервера, как TAS-414:
+Видимая подпись триггера — «Disconnect»; доступное имя — «Disconnect {App} from {item}» на строке с
+`tenantId`, «Disconnect {App} from every company» на строке без компании у приложения с несколькими
+строками, «Disconnect {App}» на единственной строке без компании; `aria-describedby` — строка компании этой
+строки. Подтверждение оптимистично убирает то, что снимает запрос: строку этой компании, а для «every
+company» — все строки этого `appId`; фокус — на первую оставшуюся строку после нажатой, иначе на последнюю
+оставшуюся до неё, иначе на лид (§7 «Программный фокус после указателя»). Отказ возвращает убранные строки
+на места и перечитывает список; под нажатой строкой `ErrorNote` «The server could not confirm that {App}
+was disconnected from {item}. Refresh the list to check.» (для «every company» — «…from every company…»).
+Скрытый status: «{App} was disconnected from {item}.» / «Could not confirm that {App} was disconnected from
+{item}.» (и те же с «every company»); для единственной строки без компании — слова TAS-414. Отказ отключения (и отзыва токена) — со словами сервера, как TAS-414:
 это маршруты аккаунта из `openapi.yml`; запрет на слова сервера — у операций блюпринта (выпуск токена).
 
 **Connect an AI app — сборка B2B (TAS-544).** Решение art-director 2026-11-30. Что рисует блок, решает origin
