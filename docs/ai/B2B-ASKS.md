@@ -37,7 +37,7 @@ wording as the guard read it at `270ac16d`; **A160** — a mutation deadline is 
 change start answers a wrong current password as a violation on `currentPassword` (`PUT /account/password` untouched);
 **A155** — the read says `reason: ACCOUNT_DELETING`, the commands still say 409 `INVALID_STATE` (asked again as B6 in
 [TAS-560](https://jira.ozero.dev/browse/TAS-560)). **Open:** **A158** (financial documents, TAS-482). **Not mappable:**
-**A106**, **A109** — no code at `270ac16d` answers or contradicts them. The new asks B1–B8 are in
+**A106**, **A109** — no code at `270ac16d` answers or contradicts them. The new asks B1–B9 are in
 [TAS-560](https://jira.ozero.dev/browse/TAS-560); `API-DIVERGENCE.md` «TAS-559» says what each costs the UI.
 
 Verdicts:

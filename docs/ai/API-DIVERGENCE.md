@@ -2228,8 +2228,15 @@ Everything below is the entry as it stood, in the past tense.
     is a 404 the description does not mention.
   - **The delete retry re-sends the original bearer:** the replay receipt is keyed on the bearer's digest and checked
     before the session, so a retry after an unknown answer sends exactly the token of that send, pinned in memory with
-    its challenge and code, with no rotation; a 401 on it is «couldn't confirm». Another bearer would get a 404 that reads
-    as «not deleted».
+    its challenge and code, with no rotation; a 401 on it is «couldn't confirm». The server's proof binds bearer,
+    challenge and code, so after a landed press another bearer **or another code** gets the same 404 as «no such
+    challenge». While an unknown outcome is open on a challenge, any 404 on it — pinned or not, any code — is
+    «couldn't confirm», never the dead-code block; and a code that is not eight digits is refused by the client with no
+    request, because the server's form 400 comes before the challenge and would close the unknown outcome (DESIGN §4.55,
+    api-contract-guard H1, release-reviewer H1a/H1b).
+  - **B9 — a delete on a challenge that already has an operation answers 404** to any other bearer or code
+    (`AccountDeletionStore.java:567-585, 655-665`); the client cannot tell «your earlier press deleted the account» from
+    «no such challenge». Ask: 409 `ACCOUNT_DELETING` (TAS-560, comment 16200). Removes the 404 rule above.
 - **Mock answers** (`MockTenantServer.ts`; the record moves to `taska.mockServer.v17`, so earlier local mock state is
   reset):
   - Start and resend answer `retryAfterSeconds = max(0, ⌊sentAt + 60 s − now⌋)`. Resend after three revisions or within
@@ -2258,7 +2265,7 @@ Everything below is the entry as it stood, in the past tense.
 - **Turning the flag on** needs TAS-537 (the trusted stand). Probe: resend before 60 s, after 60 s and a fourth time; a
   taken address on start and on confirm; a passwordless account within and past 5 minutes of a provider sign-in; the
   deletion read for an owner, a last admin, a plain member and a Telegram-bound account; a lost delete answer replayed
-  with the same bearer.
+  with the same bearer, then with another code, then with a malformed code.
 - **Removal:** each bullet above with its TAS-560 item; the entry goes with the flag.
 
 ### TAS-556: the gateway at develop `51aeb232` — six company routes outside `openapi.yml`, write conditions on comments and work log, tenant refusals in the old envelope

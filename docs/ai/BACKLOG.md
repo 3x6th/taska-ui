@@ -5558,7 +5558,7 @@ From frontend-builder's build report:
 
 ### Left by TAS-559 (catch-up to backend develop `270ac16d`, 2026-12-08)
 
-Backend asks B1–B8 are [TAS-560](https://jira.ozero.dev/browse/TAS-560). Nothing here bites while the stand is classic.
+Backend asks B1–B9 are [TAS-560](https://jira.ozero.dev/browse/TAS-560). Nothing here bites while the stand is classic.
 
 From art-director's pre-build ruling (non-blocking):
 
@@ -5587,12 +5587,24 @@ From api-contract-guard's post-build pass (APPROVE WITH NOTES):
 
 From frontend-builder's build report:
 
-- **Changing the code after a lost Delete press releases the pinned bearer** (a new intent, a new key): if the first press
-  did delete, the server may then answer a definite 404 and the screen says «not deleted». Narrow, and only after a lost
-  answer; keep the pin while the challenge is the same if it ever bites.
+- ~~**Changing the code after a lost Delete press releases the pinned bearer**: if the first press did delete, the server
+  may then answer a definite 404 and the screen says «not deleted».~~ Closed in TAS-559's fix round (api-contract-guard H1,
+  release-reviewer H1a/H1b): any 404 on the challenge while the outcome is unknown is «couldn't confirm», and a code that is
+  not eight digits is refused with no request. Keeping the pin per challenge could not have worked — the server's proof
+  binds the code too.
 - **CANCEL_CREATION for a PROVISIONING company may end in a 409** on the `/projects` card (guard 3.9, B7 in TAS-560).
 - **`page.clock` does not drive the companies mock**, which captures `Date.now` when it is created: a time-gated server
   step in e2e needs `clockOffsetMs` moved with the page clock (the R1 spec does both).
 - **The mock stands a passwordless account in for a SOCIAL session** (`passwordUnset` hook) and reaches
   `OPERATOR_REQUIRED` only through `refuseNext`: the companies mock has no provider sign-in and its GLOBAL_ADMIN always
   stops at MFA.
+
+From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story; non-blocking):
+
+- **A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
+  have landed; read it like the resend now does — «may or may not», the same key.
+
+From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy nit fixed in this story):
+
+- **The `.58` opacity of an unavailable button fades its focus ring to about 2.6:1 on the light page** (§4.1's shared rule;
+  «Send a new code» while waiting and §4.31's Resend link alike). Keep the ring at full strength on `aria-disabled`.
