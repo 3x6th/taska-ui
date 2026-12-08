@@ -1,11 +1,29 @@
 <!-- Vendored from https://github.com/VladislavYurin/taska-backend/blob/develop/docs/b2b/contracts/README.md
-     Backend commit: a049941233b0ffb9895ecf2a2b8d44951db50214 (develop, 2026-11-18). Relative links point into the backend repository. -->
-
+     Backend commit: 51aeb23251ac11daf88c835e600c2ed9cc74238b (develop, 2026-12-08). Relative links point into the backend repository. -->
 # B2B contracts — TAS-305 / TAS-470 / TAS-471
 
 Это нормативный blueprint для implementation, а не действующий API. Проверенный код: `af7ab57ead44304b89bbd47dabeeba45b761ce16`; решения: [актуальная бизнес-спецификация](../ai-business-spec.md), включая уточнения владельца от 03.11.2026. [Инвентарь baseline](../api-inventory.md) отделён от [целевого OpenAPI](b2b-openapi.yaml) и [целевого proto](b2b.proto). Согласованные модели: [данные](../target-data-model.md), [матрица доступа](../access-control.md), [async/files](../async-and-files.md), [retention ES_V1](../retention-policy.md) и [policy JSON](../schemas/retention-policy.json). Ни static OpenAPI, ни `grpc-common-lib/src/main/proto/v1`, ни generated code этой аналитикой не изменяются.
 
 OpenAPI содержит 86 операций на 75 paths, 122 именованные schemas; основные DTO закрыты `additionalProperties: false`. Proto содержит 94 RPC: REST orchestration + 3 quota authority + access decision + entitlement lookup + verified payment ingress + project-quota read с project ACL + append-only payment evidence refinement + 3 unmatched wire intake/list/assignment RPC. Названия, поля и номера определены; coding tasks реализуют этот контракт, а не повторяют аналитическое «согласовать API». Политика действия обязательна вместе со схемой: формат сам не доказывает права или финансовый факт.
+
+## Native inbox TAS-325
+
+Реализованный opt-in notification scope описан в [notification-service/TENANT-INBOX.md](../../../notification-service/TENANT-INBOX.md).
+Он включает tenant inbox/preferences, signed admission, отдельные account security и
+mandatory owner receipts. Это не включает delivery worker TAS-326 или shared rollout TAS-553.
+
+## Реализованный REST scope TAS-536
+
+Из этого blueprint опубликованы только 15 готовых операций, перечисленных в
+[договоре gateway](../../../api-gateway/TENANT-MANAGEMENT.md). Точные ограничения
+готовых RPC указаны у операций в `x-tas-536-ready-contract`; целевые `x-policy`
+с административными сценариями не доказывают, что каждый такой сценарий уже доступен.
+Авторитетным HTTP-контрактом остаётся static OpenAPI gateway.
+
+Вход TAS-328, приглашения TAS-335/336/339 и восстановление пароля TAS-327 помечены
+`x-tas-536-deferred-to`. Их наличие в blueprint не означает реализацию в TAS-536.
+FREE creation требует production identity/HMAC/purpose providers; отсутствие
+провайдера даёт отказ без изменения состояния, а не обход eligibility.
 
 ## 1. Идентификаторы, даты, деньги и версии
 
@@ -89,6 +107,8 @@ REST errors всегда `application/problem+json` с `Problem.code`, `requestI
 ## 7. Идемпотентность, concurrency и pagination
 
 Все новые HTTP mutations требуют UUID `Idempotency-Key`; request_hash=SHA-256 canonical JSON + operationId + explicit resource IDs, scope `(actorId, credential authority, targetTenantId or GLOBAL, operationId, key)`. Replay повторно проверяет текущий доступ, затем возвращает прежний resource/result; удалённое membership не получает старую private response. Тот же key с другим hash→409. In-progress operation→202 с тем же Operation ID; transient до durable acceptance допускает retry, после acceptance resume одной операции. Нельзя обходить durable uniqueness новым key: payment source references, subscription logical period, invitation reservation, quota resource operation IDs имеют отдельные unique constraints.
+
+Исключение `completePasswordRecovery`: public token proof не содержит actor session. Receipt связывает operation/key/token digest и keyed body digest; тот же token/key/body в течение 24h возвращает 204 даже после consume, не выполняя новый credential transition. Другой body под тем же key →409, consumed token под новым key →422 `CONFIRMATION_EXPIRED`. Пароль/raw token в receipt не хранятся; replay не выдаёт секрет или session. Request также возвращает одинаковый acknowledgement при email suppression/неизвестном аккаунте.
 
 Response-cache TTL 24h (обычные операции), encrypted secret-result cache 60s (login/refresh/PAT). Истечение cache не снимает durable dedupe/ledger uniqueness. Финансовые записи/доказательства/retention по O09; технический TTL не разрешает удалить ledger. Replay секретной выдачи после 60s→409 `INVALID_STATE`, повторная выдача требует нового подтверждённого flow; старый secret не извлекается из digest. Не логировать request bodies auth/confirmation/checkout.
 
@@ -205,3 +225,30 @@ For authorized working-content reads, `AWAITING_PAYMENT` returns `PAYMENT_PENDIN
 ### Delivered entitlement foundation — TAS-319
 
 [Entitlement snapshots](../../../billing-service/ENTITLEMENTS.md) implement `BillingService.GetEntitlement` and internal `EntitlementService.GetEntitlementSnapshot` with immutable tenant-scoped versions, period-bound validity and transactional outbox. Blueprint fields are preserved; `Entitlement.paid_through=11` adds the explicit exclusive coverage end required by TAS-319. Safe member reads use their own mandatory authority; financial-document owner/admin checks remain separate. Gateway activation, consumer projection and full capabilities are follow-up tasks, not implied by the backend transport.
+
+### Токены одной компании (TAS-542)
+
+`POST /api/v1/account/tenant-tokens` требует WEB_TENANT той же компании и ключ UUID;
+в течение 60 секунд текущая авторизация допускает повтор с тем же секретом.
+Метаданные/отзыв остаются на `GET /api/v1/users/me/access-tokens` и
+`DELETE /api/v1/users/me/access-tokens/{tokenId}`. Метаданные содержат `tokenPrefix`,
+nullable `lastUsedAt` и `tenantId` (у прежних токенов без компании поле отсутствует).
+Список подключений отдаёт компанию каждой строки. `DELETE /api/v1/users/me/connected-apps/{appId}`
+принимает необязательный UUID `tenantId`; отсутствие отзывает все компании, пустое/повторное
+значение отклоняется. `pat.create` в capabilities получает target текущего аккаунта;
+`disabledFlags` различает PERSONAL_API_TOKENS и FREE_PERSONAL_API_TOKENS.
+
+Auth при включении tenant-tokens читает primary identity/membership/billing/plan при каждом
+выпуске и ADMISSION snapshot флагов через managed service grants. До включения нужны trust
+edges для auth-service: membership к tenant-service, admin/configuration к tenant-service,
+billing entitlement и referenced plan к billing-service; TLS, receipt key и trusted context
+остаются обязательными. Флаги стенда этот адаптер не переключает.
+
+Одобрение tenant OAuth также сверяет текущие MCP/FREE_MCP до записи grant: отключённый
+канал или FREE без разрешённого MCP даёт CAPABILITY_DISABLED с disabledFlags.
+Это не включает браузерный bridge и REST consent (TAS-543).
+
+Billing разрешает auth-service только `readReferencedPlanVersion` по SERVICE/billing с
+`read,catalog:read`, без tenant payload. Это не даёт auth-service `resolvePublishedPlan`,
+создание или публикацию тарифов. Приёмка auth/module проверяется с реальными Spring proxy:
+native gRPC handlers не final, чтобы включённая method validation не ломала startup.
