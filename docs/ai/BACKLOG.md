@@ -5605,6 +5605,9 @@ From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story;
   a 404 on another code reads as a dead code again. Accepted: nothing of a deletion survives a reload; B9 (409
   `ACCOUNT_DELETING`, TAS-560) removes the rule.
 
+- **The lost-resend note opens «The server could not be reached…»** but now also shows, with an id, after a 408 or 5xx
+  when the gateway did answer (release-reviewer re-verdict L1). A neutral lead — «Taska couldn’t confirm a new code was
+  sent…» — is art-director's call.
 - **A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
   have landed; read it like the resend now does — «may or may not», the same key.
 
