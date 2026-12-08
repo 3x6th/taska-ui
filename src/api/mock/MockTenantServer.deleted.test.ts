@@ -179,7 +179,7 @@ describe("the deletedAccounts hook (Addendum 2)", () => {
       memberships?: Array<{ userId: string; tenantId: string; state: string }>;
       activity?: unknown[];
     };
-    expect(state.v).toBe(16);
+    expect(state.v).toBe(17);
     expect(Object.keys(state).sort()).toEqual(stateKeys);
     expect(state.memberships?.filter((item) => item.userId === sofia && item.state !== "REMOVED")).toEqual([]);
     // The company's activity log (TAS-524) keeps the name each record snapshotted when it was written (B8) — and the

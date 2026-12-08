@@ -139,6 +139,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   completePasswordRecovery: "session",
   changeAccountPassword: "session",
   requestAccountEmailChange: "session",
+  // TAS-559: the code's resend, with the account session, as for the REST leg.
+  resendAccountEmailChange: "session",
   confirmAccountEmailChange: "session",
   onAccountChanged: "session",
   // TAS-508: the account session for all three, picked by the session layer
@@ -320,6 +322,7 @@ type SessionMethods = Pick<
   | "completePasswordRecovery"
   | "changeAccountPassword"
   | "requestAccountEmailChange"
+  | "resendAccountEmailChange"
   | "confirmAccountEmailChange"
   | "onAccountChanged"
   | "getAccountDeletionPrerequisites"
@@ -435,10 +438,11 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
     changeAccountPassword: (currentPassword, newPassword, key) => web.changeAccountPassword(currentPassword, newPassword, key),
     requestAccountEmailChange: (newEmail, currentPassword, key) => web.requestAccountEmailChange(newEmail, currentPassword, key),
+    resendAccountEmailChange: (challengeId, key) => web.resendAccountEmailChange(challengeId, key),
     confirmAccountEmailChange: (challengeId, code, key) => web.confirmAccountEmailChange(challengeId, code, key),
     onAccountChanged: (listener) => web.onAccountChanged(listener),
     getAccountDeletionPrerequisites: () => web.getAccountDeletionPrerequisites(),
-    createAccountDeletionChallenge: (key) => web.createAccountDeletionChallenge(key),
+    createAccountDeletionChallenge: (channel, key) => web.createAccountDeletionChallenge(channel, key),
     deleteAccount: (challengeId, code, key, options) => web.deleteAccount(challengeId, code, key, options),
     createTenantExport: (tenantId, input, key) => web.createTenantExport(tenantId, input, key),
     getTenantExport: (tenantId, exportId) => web.getTenantExport(tenantId, exportId),

@@ -1,31 +1,72 @@
-import { MalformedAnswerError } from "./accountCredentials";
+import { MalformedAnswerError, type ConfirmationChallengeView } from "./accountCredentials";
 import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "./errors";
 import type { TenantOperation } from "./tenants";
 
 /*
- * Deleting the account (TAS-508): the B2B blueprint's three routes
- * (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, byte-identical
- * at `a0499412`) — `GET /account/deletion-prerequisites`,
- * `POST /account/deletion-challenges` and `POST /account/deletion` — none of
- * them on the stand (404 «No static resource», 2026-11-20). The companies
- * build only; today's build refuses all three without a request.
+ * Deleting the account (TAS-508; TAS-559 at develop `270ac16d`, TAS-461): the
+ * gateway's three routes — `GET /account/deletion-prerequisites`,
+ * `POST /account/deletion-challenges` and `POST /account/deletion`. The
+ * companies build only; today's build refuses all three without a request.
  *
  * What a wire answer is narrowed to, and the bodies built field by field in
- * the blueprint's order, so a retry of one press with its key sends the same
+ * the contract's order, so a retry of one press with its key sends the same
  * bytes. Narrowed once, in `src/api/webSession.ts`, for both implementations.
- * The rules are api-contract-guard's pre-build verdict (B3, B4, B7) —
- * docs/ai/API-DIVERGENCE.md «TAS-508».
+ * The rules are api-contract-guard's (TAS-508 B3, B4, B7; TAS-559 3.1–3.5) —
+ * docs/ai/API-DIVERGENCE.md «TAS-508», «TAS-559».
  */
 
-/** A decimal count the blueprint allows (`^(0|[1-9][0-9]{0,18})$`). */
+/** A decimal count the contract allows (`^(0|[1-9][0-9]{0,18})$`). */
 const DECIMAL = /^(0|[1-9][0-9]{0,18})$/;
 
+/** A channel the code can be asked for on (`AccountDeletionStartRequestDto.channel`). */
+export type DeletionChannelName = "EMAIL" | "TELEGRAM";
+
 /**
- * `DeletionPrerequisites` (200) as this build reads it. The counts are the
- * server's complete, authoritative numbers, kept as the strings it sent; the
- * id arrays are bounded samples (≤ 1000), deduplicated within each array and
- * never read as the whole set. `hasMore` is one flag for both arrays and is
- * kept only for what it is — the count less what could be named says the rest.
+ * One `channels[]` entry as read (guard 3.1): its channel, kept as sent, and
+ * its mask, or `null` for one the answer did not carry. TELEGRAM's mask is the
+ * server's Russian literal «Telegram (привязан)» (guard 3.4, ask B4): it is
+ * kept here as it came and **never printed** — the screens say «your
+ * Telegram».
+ */
+export interface DeletionChannel {
+  channel: string;
+  maskedDestination: string | null;
+}
+
+/** One of the channels the screen offers — EMAIL and TELEGRAM only, EMAIL first. */
+export interface OfferedChannel {
+  channel: DeletionChannelName;
+  maskedDestination: string | null;
+}
+
+/**
+ * One of `ownedTenants`: a company the account owns, by id, with the name the
+ * server sent (`''` allowed — drawn as «Unnamed company»), its lifecycle (open:
+ * not drawn) and the ways out the server names (`resolutions`: TRANSFER,
+ * CANCEL_CREATION, WAIT_FOR_DELETION, DELETE — an unknown one kept, and drawn
+ * as none).
+ */
+export interface OwnedTenant {
+  id: string;
+  name: string;
+  lifecycle: string | null;
+  resolutions: readonly string[];
+}
+
+/** One of `lastAdminTenants`: a company where the account is the only active admin. */
+export interface AdminTenant {
+  id: string;
+  name: string;
+}
+
+/**
+ * `AccountDeletionPrerequisitesDto` (200) as this build reads it. The counts
+ * are the server's complete, authoritative numbers, kept as the strings it
+ * sent; the id arrays and the named arrays are bounded samples (≤ 1000),
+ * deduplicated within each array and never read as the whole set. `hasMore` is
+ * kept only for what it is — the count less what could be named says the
+ * rest. `reason` is `null` for `''`; a value this build does not know is kept
+ * and never drawn.
  */
 export interface DeletionPrerequisites {
   allowed: boolean;
@@ -35,6 +76,10 @@ export interface DeletionPrerequisites {
   ownedTenantCount: string;
   lastAdminTenantCount: string;
   hasMore: boolean;
+  reason: string | null;
+  channels: DeletionChannel[];
+  ownedTenants: OwnedTenant[];
+  lastAdminTenants: AdminTenant[];
 }
 
 const ids = (value: unknown): string[] | null =>
@@ -42,21 +87,74 @@ const ids = (value: unknown): string[] | null =>
 
 const count = (value: unknown): string | null => (typeof value === "string" && DECIMAL.test(value) ? value : null);
 
+const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+const record = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+
+/** A required array of objects, each narrowed by `row` (a `null` drops the entry), the first of each `key` kept; `null` when it is not an array. */
+function rows<T>(value: unknown, row: (item: Record<string, unknown>) => T | null, key: (item: T) => string): T[] | null {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const item of value) {
+    const fields = record(item);
+    const narrowed = fields === null ? null : row(fields);
+    if (narrowed === null || seen.has(key(narrowed))) continue;
+    seen.add(key(narrowed));
+    kept.push(narrowed);
+  }
+  return kept;
+}
+
+const channelRow = (item: Record<string, unknown>): DeletionChannel | null => {
+  const channel = text(item.channel);
+  return channel === null ? null : { channel, maskedDestination: text(item.maskedDestination) };
+};
+
+const ownedRow = (item: Record<string, unknown>): OwnedTenant | null => {
+  const id = text(item.id);
+  if (id === null) return null;
+  const resolutions = Array.isArray(item.resolutions)
+    ? [...new Set(item.resolutions.filter((value): value is string => typeof value === "string" && value !== ""))]
+    : [];
+  return { id, name: typeof item.name === "string" ? item.name : "", lifecycle: text(item.lifecycle), resolutions };
+};
+
+const adminRow = (item: Record<string, unknown>): AdminTenant | null => {
+  const id = text(item.id);
+  return id === null ? null : { id, name: typeof item.name === "string" ? item.name : "" };
+};
+
 /**
- * The prerequisites, or `null` for a 200 that does not narrow (B7): `allowed`
- * or `policyReady` not a boolean, an id list that is not a list, a count that
- * is not the blueprint's decimal. Such an answer is the read failing — never a
- * way on.
+ * The prerequisites, or `null` for a 200 that does not narrow (TAS-508 B7,
+ * TAS-559 guard 3.1): `allowed` or `policyReady` not a boolean, an id list,
+ * `channels`, `ownedTenants` or `lastAdminTenants` that is not a list, a count
+ * that is not the contract's decimal. Such an answer is the read failing —
+ * never a way on. Inside the lists an entry that cannot be read is dropped.
  */
 export function toDeletionPrerequisites(wire: unknown): DeletionPrerequisites | null {
-  if (typeof wire !== "object" || wire === null) return null;
-  const row = wire as Record<string, unknown>;
+  const row = record(wire);
+  if (row === null) return null;
   if (typeof row.allowed !== "boolean" || typeof row.policyReady !== "boolean") return null;
   const ownedTenantIds = ids(row.ownedTenantIds);
   const lastAdminTenantIds = ids(row.lastAdminTenantIds);
   const ownedTenantCount = count(row.ownedTenantCount);
   const lastAdminTenantCount = count(row.lastAdminTenantCount);
-  if (ownedTenantIds === null || lastAdminTenantIds === null || ownedTenantCount === null || lastAdminTenantCount === null) return null;
+  const channels = rows(row.channels, channelRow, (item) => item.channel);
+  const ownedTenants = rows(row.ownedTenants, ownedRow, (item) => item.id);
+  const lastAdminTenants = rows(row.lastAdminTenants, adminRow, (item) => item.id);
+  if (
+    ownedTenantIds === null ||
+    lastAdminTenantIds === null ||
+    ownedTenantCount === null ||
+    lastAdminTenantCount === null ||
+    channels === null ||
+    ownedTenants === null ||
+    lastAdminTenants === null
+  ) {
+    return null;
+  }
   return {
     allowed: row.allowed,
     policyReady: row.policyReady,
@@ -65,44 +163,65 @@ export function toDeletionPrerequisites(wire: unknown): DeletionPrerequisites | 
     ownedTenantCount,
     lastAdminTenantCount,
     hasMore: row.hasMore === true,
+    reason: text(row.reason),
+    channels,
+    ownedTenants,
+    lastAdminTenants,
   };
 }
 
-/** One group of companies that stops the deletion: the server's count, and the ids it sampled. */
-export interface DeletionBlockers {
+/** One group of companies that stops the deletion: the server's count, and the companies it named. */
+export interface DeletionBlockers<Row> {
   count: string;
-  ids: readonly string[];
+  rows: readonly Row[];
 }
 
 /**
- * What the screen draws from the read (art-director R4, first match wins, with
- * api-contract-guard B7's narrowing). The client never computes `allowed`:
+ * What the screen draws from the read (DESIGN.md §4.55 R6, first match wins,
+ * with api-contract-guard's narrowing, TAS-508 B7 and TAS-559 3.2). The client
+ * never computes `allowed`:
  *
- * - `not-ready` — `policyReady` false, whatever else the answer holds;
- * - `blocked` — either count above zero;
- * - `refused` — `allowed` false with nothing to name (ask A157); and, failing
- *   closed, both counts zero while an id list is not empty — a sample the
- *   counts deny is no answer to go on with;
- * - `allowed` — only `allowed: true`, `policyReady: true` and both counts `"0"`.
+ * - `deleting` — `reason` is `ACCOUNT_DELETING`, whatever else the answer holds;
+ * - `not-ready` — `policyReady` false (the server sends `true` today);
+ * - `blocked` — either count above zero, with the companies it named;
+ * - `refused` — `allowed` false with nothing to name (`INVALID_STATE`, and an
+ *   `OWNER_MEMBERSHIP_PROTECTED` or `LAST_ADMIN` beside zero counts); and,
+ *   failing closed, both counts zero while any sample is not empty — a sample
+ *   the counts deny is no answer to go on with;
+ * - `no-channel` — allowed, but neither EMAIL nor TELEGRAM is offered;
+ * - `allowed` — only `allowed: true`, `policyReady: true` and both counts
+ *   `"0"`, with the channels offered, EMAIL first.
  */
 export type DeletionVerdict =
+  | { kind: "deleting" }
   | { kind: "not-ready" }
-  | { kind: "blocked"; owned: DeletionBlockers; lastAdmin: DeletionBlockers }
+  | { kind: "blocked"; owned: DeletionBlockers<OwnedTenant>; lastAdmin: DeletionBlockers<AdminTenant> }
   | { kind: "refused" }
-  | { kind: "allowed" };
+  | { kind: "no-channel" }
+  | { kind: "allowed"; channels: readonly OfferedChannel[] };
 
 export function deletionVerdict(prerequisites: DeletionPrerequisites): DeletionVerdict {
+  if (prerequisites.reason === "ACCOUNT_DELETING") return { kind: "deleting" };
   if (!prerequisites.policyReady) return { kind: "not-ready" };
   if (prerequisites.ownedTenantCount !== "0" || prerequisites.lastAdminTenantCount !== "0") {
     return {
       kind: "blocked",
-      owned: { count: prerequisites.ownedTenantCount, ids: prerequisites.ownedTenantIds },
-      lastAdmin: { count: prerequisites.lastAdminTenantCount, ids: prerequisites.lastAdminTenantIds },
+      owned: { count: prerequisites.ownedTenantCount, rows: prerequisites.ownedTenants },
+      lastAdmin: { count: prerequisites.lastAdminTenantCount, rows: prerequisites.lastAdminTenants },
     };
   }
   if (!prerequisites.allowed) return { kind: "refused" };
-  if (prerequisites.ownedTenantIds.length > 0 || prerequisites.lastAdminTenantIds.length > 0) return { kind: "refused" };
-  return { kind: "allowed" };
+  const sampled =
+    prerequisites.ownedTenantIds.length > 0 ||
+    prerequisites.lastAdminTenantIds.length > 0 ||
+    prerequisites.ownedTenants.length > 0 ||
+    prerequisites.lastAdminTenants.length > 0;
+  if (sampled) return { kind: "refused" };
+  const channels = (["EMAIL", "TELEGRAM"] as const).flatMap((name): OfferedChannel[] => {
+    const found = prerequisites.channels.find((item) => item.channel === name);
+    return found === undefined ? [] : [{ channel: name, maskedDestination: found.maskedDestination }];
+  });
+  return channels.length === 0 ? { kind: "no-channel" } : { kind: "allowed", channels };
 }
 
 /**
@@ -113,18 +232,25 @@ export function deletionVerdict(prerequisites: DeletionPrerequisites): DeletionV
  */
 export type AccountDeletionOperation = TenantOperation;
 
+/**
+ * `AccountDeletionChallengeDto` (201) as the code step draws it — its own type,
+ * not the email change's (guard 2.2): it has no `retryAfterSeconds`, and there
+ * is no resend of it. `maskedDestination` of a TELEGRAM challenge is never
+ * printed (guard 3.4).
+ */
+export type AccountDeletionChallenge = ConfirmationChallengeView;
+
 /* ------------------------------------------------------------------ bodies */
 
 /**
- * `DeletionChallengeRequest`. **Email only** (api-contract-guard B1, ask
- * A152): no read says which channels exist, and the only Telegram link the
- * product has is a company's — so the body is always `{channel: "EMAIL"}`.
+ * `AccountDeletionStartRequestDto` — the channel the reader chose among the
+ * read's `channels` (TAS-559 guard 3.3, DESIGN.md §4.55 R10).
  */
 export interface DeletionChallengeBody {
-  channel: "EMAIL" | "TELEGRAM";
+  channel: DeletionChannelName;
 }
 
-export const deletionChallengeBody = (): DeletionChallengeBody => ({ channel: "EMAIL" });
+export const deletionChallengeBody = (channel: DeletionChannelName): DeletionChallengeBody => ({ channel });
 
 /** `DeleteAccountRequest` — `confirmed` is `enum [true]`: the screen sends it only once the box is ticked, and never `false`. */
 export interface DeleteAccountBody {
@@ -176,8 +302,10 @@ export function isDefiniteDeletionRefusal(error: unknown): boolean {
  * An answer to either command that leaves its outcome unknown
  * (api-contract-guard build NB1; README §7's transient rule; the leave flow's
  * precedent, guard M4 on TAS-502): no HTTP status at all, a 408, or a 5xx —
- * the gateway answers a gRPC deadline 503 `DEPENDENCY_UNAVAILABLE`, which may
- * come after the command was accepted. **Except 503 `POLICY_NOT_CONFIGURED`**,
+ * the gateway answers a command's gRPC deadline 504 (TAS-461; before it, 503
+ * `DEPENDENCY_UNAVAILABLE`, A160), and a timed-out dependency 503
+ * `DEPENDENCY_UNAVAILABLE`, either of which may come after the command was
+ * accepted. **Except 503 `POLICY_NOT_CONFIGURED`**,
  * which the blueprint answers before anything is done (contracts README §10):
  * that one is definite. A client error of its own is never one —
  * `WorkspaceClosedError` (nothing left), `DeletionUnconfirmedError`, an

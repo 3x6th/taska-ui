@@ -203,17 +203,21 @@ describe("with a link", () => {
     expect(heldRecoveryToken()).toBe(TOKEN);
   });
 
-  it("a violation on newPassword: the server's words, the field marked and described by them", async () => {
+  it("a violation on newPassword: the client's sentence (§4.55 R3), the field marked and described by it", async () => {
     holdRecoveryToken(TOKEN);
     state.answers.push(() =>
-      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "newPassword", code: "INVALID", message: "The new password must be 8 to 128 characters." }] })),
+      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "newPassword", code: "INVALID_VALUE", message: "Invalid value" }] })),
     );
     open();
     await setPassword("short");
-    expect(await screen.findByRole("alert")).toHaveTextContent("The new password must be 8 to 128 characters.");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("That password doesn’t meet the rule under New password.");
+    expect(alert).not.toHaveTextContent("Invalid value");
     const field = screen.getByLabelText("New password");
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. The new password must be 8 to 128 characters.");
+    expect(field).toHaveAccessibleDescription(
+      "At least 8 characters, with an uppercase letter, a digit and a symbol. That password doesn’t meet the rule under New password.",
+    );
   });
 
   it("no answer: «may or may not», and the retry carries the same key and body", async () => {

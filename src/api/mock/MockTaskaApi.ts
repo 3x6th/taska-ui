@@ -122,7 +122,13 @@ import {
   attachmentSizeRefusalMessage,
 } from "../attachments";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
-import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
+import type {
+  AccountDeletionChallenge,
+  AccountDeletionOperation,
+  DeleteAccountOptions,
+  DeletionChannelName,
+  DeletionPrerequisites,
+} from "../accountDeletion";
 import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrder";
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
@@ -4441,11 +4447,12 @@ export class MockTaskaStore {
    * The name and address an account carries, for the companies build's member
    * list (TAS-502): the directory's profile fields come from the account
    * store, as backend TAS-321 will join them; `null` for an id nobody holds.
+   * `globalRole` is for the email change's `OPERATOR_REQUIRED` (TAS-559).
    * Never called in today's build.
    */
-  accountProfile(userId: string): { displayName: string; email: string } | null {
+  accountProfile(userId: string): { displayName: string; email: string; globalRole: string | null } | null {
     const user = this.users.find((item) => item.id === userId);
-    return user ? { displayName: user.displayName, email: user.email } : null;
+    return user ? { displayName: user.displayName, email: user.email, globalRole: user.globalRole ?? null } : null;
   }
 
   /**
@@ -10479,6 +10486,10 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("requestAccountEmailChange");
   }
 
+  async resendAccountEmailChange(_challengeId: string, _idempotencyKey: string): Promise<EmailChangeChallenge> {
+    throw new TenancyUnavailableError("resendAccountEmailChange");
+  }
+
   async confirmAccountEmailChange(_challengeId: string, _code: string, _idempotencyKey: string): Promise<void> {
     throw new TenancyUnavailableError("confirmAccountEmailChange");
   }
@@ -10494,7 +10505,7 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("getAccountDeletionPrerequisites");
   }
 
-  async createAccountDeletionChallenge(_idempotencyKey: string): Promise<EmailChangeChallenge> {
+  async createAccountDeletionChallenge(_channel: DeletionChannelName, _idempotencyKey: string): Promise<AccountDeletionChallenge> {
     throw new TenancyUnavailableError("createAccountDeletionChallenge");
   }
 

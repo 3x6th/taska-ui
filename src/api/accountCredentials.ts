@@ -28,11 +28,13 @@ export interface DeliveryAcknowledgement {
 }
 
 /**
- * `ConfirmationChallenge` (201 from `POST /account/email-changes`, and since
- * TAS-508 from `POST /account/deletion-challenges`) as the code step draws it.
- * `purpose` is not kept: an answer whose purpose is not the one the request
- * asked for is no answer to it and is refused as malformed. `delivery` is kept
- * as sent — a value this build does not know draws the neutral sentence (§6).
+ * A confirmation challenge as the code step draws it — the gateway's
+ * `EmailChangeChallenge` (201 from `POST /account/email-changes` and its
+ * resend) and `AccountDeletionChallengeDto` (201 from
+ * `POST /account/deletion-challenges`). `purpose` is not kept: an answer whose
+ * purpose is not the one the request asked for is no answer to it and is
+ * refused as malformed. `delivery` is kept as sent — a value this build does
+ * not know draws the neutral sentence (§6).
  */
 export interface ConfirmationChallengeView {
   challengeId: string;
@@ -42,8 +44,15 @@ export interface ConfirmationChallengeView {
   maskedDestination: string | null;
 }
 
-/** The email change's challenge (TAS-527). */
-export type EmailChangeChallenge = ConfirmationChallengeView;
+/**
+ * The email change's challenge (TAS-527; TAS-559 at develop `270ac16d`): the
+ * view, and the wait before «Send a new code» may be pressed —
+ * `retryAfterSeconds`, a whole number 0–60 as the contract bounds it, or
+ * `null` for anything else. `null` is **no wait** (DESIGN.md §4.55, the
+ * orchestrator's ruling on guard 2.4): the client does not invent one; an
+ * early press is the server's to refuse with its 429.
+ */
+export type EmailChangeChallenge = ConfirmationChallengeView & { retryAfterSeconds: number | null };
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
@@ -77,7 +86,13 @@ export function toDeliveryAcknowledgement(wire: unknown): DeliveryAcknowledgemen
 
 /** The challenge, or `null` for an answer that is not one for an email change. */
 export function toEmailChangeChallenge(wire: unknown): EmailChangeChallenge | null {
-  return toConfirmationChallenge(wire, "CHANGE_EMAIL");
+  const view = toConfirmationChallenge(wire, "CHANGE_EMAIL");
+  if (view === null) return null;
+  const wait = (wire as Record<string, unknown>).retryAfterSeconds;
+  return {
+    ...view,
+    retryAfterSeconds: typeof wait === "number" && Number.isInteger(wait) && wait >= 0 && wait <= 60 ? wait : null,
+  };
 }
 
 /**

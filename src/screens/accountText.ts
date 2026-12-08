@@ -3,6 +3,9 @@ import { apiErrorFacts, refusalCode, refusalRetryAfter, refusalViolations } from
 import { formatLockDeadline } from "../lib/accountLock";
 import { tooManyAttemptsText } from "./authText";
 
+/** The wait §4.31 falls back on when a 429 names none. */
+const DEFAULT_WAIT_S = 60;
+
 /*
  * The words of the account's own credentials (TAS-527): the password reset in
  * the sign-in card and Settings › Account. Copy is the art-director's
@@ -66,6 +69,72 @@ export const DEAD_CODE_TEXT = "This code can’t be used any more. Start over to
 
 export const CODE_HINT = "Didn’t get it? Check your spam folder, or start over to send a new code.";
 
+/* ------------------------------------ the email change at `270ac16d` (TAS-559) */
+
+/*
+ * DESIGN.md §4.55 A (R1–R5): Send a new code, an address already taken, a
+ * Taska administrator, and an account with no password. The copy is the
+ * section's table, verbatim.
+ */
+
+export const RESEND_LABEL = "Send a new code";
+/** R1, «можно»: no wait left — or none named. */
+export const RESEND_READY_HINT = "Didn’t get it? Check your spam folder, or send a new code.";
+/** R1, «ожидание» — around the countdown: «You can send a new code in 0:42.» */
+export const RESEND_WAIT_LEAD = "You can send a new code in";
+/** R1, «ожидание после 429» — around the countdown; the server cannot tell an early resend from the fourth (ask B1), so it offers both ways. */
+export const RESEND_TOO_MANY_LEAD = "Too many attempts. You can send a new code in";
+export const RESEND_TOO_MANY_TAIL = ", or start over to get a new code.";
+export const CODE_MISSING_HINT = "Enter the code.";
+/** R1: a 201 that does not narrow, or names another challenge — no words, no id. */
+export const RESEND_UNREADABLE_TEXT =
+  "Taska’s answer couldn’t be read, so a new code it may have sent can’t be used here. Start over to get a new one.";
+/** R1: nothing answered — the same key on the next press. */
+export const CODE_RESEND_LOST_TEXT =
+  "The server could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.";
+/** R1: any other refusal — with the server's words and id. */
+export const RESEND_FAILED_TEXT = "A new code was not sent.";
+
+/** R1, a 201: the sentence above Code — the deadline is the challenge's, unchanged, and says so by being the same. */
+export function codeResentText(challenge: { maskedDestination: string | null; expiresAt: string | null }, now = new Date()): string {
+  const where = challenge.maskedDestination !== null ? `We sent a new code to ${challenge.maskedDestination}.` : "We sent a new code by email.";
+  const until = challenge.expiresAt === null ? null : new Date(challenge.expiresAt);
+  if (until === null || !Number.isFinite(until.getTime())) return where;
+  return `${where} It works until ${formatLockDeadline(until, now).text}.`;
+}
+
+/** R1, a 201: the hidden status line. */
+export const codeResentStatus = (challenge: { maskedDestination: string | null }) =>
+  challenge.maskedDestination !== null ? `We sent a new code to ${challenge.maskedDestination}.` : "We sent a new code by email.";
+
+/**
+ * R1: the seconds to count down after a 429 — the refusal's own wait
+ * (`Retry-After`), else `details.retryAfterSeconds`, else the minute (§4.31).
+ */
+export function tooManyWaitSeconds(error: unknown): number {
+  const header = refusalRetryAfter(error);
+  if (header !== null) return header;
+  const { details } = apiErrorFacts(error);
+  const raw = details !== null && Object.hasOwn(details, "retryAfterSeconds") ? details.retryAfterSeconds : null;
+  return raw !== null && /^[1-9][0-9]{0,3}$/.test(raw) ? Number(raw) : DEFAULT_WAIT_S;
+}
+
+/** R2, 409 `EMAIL_IN_USE` on the start: under the row, no words. */
+export const EMAIL_IN_USE_TEXT = "That email already belongs to a Taska account.";
+/** R2, 409 `EMAIL_IN_USE` on the confirmation or a resend: the dead-code block's place. */
+export const EMAIL_TAKEN_TEXT = "Another Taska account took that email before you confirmed. Start over with a different email.";
+/** R4, 403 `OPERATOR_REQUIRED` on any of the three: no words, nothing marked. */
+export const OPERATOR_REQUIRED_TEXT =
+  "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.";
+/** R5: the first paragraph of step 1 for an account with no password. */
+export const NO_PASSWORD_EMAIL_LEAD = "Your account has no password, so you can change your email only within 5 minutes of signing in.";
+/** R5: a 400 on `currentPassword` for an account with no password — its sign-in is too old. */
+export const NO_PASSWORD_REAUTH_TEXT =
+  "It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.";
+
+export const isEmailInUse = (error: unknown) => apiErrorFacts(error).status === 409 && refusalCode(error) === "EMAIL_IN_USE";
+export const isOperatorRequired = (error: unknown) => apiErrorFacts(error).status === 403 && refusalCode(error) === "OPERATOR_REQUIRED";
+
 export const EMAIL_CHANGED_TEXT = "Email changed. Sign in with the new address from now on.";
 export const PASSWORD_CHANGED_TEXT = "Password changed.";
 
@@ -80,15 +149,15 @@ export function codeSentText(
   now = new Date(),
 ): string {
   const { delivery, maskedDestination } = challenge;
+  // TELEGRAM's mask is the server's Russian literal (TAS-559 guard 3.4, ask
+  // B4): never printed — the sentence names the channel alone.
   const where =
-    maskedDestination !== null
-      ? delivery === "TELEGRAM"
-        ? `We sent a code to ${maskedDestination} in Telegram.`
-        : `We sent a code to ${maskedDestination}.`
-      : delivery === "EMAIL"
-        ? "We sent a code by email."
-        : delivery === "TELEGRAM"
-          ? "We sent a code to your Telegram."
+    delivery === "TELEGRAM"
+      ? "We sent a code to your Telegram."
+      : maskedDestination !== null
+        ? `We sent a code to ${maskedDestination}.`
+        : delivery === "EMAIL"
+          ? "We sent a code by email."
           : "We sent you a code.";
   const until = challenge.expiresAt === null ? null : new Date(challenge.expiresAt);
   if (until === null || !Number.isFinite(until.getTime())) return where;
@@ -146,37 +215,47 @@ export interface FormField {
   label: string;
 }
 
-/** One line of a refusal's violations: the field it marks — only an exact contract name — and its words. */
+/** One line of a refusal's violations: the field it marks — only an exact contract name — and its sentence; `null` for the form's own. */
 export interface ViolationLine {
   field: string | null;
-  text: string;
+  text: string | null;
 }
 
 /**
- * A 400's `Problem.violations` as the ErrorNote prints them (art-director B6,
- * with the guard's precision): the server's words verbatim, one line each, in
- * the form's field order — a field the form does not have after them, in the
- * server's order — and, with two lines or more, each of the form's prefixed
- * with its label. A line marks a field only when the violation names it
- * exactly. Empty for anything that is not a 400 with violations.
+ * The client's own sentence for a violation, by its `field` alone (DESIGN.md
+ * §4.55 R3, TAS-559): the gateway's `violations[].message` is always the
+ * literal «Invalid value», so the words are never the server's. The forms of
+ * the account's credentials and its deletion share this map.
+ */
+export const VIOLATION_SENTENCES: Readonly<Record<string, string>> = {
+  newEmail: "Enter a valid email address.",
+  email: "Enter a valid email address.",
+  currentPassword: "That password isn’t right.",
+  newPassword: "That password doesn’t meet the rule under New password.",
+  code: "That code isn’t right.",
+};
+
+/**
+ * A 400's `Problem.violations` as the ErrorNote prints them (§4.55 R3, §5.6
+ * with its exception): one line per field the form has and the map names, in
+ * the form's field order, the client's own sentence — no «Label:» prefix, the
+ * sentence names its field — and at most one line `{field: null, text: null}`
+ * after them for every violation of a field outside the two, which the form
+ * prints as its general sentence with no words. A line marks a field only
+ * when the violation names it exactly. Empty for anything that is not a 400
+ * with violations.
  */
 export function violationLines(error: unknown, fields: readonly FormField[]): ViolationLine[] {
   if (apiErrorFacts(error).status !== 400) return [];
-  const rank = (field: string) => {
-    const index = fields.findIndex((item) => item.name === field);
-    return index < 0 ? fields.length : index;
-  };
-  const ordered = refusalViolations(error)
-    .map((violation, index) => ({ violation, index }))
-    .sort((a, b) => rank(a.violation.field) - rank(b.violation.field) || a.index - b.index);
-  const several = ordered.length >= 2;
-  return ordered.map(({ violation }) => {
-    const known = fields.find((item) => item.name === violation.field) ?? null;
-    return {
-      field: known?.name ?? null,
-      text: several && known !== null ? `${known.label}: ${violation.message}` : violation.message,
-    };
-  });
+  const violations = refusalViolations(error);
+  const lines: ViolationLine[] = [];
+  for (const field of fields) {
+    const sentence = Object.hasOwn(VIOLATION_SENTENCES, field.name) ? VIOLATION_SENTENCES[field.name] : null;
+    if (sentence !== null && violations.some((violation) => violation.field === field.name)) lines.push({ field: field.name, text: sentence });
+  }
+  const known = (name: string) => Object.hasOwn(VIOLATION_SENTENCES, name) && fields.some((field) => field.name === name);
+  if (violations.some((violation) => !known(violation.field))) lines.push({ field: null, text: null });
+  return lines;
 }
 
 /** The fields a refusal named exactly (`violationLines`), for `aria-invalid`. */
@@ -202,6 +281,8 @@ export const DELETION_ZONE_TEXT = "Deleting your account removes you from every 
 export const DELETION_CHECKING_TEXT = "Checking your companies";
 
 /* R4 — what the read answers. */
+/** TAS-559 §4.55 R6 (1): `reason` `ACCOUNT_DELETING` — the lead and the status alike. */
+export const DELETION_DELETING_TEXT = "Your account is already being deleted.";
 export const DELETION_NOT_READY_TEXT = "Taska can’t delete accounts yet.";
 export const DELETION_REFUSED_TEXT = "Your account can’t be deleted right now.";
 export const DELETION_ALLOWED_STATUS = "Your account can be deleted.";
@@ -211,20 +292,34 @@ export const DELETION_READ_LOST_TEXT = "The server could not be reached, so Task
 /* R5 — blocked. */
 export const DELETION_BLOCKED_TEXT = "Your account can’t be deleted yet.";
 export const OWNED_GROUP_TITLE = "Companies you own";
-/** «Settings › General» held together by no-break spaces, so a narrow line never starts with «›» (art-director build note 2). */
-export const OWNED_GROUP_TEXT = "Transfer each one to another member in its Settings\u00a0›\u00a0General.";
-/** Said of every owned company alike: the client does not know which one is FREE (A30/A32), and the server decides. */
-export const OWNED_GROUP_RULE =
-  "Only a paid company with a current paid period can be transferred. A free company has to be deleted instead, and this version of Taska can’t delete companies yet.";
+/** §4.55 R8: replaces «Transfer each one…»; each row says its own way out. */
+export const OWNED_GROUP_TEXT = "You can’t leave a company you own.";
 export const LAST_ADMIN_GROUP_TITLE = "Companies where you’re the only active admin";
-export const LAST_ADMIN_GROUP_TEXT = "Make another active member an admin of each one in its Settings\u00a0›\u00a0Members.";
+/** «Company › Members» held together by no-break spaces, so a narrow line never starts with «›» (§4.55 R9). */
+export const LAST_ADMIN_GROUP_TEXT = "Make another active member an admin of each one in its Company\u00a0›\u00a0Members.";
 /** A listed company the server sent without a name. */
 export const UNNAMED_COMPANY = "Unnamed company";
-/** The rest of a group — the ids not in the companies list and the part beyond the sample: «and {n} more». */
+/** The rest of a group beyond the rows shown: «and {n} more». */
 export const moreCompaniesText = (n: string) => `and ${n} more`;
-/** A group none of whose companies could be named (R5). */
-export const unnamedCompaniesText = (n: string) =>
-  n === "1" ? "1 company — its name couldn’t be loaded." : `${n} companies — their names couldn’t be loaded.`;
+/** §4.55 R7: a count above zero with no company named — one row that is not a link. */
+export const companiesCountText = (n: string) => (n === "1" ? "1 company" : `${n} companies`);
+
+/**
+ * §4.55 R8: an owned company's way out, by the first of its `resolutions` in
+ * this order, with the place it is done — or none. An empty or unknown list
+ * has no second line, and its name links to Company › General.
+ */
+export type OwnedResolution = { text: string | null; to: "/company/general" | "/projects" | null };
+const OWNED_RESOLUTIONS: ReadonlyArray<readonly [string, OwnedResolution]> = [
+  ["TRANSFER", { text: "Transfer ownership in Company\u00a0›\u00a0General.", to: "/company/general" }],
+  ["CANCEL_CREATION", { text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" }],
+  ["WAIT_FOR_DELETION", { text: "It’s being deleted. Check again once it’s gone.", to: null }],
+  ["DELETE", { text: "It has to be deleted, and this version of Taska can’t delete companies yet.", to: null }],
+];
+export function ownedResolution(resolutions: readonly string[]): OwnedResolution {
+  const found = OWNED_RESOLUTIONS.find(([name]) => resolutions.includes(name));
+  return found === undefined ? { text: null, to: "/company/general" } : found[1];
+}
 
 /*
  * R6 (lines 5 and 6 as the addendum has them) — what deleting does. Lines 4–6
@@ -243,9 +338,24 @@ export const DELETION_DATA_LINES: readonly string[] = [
   "Anything under a legal hold is also kept separately, until the hold ends.",
 ];
 
-/** R7 — where the code will go: the account's full address from `GET /users/me`, or the channel alone. */
-export const deletionCodeTargetText = (email: string | null) =>
-  email ? `We’ll send a code to ${email}.` : "We’ll send a code to your email.";
+/**
+ * §4.55 R10 — where the code will go, with one channel offered: EMAIL's mask
+ * from the read, or the channel alone; TELEGRAM's mask is never printed.
+ */
+export const deletionCodeTargetText = (channel: { channel: "EMAIL" | "TELEGRAM"; maskedDestination: string | null }) =>
+  channel.channel === "TELEGRAM"
+    ? "We’ll send a code to your Telegram."
+    : channel.maskedDestination
+      ? `We’ll send a code to ${channel.maskedDestination}.`
+      : "We’ll send a code to your email.";
+/** §4.55 R10 — two channels: the radio group's legend and titles. */
+export const DELETION_CHANNEL_LEGEND = "Send the code to";
+export const DELETION_CHANNEL_TITLES = { EMAIL: "Email", TELEGRAM: "Telegram" } as const;
+/** §4.55 R10 — none offered. */
+export const DELETION_NO_CHANNEL_TEXT =
+  "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it.";
+/** §4.55 R11 — the code step's hint for a code sent to Telegram (it has no spam folder). */
+export const TELEGRAM_CODE_HINT = "Didn’t get it? Start over to send a new code.";
 
 /* R7 — Send code's refusals. */
 export const DELETION_CODE_NOT_SENT_TEXT = "The code was not sent.";

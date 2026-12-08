@@ -12,8 +12,9 @@ import { LAST_ADMIN_GROUP_TEXT, OWNED_GROUP_TEXT } from "./accountText";
 
 /*
  * The deletion's one body (TAS-508, art-director R2–R13, R17 and the
- * addendum; api-contract-guard B1–B7, N1): every state, the refusal map, the
- * keys, the focus path — in the Settings panel, and where the page differs.
+ * addendum; api-contract-guard B1–B7, N1; TAS-559, DESIGN.md §4.55 B): every
+ * state, the refusal map, the keys, the focus path — in the Settings panel,
+ * and where the page differs.
  */
 
 type Answer = () => Promise<unknown>;
@@ -22,9 +23,8 @@ const { fakeApi, state } = vi.hoisted(() => {
   const state = {
     calls: [] as string[],
     keys: [] as string[],
+    channels: [] as string[],
     bodies: [] as Array<{ challengeId: string; code: string; key: string }>,
-    tenants: [] as Array<{ id: string; name: string | null }>,
-    tenantsFail: false,
     queue: {} as Record<string, Array<() => Promise<unknown>>>,
   };
   const next = (name: string, fallback: () => Promise<unknown>) => {
@@ -33,15 +33,15 @@ const { fakeApi, state } = vi.hoisted(() => {
     return answer ? answer() : fallback();
   };
   const api = {
-    getCurrentUser: () => Promise.resolve({ id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" }),
+    getCurrentUser: () => {
+      state.calls.push("me");
+      return Promise.resolve({ id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" });
+    },
     currentAccountId: () => "anna",
     onWorkspaceChange: () => () => {},
     listTenants: async () => {
-      if (state.tenantsFail) throw Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE", requestId: "rid-t" });
-      return {
-        items: state.tenants.map((tenant) => ({ ...tenant, ownerId: "x", lifecycle: "ACTIVE", restrictions: [], createdAt: null, version: "1" })),
-        nextCursor: null,
-      };
+      state.calls.push("listTenants");
+      return { items: [], nextCursor: null };
     },
     getAccountDeletionPrerequisites: () =>
       next("read", () =>
@@ -53,9 +53,14 @@ const { fakeApi, state } = vi.hoisted(() => {
           ownedTenantCount: "0",
           lastAdminTenantCount: "0",
           hasMore: false,
+          reason: null,
+          channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+          ownedTenants: [],
+          lastAdminTenants: [],
         }),
       ),
-    createAccountDeletionChallenge: (key: string) => {
+    createAccountDeletionChallenge: (channel: string, key: string) => {
+      state.channels.push(channel);
       state.keys.push(key);
       return next("send", () =>
         Promise.resolve({ challengeId: "d-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com" }),
@@ -89,16 +94,33 @@ const reject = (error: unknown): Answer => () => Promise.reject(error);
 const resolve = (value: unknown): Answer => () => Promise.resolve(value);
 const held = (): Answer => () => new Promise(() => {});
 
-const blocked = (overrides: Record<string, unknown> = {}) => ({
-  allowed: false,
-  ownedTenantIds: ["nw"],
-  lastAdminTenantIds: ["nw"],
+const prerequisites = (overrides: Record<string, unknown> = {}) => ({
+  allowed: true,
+  ownedTenantIds: [],
+  lastAdminTenantIds: [],
   policyReady: true,
-  ownedTenantCount: "1",
-  lastAdminTenantCount: "1",
+  ownedTenantCount: "0",
+  lastAdminTenantCount: "0",
   hasMore: false,
+  reason: null,
+  channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+  ownedTenants: [],
+  lastAdminTenants: [],
   ...overrides,
 });
+
+const blocked = (overrides: Record<string, unknown> = {}) =>
+  prerequisites({
+    allowed: false,
+    ownedTenantIds: ["nw"],
+    lastAdminTenantIds: ["nw"],
+    ownedTenantCount: "1",
+    lastAdminTenantCount: "1",
+    reason: "OWNER_MEMBERSHIP_PROTECTED",
+    ownedTenants: [{ id: "nw", name: "Northwind", lifecycle: "ACTIVE", resolutions: ["TRANSFER", "DELETE"] }],
+    lastAdminTenants: [{ id: "nw", name: "Northwind" }],
+    ...overrides,
+  });
 
 function Host({ variant, onCancel, onPending }: { variant: AccountDeletionVariant; onCancel?: () => void; onPending?: (pending: boolean) => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -142,9 +164,8 @@ async function pressDelete(code = "12345678", tick = true) {
 beforeEach(() => {
   state.calls = [];
   state.keys = [];
+  state.channels = [];
   state.bodies = [];
-  state.tenants = [{ id: "nw", name: "Northwind" }];
-  state.tenantsFail = false;
   state.queue = {};
   forgetAccountDeletion();
 });
@@ -159,9 +180,9 @@ describe("the read (R3, R4, B7)", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("allowed: R6's six lines, the account's address, Send code · Cancel, and the status says so — one read", async () => {
+  it("allowed: R6's six lines, the mask from the read, Send code · Cancel, and the status says so — one read and no other (§4.55 R7, R10)", async () => {
     open();
-    expect(await screen.findByText("We’ll send a code to anna@example.com.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("We’ll send a code to a***@example.com.", SHOWN)).toBeInTheDocument();
     expect(screen.getByText(/^You’re signed out of Taska everywhere at once/, SHOWN)).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: "What happens to your data" })).toBeInTheDocument();
     expect(screen.getByText(/^Backups|Backups that still contain it/, SHOWN)).toBeInTheDocument();
@@ -169,9 +190,35 @@ describe("the read (R3, R4, B7)", () => {
     expect(screen.getByRole("button", { name: "Send code" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     expect(status()).toHaveTextContent("Your account can be deleted.");
-    expect(state.calls.filter((call) => call === "read")).toHaveLength(1);
-    // Email only (B1): no channel to choose.
+    expect(state.calls).toEqual(["read"]);
+    // One channel: nothing to choose.
     expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    expect(state.channels).toEqual(["EMAIL"]);
+  });
+
+  it("already being deleted wins over everything (§4.55 R6): one sentence, the status the same, Cancel only — no Check again", async () => {
+    queue("read", resolve(blocked({ reason: "ACCOUNT_DELETING", policyReady: false })));
+    open();
+    expect(await screen.findByText("Your account is already being deleted.", SHOWN)).toBeInTheDocument();
+    expect(status()).toHaveTextContent("Your account is already being deleted.");
+    expect(screen.queryByText("Companies you own", SHOWN)).toBeNull();
+    expect(screen.queryByText(/^You’re signed out of Taska everywhere/, SHOWN)).toBeNull();
+    expect(buttonNames()).toEqual(["Cancel"]);
+  });
+
+  it("no channel (§4.55 R10): its sentence, Cancel only; the reason never printed", async () => {
+    queue("read", resolve(prerequisites({ channels: [], reason: "SOMETHING" })));
+    open();
+    expect(
+      await screen.findByText(
+        "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it.",
+        SHOWN,
+      ),
+    ).toBeInTheDocument();
+    expect(buttonNames()).toEqual(["Cancel"]);
+    expect(document.body.textContent).not.toContain("SOMETHING");
   });
 
   it("not ready wins over the blockers: one sentence and Cancel only", async () => {
@@ -182,12 +229,26 @@ describe("the read (R3, R4, B7)", () => {
     expect(buttonNames()).toEqual(["Cancel"]);
   });
 
-  it("allowed false with nothing to name: the generic sentence and Check again", async () => {
-    queue("read", resolve(blocked({ ownedTenantIds: [], lastAdminTenantIds: [], ownedTenantCount: "0", lastAdminTenantCount: "0" })));
+  it("allowed false with nothing to name: the generic sentence and Check again — the reason never printed", async () => {
+    queue(
+      "read",
+      resolve(
+        blocked({
+          ownedTenantIds: [],
+          lastAdminTenantIds: [],
+          ownedTenantCount: "0",
+          lastAdminTenantCount: "0",
+          ownedTenants: [],
+          lastAdminTenants: [],
+          reason: "INVALID_STATE",
+        }),
+      ),
+    );
     open();
     expect(await screen.findByText("Your account can’t be deleted right now.", SHOWN)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send code" })).toBeNull();
+    expect(document.body.textContent).not.toContain("INVALID_STATE");
   });
 
   it("refused: the generic sentence with the server's words and id; no status: unreachable; 429: the wait; a 200 that does not narrow: no words", async () => {
@@ -223,38 +284,88 @@ describe("the read (R3, R4, B7)", () => {
   });
 });
 
-describe("blocked (R5, N1)", () => {
-  it("both groups with the server's counts, names from the companies list sorted, links to where each is fixed, the rest as «and N more»", async () => {
-    state.tenants = [
-      { id: "um", name: "Umbrella" },
-      { id: "ac", name: null },
-      { id: "nw", name: "Northwind" },
+describe("blocked (R5; §4.55 R7–R9)", () => {
+  it("names from the read, sorted, ten at most, «and N more» from the count; each owned row by its first known resolution", async () => {
+    const owned = [
+      { id: "t-1", name: "Umbrella", lifecycle: "ACTIVE", resolutions: ["TRANSFER", "DELETE"] },
+      { id: "t-2", name: "", lifecycle: "SUSPENDED", resolutions: ["DELETE"] },
+      { id: "t-3", name: "Acme", lifecycle: "AWAITING_PAYMENT", resolutions: ["CANCEL_CREATION"] },
+      { id: "t-4", name: "Bolt", lifecycle: "DELETING", resolutions: ["WAIT_FOR_DELETION"] },
+      { id: "t-5", name: "Cobalt", lifecycle: "ACTIVE", resolutions: ["SOMETHING_NEW"] },
     ];
-    queue("read", resolve(blocked({ ownedTenantIds: ["um", "nw", "ac", "gone"], ownedTenantCount: "6", lastAdminTenantIds: ["nw"], lastAdminTenantCount: "1" })));
+    queue(
+      "read",
+      resolve(
+        blocked({
+          ownedTenantIds: owned.map((tenant) => tenant.id),
+          ownedTenants: owned,
+          ownedTenantCount: "8",
+          lastAdminTenantIds: ["t-1"],
+          lastAdminTenants: [{ id: "t-1", name: "Umbrella" }],
+          lastAdminTenantCount: "1",
+        }),
+      ),
+    );
     open();
     expect(await screen.findByText("Your account can’t be deleted yet.", SHOWN)).toBeInTheDocument();
     expect(status()).toHaveTextContent("Your account can’t be deleted yet.");
-    const owned = screen.getByRole("heading", { level: 3, name: "Companies you own 6" }).closest("section") as HTMLElement;
-    const links = within(owned).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["Northwind", "Umbrella", "Unnamed company"]);
-    expect(links[0]).toHaveAttribute("href", "/c/nw/settings/company");
-    expect(links[0]).toHaveAccessibleDescription(OWNED_GROUP_TEXT);
-    // «Settings › General» never breaks at the «›» (art-director build note 2).
-    expect(OWNED_GROUP_TEXT).toContain("Settings\u00a0›\u00a0General");
-    expect(LAST_ADMIN_GROUP_TEXT).toContain("Settings\u00a0›\u00a0Members");
-    expect(within(owned).getByText("and 3 more")).toBeInTheDocument();
-    expect(within(owned).getByText(/^Only a paid company with a current paid period can be transferred\./)).toBeInTheDocument();
+    // No second read for the names (§4.55 R7).
+    expect(state.calls).toEqual(["read"]);
+    const group = screen.getByRole("heading", { level: 3, name: "Companies you own 8" }).closest("section") as HTMLElement;
+    expect(within(group).getByText("You can’t leave a company you own.")).toBeInTheDocument();
+    expect(within(group).queryByText(/^Only a paid company/)).toBeNull();
+    const rows = within(group).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".deletion-owned-name")?.textContent ?? row.textContent)).toEqual([
+      "Acme",
+      "Bolt",
+      "Cobalt",
+      "Umbrella",
+      "Unnamed company",
+      "and 3 more",
+    ]);
+    const row = (name: string) => rows.find((item) => item.querySelector(".deletion-owned-name")?.textContent === name) as HTMLElement;
+    // CANCEL_CREATION: the whole row a link to the company's projects.
+    expect(within(row("Acme")).getByRole("link")).toHaveAttribute("href", "/c/t-3/projects");
+    expect(row("Acme")).toHaveTextContent("Cancel its creation — it hasn’t opened yet.");
+    // WAIT_FOR_DELETION and DELETE: plain text, no link.
+    expect(within(row("Bolt")).queryByRole("link")).toBeNull();
+    expect(row("Bolt")).toHaveTextContent("It’s being deleted. Check again once it’s gone.");
+    expect(within(row("Unnamed company")).queryByRole("link")).toBeNull();
+    expect(row("Unnamed company")).toHaveTextContent("It has to be deleted, and this version of Taska can’t delete companies yet.");
+    // An unknown resolution: the name alone, a link to Company › General.
+    expect(within(row("Cobalt")).getByRole("link")).toHaveAttribute("href", "/c/t-5/company/general");
+    expect(row("Cobalt").querySelector(".deletion-owned-guidance")).toBeNull();
+    // TRANSFER: Company › General, never through `/settings`.
+    const umbrella = within(row("Umbrella")).getByRole("link");
+    expect(umbrella).toHaveAttribute("href", "/c/t-1/company/general");
+    expect(umbrella.querySelector(".deletion-owned-guidance")?.textContent).toBe("Transfer ownership in Company\u00a0›\u00a0General.");
+    expect(row("Umbrella").querySelector(".deletion-owned-name")).toHaveAttribute("title", "Umbrella");
+    // The last admin's group: Company › Members, with its no-break spaces (§4.55 R9).
     const lastAdmin = screen.getByRole("heading", { level: 3, name: "Companies where you’re the only active admin 1" }).closest("section") as HTMLElement;
-    // The same company in both groups: the client does not dedupe.
-    expect(within(lastAdmin).getByRole("link", { name: "Northwind" })).toHaveAttribute("href", "/c/nw/settings/members");
+    expect(within(lastAdmin).getByRole("link", { name: "Umbrella" })).toHaveAttribute("href", "/c/t-1/company/members");
+    expect(LAST_ADMIN_GROUP_TEXT).toContain("Company\u00a0›\u00a0Members");
+    expect(OWNED_GROUP_TEXT).toBe("You can’t leave a company you own.");
     expect(screen.queryByRole("button", { name: "Send code" })).toBeNull();
   });
 
-  it("the list failed: «{n} companies — their names couldn't be loaded.»", async () => {
-    state.tenantsFail = true;
-    queue("read", resolve(blocked({ ownedTenantCount: "3", ownedTenantIds: ["a", "b", "c"], lastAdminTenantCount: "0", lastAdminTenantIds: [] })));
+  it("a count with nobody named: «{n} companies», not a link; one company — «1 company»", async () => {
+    queue(
+      "read",
+      resolve(
+        blocked({
+          ownedTenantCount: "3",
+          ownedTenantIds: [],
+          ownedTenants: [],
+          lastAdminTenantCount: "1",
+          lastAdminTenantIds: [],
+          lastAdminTenants: [],
+        }),
+      ),
+    );
     open();
-    expect(await screen.findByText("3 companies — their names couldn’t be loaded.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("3 companies", SHOWN)).toBeInTheDocument();
+    expect(screen.getByText("1 company", SHOWN)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("Check again: content stays while it is out; still blocked keeps focus on it; allowed moves it to the heading", async () => {
@@ -275,6 +386,73 @@ describe("blocked (R5, N1)", () => {
   });
 });
 
+describe("the channel (§4.55 R10, R11)", () => {
+  const both = () =>
+    prerequisites({
+      channels: [
+        { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+        { channel: "EMAIL", maskedDestination: "a***@example.com" },
+      ],
+    });
+
+  it("two: a radio group, Email first and chosen with its mask, Telegram with none — the server's mask never printed", async () => {
+    queue("read", resolve(both()));
+    open();
+    const group = await screen.findByRole("group", { name: "Send the code to" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map((radio) => radio.getAttribute("value"))).toEqual(["EMAIL", "TELEGRAM"]);
+    expect(within(group).getByRole("radio", { name: "Email" })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: "Email" })).toHaveAccessibleDescription("a***@example.com");
+    expect(within(group).getByRole("radio", { name: "Telegram" })).not.toHaveAccessibleDescription();
+    expect(document.body.textContent).not.toContain("привязан");
+    // Tab order: the group, then Send code, then Cancel.
+    const send = screen.getByRole("button", { name: "Send code" });
+    expect(radios[1].compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("Telegram chosen: its channel in the body, a new key for the new choice; the code step says Telegram and its own hint", async () => {
+    queue("read", resolve(both()));
+    queue("send", reject(refusal(null, null)), resolve({ challengeId: "d-1", expiresAt: null, delivery: "TELEGRAM", maskedDestination: "Telegram (привязан)" }));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("radio", { name: "Telegram" }));
+    expect(screen.getByRole("radio", { name: "Telegram" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = await screen.findByLabelText("Code");
+    expect(state.channels).toEqual(["EMAIL", "TELEGRAM"]);
+    expect(state.keys[1]).not.toBe(state.keys[0]);
+    expect(screen.getByText("We sent a code to your Telegram.", SHOWN)).toBeInTheDocument();
+    expect(code).toHaveAccessibleDescription(/Didn’t get it\? Start over to send a new code\.$/);
+    expect(document.body.textContent).not.toContain("привязан");
+    // Start over keeps the choice.
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    expect(await screen.findByRole("radio", { name: "Telegram" })).toBeChecked();
+  });
+
+  it("in flight the radios refuse a click and keep their place, not dimmed", async () => {
+    queue("read", resolve(both()));
+    queue("send", held());
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    const telegram = screen.getByRole("radio", { name: "Telegram" });
+    await waitFor(() => expect(telegram).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(telegram);
+    expect(screen.getByRole("radio", { name: "Email" })).toBeChecked();
+    expect(telegram).not.toBeDisabled();
+  });
+
+  it("one channel, Telegram: the lead names it alone", async () => {
+    queue("read", resolve(prerequisites({ channels: [{ channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" }] })));
+    open();
+    expect(await screen.findByText("We’ll send a code to your Telegram.", SHOWN)).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    expect(state.channels).toEqual(["TELEGRAM"]);
+  });
+});
+
 describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
   it("one key per press; a press nothing answered sends the same key; the 201 opens the code step with focus on Code", async () => {
     queue("send", reject(refusal(null, null)));
@@ -287,6 +465,8 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     expect(await screen.findByLabelText("Code")).toHaveFocus();
     expect(state.keys[0]).toBe(state.keys[1]);
     expect(screen.getByText("We sent a code to a•••@example.com.", SHOWN)).toBeInTheDocument();
+    // The code step's hint for an emailed code (§4.55 R11).
+    expect(screen.getByLabelText("Code")).toHaveAccessibleDescription(/Check your spam folder, or start over to send a new code\./);
     // The consequences stay above (R8).
     expect(screen.getByText("Anything under a legal hold is also kept separately, until the hold ends.", SHOWN)).toBeInTheDocument();
   });
@@ -331,6 +511,17 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The code was not sent.");
     expect(screen.getByText("the server's words", SHOWN)).toBeInTheDocument();
+  });
+
+  it("a 400 on `channel`: «The code was not sent.» alone — never an empty alert, never «Invalid value» (§4.55 R3)", async () => {
+    queue(
+      "send",
+      reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "channel", code: "INVALID_VALUE", message: "Invalid value" }] })),
+    );
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^The code was not sent\.$/);
+    expect(document.body.textContent).not.toContain("Invalid value");
   });
 
   it("409 LAST_ADMIN: the note at the top, focused, and a fresh read under it; 409 INVALID_STATE: neutral, the title, a read", async () => {
@@ -398,15 +589,29 @@ describe("the code step (R8, R9)", () => {
   it("a wrong code: the server's words, Code marked, the box still ticked, the step live", async () => {
     queue(
       "delete",
-      reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "code", code: "MISMATCH", message: "The code is not correct." }] })),
+      reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }] })),
     );
     open();
     await toCodeStep();
     await pressDelete("00000000");
-    expect(await screen.findByRole("alert")).toHaveTextContent("The code is not correct.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code isn’t right.");
+    expect(document.body.textContent).not.toContain("Invalid value");
     expect(screen.getByLabelText("Code")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("Code")).toHaveAccessibleDescription(/The code is not correct\./);
+    expect(screen.getByLabelText("Code")).toHaveAccessibleDescription(/That code isn’t right\./);
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("a violation of a field the step has none of: the sentence alone — never an empty alert, never «Invalid value» (§4.55 R3)", async () => {
+    queue(
+      "delete",
+      reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "confirmed", code: "INVALID_VALUE", message: "Invalid value" }] })),
+    );
+    open();
+    await toCodeStep();
+    await pressDelete();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Your account was not deleted\.$/);
+    expect(document.body.textContent).not.toContain("Invalid value");
+    expect(screen.getByLabelText("Code")).not.toHaveAttribute("aria-invalid");
   });
 
   it("422 CONFIRMATION_EXPIRED: the dead code, focused; Start over is the allowed step with no read, a new key, focus on Send code", async () => {

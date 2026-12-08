@@ -1,19 +1,21 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MalformedAnswerError } from "../../api/accountCredentials";
 import type { TaskaApi } from "../../api/TaskaApi";
 import { companiesHarness } from "../../test/companiesHarness";
 import { SettingsAccountSection } from "./SettingsAccountSection";
 
 /*
- * Settings › Account (TAS-527, art-director B1, B6–B13): the two rows from
- * `["me"]` and nothing else on first paint; the email change in two steps by
- * code, the password cleared on the 201; the password change; one form at a
- * time; the success line; the focus table.
+ * Settings › Account (TAS-527, art-director B1, B6–B13; TAS-559, DESIGN.md
+ * §4.55 A): the two rows from `["me"]` and nothing else on first paint; the
+ * email change in two steps by code, the password cleared on the 201, Send a
+ * new code with its countdown, an address taken, a Taska administrator, an
+ * account with no password; the password change; one form at a time; the
+ * success line; the focus table.
  */
 
-const CHALLENGE = { challengeId: "c-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com" };
+const CHALLENGE = { challengeId: "c-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com", retryAfterSeconds: null };
 
 const { fakeApi, state } = vi.hoisted(() => {
   const state = {
@@ -24,6 +26,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     passwordSet: undefined as boolean | undefined,
     starts: [] as Array<{ newEmail: string; currentPassword: string | null; key: string }>,
     confirms: [] as Array<{ challengeId: string; code: string; key: string }>,
+    resends: [] as Array<{ challengeId: string; key: string }>,
     changes: [] as Array<{ currentPassword: string; newPassword: string; key: string }>,
     answers: [] as Array<() => Promise<unknown>>,
   };
@@ -47,7 +50,16 @@ const { fakeApi, state } = vi.hoisted(() => {
     requestAccountEmailChange: (newEmail: string, currentPassword: string | null, key: string) => {
       state.calls.push("requestAccountEmailChange");
       state.starts.push({ newEmail, currentPassword, key });
-      return next(() => Promise.resolve({ challengeId: "c-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com" }));
+      return next(() =>
+        Promise.resolve({ challengeId: "c-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com", retryAfterSeconds: null }),
+      );
+    },
+    resendAccountEmailChange: (challengeId: string, key: string) => {
+      state.calls.push("resendAccountEmailChange");
+      state.resends.push({ challengeId, key });
+      return next(() =>
+        Promise.resolve({ challengeId, expiresAt: null, delivery: "EMAIL", maskedDestination: "a***@example.com", retryAfterSeconds: 60 }),
+      );
     },
     confirmAccountEmailChange: (challengeId: string, code: string, key: string) => {
       state.calls.push("confirmAccountEmailChange");
@@ -72,6 +84,10 @@ const { fakeApi, state } = vi.hoisted(() => {
           ownedTenantCount: "0",
           lastAdminTenantCount: "0",
           hasMore: false,
+          reason: null,
+          channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+          ownedTenants: [],
+          lastAdminTenants: [],
         }),
       );
     },
@@ -119,8 +135,13 @@ beforeEach(() => {
   state.passwordSet = undefined;
   state.starts = [];
   state.confirms = [];
+  state.resends = [];
   state.changes = [];
   state.answers = [];
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const emailRow = () => screen.getByRole("heading", { name: "Email" }).closest("li") as HTMLElement;
@@ -181,15 +202,52 @@ describe("an account with no password yet (§4.42 «Пароля нет», TAS-5
     expect(screen.queryByText("This email and password sign you in to every company you belong to.")).not.toBeInTheDocument();
   });
 
-  it("the Email row has no Change email — its form asks for a current password — and says so under the address", async () => {
+  it("the Email row keeps Change email, with no second line (§4.55 R5: a fresh sign-in stands in for the password)", async () => {
     state.passwordSet = false;
     open();
     expect(await within(emailRow()).findByText("anna@example.com")).toBeInTheDocument();
-    expect(within(emailRow()).queryByRole("button", { name: "Change email" })).not.toBeInTheDocument();
-    const why = within(emailRow()).getByText("Set a password first to change your email.");
-    // The row's own second-line recipe (11.5/400 `--fg-2`), after the address.
-    expect(why).toHaveClass("settings-row-description");
-    expect(within(emailRow()).getByText("anna@example.com").compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(emailRow()).getByRole("button", { name: "Change email" })).toBeInTheDocument();
+    expect(within(emailRow()).queryByText("Set a password first to change your email.")).not.toBeInTheDocument();
+    expect(within(emailRow()).getAllByText(/./, { selector: "p" })).toHaveLength(1);
+  });
+
+  it("step 1: the lead first, New email described by it and focused, no Current password, no Forgot link; the body has no password", async () => {
+    state.passwordSet = false;
+    open();
+    fireEvent.click(await within(emailRow()).findByRole("button", { name: "Change email" }));
+    const lead = screen.getByText("Your account has no password, so you can change your email only within 5 minutes of signing in.");
+    const newEmail = screen.getByLabelText("New email");
+    expect(newEmail).toHaveFocus();
+    expect(newEmail).toHaveAccessibleDescription(lead.textContent ?? "");
+    expect(lead.compareDocumentPosition(newEmail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByLabelText("Current password")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Forgot your current password?" })).toBeNull();
+    fireEvent.change(newEmail, { target: { value: "anna.new@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    expect(state.starts).toEqual([{ newEmail: "anna.new@example.com", currentPassword: null, key: expect.any(String) }]);
+    // Start over from here: New email, not a password field.
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    expect(screen.getByLabelText("New email")).toHaveFocus();
+  });
+
+  it("a 400 on currentPassword is a sign-in too old: the client's sentence and the id, nothing marked, no «Invalid value»", async () => {
+    state.passwordSet = false;
+    state.answers.push(() =>
+      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "currentPassword", code: "INVALID_VALUE", message: "Invalid value" }] })),
+    );
+    open();
+    fireEvent.click(await within(emailRow()).findByRole("button", { name: "Change email" }));
+    fireEvent.change(screen.getByLabelText("New email"), { target: { value: "anna.new@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.",
+    );
+    expect(screen.getByText("rid-1")).toBeInTheDocument();
+    expect(screen.getByLabelText("New email")).not.toHaveAttribute("aria-invalid");
+    expect(document.body.textContent).not.toContain("Invalid value");
+    expect(document.body.textContent).not.toContain("the server's words");
   });
 
   it("true, or the flag absent, keeps the change", async () => {
@@ -199,7 +257,6 @@ describe("an account with no password yet (§4.42 «Пароля нет», TAS-5
       expect(await within(emailRow()).findByText("anna@example.com")).toBeInTheDocument();
       expect(screen.getByText("This email and password sign you in to every company you belong to.")).toBeInTheDocument();
       expect(within(emailRow()).getByRole("button", { name: "Change email" })).toBeInTheDocument();
-      expect(within(emailRow()).queryByText("Set a password first to change your email.")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Change password" })).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: "Set a password" })).not.toBeInTheDocument();
       cleanup();
@@ -242,7 +299,8 @@ describe("the email change", () => {
     expect(code).toHaveAttribute("inputmode", "numeric");
     expect(code).toHaveAttribute("autocomplete", "one-time-code");
     expect(code).not.toHaveAttribute("maxlength");
-    expect(code).toHaveAccessibleDescription("We sent a code to a•••@example.com. Didn’t get it? Check your spam folder, or start over to send a new code.");
+    // No wait in the 201: a new code can be asked for at once (§4.55 R1).
+    expect(code).toHaveAccessibleDescription("We sent a code to a•••@example.com. Didn’t get it? Check your spam folder, or send a new code.");
     expect(document.querySelector('input[type="password"]')).toBeNull();
     expect(document.body.innerHTML).not.toContain("hunter2");
   });
@@ -287,17 +345,18 @@ describe("the email change", () => {
     expect(screen.getByRole("status")).toHaveTextContent("");
   });
 
-  it("a wrong code: the server's words, Code marked; a dead code: one sentence focused, Start over and Cancel", async () => {
+  it("a wrong code: the client's sentence, Code marked, no «Invalid value»; a dead code: one sentence focused, Start over and Cancel", async () => {
     state.answers.push(
       () => Promise.resolve(CHALLENGE),
-      () => Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "code", code: "MISMATCH", message: "The code is not correct." }] })),
+      () => Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }] })),
       () => Promise.reject(refusal(422, "CONFIRMATION_EXPIRED")),
     );
     open();
     const code = await toCodeStep();
     fireEvent.change(code, { target: { value: "00000000" } });
     fireEvent.submit(code.closest("form") as HTMLFormElement);
-    expect(await screen.findByRole("alert")).toHaveTextContent("The code is not correct.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code isn’t right.");
+    expect(document.body.textContent).not.toContain("Invalid value");
     expect(code).toHaveAttribute("aria-invalid", "true");
     expect(code).toHaveValue("00000000");
 
@@ -339,7 +398,23 @@ describe("the email change", () => {
     expect(state.starts[1]).toEqual(state.starts[0]);
   });
 
-  it("an address in use: no sentence of the client's — the server's words, the form's sentence, the id", async () => {
+  it("an address in use (§4.55 R2): the client's sentence and the id, New email marked and described by it, the password kept", async () => {
+    state.answers.push(() => Promise.reject(refusal(409, "EMAIL_IN_USE")));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+    const newEmail = screen.getByLabelText("New email");
+    fireEvent.change(newEmail, { target: { value: "sofia@example.com" } });
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
+    fireEvent.submit(newEmail.closest("form") as HTMLFormElement);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That email already belongs to a Taska account.");
+    expect(screen.getByText("rid-1")).toBeInTheDocument();
+    expect(screen.queryByText("the server's words")).toBeNull();
+    expect(newEmail).toHaveAttribute("aria-invalid", "true");
+    expect(newEmail).toHaveAccessibleDescription("That email already belongs to a Taska account.");
+    expect(screen.getByLabelText("Current password")).toHaveValue("hunter2");
+  });
+
+  it("another refusal of the start: the form's sentence, the server's words and the id", async () => {
     state.answers.push(() => Promise.reject(refusal(409, "INVALID_STATE")));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
@@ -349,6 +424,49 @@ describe("the email change", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Your email was not changed.");
     expect(screen.getByText("the server's words")).toBeInTheDocument();
     expect(screen.getByText("rid-1")).toBeInTheDocument();
+  });
+
+  it("a Taska administrator (§4.55 R4): the client's sentence and the id, no words, nothing marked — at the start and at the code", async () => {
+    state.answers.push(
+      () => Promise.reject(refusal(403, "OPERATOR_REQUIRED")),
+      () => Promise.resolve(CHALLENGE),
+      () => Promise.reject(refusal(403, "OPERATOR_REQUIRED")),
+    );
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+    fireEvent.change(screen.getByLabelText("New email"), { target: { value: "anna.new@example.com" } });
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const sentence = "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.";
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(screen.queryByText("the server's words")).toBeNull();
+    expect(screen.getByLabelText("New email")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Current password")).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = await screen.findByLabelText("Code");
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(code).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("an address taken before the code (§4.55 R2): the block in the code step's place; Start over selects the address", async () => {
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(409, "EMAIL_IN_USE")));
+    open();
+    const code = await toCodeStep();
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    const taken = await screen.findByText("Another Taska account took that email before you confirmed. Start over with a different email.");
+    expect(taken.closest(".settings-account-dead")).toHaveFocus();
+    expect(screen.getByText("rid-1")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Code")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send a new code" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    const newEmail = screen.getByLabelText("New email") as HTMLInputElement;
+    expect(newEmail).toHaveFocus();
+    expect(newEmail).toHaveValue("anna.new@example.com");
+    expect(newEmail).not.toHaveAttribute("aria-invalid");
   });
 
   it("Esc is Cancel: the form closes with what was typed, and focus is on its trigger", async () => {
@@ -367,6 +485,141 @@ describe("the email change", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
     fireEvent.click(screen.getByRole("link", { name: "Forgot your current password?" }));
     expect(screen.getByTestId("forgot")).toHaveTextContent('{"email":"anna@example.com"}');
+  });
+});
+
+describe("Send a new code (§4.55 R1)", () => {
+  const resend = () => screen.getByRole("button", { name: "Send a new code" });
+  const hint = () => document.getElementById(resend().getAttribute("aria-describedby") ?? "") as HTMLElement;
+
+  it("under Code's hint, in Tab order Code → Send a new code → Change email → Start over → Cancel; ready when the 201 names no wait", async () => {
+    open();
+    const code = await toCodeStep();
+    const order = [code, resend(), ...["Change email", "Start over", "Cancel"].map((name) => screen.getByRole("button", { name }))];
+    for (let index = 1; index < order.length; index += 1) {
+      expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING, String(index)).toBeTruthy();
+    }
+    expect(resend()).toHaveAttribute("type", "button");
+    expect(resend()).not.toHaveAttribute("aria-disabled");
+    expect(hint()).toHaveTextContent("Didn’t get it? Check your spam folder, or send a new code.");
+    expect(code.getAttribute("aria-describedby")).toContain(hint().id);
+  });
+
+  it("a wait from the 201: unavailable while it runs, the countdown ticking to ready; the press refused meanwhile", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    state.answers.push(() => Promise.resolve({ ...CHALLENGE, retryAfterSeconds: 2 }));
+    open();
+    await toCodeStep();
+    expect(hint()).toHaveTextContent("You can send a new code in 0:02.");
+    expect(hint().querySelector(".auth-countdown")).toHaveTextContent("0:02");
+    expect(resend()).toHaveAttribute("aria-disabled", "true");
+    expect(resend()).toHaveClass("is-waiting");
+    fireEvent.click(resend());
+    expect(state.resends).toEqual([]);
+    await act(async () => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(hint()).toHaveTextContent("Didn’t get it? Check your spam folder, or send a new code.");
+    expect(resend()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("the 201: Code cleared, the sentence new, the status said, the countdown from its wait, focus kept; the code then confirms the latest", async () => {
+    open();
+    const code = await toCodeStep();
+    fireEvent.change(code, { target: { value: "1111" } });
+    resend().focus();
+    fireEvent.click(resend());
+    await waitFor(() => expect(state.resends).toHaveLength(1));
+    expect(state.resends[0]).toEqual({ challengeId: "c-1", key: expect.any(String) });
+    expect(await screen.findByText("We sent a new code to a***@example.com.", { selector: "p.settings-account-sent" })).toBeInTheDocument();
+    expect(code).toHaveValue("");
+    expect(within(document.querySelector('[role="status"].visually-hidden') as HTMLElement).getByText("We sent a new code to a***@example.com.")).toBeInTheDocument();
+    expect(hint()).toHaveTextContent(/^You can send a new code in (1:00|0:59)\.$/);
+    expect(resend()).toHaveFocus();
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    await screen.findByText("Email changed. Sign in with the new address from now on.");
+    expect(state.confirms).toEqual([{ challengeId: "c-1", code: "12345678", key: expect.any(String) }]);
+  });
+
+  it("a 429: the wait again from Retry-After, the hint offers Start over too, the status says it — no note", async () => {
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 42 })));
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    await waitFor(() => expect(hint()).toHaveTextContent(/^Too many attempts\. You can send a new code in 0:4[12], or start over to get a new code\.$/));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(document.querySelector('[role="status"].visually-hidden') as HTMLElement).getByText("Too many attempts. Try again in 42 seconds.")).toBeInTheDocument();
+    expect(resend()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("no answer: «may or may not», the button ready, and the next press the same key; an unreadable 201: its sentence, a new key", async () => {
+    state.answers.push(
+      () => Promise.resolve(CHALLENGE),
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      () => Promise.reject(new MalformedAnswerError()),
+      () => Promise.resolve({ ...CHALLENGE, maskedDestination: "a***@example.com", retryAfterSeconds: 0 }),
+    );
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.",
+    );
+    expect(resend()).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(resend());
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Taska’s answer couldn’t be read, so a new code it may have sent can’t be used here. Start over to get a new one.",
+      ),
+    );
+    expect(state.resends[1].key).toBe(state.resends[0].key);
+    expect(screen.getByRole("alert").closest(".error-note")?.querySelector(".error-note-detail")).toBeNull();
+    // The challenge stays: the next press is a new intent with a new key.
+    fireEvent.click(resend());
+    await screen.findByText("We sent a new code to a***@example.com.", { selector: "p.settings-account-sent" });
+    expect(state.resends[2].key).not.toBe(state.resends[1].key);
+  });
+
+  it("a dead code at the resend is the dead block; an address taken meanwhile the taken block", async () => {
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(404, "RESOURCE_NOT_FOUND")));
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    expect(await screen.findByText("This code can’t be used any more. Start over to get a new one.")).toBeInTheDocument();
+    cleanup();
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(409, "EMAIL_IN_USE")));
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    expect(
+      await screen.findByText("Another Taska account took that email before you confirmed. Start over with a different email."),
+    ).toBeInTheDocument();
+  });
+
+  it("any other refusal: «A new code was not sent.» with the server's words and the id", async () => {
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(503, "DEPENDENCY_UNAVAILABLE")));
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    expect(await screen.findByRole("alert")).toHaveTextContent("A new code was not sent.");
+    expect(screen.getByText("the server's words")).toBeInTheDocument();
+    expect(screen.getByText("rid-1")).toBeInTheDocument();
+  });
+
+  it("while it is out: Code read-only, the row in flight, Esc nothing; while Change email is out the button in flight too", async () => {
+    open();
+    const code = await toCodeStep();
+    state.answers.push(() => new Promise(() => {}));
+    fireEvent.click(resend());
+    await waitFor(() => expect(code).toHaveAttribute("readonly"));
+    expect(resend()).toHaveAttribute("aria-disabled", "true");
+    expect(resend()).not.toHaveClass("is-waiting");
+    for (const name of ["Change email", "Start over", "Cancel"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute("aria-disabled", "true");
+    }
+    fireEvent.keyDown(code, { key: "Escape" });
+    expect(screen.getByLabelText("Code")).toBeInTheDocument();
   });
 });
 
@@ -399,12 +652,14 @@ describe("the password change", () => {
     fireEvent.change(screen.getByLabelText("New password"), { target: { value: "short" } });
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Current password: The current password is not correct.New password: Too short.");
+    expect(alert.textContent).toBe("That password isn’t right.That password doesn’t meet the rule under New password.");
     expect(screen.getByLabelText("Current password")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. New password: Too short.");
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription(
+      "At least 8 characters, with an uppercase letter, a digit and a symbol. That password doesn’t meet the rule under New password.",
+    );
   });
 
-  it("two violations of one field: two lines, one id — on the first that names it (N5)", async () => {
+  it("two violations of one field: one line, one id (N5, §4.55 R3)", async () => {
     state.answers.push(() =>
       Promise.reject(
         refusal(400, "VALIDATION_FAILED", {
@@ -422,11 +677,12 @@ describe("the password change", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     const alert = await screen.findByRole("alert");
     const lines = alert.querySelectorAll(".error-note-line");
-    expect([...lines].map((line) => line.textContent)).toEqual(["New password: Too short.", "New password: Too weak."]);
+    expect([...lines].map((line) => line.textContent)).toEqual(["That password doesn’t meet the rule under New password."]);
     expect(lines[0].id).not.toBe("");
-    expect(lines[1].id).toBe("");
     expect(document.querySelectorAll(`[id="${lines[0].id}"]`)).toHaveLength(1);
-    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. New password: Too short.");
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription(
+      "At least 8 characters, with an uppercase letter, a digit and a symbol. That password doesn’t meet the rule under New password.",
+    );
   });
 
   it("the 204: fields cleared, form closed, «Password changed.», focus on its trigger", async () => {

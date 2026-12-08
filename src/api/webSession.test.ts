@@ -153,10 +153,14 @@ function fakeTransport() {
     requestAccountEmailChange: vi.fn<B2bTransport["requestAccountEmailChange"]>(async () => ({
       challengeId: "challenge-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
     })),
+    resendAccountEmailChange: vi.fn<B2bTransport["resendAccountEmailChange"]>(async (_bearer: string, challengeId: string) => ({
+      challengeId, purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a***@example.com", retryAfterSeconds: 60,
+    })),
     confirmAccountEmailChange: vi.fn<B2bTransport["confirmAccountEmailChange"]>(async () => undefined),
     // TAS-508.
     getAccountDeletionPrerequisites: vi.fn<B2bTransport["getAccountDeletionPrerequisites"]>(async () => ({
       allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false,
+      reason: "", channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }], ownedTenants: [], lastAdminTenants: [],
     })),
     createAccountDeletionChallenge: vi.fn<B2bTransport["createAccountDeletionChallenge"]>(async () => ({
       challengeId: "deletion-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-20T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com",
@@ -1711,7 +1715,13 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
     const challenge = await client.requestAccountEmailChange("new@example.com", "old one", "key-e");
     expect(transport.requestAccountEmailChange).toHaveBeenCalledWith("g0-access", { newEmail: "new@example.com", currentPassword: "old one" }, "key-e");
     expect(Object.keys(transport.requestAccountEmailChange.mock.calls[0][1])).toEqual(["newEmail", "currentPassword"]);
-    expect(challenge).toEqual({ challengeId: "challenge-1", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com" });
+    expect(challenge).toEqual({
+      challengeId: "challenge-1",
+      expiresAt: "2026-11-11T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "a•••@example.com",
+      retryAfterSeconds: null,
+    });
     // `currentPassword: null` is left out, not sent.
     await client.requestAccountEmailChange("new@example.com", null, "key-f");
     expect(transport.requestAccountEmailChange.mock.calls[1][1]).toEqual({ newEmail: "new@example.com" });
@@ -1736,7 +1746,38 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
       expiresAt: null,
       delivery: "PIGEON",
       maskedDestination: null,
+      retryAfterSeconds: null,
     });
+  });
+
+  it("Send a new code (TAS-559 guard 2.1): WEB_GLOBAL, the challenge and the key, no body; another challenge's 201 is malformed", async () => {
+    const { client, transport } = await inNorthwind();
+    const changed = vi.fn();
+    client.onAccountChanged(changed);
+    await expect(client.resendAccountEmailChange("challenge-1", "key-n")).resolves.toEqual({
+      challengeId: "challenge-1",
+      expiresAt: "2026-11-11T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "a***@example.com",
+      retryAfterSeconds: 60,
+    });
+    expect(transport.resendAccountEmailChange).toHaveBeenCalledWith("g0-access", "challenge-1", "key-n");
+    transport.resendAccountEmailChange.mockResolvedValueOnce({
+      challengeId: "challenge-2",
+      purpose: "CHANGE_EMAIL",
+      expiresAt: "2026-11-11T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "a***@example.com",
+    });
+    await expect(client.resendAccountEmailChange("challenge-1", "key-o")).rejects.toBeInstanceOf(MalformedAnswerError);
+    transport.resendAccountEmailChange.mockResolvedValueOnce({ challengeId: "challenge-1", purpose: "DELETE_ACCOUNT" });
+    await expect(client.resendAccountEmailChange("challenge-1", "key-p")).rejects.toBeInstanceOf(MalformedAnswerError);
+    // A refusal is passed on as it came; a resend never tells of an account change.
+    const tooMany = Object.assign(refusal(429, "RATE_LIMITED"), { retryAfterSeconds: 60 });
+    transport.resendAccountEmailChange.mockRejectedValueOnce(tooMany);
+    await expect(client.resendAccountEmailChange("challenge-1", "key-q")).rejects.toBe(tooMany);
+    expect(changed).not.toHaveBeenCalled();
+    expect(client.currentWorkspace()?.tenantId).toBe(NORTHWIND);
   });
 
   it("proof: a 401 that survives a successful rotation is the command's own refusal — the retry's, as it came, nobody signed out (F3)", async () => {
@@ -1864,13 +1905,15 @@ describe("deleting the account: credentials, bodies, narrowing and the epoch rul
     const { client, transport } = await inNorthwind();
     await expect(client.getAccountDeletionPrerequisites()).resolves.toMatchObject({ allowed: true, policyReady: true });
     expect(transport.getAccountDeletionPrerequisites).toHaveBeenCalledWith("g0-access");
-    await expect(client.createAccountDeletionChallenge("key-c")).resolves.toEqual({
+    await expect(client.createAccountDeletionChallenge("EMAIL", "key-c")).resolves.toEqual({
       challengeId: "deletion-1",
       expiresAt: "2026-11-20T10:10:00Z",
       delivery: "EMAIL",
       maskedDestination: "a•••@example.com",
     });
     expect(transport.createAccountDeletionChallenge).toHaveBeenCalledWith("g0-access", { channel: "EMAIL" }, "key-c");
+    await client.createAccountDeletionChallenge("TELEGRAM", "key-t");
+    expect(transport.createAccountDeletionChallenge).toHaveBeenLastCalledWith("g0-access", { channel: "TELEGRAM" }, "key-t");
     await expect(client.deleteAccount("deletion-1", "12345678", "key-d")).resolves.toMatchObject({ id: "op-delete", state: "PENDING" });
     expect(transport.deleteAccount).toHaveBeenCalledWith("g0-access", { challengeId: "deletion-1", code: "12345678", confirmed: true }, "key-d");
     expect(Object.keys(transport.deleteAccount.mock.calls[0][1])).toEqual(["challengeId", "code", "confirmed"]);
@@ -1883,7 +1926,7 @@ describe("deleting the account: credentials, bodies, narrowing and the epoch rul
     transport.getAccountDeletionPrerequisites.mockResolvedValueOnce({ allowed: "yes", policyReady: true });
     await expect(client.getAccountDeletionPrerequisites()).rejects.toBeInstanceOf(MalformedAnswerError);
     transport.createAccountDeletionChallenge.mockResolvedValueOnce({ challengeId: "c", purpose: "CHANGE_EMAIL", delivery: "EMAIL" });
-    await expect(client.createAccountDeletionChallenge("k")).rejects.toBeInstanceOf(MalformedAnswerError);
+    await expect(client.createAccountDeletionChallenge("EMAIL", "k")).rejects.toBeInstanceOf(MalformedAnswerError);
     transport.deleteAccount.mockResolvedValueOnce({ state: "PENDING" });
     await expect(client.deleteAccount("c", "12345678", "k")).resolves.toBeNull();
   });
@@ -1961,6 +2004,87 @@ describe("deleting the account: credentials, bodies, narrowing and the epoch rul
     await client.signOut();
     await expect(client.deleteAccount("c", "12345678", "k")).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  describe("the retry after an unknown answer goes with the bearer the lost press went with (TAS-559 guard 3.5)", () => {
+    it("pinned: the same bearer, key and body after a renewal in between, with no renewal of its own", async () => {
+      const { client, transport } = await inNorthwind();
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(client.deleteAccount("c", "12345678", "key-l")).rejects.toBeInstanceOf(TypeError);
+      expect(transport.deleteAccount.mock.calls[0][0]).toBe("g0-access");
+      // Another account command renews the family meanwhile.
+      transport.getAccountDeletionPrerequisites.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+      await client.getAccountDeletionPrerequisites();
+      expect(transport.refreshWebSession).toHaveBeenCalledTimes(1);
+      const refreshes = transport.refreshWebSession.mock.calls.length;
+      await expect(client.deleteAccount("c", "12345678", "key-l", { afterUnknown: true })).resolves.toMatchObject({ id: "op-delete" });
+      expect(transport.deleteAccount.mock.calls[1]).toEqual(["g0-access", { challengeId: "c", code: "12345678", confirmed: true }, "key-l"]);
+      expect(transport.refreshWebSession).toHaveBeenCalledTimes(refreshes);
+      // The 202 lets the pin go: a later press goes with the current bearer.
+      await client.deleteAccount("c", "12345678", "key-m", { afterUnknown: true });
+      expect(transport.deleteAccount.mock.calls[2][0]).toBe("g1-access");
+    });
+
+    it("a 401 on the pinned bearer is unconfirmed — never a renewal, never «not deleted» — and nobody is expired", async () => {
+      const { client, transport } = await inNorthwind();
+      const expired = vi.fn();
+      client.onSessionExpired(expired);
+      transport.deleteAccount.mockRejectedValueOnce(refusal(504, "INTERNAL"));
+      await expect(client.deleteAccount("c", "12345678", "key-a")).rejects.toMatchObject({ status: 504 });
+      transport.deleteAccount.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+      await expect(client.deleteAccount("c", "12345678", "key-a", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+      expect(transport.refreshWebSession).not.toHaveBeenCalled();
+      expect(expired).not.toHaveBeenCalled();
+    });
+
+    it("only for the same challenge and code; a definite refusal, a sign-out and another code let it go", async () => {
+      const { client, transport } = await inNorthwind();
+      const lose = async (key: string) => {
+        transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+        await client.deleteAccount("c", "12345678", key).catch(() => undefined);
+      };
+      const renew = async () => {
+        transport.getAccountDeletionPrerequisites.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+        await client.getAccountDeletionPrerequisites();
+      };
+      await lose("key-1");
+      await renew();
+      // Another code is another request: the current bearer — and its definite refusal ends the unknown, as the screen's phase does.
+      transport.deleteAccount.mockRejectedValueOnce(refusal(400, "VALIDATION_FAILED"));
+      await client.deleteAccount("c", "87654321", "key-2", { afterUnknown: true }).catch(() => undefined);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+      await client.deleteAccount("c", "12345678", "key-3", { afterUnknown: true });
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+
+      // The same code, pinned; its definite refusal lets the pin go.
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await client.deleteAccount("c", "12345678", "key-4").catch(() => undefined);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+      transport.refreshWebSession.mockResolvedValueOnce(accessSession("account-session", "g2"));
+      await renew();
+      transport.deleteAccount.mockRejectedValueOnce(refusal(422, "CONFIRMATION_EXPIRED"));
+      await client.deleteAccount("c", "12345678", "key-4", { afterUnknown: true }).catch(() => undefined);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+      await client.deleteAccount("c", "12345678", "key-5", { afterUnknown: true });
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g2-access");
+    });
+
+    it("a sign-out lets it go", async () => {
+      const local = new MemoryStorage();
+      signedIn(local);
+      const tab = openTab({ local });
+      await tab.client.enterCompany(NORTHWIND);
+      tab.transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await tab.client.deleteAccount("c", "12345678", "key-s").catch(() => undefined);
+      await tab.client.signOut();
+      signedIn(local);
+      const again = openTab({ local, transport: tab.transport });
+      await again.client.enterCompany(NORTHWIND);
+      await again.client.deleteAccount("c", "12345678", "key-s", { afterUnknown: true });
+      expect(tab.transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g0-access");
+      // The first tab's own memory is gone with its sign-out.
+      expect((tab.client as unknown as { lostDeletion: unknown }).lostDeletion).toBeNull();
+    });
   });
 
   it("a sibling tab's expiry while a deletion is in flight: the 202 that arrives is honoured, never discarded (B4)", async () => {

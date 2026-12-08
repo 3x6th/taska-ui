@@ -14,7 +14,13 @@ import type {
   ReturnTarget,
 } from "./billing";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
-import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "./accountDeletion";
+import type {
+  AccountDeletionChallenge,
+  AccountDeletionOperation,
+  DeleteAccountOptions,
+  DeletionChannelName,
+  DeletionPrerequisites,
+} from "./accountDeletion";
 import type { CreateExportInput, DownloadExportOptions, Export } from "./tenantExports";
 import type {
   CreateTenantInput,
@@ -1895,13 +1901,15 @@ export interface TaskaApi {
    * carries the caller's `Idempotency-Key`: one per press, and the same key
    * with the same body on a retry of a press whose answer never came (the
    * orchestrator's decision 7). **None is optimistic.** Today's build refuses
-   * all five without a request (`TenancyUnavailableError`), and
+   * all six without a request (`TenancyUnavailableError`), and
    * `onAccountChanged` never fires there.
    *
-   * Refusals are the blueprint's `Problem`, read through `src/api/errors.ts`;
-   * the blueprint names no code for a wrong current password or an address in
-   * use (asks A98, A100), so a screen prints the server's `violations` or its
-   * own generic sentence and never keys on either.
+   * Refusals are read through `src/api/errors.ts`. Since develop `270ac16d`
+   * (TAS-479, TAS-559) the email change has codes of its own — 409
+   * `EMAIL_IN_USE` for a taken address, 403 `OPERATOR_REQUIRED` for a Taska
+   * administrator — and a wrong password or code is a 400 violation on
+   * `currentPassword` / `code` whose message is always the literal «Invalid
+   * value»: a screen keys on the violation's `field`, never on its words.
    */
 
   /**
@@ -1929,12 +1937,23 @@ export interface TaskaApi {
   changeAccountPassword(currentPassword: string, newPassword: string, idempotencyKey: string): Promise<void>;
   /**
    * `POST /account/email-changes` `{newEmail, currentPassword?}` with the
-   * account session — 201 `ConfirmationChallenge`: an 8-digit code goes to
-   * `maskedDestination`, to be typed in. An answer whose `purpose` is not
-   * `CHANGE_EMAIL` rejects as malformed. The blueprint has no resend: a new
-   * start, with a new key, is the way to a new code (A104).
+   * account session — 201 `EmailChangeChallenge`: an 8-digit code goes to
+   * `maskedDestination`, to be typed in, and `retryAfterSeconds` says when a
+   * new one may be asked for. `currentPassword` is `null` for an account with
+   * no password: the server then takes a provider sign-in of the last five
+   * minutes instead. An answer whose `purpose` is not `CHANGE_EMAIL` rejects as
+   * malformed.
    */
   requestAccountEmailChange(newEmail: string, currentPassword: string | null, idempotencyKey: string): Promise<EmailChangeChallenge>;
+  /**
+   * `POST /account/email-changes/{challengeId}/resend` with the account
+   * session, no body (TAS-559) — 201 `EmailChangeChallenge` of the same
+   * challenge with a new code: the old code is dead, `expiresAt` and the
+   * attempts unchanged. The server allows three, each 60 s after the last, and
+   * answers both an early and an exhausted press 429 `RATE_LIMITED` with
+   * `Retry-After: 60`. A 201 for another challenge rejects as malformed.
+   */
+  resendAccountEmailChange(challengeId: string, idempotencyKey: string): Promise<EmailChangeChallenge>;
   /**
    * `POST /account/email-changes/confirm` `{challengeId, code}` with the
    * account session — 204, then every tab of the account is told and re-reads
@@ -1949,8 +1968,8 @@ export interface TaskaApi {
   onAccountChanged(listener: () => void): () => void;
 
   /*
-   * Deleting the account (TAS-508), on the B2B blueprint's three routes —
-   * none of them on the stand (docs/ai/API-DIVERGENCE.md «TAS-508»). All three
+   * Deleting the account (TAS-508; the gateway's at develop `270ac16d`,
+   * TAS-461 — docs/ai/API-DIVERGENCE.md «TAS-508», «TAS-559»). All three
    * go with **the account session**, WEB_GLOBAL, from inside a company too,
    * and from `/delete-account` outside every company. Today's build refuses
    * all three without a request (`TenancyUnavailableError`). **Nothing is
@@ -1959,20 +1978,24 @@ export interface TaskaApi {
 
   /**
    * `GET /account/deletion-prerequisites` — the server's preflight over every
-   * membership: whether the account may be deleted, the companies it owns and
-   * those where it is the last active admin (counts authoritative, ids a
-   * sample), and whether the deletion policy is provisioned. A 200 that does
-   * not narrow rejects as malformed (`MalformedAnswerError`): never a way on.
+   * membership: whether the account may be deleted and why not (`reason`), the
+   * companies it owns — named, with the ways out of each — and those where it
+   * is the last active admin (counts authoritative, the rest a sample), the
+   * channels a code can go to, and whether the deletion policy is provisioned.
+   * A 200 that does not narrow rejects as malformed (`MalformedAnswerError`):
+   * never a way on.
    */
   getAccountDeletionPrerequisites(): Promise<DeletionPrerequisites>;
   /**
-   * `POST /account/deletion-challenges` `{channel: "EMAIL"}` — 201
-   * `ConfirmationChallenge` with purpose `DELETE_ACCOUNT`: an 8-digit code goes
-   * to the account's confirmed address. Email only (ask A152). An answer for
+   * `POST /account/deletion-challenges` `{channel}` — 201
+   * `AccountDeletionChallengeDto` with purpose `DELETE_ACCOUNT`: an 8-digit
+   * code goes to the channel chosen among the read's `channels`. One key per
+   * channel: the same key for the other channel is 409 `IDEMPOTENCY_CONFLICT`;
+   * a TELEGRAM unlinked meanwhile is 409 `INVALID_STATE`. An answer for
    * another purpose, or without an id, rejects as malformed. No resend: a new
-   * challenge with a new key is the way to a new code.
+   * challenge with a new key is the way to a new code (60 s apart, else 429).
    */
-  createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge>;
+  createAccountDeletionChallenge(channel: DeletionChannelName, idempotencyKey: string): Promise<AccountDeletionChallenge>;
   /**
    * `POST /account/deletion` `{challengeId, code, confirmed: true}` — 202
    * `Operation`. Answers the operation, or `null` for a 202 whose body does not
@@ -1986,6 +2009,14 @@ export interface TaskaApi {
    * signs every tab out (`WorkspaceClosedError`), a 401 after a renewal is
    * answered as it came. Signing this browser out after an outcome is the
    * caller's.
+   *
+   * The retry after an unknown answer goes **with the bearer the unknown
+   * press went with** (TAS-559 guard 3.5): the server replays a deletion by
+   * that bearer's digest, the challenge and the code, before it looks at the
+   * session — and answers another bearer on a challenge that already has an
+   * operation 404. The session layer keeps that bearer in memory for the same
+   * challenge and code, sends it unrenewed, and reads a 401 on it as
+   * `DeletionUnconfirmedError`.
    */
   deleteAccount(
     challengeId: string,

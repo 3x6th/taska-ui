@@ -147,16 +147,17 @@ describe("the reset request", () => {
     expect(state.calls[2].key).not.toBe(state.calls[1].key);
   });
 
-  it("refusals: a violation marks Email in the server's words; a 429 says the wait; the rest the form's sentence, the server's words and the id", async () => {
+  it("refusals: a violation marks Email in the client's sentence (§4.55 R3); a 429 says the wait; the rest the form's sentence, the server's words and the id", async () => {
     state.answers.push(() =>
-      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "email", code: "INVALID", message: "The email address is not valid." }] })),
+      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "email", code: "INVALID_VALUE", message: "Invalid value" }] })),
     );
     open();
     await send("nope");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The email address is not valid.");
+    expect(alert).toHaveTextContent("Enter a valid email address.");
+    expect(alert).not.toHaveTextContent("Invalid value");
     expect(screen.getByLabelText("Email")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("The email address is not valid.");
+    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("Enter a valid email address.");
 
     state.answers.push(() => Promise.reject(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 42 })));
     await send("anna@example.com");

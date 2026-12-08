@@ -15,10 +15,12 @@ import {
 import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
 
 /*
- * The companies mock's account credentials (TAS-527, api-contract-guard §8):
- * the five routes, their own two keys beside `taska.mockServer` (F6), the
- * enumeration-safe recovery, single-use links and codes, and the address
- * confirmed in one tab read in every other.
+ * The companies mock's account credentials (TAS-527, api-contract-guard §8;
+ * TAS-559 guard 2.5, 2.6 at develop `270ac16d`): the routes, their own two
+ * keys beside `taska.mockServer` (F6), the enumeration-safe recovery,
+ * single-use links and codes, the address confirmed in one tab read in every
+ * other, the resend, the receipts that keep a refusal, and the no-password
+ * account's recent sign-in.
  */
 
 const PASSWORD = "a long new password";
@@ -49,18 +51,19 @@ async function signedIn(api: TaskaApi, email = "anna@example.com", password = "m
 }
 
 describe("the five routes are routed and keep their own keys (F6)", () => {
-  it("each is the session layer's, and the server's record is untouched by them (v16 since TAS-556)", async () => {
+  it("each is the session layer's, and the server's record is untouched by them (v17 since TAS-559)", async () => {
     for (const name of [
       "requestPasswordRecovery",
       "completePasswordRecovery",
       "changeAccountPassword",
       "requestAccountEmailChange",
+      "resendAccountEmailChange",
       "confirmAccountEmailChange",
       "onAccountChanged",
     ] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v16");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v17");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
     expect(MOCK_MAILBOX_KEY).toBe("taska.mockMailbox.v1");
   });
@@ -212,8 +215,11 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     const { local, open } = browser();
     const api = open();
     await signedIn(api);
-    const challenge = await api.requestAccountEmailChange("anna.new@example.com", "p", "key-1");
-    expect(challenge).toMatchObject({ delivery: "EMAIL", maskedDestination: "a•••@example.com" });
+    const challenge = await api.requestAccountEmailChange("  Anna.NEW@example.com ", "p", "key-1");
+    // Trimmed and lowercased (guard 2.5g), masked `a***@domain`, and the wait before a resend: the whole minute.
+    expect(challenge).toMatchObject({ delivery: "EMAIL", maskedDestination: "a***@example.com" });
+    expect(challenge.retryAfterSeconds).toBeGreaterThanOrEqual(59);
+    expect(challenge.retryAfterSeconds).toBeLessThanOrEqual(60);
     expect(Date.parse(challenge.expiresAt ?? "")).toBeGreaterThan(Date.now());
     const [mail] = mailbox(local);
     expect(mail).toMatchObject({ to: "anna.new@example.com", kind: "EMAIL_CHANGE_CODE", challengeId: challenge.challengeId });
@@ -221,9 +227,12 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     expect(local.getItem(MOCK_ACCOUNTS_KEY)).not.toContain(mail.code);
     for (const taken of ["sofia@example.com", "ANNA@example.com"]) {
       const error = await caught(api.requestAccountEmailChange(taken, "p", crypto.randomUUID()));
-      expect(apiErrorFacts(error)).toMatchObject({ status: 409, code: "INVALID_STATE" });
+      expect(apiErrorFacts(error)).toMatchObject({ status: 409, code: "EMAIL_IN_USE", message: "EMAIL_IN_USE" });
     }
-    expect(violated(await caught(api.requestAccountEmailChange("nope", "p", "key-2")))).toEqual(["newEmail"]);
+    // One violation, the first field that fails, the gateway's literal words (guard 2.5d).
+    const malformed = await caught(api.requestAccountEmailChange("nope", "", "key-2"));
+    expect(refusalViolations(malformed)).toEqual([{ field: "newEmail", code: "INVALID_VALUE", message: "Invalid value" }]);
+    expect(apiErrorFacts(malformed).message).toBe("VALIDATION_FAILED");
     // The same key and body replay the same challenge; another body under it is 409.
     await expect(api.requestAccountEmailChange("anna.new@example.com", "p", "key-1")).resolves.toEqual(challenge);
     expect(refusalCode(await caught(api.requestAccountEmailChange("anna.other@example.com", "p", "key-1")))).toBe("IDEMPOTENCY_CONFLICT");
@@ -267,7 +276,7 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     expect(violated(await caught(api.confirmAccountEmailChange(first.challengeId, "1234", "k")))).toEqual(["code"]);
     for (let attempt = 1; attempt < 5; attempt += 1) {
       const error = await caught(api.confirmAccountEmailChange(first.challengeId, wrong, crypto.randomUUID()));
-      expect(refusalViolations(error)).toEqual([{ field: "code", code: "MISMATCH", message: "The code is not correct." }]);
+      expect(refusalViolations(error)).toEqual([{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }]);
     }
     const fifth = await caught(api.confirmAccountEmailChange(first.challengeId, wrong, crypto.randomUUID()));
     expect(apiErrorFacts(fifth)).toMatchObject({ status: 422, code: "CONFIRMATION_EXPIRED" });
@@ -302,5 +311,158 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     hooks(local, { refuseNext: { requestAccountEmailChange: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
     expect(apiErrorFacts(await caught(api.requestAccountEmailChange("anna.new@example.com", "p", "key-1")))).toMatchObject({ status: 503 });
     await expect(api.requestAccountEmailChange("anna.new@example.com", "p", "key-1")).resolves.toMatchObject({ delivery: "EMAIL" });
+  });
+
+  it("an address taken between the start and the code is 409 EMAIL_IN_USE at the confirmation, kept for its key (guard 2.5b, e)", async () => {
+    const { local, open } = browser();
+    const anna = open();
+    await signedIn(anna);
+    const challenge = await anna.requestAccountEmailChange("shared@example.com", "p", "key-a");
+    const code = mailbox(local)[0].code ?? "";
+    // Sofia confirms the same address first (one browser: her sign-in takes its account session, so Anna signs in again after).
+    const sofia = open();
+    await signedIn(sofia, "sofia@example.com");
+    const hers = await sofia.requestAccountEmailChange("shared@example.com", "p", "key-s");
+    await sofia.confirmAccountEmailChange(hers.challengeId, mailbox(local)[1].code ?? "", "key-s2");
+    await signedIn(anna);
+    const taken = await caught(anna.confirmAccountEmailChange(challenge.challengeId, code, "key-c"));
+    expect(apiErrorFacts(taken)).toMatchObject({ status: 409, code: "EMAIL_IN_USE" });
+    // The same press again is the same refusal, from the receipt.
+    expect(refusalCode(await caught(anna.confirmAccountEmailChange(challenge.challengeId, code, "key-c")))).toBe("EMAIL_IN_USE");
+    await expect(anna.getCurrentUser()).resolves.toMatchObject({ email: "anna@example.com" });
+  });
+
+  it("a command-phase refusal is kept for its key: replayed without spending an attempt; a pre-phase one is not (guard 2.5e)", async () => {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    const challenge = await api.requestAccountEmailChange("anna.new@example.com", "p", "key-1");
+    const code = mailbox(local)[0].code ?? "";
+    const wrong = code === "00000000" ? "11111111" : "00000000";
+    for (let press = 1; press <= 6; press += 1) {
+      expect(violated(await caught(api.confirmAccountEmailChange(challenge.challengeId, wrong, "same-key")))).toEqual(["code"]);
+    }
+    // Six replays spent one attempt: the right code still works.
+    await expect(api.confirmAccountEmailChange(challenge.challengeId, code, "key-2")).resolves.toBeUndefined();
+    // A malformed code is refused before the receipt and is not kept: the same key then sends its real body.
+    const next = await api.requestAccountEmailChange("anna.next@example.com", "p", "key-3");
+    expect(violated(await caught(api.confirmAccountEmailChange(next.challengeId, "12", "key-4")))).toEqual(["code"]);
+    await expect(api.confirmAccountEmailChange(next.challengeId, mailbox(local)[1].code ?? "", "key-4")).resolves.toBeUndefined();
+  });
+
+  it("a Taska administrator is 403 OPERATOR_REQUIRED on all three (reachable by refuseNext — the GLOBAL_ADMIN never gets a session here)", async () => {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    for (const operation of ["requestAccountEmailChange", "resendAccountEmailChange", "confirmAccountEmailChange"]) {
+      hooks(local, { refuseNext: { [operation]: { status: 403, code: "OPERATOR_REQUIRED" } } });
+      const call =
+        operation === "requestAccountEmailChange"
+          ? api.requestAccountEmailChange("anna.new@example.com", "p", crypto.randomUUID())
+          : operation === "resendAccountEmailChange"
+            ? api.resendAccountEmailChange(crypto.randomUUID(), crypto.randomUUID())
+            : api.confirmAccountEmailChange(crypto.randomUUID(), "12345678", crypto.randomUUID());
+      expect(apiErrorFacts(await caught(call)), operation).toMatchObject({ status: 403, code: "OPERATOR_REQUIRED" });
+    }
+  });
+});
+
+describe("Send a new code (resendAccountEmailChange, TAS-559 guard 2.5f)", () => {
+  async function started() {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    const challenge = await api.requestAccountEmailChange("anna.new@example.com", "p", "key-1");
+    return { local, api, challenge };
+  }
+
+  it("within the minute: 429 RATE_LIMITED with the wait twice; after it a new code, the old dead, the deadline and attempts kept", async () => {
+    const { local, api, challenge } = await started();
+    const first = mailbox(local)[0].code ?? "";
+    const early = await caught(api.resendAccountEmailChange(challenge.challengeId, "r-1"));
+    expect(apiErrorFacts(early)).toMatchObject({ status: 429, code: "RATE_LIMITED", details: { retryAfterSeconds: "60" } });
+    expect((early as { retryAfterSeconds: number }).retryAfterSeconds).toBe(60);
+    // The early refusal is kept for its key: the same press later is the same 429.
+    hooks(local, { clockOffsetMs: 61_000 });
+    expect(refusalCode(await caught(api.resendAccountEmailChange(challenge.challengeId, "r-1")))).toBe("RATE_LIMITED");
+    const resent = await api.resendAccountEmailChange(challenge.challengeId, "r-2");
+    expect(resent).toEqual({ ...challenge, maskedDestination: "a***@example.com", retryAfterSeconds: 60 });
+    const mails = mailbox(local).filter((entry) => entry.kind === "EMAIL_CHANGE_CODE");
+    expect(mails).toHaveLength(2);
+    expect(mails[1]).toMatchObject({ to: "anna.new@example.com", challengeId: challenge.challengeId });
+    expect(mails[1].code).not.toBe(first);
+    // The same key replays the 201 and mails nothing.
+    await expect(api.resendAccountEmailChange(challenge.challengeId, "r-2")).resolves.toEqual(resent);
+    expect(mailbox(local)).toHaveLength(2);
+    expect(violated(await caught(api.confirmAccountEmailChange(challenge.challengeId, first, "c-1")))).toEqual(["code"]);
+    await expect(api.confirmAccountEmailChange(challenge.challengeId, mails[1].code ?? "", "c-2")).resolves.toBeUndefined();
+  });
+
+  it("three resends, then 429 whatever the wait; an unknown or superseded challenge 404; an expired one 422", async () => {
+    const { local, api, challenge } = await started();
+    for (let resend = 1; resend <= 3; resend += 1) {
+      hooks(local, { clockOffsetMs: resend * 61_000 });
+      await api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID());
+    }
+    hooks(local, { clockOffsetMs: 4 * 61_000 });
+    expect(apiErrorFacts(await caught(api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID())))).toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+    expect(refusalCode(await caught(api.resendAccountEmailChange(crypto.randomUUID(), crypto.randomUUID())))).toBe("RESOURCE_NOT_FOUND");
+    const next = await api.requestAccountEmailChange("anna.next@example.com", "p", "key-2");
+    expect(refusalCode(await caught(api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID())))).toBe("RESOURCE_NOT_FOUND");
+    hooks(local, { clockOffsetMs: 4 * 61_000 + 11 * 60_000 });
+    expect(apiErrorFacts(await caught(api.resendAccountEmailChange(next.challengeId, crypto.randomUUID())))).toMatchObject({
+      status: 422,
+      code: "CONFIRMATION_EXPIRED",
+    });
+  });
+
+  it("a lost answer: applied, then a dropped connection; the same key replays the 201", async () => {
+    const { local, api, challenge } = await started();
+    hooks(local, { clockOffsetMs: 61_000, loseAnswer: ["resendAccountEmailChange"] });
+    const lost = await caught(api.resendAccountEmailChange(challenge.challengeId, "r-lost"));
+    expect(apiErrorFacts(lost).status).toBeNull();
+    expect(mailbox(local)).toHaveLength(2);
+    await expect(api.resendAccountEmailChange(challenge.challengeId, "r-lost")).resolves.toMatchObject({ challengeId: challenge.challengeId });
+    expect(mailbox(local)).toHaveLength(2);
+  });
+});
+
+describe("an account with no password (TAS-559 guard 2.6, DESIGN.md §4.55 R5)", () => {
+  it("a fresh provider sign-in starts the change with no password, and a password sent is ignored", async () => {
+    const { local, open } = browser();
+    hooks(local, { passwordUnset: true });
+    const api = open();
+    await signedIn(api);
+    await expect(api.requestAccountEmailChange("anna.new@example.com", null, "key-1")).resolves.toMatchObject({ delivery: "EMAIL" });
+    await expect(api.requestAccountEmailChange("anna.other@example.com", "whatever", "key-2")).resolves.toMatchObject({ delivery: "EMAIL" });
+  });
+
+  it("past 300 s on the lifecycle clock the start is a violation on currentPassword, not kept for its key", async () => {
+    const { local, open } = browser();
+    hooks(local, { passwordUnset: true });
+    const api = open();
+    await signedIn(api);
+    hooks(local, { passwordUnset: true, clockOffsetMs: 301_000 });
+    const stale = await caught(api.requestAccountEmailChange("anna.new@example.com", null, "key-1"));
+    expect(refusalViolations(stale)).toEqual([{ field: "currentPassword", code: "INVALID_VALUE", message: "Invalid value" }]);
+    // Signed in again, the same key is a new start.
+    const again = open();
+    await signedIn(again);
+    await expect(again.requestAccountEmailChange("anna.new@example.com", null, "key-1")).resolves.toMatchObject({ delivery: "EMAIL" });
+  });
+
+  it("an account with a password needs it even right after a sign-in", async () => {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    expect(violated(await caught(api.requestAccountEmailChange("anna.new@example.com", null, "key-1")))).toEqual(["currentPassword"]);
+    hooks(local, { passwordUnset: true });
+    await api.changeAccountPassword("anything", PASSWORD, "key-2");
+    const fresh = open();
+    await signedIn(fresh, "anna@example.com", PASSWORD);
+    expect(violated(await caught(fresh.requestAccountEmailChange("anna.new@example.com", null, "key-3")))).toEqual(["currentPassword"]);
   });
 });

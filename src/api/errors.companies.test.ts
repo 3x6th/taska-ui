@@ -142,8 +142,10 @@ describe("the B2B refusal classifier (B6)", () => {
     );
   });
 
-  it("knows the blueprint's 31 codes and none of the gateway's gRPC names", () => {
-    expect(B2B_ERROR_CODES).toHaveLength(31);
+  it("knows the blueprint's 31 codes, the email change's two (TAS-559), and none of the gateway's gRPC names", () => {
+    expect(B2B_ERROR_CODES).toHaveLength(33);
+    expect(B2B_ERROR_CODES as readonly string[]).toContain("EMAIL_IN_USE");
+    expect(B2B_ERROR_CODES as readonly string[]).toContain("OPERATOR_REQUIRED");
     for (const grpc of ["NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "UNKNOWN"]) {
       expect(B2B_ERROR_CODES as readonly string[]).not.toContain(grpc);
     }
