@@ -12,6 +12,15 @@ backend with `git show` / `git grep` at `a0499412` — the gateway's `openapi.ym
 code, not a stand measurement: on the stand none of the company routes can be called yet (`API-DIVERGENCE.md`
 «TAS-537»).
 
+**Update at develop `51aeb232` (TAS-556, 2026-12-08).** Read in code by api-contract-guard's pre-build pass, not
+measured (the stand is classic). Answered since this file was made: **A11** and **A129** — `TenantDto` publishes
+`creationOperationId`, `creationKind` and `planVersionId` (the setup screen reads `creationOperationId`; the
+sessionStorage record stays for the key); **A127** — the trusted profile keeps the domain code in `details.code`
+(`TENANT-MANAGEMENT.md`, `GatewayErrorHandler.java:85-88`), which the client now reads; **A102** — the new password is
+8–128 characters, by default with an uppercase letter, a digit and a symbol, ≤ 72 UTF-8 bytes; **A6** — tenant refusals
+on the old data routes come in the legacy envelope (`API-DIVERGENCE.md` «TAS-556»). The rows below keep their
+`a0499412` verdicts; this paragraph overrides them.
+
 Verdicts:
 
 - **ANSWERED** — merged code or the contract settles the ask; the row says which way and whether only at gRPC level.
@@ -30,7 +39,7 @@ asks below the last number.
 |---|---|---|---|
 | A127 | TAS-536 (comments 15109, addendum 15111) | Credential refusals keep their code: `MEMBERSHIP_INACTIVE`, `TENANT_MISMATCH`, `MFA_REQUIRED` arrive as 403 `SCOPE_DENIED` with the code only in `message` (`GatewayCredentialResolver`, `GrpcMembershipAuthority`); put it in `code` / `details.code`. Addendum (same day): `TOKEN_REVOKED` (arrives as 401 `AUTHENTICATION_REQUIRED`), `ADMIN_GRANT_REQUIRED`, and the gateway's bare `PERMISSION_DENIED`s in `GatewayContextFactory` / `TenantRegistryClient` | OPEN |
 | A128 | TAS-333 (comment 15110) | renameTenant has no restriction gate (`TenantRenameService`): a paused or blocked company is renamed with 200, while the access matrix (`tenant.update`, policy NORMAL) says 403 `READ_ONLY` — gate it, or change the blueprint | OPEN |
-| A129 | TAS-536 (comment 15109) | `TenantDto` drops the proto's `creationOperationId`, `creationKind` and `planVersionId`; publish them (removes A11's client-side record of the operation id) | OPEN |
+| A129 | TAS-536 (comment 15109) | `TenantDto` drops the proto's `creationOperationId`, `creationKind` and `planVersionId`; publish them (removes A11's client-side record of the operation id) | OPEN at `a0499412`; **ANSWERED at `51aeb232`** (TAS-556) |
 | A130 | TAS-536 (comment 15109) | Deploy tenant-service and turn the trusted RPC context on together with TAS-536's session routes and the isolation stories, and say in the release note that it refuses today's HMAC tokens and unbound PATs | OPEN |
 | A131 | TAS-478 (comment 15112) | A content read of a company awaiting its first payment answers 403 `READ_ONLY` [`PENDING_FIRST_PAYMENT`] (or 403 `INVALID_STATE` while provisioning) from the shared `CapabilityEvaluator`, where contracts «Unpaid creation errors» and `requireWorking` say 409 `PAYMENT_PENDING` — the second answer of A14. Out of the MVP (no paid creation) | OPEN |
 | A132 | TAS-480 (comment 15113) | pauseTenant / resumeTenant under a block or dispute answer 403 `CAPABILITY_DISABLED` [reason], while the same company's `getTenantCapabilities` and the access matrix (OWNER_CONTROL) say `READ_ONLY` [reason] — one code for both | OPEN |

@@ -4757,13 +4757,13 @@ What the native profile changes on routes the live build already calls; nothing 
   after a 503 is a new reservation. One key per chosen file, replayed with the body unchanged.
 - **Trusted-mode `upload-url` answers 503 `DEPENDENCY_UNAVAILABLE`** (problem+json) where legacy answers 504, and «timeout
   не подтверждает отсутствие reservation» — offer a retry with the same key.
-- **`refusalCode` (`errors.ts` ~545-550) must read `details.code` before `details.reason`** on native (TAS-541).
+- ~~**`refusalCode` (`errors.ts` ~545-550) must read `details.code` before `details.reason`**~~ — **closed by TAS-556** (`code`, then `details.code`, then `details.reason`) on native (TAS-541).
 - **Storage quota details use dotted keys** (`quota.kind`, `quota.used`, `quota.reserved`, `quota.limit`) while
   TASK_LIFETIME uses `quotaKind` plus a top-level `quota` object (`GatewayErrorHandler.java` ~111-125). Do not assume one shape.
 - **The native attachment limit is the plan's `max_attachment_bytes`**: `ATTACHMENT_MAX_SIZE_BYTES` and «Up to 2 MB» are
   classic-only. Native delete really cleans S3, so `TaskaApi.ts` ~2482-2488 («the object is left in the bucket») is
   classic-only too.
-- **Native PUT window ≤ 300 s** (`AttachmentUploadStore.java:91`): `ATTACHMENT_PRESIGNED_TTL_MS`, the mock's expiry and
+- ~~**Native PUT window ≤ 300 s**~~ — **closed by TAS-556** (the expired-link sentence reads `expiresInSeconds`; the companies mock answers 300) (`AttachmentUploadStore.java:91`): `ATTACHMENT_PRESIGNED_TTL_MS`, the mock's expiry and
   the «fifteen-minute clock» (`TaskaApi.ts` ~2354, `attachments.ts` ~110-129) are classic-only. Removed by
   `expiresInSeconds` on `upload-url` (TAS-549). The allowlist and the byte-identical `Content-Type` do apply on native.
 - **«No env override» on the 2 MB ceiling is too strong** (`attachments.ts` ~41-44, API-DIVERGENCE limits entry):
@@ -4774,7 +4774,7 @@ What the native profile changes on routes the live build already calls; nothing 
 - **`npm run contract:pins` exits 1 on `docs/contract/b2b/b2b-openapi.yaml`** (pinned `a0499412` on main since #145 merged 2026-12-01, `758f8fc6` before; develop's copy at
   `d2d9a55d` is +154/−17 from that pin, +23/−3 from `a0499412` — TAS-542's `b06d16ed`, `58c7440a`, `d7859a29`). Not in `check` or CI; the companies blueprint re-pin is TAS-537's (#145 moves it to
   `a0499412`, `d2d9a55d` is the next step). release-reviewer, TAS-548.
-- **Connected apps on native: one row per (app, company).** `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
+- ~~**Connected apps on native: one row per (app, company).**~~ — **closed by TAS-556** (revoke sends the row's `tenantId`) `SettingsConnectedAppsSection.tsx` ~54-100 keys rows by
   `appId` and Disconnect revokes in every company; key by `(appId, tenantId)` and send `?tenantId=` on revoke. The native
   PAT list includes company-bound tokens with `tenantId`, shown today without a company label (TAS-509's line).
 - **`exchange()` sends `Accept: application/json` only** (`RestTaskaApi.ts` ~4058) while native answers its named
@@ -5478,3 +5478,21 @@ into the fix round.
   merge, 2026-12-01). Cyberdyne's mock ids were changed in that merge (they collided with Pied Piper and Globex ARC).
 - **`e2e/companies-export.spec.ts` ~28 hard-codes `taska.mockServer.v15`** instead of importing `MOCK_SERVER_KEY` as the
   billing / plan-change / wire specs now do; the next key bump breaks it (loudly). release-reviewer N1, #137 merge, 2026-12-01.
+
+### Left by TAS-556 (catch-up to backend develop `51aeb232`, 2026-12-08)
+
+From api-contract-guard's pre-build pass (BA1–BA7 are backend asks: BA2 comment 16117 on TAS-536, the rest TAS-558). Nothing here bites while
+the stand is classic.
+
+- **Tenant refusals reach the board as 403 `PERMISSION_DENIED`**: `watcherFailureText` (`BoardScreen.tsx` ~4884) and
+  `IssueKeyScreen.tsx` ~148 key on 403, and `rereadContextAfterRefusal` adds one project-context read. The reason phrase
+  now wins where words are shown; the extra read is harmless. Revisit when BA4 gives one shape.
+- **The mock's `TASK_LIFETIME` check is per project**; the gateway's over-limit `READ_ONLY` branch uses the company-wide
+  maximum of `lifetime_created` (`LifetimeTaskQuota.java` ~116-130).
+- **`AVATAR_UPLOAD` off is policy only** (TAS-366): the UI still offers the upload and says the refusal at confirm
+  (DESIGN §4.54); nothing reads the capability ahead of time.
+- **`tenantMembers.ts`'s `deleted` marker (TAS-529)** is not in the gateway's `TenantMemberDto`.
+- **Unverified:** classic ignoring `If-Match` on comments was read from the services' summary, not line by line; whether a
+  company inbox row's `tenantId` can differ from the tab's company (TENANT-INBOX.md says it should not — the route
+  follows `tenantId` either way).
+
