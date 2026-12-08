@@ -5555,3 +5555,37 @@ From frontend-builder's build report:
 - **A `node_modules/node_modules` self-link in a worktree** loads two copies of React and breaks e2e (memory: parallel
   session and worktree).
 
+
+### Left by TAS-559 (catch-up to backend develop `270ac16d`, 2026-12-08)
+
+Backend asks B1–B8 are [TAS-560](https://jira.ozero.dev/browse/TAS-560). Nothing here bites while the stand is classic.
+
+From art-director's pre-build ruling (non-blocking):
+
+- **«Forgot your current password?» 44 px target overlaps the row targets by 2.5–3.5 px at ≤ 820** (N1): give it the same
+  `margin-bottom: 4px` as «Send a new code» (§4.55 R1).
+- **«Invalid value» printed verbatim in other forms** (N2): since `270ac16d` every company route's `VALIDATION_FAILED` with
+  a field carries one violation `{field, INVALID_VALUE, "Invalid value"}`, so the admin, project and TAS-502/509/527 forms
+  that print `violations[].message` show «Invalid value» against the gateway. Own words per field, as §4.55 R3 does for
+  the account forms; B2 in TAS-560 removes the need.
+- **No countdown before a new deletion code** (N4): `AccountDeletionChallenge` has no `retryAfterSeconds`, and a second
+  challenge within 60 s is 429. Ask with TAS-560 when it is next read.
+
+From api-contract-guard's pre-build pass (non-blocking):
+
+- **«Server words» beside a generic sentence show a raw code** (4.2): on the Problem path the top-level `message` is the
+  code string, so «A new code was not sent.» + words reads `RATE_LIMITED`. Key on `violations[].field` and the code only.
+- **Company writes refuse 409 `INVALID_STATE` while an involved account is being deleted**, and `LAST_ADMIN` excludes
+  admins under deletion (§6). No client change; the generic refusal is honest.
+
+From frontend-builder's build report:
+
+- **Changing the code after a lost Delete press releases the pinned bearer** (a new intent, a new key): if the first press
+  did delete, the server may then answer a definite 404 and the screen says «not deleted». Narrow, and only after a lost
+  answer; keep the pin while the challenge is the same if it ever bites.
+- **CANCEL_CREATION for a PROVISIONING company may end in a 409** on the `/projects` card (guard 3.9, B7 in TAS-560).
+- **`page.clock` does not drive the companies mock**, which captures `Date.now` when it is created: a time-gated server
+  step in e2e needs `clockOffsetMs` moved with the page clock (the R1 spec does both).
+- **The mock stands a passwordless account in for a SOCIAL session** (`passwordUnset` hook) and reaches
+  `OPERATOR_REQUIRED` only through `refuseNext`: the companies mock has no provider sign-in and its GLOBAL_ADMIN always
+  stops at MFA.
