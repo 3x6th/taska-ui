@@ -4798,7 +4798,7 @@ TAS-550): «Photo uploads are turned off for now, so your photo was not changed.
 
 Отсчёт — m:ss в `.auth-countdown` (`tabular-nums`), тикает по краю секунды таймером `ForgotPasswordScreen`, не живой; от
 `retryAfterSeconds` ответа 201 (0, нет или не целое 0–60 — сразу «можно»: ожидание не выдумывается, сервер сам скажет его
-429-м), после 429 — от `details.retryAfterSeconds` или `Retry-After`, иначе 60 (§4.31). Кнопка: «можно» — доступна; ожидание — `aria-disabled` рецептом
+429-м), после 429 — от `Retry-After` или `details.retryAfterSeconds`, иначе 60 (§4.31). Кнопка: «можно» — доступна; ожидание — `aria-disabled` рецептом
 «недоступна» §4.1 (`.58`, `not-allowed`, без hover), остаётся в порядке Tab (фокус не теряется); в полёте — `aria-disabled`,
 `cursor:progress`, без затемнения, надпись та же. Пока повтор в полёте: Code `readOnly`, Change email / Start over / Cancel —
 рецепт «в полёте», `Esc` ничего; пока в полёте Change email — кнопка в том же рецепте. Повторы клиент **не считает**: предел «три раза» — правило сервера, и ранний повтор от исчерпанного он не отличает
@@ -4811,15 +4811,15 @@ TAS-550): «Photo uploads are turned off for now, so your photo was not changed.
 - 429 — отсчёт заново, статус «Too many attempts. Try again in {wait}.» (§4.31), без `ErrorNote`, фокус остаётся; по
   истечении отсчёта — снова «можно».
 - 201, который не сужается или несёт другой `challengeId`, — `ErrorNote` (`live="alert"`) «Taska’s answer couldn’t be read,
-  so a new code it may have sent can’t be used here. Start over to get a new one.» без слов и id; прежний вызов остаётся,
+  so any new code it sent can’t be used here. Start over to get a new one.» без слов и id; прежний вызов остаётся,
   следующее нажатие — новый ключ.
-- нет статуса — `ErrorNote` (`live="alert"`) под рядом: «The server could not be reached, so a new code may or may not have
+- нет статуса, 408 или 5xx — `ErrorNote` (`live="alert"`) под рядом (код мог уйти и после ответа шлюза; release-reviewer N1): «The server could not be reached, so a new code may or may not have
   been sent. Press Send a new code again to make sure.»; отсчёта нет, кнопка доступна, повтор — тот же ключ.
 - 404 и 422 `CONFIRMATION_EXPIRED` — блок мёртвого кода §4.42; 409 `EMAIL_IN_USE` — ниже; 403 `OPERATOR_REQUIRED` — ниже;
-  прочее — «A new code was not sent.» + слова сервера + id.
+  прочее (4xx) — «A new code was not sent.» + слова сервера + id.
 
 Tab: Code → Send a new code → Change email → Start over → Cancel; Enter в Code по-прежнему отправляет. 390 — одна строка
-подсказки; 320 — две (`text-wrap:pretty`), число строк меняется между «ожиданием» и «можно» — принято, как §4.31.
+подсказки, после 429 — две; 320 — две (`text-wrap:pretty`), число строк меняется между «ожиданием» и «можно» — принято, как §4.31.
 
 *Занятый адрес* (R2), 409 `EMAIL_IN_USE`. На шаге 1 — `ErrorNote` (`live="alert"`) под рядом «That email already belongs to
 a Taska account.» + id, без слов сервера; New email — `aria-invalid` и `aria-describedby` на эту строку; если нажат Enter в
@@ -4841,7 +4841,9 @@ over» · Cancel; Start over отсюда — шаг 1 с адресом, фок
 
 Без подписи поля «Label:» — фраза сама его называет; пометка поля, id и порядок — по §5.6; Code выделяется по Enter, чекбокс
 удаления остаётся отмеченным, как было. Нарушение на поле вне таблицы — общая фраза формы («Your email was not changed.»
-и т. д.) + id, без слов.
+и т. д.) + id, без слов. Код не из восьми цифр (после снятия пробелов и дефисов) клиент отказывает сам, без запроса,
+той же фразой «That code isn’t right.» на Code — и при смене почты, и при удалении: иначе 400 формы, который сервер даёт до
+поиска вызова, снял бы «исход неизвестен» после потерянного ответа (release-reviewer H1b).
 
 *Администратор* (R4), 403 `OPERATOR_REQUIRED` на start, повторе или подтверждении. Никаких ворот по `globalRole` (он
 описательный, §4.42). `ErrorNote` (`live="alert"`) под рядом: «Your email was not changed. As a Taska administrator, your
@@ -4892,15 +4894,15 @@ you own.» (вместо «Transfer each one…»); строка 11.5 «Only a p
 | пусто или только незнакомые | второй строки нет | ссылка-имя на `/c/{id}/company/general` |
 
 `lifecycle` не рисуется: указание уже говорит его, вторая метка того же факта лишняя. Tab: строки-ссылки → Check again →
-Cancel. 390 — всё в одну строку, кроме `DELETE` (две); 320 — `TRANSFER` / `CANCEL_CREATION` / `WAIT_FOR_DELETION` ≈232–272 из
-292, `DELETE` — две строки.
+Cancel. 390 — всё в одну строку, кроме `DELETE` (две); 320 — `TRANSFER` / `CANCEL_CREATION` / `WAIT_FOR_DELETION` в одну строку при ширине
+содержимого 234 (замер post-build), `DELETE` — две строки.
 
 *«Company ›»* (R9). С TAS-522 (§5.10) эти места живут в Company: лид группы последнего админа — «Make another active member an
 admin of each one in its Company › Members.»; ссылки прямо на `/c/{id}/company/members` и `/c/{id}/company/general`, не
 через прежние `/settings/*`; неразрывные пробелы вокруг «›» остаются.
 
 *Канал кода* (R10). Два канала в `channels` — `fieldset.token-access`, легенда «Send the code to» 11.5/550 `--fg-2`; строки
-`.token-access-option`: нативное радио 14, `accent-color:var(--accent)` (роль «активное», §4.36 — действия панели остаются
+`.token-access-option`: нативное радио по рецепту §4.45 (13×13), `accent-color:var(--accent)` (роль «активное», §4.36 — действия панели остаются
 без акцента), заголовок «Email» / «Telegram» 12.5/600 `--fg`; у Email — маска описанием 11.5/400 `--fg-2`, `overflow-wrap:anywhere`; у
 Telegram описания нет: `maskedDestination` для TELEGRAM сервер отдаёт русским литералом «Telegram (привязан)» и он не
 печатается нигде — ни в выборе, ни в «We sent a code…» (там «We sent a code to your Telegram.»; guard 3.4, аск B4);
@@ -4918,6 +4920,12 @@ Start over и Send code раньше 60 с — прежняя строка 429 �
 
 *Дедлайн.* Команды удаления на дедлайне gRPC отвечают 504 (не 503 `DEPENDENCY_UNAVAILABLE`, A160) — по-прежнему «исход
 неизвестен»: любой 5xx, кроме 503 `POLICY_NOT_CONFIGURED`.
+
+*404 после неизвестного исхода* (api-contract-guard H1, release-reviewer H1a). Доказательство сервера связывает bearer, вызов
+и код, и на вызов, по которому уже идёт удаление, он отвечает 404 любому другому bearer или коду — тем же 404, что «вызова
+нет». Поэтому, пока на вызове C открыт неизвестный исход, любой 404 на C — с прежним кодом или другим, с закреплённым bearer
+или нет — это «couldn’t confirm» (§4.47), не блок мёртвого кода; проверка идёт раньше, чем «определённый отказ» снимает
+закрепление. Аск B9 (409 `ACCOUNT_DELETING`) уберёт правило.
 
 **Заменяет.** §4.42: «Своих фраз для неверного текущего пароля и занятого адреса нет (A98, A100)» → R2, R3; «Пароля нет» для
 строки Email → R5; подсказка шага 2 смены почты → R1. §4.47: «Код — только на почту (A152)», «Имена — из кэша списка
