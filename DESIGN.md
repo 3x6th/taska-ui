@@ -4814,7 +4814,8 @@ TAS-550): «Photo uploads are turned off for now, so your photo was not changed.
   so any new code it sent can’t be used here. Start over to get a new one.» без слов и id; прежний вызов остаётся,
   следующее нажатие — новый ключ.
 - нет статуса, 408 или 5xx — `ErrorNote` (`live="alert"`) под рядом (код мог уйти и после ответа шлюза; release-reviewer N1): «The server could not be reached, so a new code may or may not have
-  been sent. Press Send a new code again to make sure.»; отсчёта нет, кнопка доступна, повтор — тот же ключ.
+  been sent. Press Send a new code again to make sure.»; + id, когда шлюз ответил (408, 5xx), без слов; отсчёта нет, кнопка
+  доступна, повтор — тот же ключ.
 - 404 и 422 `CONFIRMATION_EXPIRED` — блок мёртвого кода §4.42; 409 `EMAIL_IN_USE` — ниже; 403 `OPERATOR_REQUIRED` — ниже;
   прочее (4xx) — «A new code was not sent.» + слова сервера + id.
 

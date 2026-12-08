@@ -5601,6 +5601,10 @@ From frontend-builder's build report:
 
 From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story; non-blocking):
 
+- **The 404-after-unknown rule lives in memory only** (builder, fix round): after a reload the lost press is forgotten, and
+  a 404 on another code reads as a dead code again. Accepted: nothing of a deletion survives a reload; B9 (409
+  `ACCOUNT_DELETING`, TAS-560) removes the rule.
+
 - **A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
   have landed; read it like the resend now does — «may or may not», the same key.
 
