@@ -5517,6 +5517,19 @@ From art-director's verdict (BLOCK on B1–B3, fixed in this story; these were n
 - **§4.40 «New terms» third line** reads «They apply on their own from that date.»; proposed «They take effect
   automatically on that date.» (and «…once the date is set.»). Copy only.
 
+From release-reviewer's verdict (BLOCK on the DESIGN/code gaps, fixed in this story; non-blocking):
+
+- **The bell's jump into a company has no test**: making `NotificationsBell.tsx` ~148 (`address.go(companyRoute(...))`)
+  a no-op passes every unit test, and no companies e2e opens a bell row. Checked by hand (Umbrella's billing notice →
+  `/company/billing`, plan-terms → `/company/plan`). One e2e or harness test on the resulting URL.
+
+From the builder's fix round:
+
+- **A misplaced doc comment** in `MockTenantServer.ts` ~3163: «The account routes this server answers from its shared
+  state (TAS-509)…» now sits above `SUBRESOURCE_WRITES` instead of `SHARED_ACCOUNT_OPERATIONS`.
+- **Does the gateway's `PATCH /users/me` answer carry `passwordSet`?** If not (the field is nullable), a rename brings
+  «Change password» back for a passwordless account until `["me"]` is read again. Check on a native stand.
+
 From frontend-builder's build report:
 
 - **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.
@@ -5530,8 +5543,7 @@ From frontend-builder's build report:
 - **The issue-link picker hides every already-linked issue** — stricter than the backend, which allows a second link of
   another type.
 - **`passwordSet` is not re-read right after a password is set**; it stays stale until `["me"]` is read again.
-- **`e2e/companies-wire.spec.ts` dates** (lines ~69, ~123, the first date on ~342) break from about Dec 25, when the
-  7-day due date falls in the next year; TAS-556 made only the 30-day one year-tolerant.
+- ~~**`e2e/companies-wire.spec.ts` dates** (lines ~69, ~123, the first date on ~342) break from about Dec 25, when the  7-day due date falls in the next year; TAS-556 made only the 30-day one year-tolerant.~~ Closed in TAS-556's fix round: every date there tolerates a year.
 - **`CompanyExportSection.test.tsx`'s heading-focus check** failed once under full-suite load; it now waits (TAS-505's file).
 - **A `node_modules/node_modules` self-link in a worktree** loads two copies of React and breaks e2e (memory: parallel
   session and worktree).
