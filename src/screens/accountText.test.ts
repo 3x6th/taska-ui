@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import {
+  CODE_NOT_RIGHT_TEXT,
+  RESEND_UNREADABLE_TEXT,
   VIOLATION_SENTENCES,
   answered,
   backLabel,
@@ -13,10 +15,12 @@ import {
   isDeadLink,
   isEmailInUse,
   isOperatorRequired,
+  isWholeCode,
   normalizeCode,
   ownedResolution,
   recoveryLead,
   recoverySentText,
+  resendOutcomeUnknown,
   tooManyWaitSeconds,
   violatedFields,
   violationLines,
@@ -122,10 +126,17 @@ describe("the code step's sentence and the code as sent", () => {
     expect(normalizeCode(" 1234 5678 ")).toBe("12345678");
     expect(normalizeCode("1234-5678")).toBe("12345678");
     expect(normalizeCode("1234 5678–−")).toBe("12345678");
-    // No truncation, no other digits converted, nothing refused: the server's 400 decides.
+    // No truncation, no other digits converted: `isWholeCode` decides what may be sent.
     expect(normalizeCode("123456789")).toBe("123456789");
     expect(normalizeCode("١٢٣٤٥٦٧٨")).toBe("١٢٣٤٥٦٧٨");
     expect(normalizeCode("12ab")).toBe("12ab");
+  });
+
+  it("only eight ASCII digits, once normalized, may be sent; anything else is R3's sentence on Code (H1b)", () => {
+    expect(isWholeCode(normalizeCode(" 1234-5678 "))).toBe(true);
+    for (const typed of ["", "1234567", "123456789", "١٢٣٤٥٦٧٨", "1234567a", "12345678\n9"]) expect(isWholeCode(normalizeCode(typed)), typed).toBe(false);
+    expect(CODE_NOT_RIGHT_TEXT).toBe("That code isn’t right.");
+    expect(VIOLATION_SENTENCES.code).toBe(CODE_NOT_RIGHT_TEXT);
   });
 });
 
@@ -144,6 +155,13 @@ describe("the email change at 270ac16d (DESIGN.md §4.55 A)", () => {
     expect(tooManyWaitSeconds(Object.assign(problem(429, "RATE_LIMITED"), { details: { retryAfterSeconds: "30" } }))).toBe(30);
     expect(tooManyWaitSeconds(Object.assign(problem(429, "RATE_LIMITED"), { details: { retryAfterSeconds: "soon" } }))).toBe(60);
     expect(tooManyWaitSeconds(problem(429, "RATE_LIMITED"))).toBe(60);
+  });
+
+  it("Send a new code's unknown outcome: no status, a 408 or any 5xx; an unreadable 201 and every other status were answered (N1)", () => {
+    for (const status of [null, 408, 500, 503, 504]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(true);
+    for (const status of [400, 403, 404, 409, 422, 429]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(false);
+    expect(resendOutcomeUnknown(new MalformedAnswerError())).toBe(false);
+    expect(RESEND_UNREADABLE_TEXT).toBe("Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.");
   });
 
   it("EMAIL_IN_USE is a 409 and OPERATOR_REQUIRED a 403 — by status and code both", () => {

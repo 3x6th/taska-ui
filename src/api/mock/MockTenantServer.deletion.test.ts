@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
+import { DeletionUnconfirmedError } from "../accountDeletion";
 import { WorkspaceClosedError, apiErrorFacts, refusalCode, refusalViolations } from "../errors";
 import type { TaskaApi } from "../TaskaApi";
-import { createLocalLockManager } from "../webSession";
+import { WebSessionClient, createLocalLockManager } from "../webSession";
 import { MOCK_ACCOUNT_IDS } from "./MockTaskaApi";
 import {
   MOCK_ACCOUNTS_KEY,
@@ -455,5 +456,74 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     hooks(local, {});
     await expect(nina.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
     expect(MOCK_ACCOUNT_IDS.nina).toBeTruthy();
+  });
+});
+
+describe("after an unknown answer, any 404 on its challenge is «couldn't confirm» — through the session layer (DESIGN.md §4.55, guard H1, release-reviewer H1a)", () => {
+  /**
+   * Nina's browser: the session layer over the mock's own transport, whose
+   * `deleteAccount` answers can be dropped one press at a time — sent and
+   * applied (or refused) by the server, and then lost on the way back.
+   */
+  async function nina() {
+    const local = new MemoryStorage();
+    const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
+    const transport = server.transport();
+    const lose: boolean[] = [];
+    const bearers: string[] = [];
+    const web = new WebSessionClient({
+      transport: {
+        ...transport,
+        deleteAccount: async (bearer, body, idempotencyKey) => {
+          bearers.push(bearer);
+          const answer = transport.deleteAccount(bearer, body, idempotencyKey);
+          if (lose.shift() !== true) return answer;
+          await answer.catch(() => undefined);
+          throw new TypeError("Failed to fetch");
+        },
+      },
+      local,
+      session: new MemoryStorage(),
+      locks: createLocalLockManager(),
+      events: null,
+    });
+    await web.signIn({ email: "nina@example.com", password: "mock-accepts-anything" });
+    const challenge = await web.createAccountDeletionChallenge("EMAIL", key());
+    const code = lastCode(local, "ACCOUNT_DELETION_CODE")?.code ?? "";
+    const other = code === "00000000" ? "11111111" : "00000000";
+    return { web, local, lose, bearers, challengeId: challenge.challengeId, code, other };
+  }
+
+  const deleted = (local: MemoryStorage) => Object.keys((JSON.parse(local.getItem(MOCK_ACCOUNTS_KEY) ?? "{}") as { deleted?: object }).deleted ?? {});
+
+  it("(a) X lost — it landed — then Y on the same challenge: the server's 404 is unconfirmed, not a dead code", async () => {
+    const { web, local, lose, challengeId, code, other } = await nina();
+    lose.push(true);
+    expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
+    expect(deleted(local)).toEqual([MOCK_ACCOUNT_IDS.nina]);
+    expect(await caught(web.deleteAccount(challengeId, other, key(), { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+  });
+
+  it("(b) X lost, then Y answered 404 and that answer lost too; Y's pinned retry, answered 404, is unconfirmed", async () => {
+    const { web, lose, bearers, challengeId, code, other } = await nina();
+    lose.push(true, true);
+    expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
+    const pressY = key();
+    expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(TypeError);
+    expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+    // Every press went with the one bearer: the pinned retry renews nothing.
+    expect(new Set(bearers).size).toBe(1);
+  });
+
+  it("(c) X lost, then X again with the same bearer: the 202 the deletion made", async () => {
+    const { web, lose, bearers, challengeId, code } = await nina();
+    lose.push(true);
+    const press = key();
+    expect(await caught(web.deleteAccount(challengeId, code, press))).toBeInstanceOf(TypeError);
+    await expect(web.deleteAccount(challengeId, code, press, { afterUnknown: true })).resolves.toMatchObject({
+      type: "DELETE_ACCOUNT",
+      state: "RUNNING",
+    });
+    expect(bearers[1]).toBe(bearers[0]);
   });
 });

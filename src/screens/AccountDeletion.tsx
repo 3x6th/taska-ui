@@ -28,6 +28,7 @@ import {
   ACCOUNT_NOT_DELETED_NOT_READY_TEXT,
   ACCOUNT_NOT_DELETED_TEXT,
   CODE_HINT,
+  CODE_NOT_RIGHT_TEXT,
   DEAD_CODE_TEXT,
   DELETION_ACKNOWLEDGEMENT,
   DELETION_ACKNOWLEDGEMENT_MISSING,
@@ -65,6 +66,7 @@ import {
   isInvalidState,
   isMembershipChange,
   isPolicyNotConfigured,
+  isWholeCode,
   isTooMany,
   moreCompaniesText,
   normalizeCode,
@@ -148,7 +150,8 @@ export function AccountDeletion({
   const [channel, setChannel] = useState<DeletionChannelName>("EMAIL");
   const [code, setCode] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
-  const [missing, setMissing] = useState<"code" | "ack" | null>(null);
+  /** What the press found missing: no code, a code that is not eight digits (H1b), or no tick. */
+  const [missing, setMissing] = useState<"code" | "codeFormat" | "ack" | null>(null);
   const [note, setNote] = useState<TopNote | null>(null);
   /** After a 202, or an outcome this tab cannot confirm: in flight until `App` navigates (R9). */
   const [finishing, setFinishing] = useState(false);
@@ -427,6 +430,13 @@ export function AccountDeletion({
       moveFocus("code");
       return;
     }
+    // Not eight digits: refused here, with no request (§4.55 R3, H1b) — the
+    // server's 400 on the form would end a lost press's unknown outcome.
+    if (!isWholeCode(value)) {
+      setMissing("codeFormat");
+      moveFocus("code");
+      return;
+    }
     if (!acknowledged) {
       setMissing("ack");
       moveFocus("ack");
@@ -670,14 +680,14 @@ export function AccountDeletion({
             <label htmlFor={ids.code}>Code</label>
             <input
               aria-describedby={[ids.sent, ids.codeHint, marked ? ids.codeLine : null].filter(Boolean).join(" ")}
-              aria-invalid={missing === "code" || marked || undefined}
+              aria-invalid={missing === "code" || missing === "codeFormat" || marked || undefined}
               autoComplete="one-time-code"
               className="settings-account-code"
               id={ids.code}
               inputMode="numeric"
               onChange={(event) => {
                 setCode(event.target.value);
-                if (missing === "code") setMissing(null);
+                if (missing === "code" || missing === "codeFormat") setMissing(null);
                 deleteKeys.drop();
               }}
               readOnly={pending}
@@ -689,7 +699,9 @@ export function AccountDeletion({
             <p className="auth-field-hint" id={ids.codeHint}>
               {missing === "code"
                 ? "Enter the code."
-                : (challenge.value.delivery ?? challenge.channel) === "TELEGRAM"
+                : missing === "codeFormat"
+                  ? CODE_NOT_RIGHT_TEXT
+                  : (challenge.value.delivery ?? challenge.channel) === "TELEGRAM"
                   ? TELEGRAM_CODE_HINT
                   : CODE_HINT}
             </p>
@@ -935,7 +947,7 @@ function ChannelChoice({
 }) {
   const base = useId();
   return (
-    <fieldset className="token-access deletion-channels">
+    <fieldset className={`token-access deletion-channels${pending ? " is-busy" : ""}`}>
       <legend>{DELETION_CHANNEL_LEGEND}</legend>
       <div className="token-access-options">
         {offered.map((option) => {

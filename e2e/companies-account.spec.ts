@@ -269,6 +269,12 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await expect(a.locator('input[type="password"]')).toHaveCount(0);
 
     const { code } = await lastMail(a, "EMAIL_CHANGE_CODE");
+    // Not eight digits: the client's refusal on Code, with no request (§4.55 R3, H1b).
+    await a.getByLabel("Code").fill("1234567");
+    await a.getByRole("button", { name: "Change email" }).click();
+    await expect(a.getByLabel("Code")).toBeFocused();
+    await expect(a.getByLabel("Code")).toHaveAccessibleDescription(/That code isn’t right\./);
+    await expect(a.getByRole("alert")).toHaveCount(0);
     const wrong = code === "00000000" ? "11111111" : "00000000";
     await a.getByLabel("Code").fill(wrong);
     await a.getByLabel("Code").press("Enter");

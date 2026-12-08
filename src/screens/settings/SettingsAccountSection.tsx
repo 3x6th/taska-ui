@@ -12,6 +12,7 @@ import { FORGOT_PASSWORD_ROUTE } from "../../lib/recoveryLink";
 import { AccountDeletion } from "../AccountDeletion";
 import {
   CODE_MISSING_HINT,
+  CODE_NOT_RIGHT_TEXT,
   CODE_RESEND_LOST_TEXT,
   DEAD_CODE_TEXT,
   DELETION_ZONE_TEXT,
@@ -30,7 +31,6 @@ import {
   RESEND_TOO_MANY_TAIL,
   RESEND_UNREADABLE_TEXT,
   RESEND_WAIT_LEAD,
-  answered,
   codeResentStatus,
   codeResentText,
   codeSentText,
@@ -40,6 +40,8 @@ import {
   isTooMany,
   normalizeCode,
   tooManyWaitSeconds,
+  isWholeCode,
+  resendOutcomeUnknown,
   violatedFields,
   type FormField,
 } from "../accountText";
@@ -468,7 +470,8 @@ function EmailChangeForm({
       announce(codeResentStatus(answer));
     },
     onError: (error) => {
-      resendKeys.answered(error);
+      // No status, a 408 or a 5xx: a code may have gone — the same key on the next press (R1, N1).
+      if (!resendOutcomeUnknown(error)) resendKeys.answered(error);
       if (isTooMany(error)) {
         // The wait again, from the server's; the status says it, no note (R1, §4.31).
         const seconds = tooManyWaitSeconds(error);
@@ -533,6 +536,12 @@ function EmailChangeForm({
     const value = normalizeCode(code);
     if (value === "") {
       setMissing(new Set(["code"]));
+      setFocus({ target: "code" });
+      return;
+    }
+    // Not eight digits: refused here, with no request, in R3's words on Code (H1b).
+    if (!isWholeCode(value)) {
+      setMissing(new Set(["codeFormat"]));
       setFocus({ target: "code" });
       return;
     }
@@ -619,7 +628,7 @@ function EmailChangeForm({
           <label htmlFor={ids.field("code")}>Code</label>
           <input
             aria-describedby={describedBy(sentId, hintId, marked.has("code") && ids.line("code"))}
-            aria-invalid={missing.has("code") || marked.has("code") || undefined}
+            aria-invalid={missing.has("code") || missing.has("codeFormat") || marked.has("code") || undefined}
             autoComplete="one-time-code"
             className="settings-account-code"
             id={ids.field("code")}
@@ -638,6 +647,8 @@ function EmailChangeForm({
           <p className="auth-field-hint" id={hintId}>
             {missing.has("code") ? (
               CODE_MISSING_HINT
+            ) : missing.has("codeFormat") ? (
+              CODE_NOT_RIGHT_TEXT
             ) : counting ? (
               <>
                 {tooMany ? RESEND_TOO_MANY_LEAD : RESEND_WAIT_LEAD} <span className="auth-countdown">{formatCountdown(resendAt - now)}</span>
@@ -826,9 +837,9 @@ function EmailChangeForm({
 /**
  * Send a new code's refusal under the row (§4.55 R1), an alert remounted per
  * press, for the answers that keep the code step: an unreadable 201 — no
- * words, no id; nothing answered — the same key next time; a Taska
- * administrator (R4); anything else «A new code was not sent.» with the
- * server's words and id. A 429 is the hint and the status, not a note; a dead
+ * words, no id; no status, a 408 or a 5xx — «may or may not», the same key
+ * next time (N1); a Taska administrator (R4); any other 4xx «A new code was
+ * not sent.» with the server's words and id. A 429 is the hint and the status, not a note; a dead
  * code and a taken address end the step.
  */
 function ResendRefusal({ error }: { error: unknown }) {
@@ -836,7 +847,14 @@ function ResendRefusal({ error }: { error: unknown }) {
   if (error instanceof MalformedAnswerError) {
     return <ErrorNote live="alert">{RESEND_UNREADABLE_TEXT}</ErrorNote>;
   }
-  if (!answered(error)) return <ErrorNote live="alert">{CODE_RESEND_LOST_TEXT}</ErrorNote>;
+  if (resendOutcomeUnknown(error)) {
+    // No status, a 408 or a 5xx (R1, release-reviewer N1): «may or may not», with the id when it answered.
+    return (
+      <ErrorNote live="alert" requestId={requestId}>
+        {CODE_RESEND_LOST_TEXT}
+      </ErrorNote>
+    );
+  }
   if (isOperatorRequired(error)) {
     return (
       <ErrorNote live="alert" requestId={requestId}>

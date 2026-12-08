@@ -291,6 +291,10 @@ export class DeletionUnconfirmedError extends Error {
  * after an earlier press of the same deletion got an unknown answer (B4): a
  * 400, 404, 409 or 422, or a 503 `POLICY_NOT_CONFIGURED`. Anything else — a
  * 403, 429, 408, 5xx — says nothing about whether the earlier one landed.
+ * A 404 on the challenge of that earlier press never gets here: the session
+ * layer answers it `DeletionUnconfirmedError` first (DESIGN.md §4.55 «404
+ * после неизвестного исхода» — the server gives every bearer and code but the
+ * deletion's own a 404).
  */
 export function isDefiniteDeletionRefusal(error: unknown): boolean {
   const { status } = apiErrorFacts(error);

@@ -2069,6 +2069,52 @@ describe("deleting the account: credentials, bodies, narrowing and the epoch rul
       expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g2-access");
     });
 
+    it("while the lost press is open, a 404 on its challenge is unconfirmed — another code, unpinned; never a dead code (§4.55, H1)", async () => {
+      const { client, transport } = await inNorthwind();
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(client.deleteAccount("c", "12345678", "key-x")).rejects.toBeInstanceOf(TypeError);
+      // Another code is another request — the current bearer — and the server's 404 is its proof failing, not a dead code.
+      transport.deleteAccount.mockRejectedValueOnce(refusal(404, "RESOURCE_NOT_FOUND"));
+      await expect(client.deleteAccount("c", "87654321", "key-y", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[1]).toEqual({ challengeId: "c", code: "87654321", confirmed: true });
+      // The same, whatever the caller says of the phase: the session layer's own memory decides.
+      transport.deleteAccount.mockRejectedValueOnce(refusal(404, "RESOURCE_NOT_FOUND"));
+      await expect(client.deleteAccount("c", "11111111", "key-z")).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+      // And the pin is kept: the first code's retry still goes with its bearer.
+      await client.deleteAccount("c", "12345678", "key-x", { afterUnknown: true });
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g0-access");
+    });
+
+    it("another code whose answer is lost too, then its pinned retry answered 404: unconfirmed (H1)", async () => {
+      const { client, transport } = await inNorthwind();
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await client.deleteAccount("c", "12345678", "key-x").catch(() => undefined);
+      transport.getAccountDeletionPrerequisites.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+      await client.getAccountDeletionPrerequisites();
+      // The second code goes with the renewed bearer, and its answer is lost as well: it is the pin now.
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(client.deleteAccount("c", "87654321", "key-y", { afterUnknown: true })).rejects.toBeInstanceOf(TypeError);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+      transport.deleteAccount.mockRejectedValueOnce(refusal(404, "RESOURCE_NOT_FOUND"));
+      await expect(client.deleteAccount("c", "87654321", "key-y", { afterUnknown: true })).rejects.toBeInstanceOf(DeletionUnconfirmedError);
+      expect(transport.deleteAccount.mock.calls.at(-1)?.[0]).toBe("g1-access");
+      expect(transport.refreshWebSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("a 404 with no lost press, or on another challenge, is as it came — the latter lets the pin go", async () => {
+      const { client, transport } = await inNorthwind();
+      const gone = refusal(404, "RESOURCE_NOT_FOUND");
+      transport.deleteAccount.mockRejectedValueOnce(gone);
+      await expect(client.deleteAccount("c", "12345678", "key-a")).rejects.toBe(gone);
+
+      transport.deleteAccount.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await client.deleteAccount("c", "12345678", "key-b").catch(() => undefined);
+      const other = refusal(404, "RESOURCE_NOT_FOUND");
+      transport.deleteAccount.mockRejectedValueOnce(other);
+      await expect(client.deleteAccount("d", "12345678", "key-c", { afterUnknown: true })).rejects.toBe(other);
+      expect((client as unknown as { lostDeletion: unknown }).lostDeletion).toBeNull();
+    });
+
     it("a sign-out lets it go", async () => {
       const local = new MemoryStorage();
       signedIn(local);

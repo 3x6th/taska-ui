@@ -219,6 +219,35 @@ test("a lost answer: «may or may not», and the retry — the same session, hel
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
+test("a lost answer, then other codes: one not eight digits is refused here and keeps the outcome open; another the server refuses is «couldn't confirm» (§4.55, H1, H1b)", async ({
+  page,
+}) => {
+  await ninaOnDeletePage(page);
+  await sendCode(page);
+  const code = await deletionCode(page);
+  await setHooks(page, { loseAnswer: ["deleteAccount"] });
+  await confirmDeletion(page, code);
+  const lost = "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
+  await expect(page.getByRole("alert")).toHaveText(lost);
+
+  // Seven digits: refused here, with no request — the outcome stays unknown, and the note says so.
+  await page.getByLabel("Code").fill(code.slice(0, 7));
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.getByLabel("Code")).toBeFocused();
+  await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Code")).toHaveAccessibleDescription(/That code isn’t right\./);
+  await expect(page.getByRole("alert")).toHaveText(lost);
+  await expect(page).toHaveURL(`${B2B}/delete-account`);
+
+  // Another eight: the deletion the first press started answers it 404 — which can't tell, so it is never a dead code.
+  await page.getByLabel("Code").fill(code === "00000000" ? "11111111" : "00000000");
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toBeFocused();
+  await expect(page.getByText("This code can’t be used any more", { exact: false })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
 test("two channels: Email with its mask, Telegram with none; a code sent to Telegram is said so, and deletes the account", async ({ page }) => {
   await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
   const channels = page.getByRole("group", { name: "Send the code to" });

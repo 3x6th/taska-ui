@@ -14318,6 +14318,11 @@ a.settings-account-trigger {
   color: var(--fg-2);
 }
 
+/* The countdown inside Code's hint is the hint's 400, not `.field span`'s 550 (§4.55 R1). */
+.settings-account-form .auth-countdown {
+  font-weight: 400;
+}
+
 /* An account with no password (§4.55 R5): the first paragraph of step 1,
    12.5/400 `--fg-2`. */
 .settings-account-note {
@@ -14551,11 +14556,6 @@ a.settings-account-trigger {
   text-decoration: none;
 }
 
-.deletion-owned-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .deletion-owned-name {
   display: block;
   overflow: hidden;
@@ -14588,6 +14588,12 @@ a.settings-account-trigger {
 /* §4.55 R10: the channel's mask broken anywhere. */
 .deletion-channel-mask {
   overflow-wrap: anywhere;
+}
+
+/* While Send code is out the radios refuse (§4.51): the progress cursor, nothing dimmed. */
+.deletion-channels.is-busy .token-access-option,
+.deletion-channels.is-busy .token-access-option input {
+  cursor: progress;
 }
 
 .deletion-more {
@@ -14683,6 +14689,10 @@ a.settings-account-trigger {
   .deletion-ack,
   .deletion-channels .token-access-option {
     min-height: 44px;
+  }
+
+  .deletion-channels .token-access-option {
+    align-content: center;
   }
 
   /* An owned row 44 tall, its link the whole of it: 36 drawn, 4 more above

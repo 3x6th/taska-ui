@@ -25,6 +25,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     keys: [] as string[],
     channels: [] as string[],
     bodies: [] as Array<{ challengeId: string; code: string; key: string }>,
+    /** What the screen told the session layer of each press: whether an unknown answer came before. */
+    afterUnknown: [] as boolean[],
     queue: {} as Record<string, Array<() => Promise<unknown>>>,
   };
   const next = (name: string, fallback: () => Promise<unknown>) => {
@@ -66,8 +68,9 @@ const { fakeApi, state } = vi.hoisted(() => {
         Promise.resolve({ challengeId: "d-1", expiresAt: null, delivery: "EMAIL", maskedDestination: "a•••@example.com" }),
       );
     },
-    deleteAccount: (challengeId: string, code: string, key: string) => {
+    deleteAccount: (challengeId: string, code: string, key: string, options?: { afterUnknown?: boolean }) => {
       state.bodies.push({ challengeId, code, key });
+      state.afterUnknown.push(options?.afterUnknown === true);
       return next("delete", () =>
         Promise.resolve({ id: "op-1", type: "deleteAccount", state: "PENDING", createdAt: "x", updatedAt: "x", tenantId: null, resourceId: null, failureCode: null }),
       );
@@ -166,6 +169,7 @@ beforeEach(() => {
   state.keys = [];
   state.channels = [];
   state.bodies = [];
+  state.afterUnknown = [];
   state.queue = {};
   forgetAccountDeletion();
 });
@@ -707,6 +711,44 @@ describe("the code step (R8, R9)", () => {
     await waitFor(() => expect(state.bodies).toHaveLength(3));
     expect(state.bodies[2]).toEqual(state.bodies[0]);
     await waitFor(() => expect(heldDeletionOutcome()?.kind).toBe("started"));
+  });
+
+  it("after a lost answer a code that is not eight digits is refused here — no request, still unknown — and the next press goes as after an unknown one (H1b)", async () => {
+    queue("delete", reject(refusal(null, null)));
+    open();
+    await toCodeStep();
+    await pressDelete();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/may or may not have been deleted/);
+    const code = screen.getByLabelText("Code");
+    for (const typed of ["1234567", "123456789", "1234 567x"]) {
+      fireEvent.change(code, { target: { value: typed } });
+      fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+      expect(code, typed).toHaveFocus();
+      expect(code, typed).toHaveAttribute("aria-invalid", "true");
+      expect(code, typed).toHaveAccessibleDescription(/That code isn’t right\./);
+      expect(state.bodies, typed).toHaveLength(1);
+      expect(accountDeletionLost(), typed).toBe(true);
+    }
+    // The outcome is still unknown, and the note says so.
+    expect(screen.getByRole("alert")).toHaveTextContent(/may or may not have been deleted/);
+    fireEvent.change(code, { target: { value: "1234-5678" } });
+    expect(code).not.toHaveAccessibleDescription(/That code isn’t right\./);
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    await waitFor(() => expect(state.bodies).toHaveLength(2));
+    expect(state.bodies[1]).toMatchObject({ challengeId: "d-1", code: "12345678" });
+    expect(state.afterUnknown).toEqual([false, true]);
+    await waitFor(() => expect(heldDeletionOutcome()?.kind).toBe("started"));
+  });
+
+  it("before any press, too: a code that is not eight digits is R3's sentence on Code, before the tick is asked for", async () => {
+    open();
+    await toCodeStep();
+    await pressDelete("1234567", false);
+    const code = screen.getByLabelText("Code");
+    expect(code).toHaveFocus();
+    expect(code).toHaveAccessibleDescription(/That code isn’t right\./);
+    expect(screen.getByRole("checkbox")).not.toHaveAttribute("aria-invalid");
+    expect(state.bodies).toEqual([]);
   });
 
   for (const [status, code] of [

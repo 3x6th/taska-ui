@@ -368,6 +368,27 @@ describe("the email change", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("a code that is not eight digits is refused here, with no request: R3's sentence on Code, marked and focused (H1b)", async () => {
+    open();
+    const code = await toCodeStep();
+    for (const typed of ["1234567", "123456789", "1234 567a"]) {
+      fireEvent.change(code, { target: { value: typed } });
+      screen.getByRole("button", { name: "Cancel" }).focus();
+      fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+      expect(code, typed).toHaveFocus();
+      expect(code, typed).toHaveAttribute("aria-invalid", "true");
+      expect(code, typed).toHaveAccessibleDescription(/That code isn’t right\./);
+      expect(state.confirms, typed).toEqual([]);
+    }
+    // Typing clears it; eight digits, spaced, go.
+    fireEvent.change(code, { target: { value: "1234 5678" } });
+    expect(code).not.toHaveAttribute("aria-invalid");
+    expect(code).not.toHaveAccessibleDescription(/That code isn’t right\./);
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    await screen.findByText("Email changed. Sign in with the new address from now on.");
+    expect(state.confirms).toEqual([{ challengeId: "c-1", code: "12345678", key: expect.any(String) }]);
+  });
+
   it("Start over: step 1 with the address kept, the password to type again, focus there, and a new key", async () => {
     open();
     await toCodeStep();
@@ -570,7 +591,7 @@ describe("Send a new code (§4.55 R1)", () => {
     fireEvent.click(resend());
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Taska’s answer couldn’t be read, so a new code it may have sent can’t be used here. Start over to get a new one.",
+        "Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.",
       ),
     );
     expect(state.resends[1].key).toBe(state.resends[0].key);
@@ -597,14 +618,41 @@ describe("Send a new code (§4.55 R1)", () => {
     ).toBeInTheDocument();
   });
 
-  it("any other refusal: «A new code was not sent.» with the server's words and the id", async () => {
-    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(503, "DEPENDENCY_UNAVAILABLE")));
+  for (const [status, code] of [
+    [408, "TIMEOUT"],
+    [500, "INTERNAL"],
+    [503, "DEPENDENCY_UNAVAILABLE"],
+    [504, "INTERNAL"],
+  ] as const) {
+    it(`answered ${status} ${code}: «may or may not» with the id and no words, the button ready, the same key next (N1)`, async () => {
+      state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(status, code)));
+      open();
+      await toCodeStep();
+      fireEvent.click(resend());
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /^The server could not be reached, so a new code may or may not have been sent\. Press Send a new code again to make sure\.$/,
+      );
+      expect(screen.getByText("rid-1")).toBeInTheDocument();
+      expect(screen.queryByText("the server's words")).toBeNull();
+      expect(screen.queryByText("A new code was not sent.")).toBeNull();
+      expect(resend()).not.toHaveAttribute("aria-disabled");
+      fireEvent.click(resend());
+      await screen.findByText("We sent a new code to a***@example.com.", { selector: "p.settings-account-sent" });
+      expect(state.resends[1].key).toBe(state.resends[0].key);
+    });
+  }
+
+  it("any other 4xx: «A new code was not sent.» with the server's words and the id, and the next press a new key", async () => {
+    state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(409, "IDEMPOTENCY_CONFLICT")));
     open();
     await toCodeStep();
     fireEvent.click(resend());
     expect(await screen.findByRole("alert")).toHaveTextContent("A new code was not sent.");
     expect(screen.getByText("the server's words")).toBeInTheDocument();
     expect(screen.getByText("rid-1")).toBeInTheDocument();
+    fireEvent.click(resend());
+    await screen.findByText("We sent a new code to a***@example.com.", { selector: "p.settings-account-sent" });
+    expect(state.resends[1].key).not.toBe(state.resends[0].key);
   });
 
   it("while it is out: Code read-only, the row in flight, Esc nothing; while Change email is out the button in flight too", async () => {

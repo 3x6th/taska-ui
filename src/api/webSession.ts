@@ -1679,8 +1679,11 @@ export class WebSessionClient {
    * challenge and code, the same account — goes with **the bearer that press
    * went with** (`lostDeletion`, guard 3.5), unrenewed: a 401 on it is
    * `DeletionUnconfirmedError` (the gateway does not check the token's age
-   * here, so a receipt is found for 24 h by an expired one). A 202 or a
-   * definite refusal lets the bearer go.
+   * here, so a receipt is found for 24 h by an expired one). While that press
+   * is open, any 404 on its challenge — the same code or another, pinned or
+   * not — is `DeletionUnconfirmedError` too: the server answers 404 to every
+   * bearer and code but the ones that started the deletion (§4.55, H1). A 202
+   * or another definite refusal lets the bearer go.
    */
   async deleteAccount(
     challengeId: string,
@@ -1717,6 +1720,19 @@ export class WebSessionClient {
             );
     } catch (error) {
       if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
+      // While an unknown outcome is open on this challenge, a 404 on it is no
+      // dead code: the server answers one to any bearer or code but those of a
+      // press that already started the deletion (DESIGN §4.55 «404 после
+      // неизвестного исхода», api-contract-guard H1). Read before a 404 counts
+      // as definite and lets the bearer go.
+      if (
+        apiErrorFacts(error).status === 404 &&
+        lost !== null &&
+        lost.userId === account.userId &&
+        lost.challengeId === challengeId
+      ) {
+        throw new DeletionUnconfirmedError();
+      }
       if (isUnknownAnswer(error) && sentWith !== null) {
         this.lostDeletion = { userId: account.userId, bearer: sentWith, challengeId, code };
       } else if (isDefiniteDeletionRefusal(error)) {

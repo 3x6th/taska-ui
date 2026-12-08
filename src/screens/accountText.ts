@@ -1,4 +1,4 @@
-import { wasAnswered } from "../api/accountCredentials";
+import { MalformedAnswerError, wasAnswered } from "../api/accountCredentials";
 import { apiErrorFacts, refusalCode, refusalRetryAfter, refusalViolations } from "../api/errors";
 import { formatLockDeadline } from "../lib/accountLock";
 import { tooManyAttemptsText } from "./authText";
@@ -88,8 +88,8 @@ export const RESEND_TOO_MANY_TAIL = ", or start over to get a new code.";
 export const CODE_MISSING_HINT = "Enter the code.";
 /** R1: a 201 that does not narrow, or names another challenge — no words, no id. */
 export const RESEND_UNREADABLE_TEXT =
-  "Taska’s answer couldn’t be read, so a new code it may have sent can’t be used here. Start over to get a new one.";
-/** R1: nothing answered — the same key on the next press. */
+  "Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.";
+/** R1: no status, a 408 or a 5xx — a new code may have gone even after the gateway answered (release-reviewer N1): the same key on the next press. */
 export const CODE_RESEND_LOST_TEXT =
   "The server could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.";
 /** R1: any other refusal — with the server's words and id. */
@@ -168,12 +168,24 @@ export function codeSentText(
  * What a typed or pasted code is sent as (api-contract-guard Q6, precedent
  * `inviteTokenFromInput`): every whitespace character — the no-break space
  * included — and every dash taken out, and nothing else changed: no
- * truncation, no other digits converted, nothing refused. The server's 400
- * decides what is a code.
+ * truncation, no other digits converted. Whether it is a code at all is
+ * `isWholeCode`'s.
  */
 export function normalizeCode(value: string): string {
   return value.replace(/[\s\p{Pd}−]/gu, "");
 }
+
+/**
+ * A normalized code the client may send: exactly eight ASCII digits, the
+ * server's own pattern. Anything else is refused here, with no request, as
+ * `CODE_NOT_RIGHT_TEXT` on Code (DESIGN.md §4.55 R3, release-reviewer H1b):
+ * the server's 400 on a code's form comes before it looks the challenge up,
+ * and would read as definite after a deletion's lost answer.
+ */
+export const isWholeCode = (value: string): boolean => /^[0-9]{8}$/.test(value);
+
+/** R3: a code that is not right — the server's violation on `code`, or one the client refuses by its form. */
+export const CODE_NOT_RIGHT_TEXT = "That code isn’t right.";
 
 /* ----------------------------------------------------------- the refusals */
 
@@ -183,6 +195,18 @@ export function normalizeCode(value: string): string {
  * never reached the server has neither.
  */
 export const answered = (error: unknown): boolean => wasAnswered(error);
+
+/**
+ * Whether «Send a new code» may have sent one all the same (DESIGN.md §4.55
+ * R1, release-reviewer N1): no status, a 408 or any 5xx — the gateway can
+ * answer after the command ran. The note says «may or may not», and the next
+ * press goes with the same key. An unreadable 201 was answered.
+ */
+export function resendOutcomeUnknown(error: unknown): boolean {
+  if (error instanceof MalformedAnswerError) return false;
+  const { status } = apiErrorFacts(error);
+  return status === null || status === 408 || status >= 500;
+}
 
 /** A 429 — or the blueprint's code for one. Its wait is `refusalRetryAfter`. */
 export const isTooMany = (error: unknown): boolean => apiErrorFacts(error).status === 429 || refusalCode(error) === "RATE_LIMITED";
@@ -232,7 +256,7 @@ export const VIOLATION_SENTENCES: Readonly<Record<string, string>> = {
   email: "Enter a valid email address.",
   currentPassword: "That password isn’t right.",
   newPassword: "That password doesn’t meet the rule under New password.",
-  code: "That code isn’t right.",
+  code: CODE_NOT_RIGHT_TEXT,
 };
 
 /**
