@@ -2222,8 +2222,8 @@ Everything below is the entry as it stood, in the past tense.
   - **B7 — `CANCEL_CREATION` for a PROVISIONING company** links to the company's projects page (§4.37's card), where the
     cancel answers 409 `INVALID_STATE` for anything but a paid company awaiting payment or auto-closed
     (`TenantCreationLifecycle.java:163-174`).
-  - **B8 — the contract document:** the deletion routes reference a missing `#/components/responses/ErrorResponse`
-    (27 times); `EMAIL_IN_USE` and `OPERATOR_REQUIRED` are not in `CapabilityDenialCode` (the client adds both to
+  - **B8 — the contract document:** in the blueprint (`b2b-openapi.yaml`) the deletion routes reference a missing
+    `#/components/responses/ErrorResponse` (27 times; `openapi.yml` defines it); `EMAIL_IN_USE` and `OPERATOR_REQUIRED` are not in `CapabilityDenialCode` (the client adds both to
     `B2B_ERROR_CODES`); the email routes promise a 504 the gateway does not send; a delete replayed with another bearer
     is a 404 the description does not mention.
   - **The delete retry re-sends the original bearer:** the replay receipt is keyed on the bearer's digest and checked
@@ -2649,7 +2649,7 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-527: account password change, email change and password recovery ship ahead of the gateway, on the B2B blueprint
 
-> **At develop `270ac16d` (TAS-559, 2026-12-08):** the email change is in `openapi.yml` (TAS-479) with a resend route, and its mock and screen follow «TAS-559». Superseded below for the email change: «no resend (A104)» (there is one); the address in use as 409 `INVALID_STATE` (now `EMAIL_IN_USE`, A100); the `MISMATCH` code and its sentence (one `INVALID_VALUE` violation, the UI's own words, §4.55 R3); «accepted without `currentPassword` unless a password is set» (only within 5 minutes of a provider sign-in, §4.55 R5); «refusals never stored» (command-phase refusals are, 24 h); «not delivered: own sentences (A98, A100)» (delivered, §4.55 R2–R3); a missing `retryAfterSeconds` → 60 s (now «ready now»). Recovery and the password change are unchanged.
+> **At develop `270ac16d` (TAS-559, 2026-12-08):** the email change is in `openapi.yml` (TAS-479) with a resend route, and its mock and screen follow «TAS-559». Superseded below for the email change: «no resend (A104)» (there is one); the address in use as 409 `INVALID_STATE` (now `EMAIL_IN_USE`, A100); the `MISMATCH` code and its sentence (one `INVALID_VALUE` violation, the UI's own words, §4.55 R3); «accepted without `currentPassword` unless a password is set» (only within 5 minutes of a provider sign-in, §4.55 R5); «refusals never stored» (command-phase refusals are, 24 h); «not delivered: own sentences (A98, A100)» (delivered, §4.55 R2–R3); a missing `retryAfterSeconds` → 60 s (now «ready now»). Recovery and the password change keep their routes; their 400s now print the shared field sentences of §4.55 R3, not the server's words (the gateway sends «Invalid value»).
 
 > **At develop `51aeb232` (TAS-556):** recovery request and completion are in the yml (TAS-327). The new password is 8–128 characters, by default with an uppercase letter, a digit and a symbol, ≤ 72 UTF-8 bytes (A102 answered: the hint said 12). `passwordSet` (native only, `null` otherwise) is read: `false` draws «no password yet», and the recovery link sets the first one (`PasswordRecoveryStore.java:403-406` upserts).
 

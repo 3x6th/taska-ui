@@ -5578,6 +5578,13 @@ From api-contract-guard's pre-build pass (non-blocking):
 - **Company writes refuse 409 `INVALID_STATE` while an involved account is being deleted**, and `LAST_ADMIN` excludes
   admins under deletion (§6). No client change; the generic refusal is honest.
 
+From api-contract-guard's post-build pass (APPROVE WITH NOTES):
+
+- **The mock's password change and recovery still send several violations in their own words**
+  (`MockTenantServer.ts` ~6737, ~6769, ~7356, ~7377, ~7381); the gateway sends one `{field, INVALID_VALUE, "Invalid
+  value"}`. The UI no longer prints the words, so the only difference is a possible second line on the mock (L3).
+- **A 429 on «Send a new code» shows no request id** (L4): the hint and the status say the wait, by the R1 ruling.
+
 From frontend-builder's build report:
 
 - **Changing the code after a lost Delete press releases the pinned bearer** (a new intent, a new key): if the first press
