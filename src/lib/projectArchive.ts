@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiErrorFacts, isProjectArchived } from "../api/errors";
+import { writeRefusalText } from "./companyRestrictions";
 import { formatDayWithYearIfOther } from "./format";
 import { projectContextKey } from "./projectContext";
 
@@ -12,12 +13,19 @@ import { projectContextKey } from "./projectContext";
 export const PROJECT_ARCHIVED_SENTENCE = "This project has been archived, so nothing in it can be changed.";
 
 /**
- * The server's words for a refusal, or ours for an archived project's — the one
- * substitution §5.7 asks for. Everything else about the place the refusal is
- * shown stays its own: the sentence in front, the request id after.
+ * The server's words for a refusal, or ours in their place: an archived
+ * project's (§5.7), and a write a company's restriction refused whose reason
+ * this build knows — §4.35's phrase, naming `company` (TAS-556, DESIGN.md
+ * §4.54 «Отказ по ограничениям компании на любой записи»: develop's gateway
+ * answers the old routes with the legacy envelope, `details.code` `READ_ONLY`,
+ * which `writeRefusalText` reads). `company` is the tab's company's name where
+ * the caller has it; without it the phrase says «This company». Everything else
+ * about the place the refusal is shown stays its own: the sentence in front,
+ * the request id after.
  */
-export function refusalWords(error: unknown): string | null {
-  return isProjectArchived(error) ? PROJECT_ARCHIVED_SENTENCE : apiErrorFacts(error).message;
+export function refusalWords(error: unknown, company: string | null = null): string | null {
+  if (isProjectArchived(error)) return PROJECT_ARCHIVED_SENTENCE;
+  return writeRefusalText(error, company) ?? apiErrorFacts(error).message;
 }
 
 /**

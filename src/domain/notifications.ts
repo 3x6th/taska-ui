@@ -3,6 +3,11 @@ import type { Notification, NotificationType } from "./types";
 /** Typed against the list, so the comparisons this file makes cannot drift from the names the gateway sends. */
 const ISSUE_DELETED: NotificationType = "ISSUE_DELETED";
 const MEMBER_REMOVED: NotificationType = "MEMBER_REMOVED";
+const BILLING_NOTICE: NotificationType = "BILLING_NOTICE";
+const PLAN_TERMS_NOTICE: NotificationType = "PLAN_TERMS_NOTICE";
+
+/** The Company zone's Billing and Plan (`BILLING_SECTION.path`, Plan's `path` in `companySections`; a test pins the two). */
+export const NOTICE_ROUTES = { billing: "/company/billing", plan: "/company/plan" } as const;
 
 /**
  * Where a notification row goes when it is pressed: the app route of the issue
@@ -45,4 +50,29 @@ export function notificationRoute(
   if (!projectId) return null;
   if (issueId) return notificationType === ISSUE_DELETED ? null : `/projects/${projectId}/issues/${issueId}`;
   return notificationType === MEMBER_REMOVED ? null : `/projects/${projectId}/board`;
+}
+
+/**
+ * Where a row goes in the companies build (DESIGN.md §4.12 «Компания
+ * уведомления», TAS-556): the route `notificationRoute` gives, inside the
+ * company the row names — `tenantId`, which may not be the tab's; `null` (or
+ * absent) is the tab's company, as before. Two kinds carry no id and go by
+ * kind, and only when the row names its company: `BILLING_NOTICE` to that
+ * company's Billing (§4.52), `PLAN_TERMS_NOTICE` to its Plan (§4.40).
+ * `USER_PASSWORD_CHANGED` is about the account, and like every row without
+ * a `projectId` it opens nothing. Today's build never calls this: there,
+ * `tenantId` is not read.
+ */
+export function companyNotificationTarget(
+  notification: Pick<Notification, "notificationType" | "issueId" | "projectId" | "tenantId">,
+): { tenantId: string | null; route: string } | null {
+  const { notificationType } = notification;
+  const tenantId = notification.tenantId ?? null;
+  const route =
+    tenantId !== null && notificationType === BILLING_NOTICE
+      ? NOTICE_ROUTES.billing
+      : tenantId !== null && notificationType === PLAN_TERMS_NOTICE
+        ? NOTICE_ROUTES.plan
+        : notificationRoute(notification);
+  return route === null ? null : { tenantId, route };
 }

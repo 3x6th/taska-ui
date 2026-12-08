@@ -270,7 +270,7 @@ describe("Continue", () => {
     expect(api.enterCompany).toHaveBeenCalledWith(ids.initech);
     expect(api.approveTenantOAuthGrant).toHaveBeenCalledWith(
       ids.initech,
-      { clientId: "https://claude.ai/oauth/client", scopes: ["read", "write"], authorizationRequestId: STATE },
+      { authorizationRequestId: STATE },
       key,
     );
     expect(assign).toHaveBeenCalledWith(`${ORIGIN}/consent?state=Kx7%7Esecret-state_0123&tenant_grant=${GRANT}`);
@@ -327,6 +327,29 @@ describe("Continue", () => {
     expect(readConnectRequest()?.lockedTenantId).toBeNull();
     fireEvent.click(radio(/Globex/));
     expect(radio(/Globex/)).toBeChecked();
+  });
+
+  it("403 ACCOUNT_MISMATCH: another account's request — nothing locked or switched off, the request kept, the next press a new key (TAS-556)", async () => {
+    api.approveTenantOAuthGrant.mockRejectedValueOnce(problem(403, "PERMISSION_DENIED", { details: { code: "ACCOUNT_MISMATCH" } }));
+    draw();
+    fireEvent.click(await screen.findByRole("radio", { name: /Initech/ }));
+    fireEvent.click(continueButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+    );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Choose another company.");
+    const first = api.approveTenantOAuthGrant.mock.calls[0][2];
+    expect(readConnectRequest()).toMatchObject({ state: STATE, lockedTenantId: null });
+    expect(readConnectRequest()?.keys[ids.initech]).toBeUndefined();
+    expect(radio(/Initech/)).toBeEnabled();
+    expect(radio(/Initech/)).not.toHaveAttribute("aria-disabled");
+    expect(continueButton()).not.toHaveClass("is-unavailable");
+    expect(assign).not.toHaveBeenCalled();
+    fireEvent.click(continueButton());
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    const second = api.approveTenantOAuthGrant.mock.calls[1][2];
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).not.toBe(first);
   });
 
   it("MEMBERSHIP_INACTIVE from the approval comes from the closure the session layer announced", async () => {

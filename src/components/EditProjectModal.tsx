@@ -9,6 +9,7 @@ import { PROJECT_STATS_KEY } from "../lib/boardQuery";
 import { focusLost } from "../lib/focusTrap";
 import { computedProjectColor, keyBadgeStyle, labelColorChoices } from "../lib/format";
 import { useCompanyAddress } from "../lib/companyAddress";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import { projectContextKey } from "../lib/projectContext";
 import { ColorSwatches, type ColorChoice } from "./ColorSwatches";
@@ -63,6 +64,8 @@ export function EditProjectModal({
    */
   unlisted?: boolean;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const queryClient = useQueryClient();
   /** The companies build's company (TAS-528): only there is the project's issue counter read and drawn. */
   const companyId = useCompanyAddress()?.companyId ?? null;
@@ -308,7 +311,7 @@ export function EditProjectModal({
   // component's business to know. The words are the server's — or, for a
   // project archived while this dialog was open, ours (§5.7).
   const { requestId } = apiErrorFacts(save.error);
-  const message = refusalWords(save.error);
+  const message = refusalWords(save.error, refusalCompany);
   /**
    * The refused Save said the project was archived (§5.7): that refusal says
    * what the archive line would, so it stands in for the line and is where

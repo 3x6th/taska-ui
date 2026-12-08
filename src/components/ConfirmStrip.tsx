@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { apiErrorFacts } from "../api/errors";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import { useRevealOnOpen } from "../hooks/useRevealOnOpen";
 import type { StepOption } from "../lib/workflows";
@@ -116,8 +117,10 @@ export interface MoveStep {
  * then the server's words and the request id.
  */
 export function StepColumn({ step, deadEnd, sentenceId }: { step: MoveStep; deadEnd: boolean; sentenceId?: string }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const facts = deadEnd ? apiErrorFacts(step.refusal) : null;
-  const words = deadEnd ? refusalWords(step.refusal) : null;
+  const words = deadEnd ? refusalWords(step.refusal, refusalCompany) : null;
   return (
     <div className="workflow-confirm-step">
       <p className="member-confirm-sentence" id={sentenceId} role="alert">

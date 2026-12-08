@@ -5,7 +5,6 @@ import {
   CONNECT_REQUEST_LIFETIME_MS,
   MismatchedApprovalError,
   appHostOf,
-  approvalScopes,
   asksWrite,
   cancelUrl,
   captureConnectRequest,
@@ -20,6 +19,7 @@ import {
   readConnectRequest,
   scopeTokens,
   withKeyFor,
+  withoutKeyFor,
   writeConnectRequest,
   type ConnectLandingWindow,
   type ConnectRequest,
@@ -133,11 +133,8 @@ describe("the entry's query (ruling 3)", () => {
     expect(parseConnectQuery(entry({ ...valid, state: "s".repeat(256), client_id: "c".repeat(2048) }))).not.toBeNull();
   });
 
-  it("maps the scope to the approval's scopes and the lead's wording", () => {
+  it("reads the scope into the lead's wording", () => {
     expect(scopeTokens("offline_access read")).toEqual(["offline_access", "read"]);
-    expect(approvalScopes("read")).toEqual(["read"]);
-    expect(approvalScopes("read offline_access")).toEqual(["read"]);
-    expect(approvalScopes("write read offline_access")).toEqual(["read", "write"]);
     expect(asksWrite("read offline_access")).toBe(false);
     expect(asksWrite("read write")).toBe(true);
   });
@@ -242,6 +239,13 @@ describe("the request's life in sessionStorage (ruling 5)", () => {
     expect(request.keys).toEqual({ [NORTHWIND]: KEY, [GLOBEX]: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f" });
     expect(lockedTo(request, NORTHWIND).lockedTenantId).toBe(NORTHWIND);
     expect(lockedTo(lockedTo(request, NORTHWIND), null).lockedTenantId).toBeNull();
+    // TAS-556: a refusal that spent nothing drops the company's key, and only its key.
+    const without = withoutKeyFor(request, NORTHWIND);
+    expect(without.keys).toEqual({ [GLOBEX]: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f" });
+    expect(Object.isFrozen(without.keys)).toBe(true);
+    expect(request.keys[NORTHWIND]).toBe(KEY);
+    expect(withoutKeyFor(without, NORTHWIND)).toBe(without);
+    expect(withKeyFor(without, NORTHWIND, "a-new-key").keys[NORTHWIND]).toBe("a-new-key");
   });
 
   it.each([

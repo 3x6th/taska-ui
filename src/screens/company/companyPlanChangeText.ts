@@ -92,6 +92,18 @@ export const scheduledTail = (plan: PlanVersion) => {
 
 export const SCHEDULED_UNPAID_TEXT = "Its start date passed before it was paid for.";
 
+/**
+ * «New terms»'s third line (DESIGN.md §4.40, TAS-483, TAS-556): the
+ * catalogue's notice, not the owner's choice — nothing to do, so no button.
+ */
+export const newTermsNote = (dated: boolean) =>
+  dated
+    ? "Taska is changing the terms of this plan. They apply on their own from that date."
+    : "Taska is changing the terms of this plan. They apply on their own once the date is set.";
+
+/** «New terms»'s second line without a date: «The start date isn’t set yet · {limits}». */
+export const UNDATED_TERMS_HEAD = "The start date isn’t set yet";
+
 /** The scheduled change's consequence, on the row and not only in the status (art-director blocker 2). */
 export const scheduledPaymentText = (company: string | null) =>
   `It starts only if it’s paid for by then. If it isn’t, ${companyInside(company)} becomes read-only on that date.`;

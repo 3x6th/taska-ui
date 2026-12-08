@@ -1,7 +1,9 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { apiErrorFacts, isUndeployedRoute, isWorkspaceClosed } from "../api/errors";
+import { apiErrorFacts, isUndeployedRoute, isWorkspaceClosed, refusalDetailsCode } from "../api/errors";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
+import { sendIntent, type SentIntent } from "../lib/intentKey";
 import { refusalWords } from "../lib/projectArchive";
 import type { AddIssueWorklogInput, UpdateIssueWorklogInput } from "../api/TaskaApi";
 import { UNDEPLOYED_ROUTE_MESSAGE, WORKLOG_COMMENT_MAX_LENGTH } from "../api/TaskaApi";
@@ -11,6 +13,7 @@ import { DELETED_USER_IN_SENTENCE } from "../lib/deletedUser";
 import { personFor, type Person } from "../lib/people";
 import { formatDuration } from "../lib/planning";
 import {
+  WORKLOG_DATE_REFUSED,
   WORKLOG_DURATION_HINT,
   addInputOf,
   applyWorklogUpdate,
@@ -53,6 +56,21 @@ interface WorklogNotice {
   requestId: string | null;
 }
 
+/** An open editor: its draft, whether a save was tried, and whether the server refused its date (§4.54). */
+interface WorklogEditing {
+  id: string;
+  draft: WorklogDraft;
+  attempted: boolean;
+  dateRefused?: boolean;
+}
+
+/** The server refused the entry's day (§4.54): said in the date box's slot, not as a notice. */
+const workDateRefused = (error: unknown) => refusalDetailsCode(error) === "INVALID_WORK_DATE";
+
+/** The box's problems, with the server's refusal of the date in the date box's slot when the box has none of its own. */
+const withDateRefusal = (problems: WorklogDraftProblems, refused: boolean): WorklogDraftProblems =>
+  refused && !problems.workDate ? { ...problems, workDate: WORKLOG_DATE_REFUSED } : problems;
+
 /**
  * The issue panel's work log (TAS-251, backend PR #178): who logged how much
  * time on which day, the issue's total, and a form to log more.
@@ -77,6 +95,10 @@ interface WorklogNotice {
  * nobody caused. The writes join the panel's issue-write queue (`writeScope`)
  * for the same reason: an edit made while a worklog write is in flight waits
  * for the re-read and sends the version it brought.
+ *
+ * **One `Idempotency-Key` per intent** (DESIGN.md §4.54, TAS-556): the same
+ * key only when the same write is pressed again after an answer that never
+ * came (`sendIntent`); no `If-Match` — the entry carries no version.
  */
 export function IssueWorklogSection({
   projectId,
@@ -137,7 +159,18 @@ export function IssueWorklogSection({
 
   const [draft, setDraft] = useState<WorklogDraft>(() => emptyDraft(today));
   const [addAttempted, setAddAttempted] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; draft: WorklogDraft; attempted: boolean } | null>(null);
+  const [editing, setEditing] = useState<WorklogEditing | null>(null);
+  // The server refused the add form's date (§4.54), until the reader changes the date or sends again.
+  const [addDateRefused, setAddDateRefused] = useState(false);
+  // The add form's draft as last rendered, for a refusal that has to know whether its draft went back in the boxes.
+  const draftNow = useRef(draft);
+  useEffect(() => {
+    draftNow.current = draft;
+  });
+  const refusalCompany = useAddressedCompanyName();
+  const sentAdd = useRef<SentIntent | null>(null);
+  const sentUpdate = useRef<SentIntent | null>(null);
+  const sentDelete = useRef<SentIntent | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<WorklogNotice | null>(null);
 
@@ -156,13 +189,14 @@ export function IssueWorklogSection({
     const key = pendingFocus.current;
     if (!key) return;
     pendingFocus.current = null;
-    (key === "heading" ? headingRef.current : focusables.current.get(key))?.focus();
+    // `#…`: a box by its id — the date box a refusal of its day points at (§4.54).
+    (key === "heading" ? headingRef.current : key.startsWith("#") ? document.getElementById(key.slice(1)) : focusables.current.get(key))?.focus();
   });
 
   const noticeOf = (sentence: string, error: unknown): WorklogNotice => {
     const { requestId } = apiErrorFacts(error);
-    // The server's words, or ours for an archived project's refusal (§5.7).
-    const message = refusalWords(error);
+    // The server's words, or ours for an archived project's refusal (§5.7) or a company's restriction (§4.35).
+    const message = refusalWords(error, refusalCompany);
     return { text: message ? `${sentence} ${message}` : sentence, requestId };
   };
   const failed = (sentence: string, error: unknown) => setNotice(noticeOf(sentence, error));
@@ -193,7 +227,7 @@ export function IssueWorklogSection({
     mutationKey: worklogMutationKey(issueId),
     scope: { id: writeScope },
     mutationFn: ({ input }: { input: AddIssueWorklogInput; draft: WorklogDraft; optimisticId: string }) =>
-      taskaApi.addIssueWorklog(projectId, issueId, input),
+      sendIntent(sentAdd, JSON.stringify([issueId, input]), (key) => taskaApi.addIssueWorklog(projectId, issueId, input, key)),
     onMutate: async ({ input, optimisticId }) => {
       setNotice(null);
       await queryClient.cancelQueries({ queryKey: read.queryKey });
@@ -218,9 +252,15 @@ export function IssueWorklogSection({
       setPages((current) => withWorklogRemoved(current, optimisticId));
       // The reader's entry goes back in the boxes — unless they have started a
       // new one since, which is theirs too and is not overwritten.
-      setDraft((current) =>
-        current.duration === "" && current.comment === "" ? sent : current,
-      );
+      const current = draftNow.current;
+      const restored = current.duration === "" && current.comment === "";
+      if (restored) setDraft(sent);
+      // A refused day is the date box's (§4.54) — when the entry it refused is the one in the boxes.
+      if (restored && workDateRefused(error)) {
+        setAddDateRefused(true);
+        pendingFocus.current = `#${formId}-add-workDate`;
+        return;
+      }
       failed("Your work log entry was not saved.", error);
     },
     onSuccess: async (saved, { optimisticId }) => {
@@ -234,7 +274,9 @@ export function IssueWorklogSection({
     mutationKey: worklogMutationKey(issueId),
     scope: { id: writeScope },
     mutationFn: ({ worklog, input }: { worklog: IssueWorklog; input: UpdateIssueWorklogInput; draft: WorklogDraft }) =>
-      taskaApi.updateIssueWorklog(projectId, issueId, worklog.id, input),
+      sendIntent(sentUpdate, JSON.stringify([worklog.id, input]), (key) =>
+        taskaApi.updateIssueWorklog(projectId, issueId, worklog.id, input, key),
+      ),
     onMutate: async ({ worklog, input }) => {
       setNotice(null);
       await queryClient.cancelQueries({ queryKey: read.queryKey });
@@ -244,6 +286,12 @@ export function IssueWorklogSection({
       setPages((current) => withWorklogReplaced(current, worklog.id, () => worklog));
       // Back into the editor with what the reader typed: the change is their
       // work, and a refusal is no reason to make them type it again.
+      if (workDateRefused(error)) {
+        // A refused day is the date box's (§4.54), focused, with no notice.
+        setEditing({ id: worklog.id, draft: sent, attempted: false, dateRefused: true });
+        pendingFocus.current = `#${formId}-edit-workDate`;
+        return;
+      }
       setEditing({ id: worklog.id, draft: sent, attempted: false });
       failed("Your change to the work log entry was not saved.", error);
     },
@@ -258,7 +306,8 @@ export function IssueWorklogSection({
   const deleteWorklog = useMutation({
     mutationKey: worklogMutationKey(issueId),
     scope: { id: writeScope },
-    mutationFn: (worklog: IssueWorklog) => taskaApi.deleteIssueWorklog(projectId, issueId, worklog.id),
+    mutationFn: (worklog: IssueWorklog) =>
+      sendIntent(sentDelete, JSON.stringify([worklog.id]), (key) => taskaApi.deleteIssueWorklog(projectId, issueId, worklog.id, key)),
     onMutate: async (worklog) => {
       setNotice(null);
       await queryClient.cancelQueries({ queryKey: read.queryKey });
@@ -275,7 +324,7 @@ export function IssueWorklogSection({
   });
 
   const addProblems = worklogDraftProblems(draft, today);
-  const shownAddProblems: WorklogDraftProblems = addAttempted ? addProblems : {};
+  const shownAddProblems = withDateRefusal(addAttempted ? addProblems : {}, addDateRefused);
 
   const submitAdd = () => {
     if (hasProblems(addProblems)) {
@@ -285,6 +334,7 @@ export function IssueWorklogSection({
       return;
     }
     optimisticCount.current += 1;
+    setAddDateRefused(false);
     addWorklog.mutate({
       input: addInputOf(draft),
       draft,
@@ -399,7 +449,11 @@ export function IssueWorklogSection({
           <WorklogFields
             draft={draft}
             idPrefix={`${formId}-add`}
-            onChange={setDraft}
+            onChange={(next) => {
+              // A changed day is no longer the one the server refused.
+              if (next.workDate !== draft.workDate) setAddDateRefused(false);
+              setDraft(next);
+            }}
             problems={shownAddProblems}
             readOnly={!canLog}
             today={today}
@@ -477,7 +531,13 @@ export function IssueWorklogSection({
                 onAcceptConfirm={() => acceptConfirm(worklog)}
                 onCancelConfirm={() => cancelConfirm(worklog.id)}
                 onCancelEdit={() => closeEdit(worklog.id)}
-                onDraftChange={(next) => setEditing((current) => (current ? { ...current, draft: next } : current))}
+                onDraftChange={(next) =>
+                  setEditing((current) =>
+                    current
+                      ? { ...current, draft: next, dateRefused: current.dateRefused && next.workDate === current.draft.workDate }
+                      : current,
+                  )
+                }
                 onOpenConfirm={() => openConfirm(worklog)}
                 onSave={() => submitEdit(worklog)}
                 onStartEdit={() => startEdit(worklog)}
@@ -540,7 +600,7 @@ function WorklogRow({
   canManage: boolean;
   /** An open editor that can no longer save: the archive landed under it (§5.7). */
   readOnly: boolean;
-  editing: { draft: WorklogDraft; attempted: boolean } | null;
+  editing: WorklogEditing | null;
   confirming: boolean;
   confirmId: string;
   idPrefix: string;
@@ -562,7 +622,10 @@ function WorklogRow({
   // A sentence about a deleted author takes «a deleted user» (TAS-529, §1),
   // never the name slot's capitalised «Deleted user».
   const what = `${duration} logged on ${day} by ${author?.deleted ? DELETED_USER_IN_SENTENCE : name}`;
-  const problems = editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {};
+  const problems = withDateRefusal(
+    editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {},
+    editing?.dateRefused === true,
+  );
 
   return (
     // Focusable from script only: where focus lands on the first row a «Show

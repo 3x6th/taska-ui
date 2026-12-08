@@ -48,6 +48,8 @@ import {
   scheduledInvoiceTail,
   scheduledPaymentText,
   scheduledTail,
+  newTermsNote,
+  UNDATED_TERMS_HEAD,
   subscriptionRefusalWords,
   withdrawalStatus,
 } from "./companyPlanChangeText";
@@ -182,8 +184,15 @@ function CompanyPlan({ companyId }: { companyId: string }) {
   const subscriptionRead = drawn("subscription", subscription);
   const company = tenant?.name ?? listedName;
   const sessionId = useWorkspace()?.tenantSessionId ?? null;
-  const currentPlan =
+  const listedPlan =
     entitlementRead.data && plansRead.data ? planById(plansRead.data, entitlementRead.data.planVersionId) : null;
+  // The owner's fallback (§4.40 «Plan», TAS-556): a version the catalogue no
+  // longer lists, named and priced from the subscription's `currentTerms` —
+  // only when those are the entitlement's version.
+  const terms = owner ? (subscriptionRead.data?.currentTerms ?? null) : null;
+  const currentPlan =
+    listedPlan ??
+    (terms !== null && plansRead.data && entitlementRead.data && terms.id === entitlementRead.data.planVersionId ? terms : null);
   // The answers' callbacks speak with the names on screen when they land.
   const companyRef = useRef(company);
   const currentRef = useRef<PlanVersion | null>(currentPlan);
@@ -627,6 +636,34 @@ function CompanyPlan({ companyId }: { companyId: string }) {
           }
         >
           {plan !== null ? changedPlanLine(plan) : at !== null ? <>The plan changes from {date}.</> : <span className="company-plan-quiet">{NOT_IN_CATALOGUE}</span>}
+        </Fact>,
+      );
+    }
+    // The catalogue's new terms for this plan (§4.40 «New terms», TAS-483):
+    // its own row beside a scheduled change, never in its place; the plan
+    // comes from the notice itself, no catalogue needed.
+    if (sub.announcedTerms) {
+      const { plan, effectiveAt } = sub.announcedTerms;
+      ownerFacts.push(
+        <Fact
+          key="new-terms"
+          label="New terms"
+          note={[
+            effectiveAt === null ? (
+              <>
+                {UNDATED_TERMS_HEAD}
+                {scheduledTail(plan)}
+              </>
+            ) : (
+              <>
+                From <time dateTime={effectiveAt}>{formatPaidUntil(effectiveAt)}</time>
+                {scheduledTail(plan)}
+              </>
+            ),
+            newTermsNote(effectiveAt !== null),
+          ]}
+        >
+          {changedPlanLine(plan)}
         </Fact>,
       );
     }

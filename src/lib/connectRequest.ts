@@ -2,10 +2,10 @@ import type { RouterMode } from "./appLinks";
 
 /**
  * Choosing one company for an app's OAuth connection (TAS-544, DESIGN.md §4.51;
- * the companies build only) — **TAS-543's proposal, which oauth-server does not
- * implement yet** (docs/ai/API-DIVERGENCE.md «TAS-544»). Everything the UI
- * assumes where the backend says nothing lives here, in one module, so the
- * ADR that settles TAS-543 rewires this file and not the screen:
+ * the companies build only) — TAS-543, which oauth-server implements at
+ * develop `51aeb232` (backend PR #355, TAS-556); the stand runs the classic
+ * profile, so none of it is exercised there yet. What the UI relies on, in one
+ * module, so a change on the server rewires this file and not the screen:
  *
  * - **the entry**: the consent page in company mode, without `tenant_grant`,
  *   sends the reader with `location.replace` to `{base}connect?state=…&
@@ -14,14 +14,16 @@ import type { RouterMode } from "./appLinks";
  *   companies build only). `captureConnectRequest`, called from src/main.tsx
  *   before the router mounts, validates the query and takes it out of the
  *   address; `#/connect?…` is never read;
+ * - **the approval**: `{tenantId, authorizationRequestId}` and nothing else —
+ *   the server reads the client and the scopes from the request it holds, so
+ *   `client_id` and `scope` here are for the reader's eyes only;
  * - **the exit**: after the approval, `consentUrl(origin, redirectPath)`; the
  *   consent page then posts `tenant_grant` with `decision=allow`;
  * - **Cancel**: `cancelUrl(origin, state)` — `{origin}/consent?state=…&
- *   tenant_choice=cancelled`, a parameter oauth-server does not know;
+ *   tenant_choice=cancelled`, which the consent page reads (`consent.js` at
+ *   `51aeb232`: the card with Deny first, no second trip here);
  * - **the origin**: the build variable `VITE_TASKA_OAUTH_ORIGIN`, and only it
- *   (`oauthOrigin`) — the blueprint says nothing about where the app gets it;
- * - **the scope mapping**: `read` → `["read"]`, `read write` →
- *   `["read","write"]`, `offline_access` dropped (`approvalScopes`).
+ *   (`oauthOrigin`) — the contract says nothing about where the app gets it.
  *
  * The request lives in the tab's `sessionStorage` (`taska.connectRequest`)
  * with the idempotency keys per company and `lockedTenantId` — never in the
@@ -112,11 +114,6 @@ export function scopeTokens(scope: unknown): string[] | null {
   if (tokens.some((token) => !SCOPE_TOKENS.has(token))) return null;
   if (new Set(tokens).size !== tokens.length || !tokens.includes("read")) return null;
   return tokens;
-}
-
-/** The approval's `scopes`: read → `["read"]`, read and write → `["read","write"]`; `offline_access` never. */
-export function approvalScopes(scope: string): ["read"] | ["read", "write"] {
-  return scopeTokens(scope)?.includes("write") ? ["read", "write"] : ["read"];
 }
 
 /** Whether the lead says «read and write access» rather than «read access». */
@@ -247,6 +244,18 @@ export function withKeyFor(request: ConnectRequest, tenantId: string, newKey: st
   return { ...request, keys: Object.freeze({ ...request.keys, [tenantId]: newKey }) };
 }
 
+/**
+ * The request without its key for `tenantId` (TAS-556): after a refusal that
+ * spent nothing on the server — 403 `ACCOUNT_MISMATCH` — the next press is a
+ * new intent with a new key (DESIGN.md §4.51).
+ */
+export function withoutKeyFor(request: ConnectRequest, tenantId: string): ConnectRequest {
+  if (request.keys[tenantId] === undefined) return request;
+  const keys = { ...request.keys };
+  delete keys[tenantId];
+  return { ...request, keys: Object.freeze(keys) };
+}
+
 /** The request locked to `tenantId`, or released with `null`. */
 export const lockedTo = (request: ConnectRequest, tenantId: string | null): ConnectRequest => ({ ...request, lockedTenantId: tenantId });
 
@@ -317,7 +326,7 @@ export function appHostOf(clientId: string): string | null {
 
 /* ------------------------------------------------------- leaving the page */
 
-/** Cancel's address: the consent page told the reader chose no company. Nothing is sent to the gateway. */
+/** Cancel's address: the consent page told the reader chose no company (`tenant_choice=cancelled`, read by `consent.js` at `51aeb232`). Nothing is sent to the gateway. */
 export function cancelUrl(origin: string, state: string): string {
   return `${origin}/consent?state=${encodeURIComponent(state)}&tenant_choice=cancelled`;
 }

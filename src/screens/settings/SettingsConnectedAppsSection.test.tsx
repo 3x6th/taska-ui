@@ -42,7 +42,7 @@ describe("Connected apps", () => {
     expect(api.revokeConnectedApp).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Claude" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith("client-1"));
+    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith("client-1", null));
     expect(await screen.findByText("No apps are connected yet.")).toBeVisible();
     // The last row gone, focus falls back on the lead — not into the guide below.
     expect(screen.getByText(LEAD)).toHaveFocus();

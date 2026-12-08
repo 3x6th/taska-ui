@@ -255,6 +255,71 @@ describe("who sees what (B1, art-director B4)", () => {
   });
 });
 
+describe("the subscription's own terms (§4.40, TAS-556)", () => {
+  const teamThree = {
+    id: "team-3",
+    kind: "PAID",
+    code: "team",
+    name: "Team",
+    version: "3",
+    price: { amountMinor: "2500", currency: "EUR", exponent: 2 },
+    period: "CALENDAR_MONTH",
+    limits: [{ kind: "PROJECT", limit: "8", unlimited: false }],
+    state: "PUBLISHED",
+  };
+
+  it("«New terms»: its own row after the scheduled change, the plan from the notice itself, dated — and the rule that it applies on its own", async () => {
+    state.subscription = { ...state.subscription, announcedTerms: { plan: teamThree, effectiveAt: IN_A_MONTH } };
+    renderPlan();
+    await ready();
+    expect(labels()).toEqual(["Plan", "Price", "Paid until", "Automatic payments", "Scheduled change", "New terms", "Projects", "Seats", "Storage", "Issues per project"]);
+    expect(dd("New terms")).toHaveTextContent(
+      /^Team · version 3, €25 a monthFrom [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d\d:\d\d · 8 projectsTaska is changing the terms of this plan\. They apply on their own from that date\.$/,
+    );
+    expect(dd("New terms").querySelector("time")).toHaveAttribute("dateTime", IN_A_MONTH);
+    // A notice, not the owner's choice: nothing to press on its row.
+    expect(within(dd("New terms")).queryByRole("button")).toBeNull();
+  });
+
+  it("«New terms» without a date says the date isn’t set yet", async () => {
+    state.subscription = { ...state.subscription, scheduledPlanVersionId: null, scheduledEffectiveAt: null, announcedTerms: { plan: teamThree, effectiveAt: null } };
+    renderPlan();
+    await ready();
+    expect(dd("New terms")).toHaveTextContent(
+      "Team · version 3, €25 a monthThe start date isn’t set yet · 8 projectsTaska is changing the terms of this plan. They apply on their own once the date is set.",
+    );
+    expect(dd("New terms").querySelector("time")).toBeNull();
+  });
+
+  it("a non-owner never sees them: no subscription is read", async () => {
+    state.me = "priya";
+    state.subscription = { ...state.subscription, announcedTerms: { plan: teamThree, effectiveAt: IN_A_MONTH } };
+    renderPlan();
+    await ready();
+    expect(labels()).not.toContain("New terms");
+    expect(state.calls).not.toContain("subscription");
+  });
+
+  it("a version the catalogue no longer lists is named and priced from currentTerms — only when they are the entitlement's version", async () => {
+    state.entitlementPlan = "team-legacy";
+    const legacy = { ...teamThree, id: "team-legacy", version: "0", price: { amountMinor: "900", currency: "EUR", exponent: 2 }, state: "RETIRED" };
+    state.subscription = { ...state.subscription, planVersionId: "team-legacy", currentTerms: legacy };
+    const view = renderPlan();
+    await ready();
+    expect(dd("Plan")).toHaveTextContent("Team · version 0");
+    expect(dd("Price")).toHaveTextContent("€9 a month");
+    view.client.clear();
+    document.body.innerHTML = "";
+
+    // Terms of another version than the entitlement's are not this plan's.
+    state.subscription = { ...state.subscription, currentTerms: { ...legacy, id: "team-other" } };
+    renderPlan();
+    await ready();
+    expect(dd("Plan")).toHaveTextContent("This plan isn’t in Taska’s plan list.");
+    expect(labels()).not.toContain("Price");
+  });
+});
+
 describe("Usage (art-director B3)", () => {
   it("one template, tabular, with the rule lines — and «No limit» for an unlimited task limit", async () => {
     renderPlan();

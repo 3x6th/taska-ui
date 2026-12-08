@@ -490,9 +490,15 @@ describe("MockTaskaApi", () => {
         { code: "RELATES_TO", name: "Relates to", selectable: true },
         { code: "DUPLICATES", name: "Duplicates", selectable: true },
       ]);
-      // Twenty-six: backend PR #159 added `PROJECT_ARCHIVED`, TAS-402 the two
-      // personal-access-token kinds.
-      expect(meta.notificationTypes).toHaveLength(26);
+      // Twenty-nine: backend PR #159 added `PROJECT_ARCHIVED`, TAS-402 the two
+      // personal-access-token kinds, develop `51aeb232` (TAS-556) the billing
+      // and plan-terms notices and the password change.
+      expect(meta.notificationTypes).toHaveLength(29);
+      expect(meta.notificationTypes?.filter((entry) => ["BILLING_NOTICE", "PLAN_TERMS_NOTICE", "USER_PASSWORD_CHANGED"].includes(entry.code))).toEqual([
+        { code: "BILLING_NOTICE", name: "Billing notice", selectable: true },
+        { code: "PLAN_TERMS_NOTICE", name: "Upcoming plan terms", selectable: true },
+        { code: "USER_PASSWORD_CHANGED", name: "Password changed", selectable: true },
+      ]);
       expect(meta.notificationTypes?.find((entry) => entry.code === "PROJECT_ARCHIVED")).toEqual({
         code: "PROJECT_ARCHIVED",
         name: "Project archived",
@@ -555,6 +561,9 @@ describe("MockTaskaApi", () => {
         MEMBER_REMOVED: true,
         PERSONAL_ACCESS_TOKEN_CREATED: true,
         PERSONAL_ACCESS_TOKEN_REVOKED: true,
+        BILLING_NOTICE: true,
+        PLAN_TERMS_NOTICE: true,
+        USER_PASSWORD_CHANGED: true,
         UNKNOWN: true,
       };
       const notificationCodes = meta.notificationTypes?.map((entry) => entry.code) ?? [];
@@ -870,7 +879,7 @@ describe("MockTaskaApi", () => {
         ["updateIssue", () => api.updateIssue(project.id, issue.id, { summary: "Late" }, version)],
         ["transitionIssue", () => api.transitionIssue(project.id, issue.id, "any")],
         ["deleteIssue", () => api.deleteIssue(project.id, issue.id)],
-        ["addComment", () => api.addComment(project.id, issue.id, "Late")],
+        ["addComment", () => api.addComment(project.id, issue.id, "Late", "k873")],
         ["createIssueLink", () => api.createIssueLink(project.id, issue.id, { linkType: "RELATES_TO", targetIssueId: other.id })],
         ["createProjectLabel", () => api.createProjectLabel(project.id, { name: "Late", color: "#0052cc" })],
         ["deleteProjectLabel", () => api.deleteProjectLabel(project.id, label.id)],
@@ -882,7 +891,7 @@ describe("MockTaskaApi", () => {
           "createAttachmentUploadUrl",
           () => api.createAttachmentUploadUrl(project.id, issue.id, { fileName: "a.png", contentType: "image/png", sizeBytes: 10 }),
         ],
-        ["addIssueWorklog", () => api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" })],
+        ["addIssueWorklog", () => api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" }, "k885")],
         ["changeProjectMemberRole", () => api.changeProjectMemberRole(project.id, MARK_ID, "VIEWER")],
         ["removeProjectMember", () => api.removeProjectMember(project.id, MARK_ID)],
         ["addProjectMember", () => api.addProjectMember(project.id, "11111111-1111-4111-8111-111111111111", "VIEWER")],
@@ -891,8 +900,8 @@ describe("MockTaskaApi", () => {
           () => api.createProjectWorkflow(project.id, workflowCopyInput(workflows[0].workflow, "Late", ["TASK"])),
         ],
       ];
-      if (worklog) writes.push(["deleteIssueWorklog", () => api.deleteIssueWorklog(project.id, issue.id, worklog.id)]);
-      if (comment) writes.push(["deleteComment", () => api.deleteComment(project.id, issue.id, comment.id)]);
+      if (worklog) writes.push(["deleteIssueWorklog", () => api.deleteIssueWorklog(project.id, issue.id, worklog.id, "k894")]);
+      if (comment) writes.push(["deleteComment", () => api.deleteComment(project.id, issue.id, comment.id, null, "k895")]);
 
       for (const [name, write] of writes) {
         await expect(write(), name).rejects.toMatchObject(archivedRefusal);
@@ -907,7 +916,7 @@ describe("MockTaskaApi", () => {
       const { items } = await api.listIssues(project.id);
       const issue = items[0];
       await api.login({ email: "tom@example.com", password: "anything" });
-      await expect(api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" })).rejects.toMatchObject({
+      await expect(api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" }, "k910")).rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       });
 
@@ -915,7 +924,7 @@ describe("MockTaskaApi", () => {
       await api.archiveProject(project.id);
       await api.login({ email: "tom@example.com", password: "anything" });
 
-      await expect(api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" })).rejects.toMatchObject(
+      await expect(api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-01-02" }, "k918")).rejects.toMatchObject(
         archivedRefusal,
       );
       await expect(api.addProjectMember(project.id, "11111111-1111-4111-8111-111111111111", "VIEWER")).rejects.toMatchObject(
@@ -935,7 +944,7 @@ describe("MockTaskaApi", () => {
       const [issue] = (await api.listIssues(project.id)).items;
 
       await expect(
-        api.addComment(project.id, issue.id, `Ship it ${MOCK_PROJECT_TRIGGERS.archivedMeanwhile}`),
+        api.addComment(project.id, issue.id, `Ship it ${MOCK_PROJECT_TRIGGERS.archivedMeanwhile}`, "k938"),
       ).rejects.toMatchObject(archivedRefusal);
       await expect(api.getProject(project.id)).resolves.toMatchObject({ archivedAt: expect.any(String) });
       expect((await api.listComments(project.id, issue.id)).items.map((item) => item.body)).not.toContain(
@@ -973,7 +982,7 @@ describe("MockTaskaApi", () => {
       await api.archiveProject(mobile.id);
 
       await api.login({ email: "anna@example.com", password: "anything" });
-      const refusal = await api.addComment(mobile.id, issue.id, "Hello?").catch((error: unknown) => error);
+      const refusal = await api.addComment(mobile.id, issue.id, "Hello?", "k976").catch((error: unknown) => error);
       expect(refusal).toMatchObject({ code: "PERMISSION_DENIED" });
       expect(apiErrorFacts(refusal).details).toBeNull();
     });
@@ -1051,7 +1060,7 @@ describe("MockTaskaApi", () => {
       const fromTodo = workflow.transitions.find(
         (item) => item.fromStatusId === workflow.statuses.find((status) => status.statusKey === "TODO")?.id,
       )!;
-      await api.addComment(project.id, todo.id, `Picking this up ${MOCK_PROJECT_TRIGGERS.changedMeanwhile}`);
+      await api.addComment(project.id, todo.id, `Picking this up ${MOCK_PROJECT_TRIGGERS.changedMeanwhile}`, "k1054");
       const read = (await api.getIssue(project.id, todo.id)).issue;
 
       await expect(api.transitionIssue(project.id, todo.id, fromTodo.id, read.version)).rejects.toMatchObject({
@@ -1335,8 +1344,8 @@ describe("MockTaskaApi", () => {
       const { items } = await api.listIssues(project.id);
       const issue = items[0];
 
-      await api.addComment(project.id, issue.id, "first");
-      const second = await api.addComment(project.id, issue.id, "second");
+      await api.addComment(project.id, issue.id, "first", "k1338");
+      const second = await api.addComment(project.id, issue.id, "second", "k1339");
 
       const page = await api.listComments(project.id, issue.id);
       expect(page.items[0].id).toBe(second.id);
@@ -1347,7 +1356,7 @@ describe("MockTaskaApi", () => {
       const issue = items[0];
 
       for (const body of ["a", "b", "c"]) {
-        await api.addComment(project.id, issue.id, body);
+        await api.addComment(project.id, issue.id, body, "k1350");
       }
 
       const first = await api.listComments(project.id, issue.id, { page: 0, pageSize: 2 });
@@ -1367,12 +1376,12 @@ describe("MockTaskaApi", () => {
       // and `version` is 1. This mock answered `updatedAt: null` until TAS-233,
       // which is a shape the gateway never sends and which made the badge's
       // defect unreachable from any test in this repository.
-      const created = await api.addComment(project.id, issue.id, "first");
+      const created = await api.addComment(project.id, issue.id, "first", "k1370");
       expect(created.updatedAt).toBe(created.createdAt);
       expect(created.version).toBe(1);
       expect(commentWasEdited(created)).toBe(false);
 
-      const edited = await api.updateComment(project.id, issue.id, created.id, "second");
+      const edited = await api.updateComment(project.id, issue.id, created.id, "second", null, "k1375");
       expect(edited.createdAt).toBe(created.createdAt);
       expect(Date.parse(edited.updatedAt ?? "")).toBeGreaterThan(Date.parse(edited.createdAt));
       // The independent witness. `version = version + 1` and `updated_at =
@@ -1417,8 +1426,8 @@ describe("MockTaskaApi", () => {
       expect(issueId).toBeDefined();
       expect(foreignId).toBeDefined();
 
-      await expect(api.updateComment(project.id, issueId!, foreignId!, "hijack")).rejects.toThrow();
-      await expect(api.deleteComment(project.id, issueId!, foreignId!)).rejects.toThrow();
+      await expect(api.updateComment(project.id, issueId!, foreignId!, "hijack", null, "k1420")).rejects.toThrow();
+      await expect(api.deleteComment(project.id, issueId!, foreignId!, null, "k1421")).rejects.toThrow();
     });
   });
 
@@ -6081,11 +6090,11 @@ describe("MockTaskaApi", () => {
 
       const issue = await issueByKey("TAS-101");
       expect(issue.timeSpentMinutes).toBe(90 + 120 + 45);
-      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-06-14" });
+      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-06-14" }, "k6084");
       expect((await api.getIssueByKey("TAS-101")).timeSpentMinutes).toBe(285);
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 });
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, "k6086");
       expect((await api.getIssue(project.id, issue.id)).issue.timeSpentMinutes).toBe(315);
-      await api.deleteIssueWorklog(project.id, issue.id, added.id);
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6088");
       const current = (await api.getIssue(project.id, issue.id)).issue;
       expect(current.timeSpentMinutes).toBe(255);
       // A write's answer carries it too.
@@ -6139,8 +6148,8 @@ describe("MockTaskaApi", () => {
     it("breaks a tie of day and instant by id, newest first", async () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
-      const a = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" });
-      const b = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" });
+      const a = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" }, "k6142");
+      const b = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" }, "k6143");
       const { items } = await api.listIssueWorklogs(project.id, issue.id);
       const same = items.filter((item) => item.id === a.id || item.id === b.id);
       if (a.createdAt === b.createdAt) {
@@ -6164,8 +6173,8 @@ describe("MockTaskaApi", () => {
     it("leaves the author out of a write's answer", async () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
-      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" });
-      const updated = await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 6 });
+      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" }, "k6167");
+      const updated = await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 6 }, "k6168");
       expect(Object.hasOwn(added, "author")).toBe(false);
       expect(Object.hasOwn(updated, "author")).toBe(false);
     });
@@ -6184,7 +6193,7 @@ describe("MockTaskaApi", () => {
       await signIn("tom@example.com");
       const issue = await issueByKey("TAS-101");
       await expect(
-        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-06-14" }),
+        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-06-14" }, "k6187"),
       ).rejects.toMatchObject({ code: "PERMISSION_DENIED", message: "Not allowed role" });
     });
 
@@ -6194,23 +6203,23 @@ describe("MockTaskaApi", () => {
       await edit(issue.id, { remainingEstimateMinutes: 300 });
       const start = (await api.getIssue(project.id, issue.id)).issue;
 
-      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 90, workDate: "2026-06-14" });
+      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 90, workDate: "2026-06-14" }, "k6197");
       let now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 1);
       expect(now.remainingEstimateMinutes).toBe(210);
 
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 });
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, "k6202");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 2);
       expect(now.remainingEstimateMinutes).toBe(240);
 
       // A change of the comment alone still moves the version, and not the estimate.
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { comment: "Reviewed" });
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { comment: "Reviewed" }, "k6208");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 3);
       expect(now.remainingEstimateMinutes).toBe(240);
 
-      await api.deleteIssueWorklog(project.id, issue.id, added.id);
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6213");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 4);
       expect(now.remainingEstimateMinutes).toBe(300);
@@ -6220,7 +6229,7 @@ describe("MockTaskaApi", () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
       await edit(issue.id, { remainingEstimateMinutes: 30 });
-      await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 90, workDate: "2026-06-14" });
+      await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 90, workDate: "2026-06-14" }, "k6223");
       expect((await api.getIssue(project.id, issue.id)).issue.remainingEstimateMinutes).toBe(0);
     });
 
@@ -6231,15 +6240,15 @@ describe("MockTaskaApi", () => {
         spentMinutes: 15,
         workDate: "2026-06-14",
         comment: "   ",
-      });
+      }, "k6230");
       expect(blank.comment).toBeNull();
 
       const noted = await api.addIssueWorklog(project.id, issue.id, {
         spentMinutes: 15,
         workDate: "2026-06-14",
         comment: "Pairing",
-      });
-      const cleared = await api.updateIssueWorklog(project.id, issue.id, noted.id, { comment: "" });
+      }, "k6237");
+      const cleared = await api.updateIssueWorklog(project.id, issue.id, noted.id, { comment: "" }, "k6242");
       expect(cleared.comment).toBeNull();
       expect(cleared.spentMinutes).toBe(15);
     });
@@ -6248,18 +6257,18 @@ describe("MockTaskaApi", () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
       const [first] = (await api.listIssueWorklogs(project.id, issue.id)).items;
-      await expect(api.updateIssueWorklog(project.id, issue.id, first.id, {})).rejects.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, issue.id, first.id, {}, "k6251")).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "No data provided for update",
       });
       await expect(
-        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 0, workDate: "2026-06-14" }),
+        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 0, workDate: "2026-06-14" }, "k6256"),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
       await expect(
-        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 10, workDate: "2999-01-01" }),
+        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 10, workDate: "2999-01-01" }, "k6259"),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: "WorkDate is too far in the future" });
       await expect(
-        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 10, workDate: "2026-06-14", comment: "x".repeat(2001) }),
+        api.addIssueWorklog(project.id, issue.id, { spentMinutes: 10, workDate: "2026-06-14", comment: "x".repeat(2001) }, "k6262"),
       ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     });
 
@@ -6268,10 +6277,10 @@ describe("MockTaskaApi", () => {
       const tas101 = await issueByKey("TAS-101");
       const tas107 = await issueByKey("TAS-107");
       const [other] = (await api.listIssueWorklogs(project.id, tas107.id)).items;
-      await expect(api.updateIssueWorklog(project.id, tas101.id, other.id, { spentMinutes: 5 })).rejects.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, tas101.id, other.id, { spentMinutes: 5 }, "k6271")).rejects.toMatchObject({
         code: "NOT_FOUND",
       });
-      await expect(api.deleteIssueWorklog(project.id, tas101.id, other.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(api.deleteIssueWorklog(project.id, tas101.id, other.id, "k6274")).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect((await api.listIssueWorklogs(project.id, tas107.id)).items).toHaveLength(2);
     });
 
@@ -6283,27 +6292,27 @@ describe("MockTaskaApi", () => {
       const someoneElses = entries.find((item) => item.authorUserId !== "e65186a2-b807-42ae-a66f-711be116a93b");
       if (!marks || !someoneElses) throw new Error("seed changed");
 
-      await expect(api.updateIssueWorklog(project.id, issue.id, marks.id, { spentMinutes: 100 })).resolves.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, issue.id, marks.id, { spentMinutes: 100 }, "k6286")).resolves.toMatchObject({
         spentMinutes: 100,
       });
       await expect(
-        api.updateIssueWorklog(project.id, issue.id, someoneElses.id, { spentMinutes: 100 }),
+        api.updateIssueWorklog(project.id, issue.id, someoneElses.id, { spentMinutes: 100 }, "k6290"),
       ).rejects.toMatchObject({ code: "PERMISSION_DENIED", message: "Not allowed role" });
-      await expect(api.deleteIssueWorklog(project.id, issue.id, someoneElses.id)).rejects.toMatchObject({
+      await expect(api.deleteIssueWorklog(project.id, issue.id, someoneElses.id, "k6292")).rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       });
 
       await signIn("anna@example.com");
-      await api.deleteIssueWorklog(project.id, issue.id, marks.id);
+      await api.deleteIssueWorklog(project.id, issue.id, marks.id, "k6297");
       expect((await api.listIssueWorklogs(project.id, issue.id)).items.map((item) => item.id)).not.toContain(marks.id);
     });
 
     it("writes a history row for each write", async () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
-      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 45, workDate: "2026-06-14" });
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { workDate: "2026-06-13" });
-      await api.deleteIssueWorklog(project.id, issue.id, added.id);
+      const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 45, workDate: "2026-06-14" }, "k6304");
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { workDate: "2026-06-13" }, "k6305");
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6306");
       const { history } = await api.getIssue(project.id, issue.id);
       const events = history.map((event) => event.eventType).filter((type) => type.startsWith("WORKLOG_"));
       expect(events).toEqual(["WORKLOG_ADDED", "WORKLOG_UPDATED", "WORKLOG_DELETED"]);

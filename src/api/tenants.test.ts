@@ -41,7 +41,10 @@ describe("a company as the list sends it (TAS-500)", () => {
       createdAt: "2026-05-01T09:00:00Z",
       creationDeadline: null,
       version: "3",
+      creationOperationId: null,
     });
+    // TAS-556: the operation creating it, when the server names one.
+    expect(toTenant({ ...wire, creationOperationId: "op-1" })?.creationOperationId).toBe("op-1");
   });
 
   it("keeps a lifecycle or restriction this build does not know as its string — never dropped, never a throw", () => {
@@ -64,6 +67,7 @@ describe("a company as the list sends it (TAS-500)", () => {
       createdAt: null,
       creationDeadline: "2026-06-01T00:00:00Z",
       version: null,
+      creationOperationId: null,
     });
     expect(toTenant({ ...wire, id: "" })).toBeNull();
     expect(toTenant(null)).toBeNull();
@@ -226,12 +230,32 @@ describe("the owner's subscription (TAS-504, api-contract-guard §1, M2)", () =>
       // TAS-512: the announced terms, absent here.
       scheduledPlanVersionId: null,
       scheduledEffectiveAt: null,
+      // TAS-556: the current version and the catalogue's notice, absent here.
+      currentTerms: null,
+      announcedTerms: null,
     });
     expect(toSubscription({ autopayState: "PAUSED_BY_BANK" })).toMatchObject({ paidThrough: null, autopayState: "PAUSED_BY_BANK", renewalCancelled: null });
     for (const paidThrough of ["not a date", "", 42, null, "2026-13-45T99:00:00Z"]) {
       expect(toSubscription({ paidThrough }).paidThrough, String(paidThrough)).toBeNull();
     }
     expect(toSubscription(null)).toMatchObject({ tenantId: null, paidThrough: null });
+  });
+
+  it("TAS-556: the current version in full and the catalogue's notice — the notice dropped without a readable plan", () => {
+    const team = { id: "team-v2", kind: "PLAN", code: "team", name: "Team", version: "2", price: null, period: "CALENDAR_MONTH", limits: [], state: "ACTIVE" };
+    const read = toSubscription({
+      currentTerms: { ...team, id: "team-v1", version: "1" },
+      announcedTerms: { source: "CATALOG_NOTICE", id: "n-1", plan: team, state: "NOTICE_CREATED", warningSeconds: 2592000, effectiveAt: "2026-12-26T03:36:00Z" },
+    });
+    expect(read.currentTerms).toMatchObject({ id: "team-v1", name: "Team", version: "1" });
+    // Only the plan and its date are read (§4.40 «New terms»).
+    expect(read.announcedTerms).toEqual({ plan: toSubscription({ currentTerms: team }).currentTerms, effectiveAt: "2026-12-26T03:36:00Z" });
+    expect(toSubscription({ announcedTerms: { plan: team } }).announcedTerms).toMatchObject({ effectiveAt: null });
+    expect(toSubscription({ announcedTerms: { plan: team, effectiveAt: "soon" } }).announcedTerms?.effectiveAt).toBeNull();
+    for (const announcedTerms of [null, "x", {}, { plan: { name: "no id" } }]) {
+      expect(toSubscription({ announcedTerms }).announcedTerms, JSON.stringify(announcedTerms)).toBeNull();
+    }
+    expect(toSubscription({ currentTerms: { name: "no id" } }).currentTerms).toBeNull();
   });
 
   it("TAS-515 F4: `version` is the blueprint's decimal or nothing — it is the If-Match of every subscription command", () => {

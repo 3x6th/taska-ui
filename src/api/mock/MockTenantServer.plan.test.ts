@@ -169,13 +169,18 @@ describe("the quota snapshot (§5)", () => {
 });
 
 describe("the task limit (§5, B5)", () => {
-  it("Northwind's WEB at 50 refuses a new issue 422 QUOTA_EXCEEDED, no reasons — editing, moving and commenting go on", async () => {
+  it("Northwind's WEB at 50 refuses a new issue in the legacy envelope — 400 FAILED_PRECONDITION, QUOTA_EXCEEDED in details, no reasons (TAS-556) — editing, moving and commenting go on", async () => {
     const { api } = await inCompany("anna@example.com", NW);
-    expect(facts(await caught(api.createIssue(MOCK_PROJECT_IDS.web, issue, key())))).toEqual({ status: 422, code: "QUOTA_EXCEEDED", reasons: [] });
+    const refused = await caught(api.createIssue(MOCK_PROJECT_IDS.web, issue, key()));
+    expect(facts(refused)).toEqual({ status: 400, code: "QUOTA_EXCEEDED", reasons: [] });
+    expect(apiErrorFacts(refused)).toMatchObject({
+      code: "FAILED_PRECONDITION",
+      details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME", quotaLimit: "50", quotaUsed: "50" },
+    });
     const page = await api.listIssues(MOCK_PROJECT_IDS.web);
     const target = page.items[0];
     await expect(api.updateIssue(MOCK_PROJECT_IDS.web, target.id, { summary: "Still editable" }, target.version)).resolves.toBeTruthy();
-    await expect(api.addComment(MOCK_PROJECT_IDS.web, target.id, "Still commentable")).resolves.toBeTruthy();
+    await expect(api.addComment(MOCK_PROJECT_IDS.web, target.id, "Still commentable", "k178")).resolves.toBeTruthy();
     // Not over the limit — exactly at it: nothing restricts the company.
     await expect(api.getTenant(NW)).resolves.toMatchObject({ restrictions: [] });
   });
@@ -288,14 +293,21 @@ describe("the lifecycle clock and the hooks (§5)", () => {
     await expect(api.getTenant(LN)).resolves.toMatchObject({ restrictions: ["OVER_QUOTA"] });
     expect(Number((await api.getEntitlement(LN)).version)).toBeGreaterThan(1);
     expect(await quotaRow(api, LN, "SEAT")).toMatchObject({ limit: "5" });
-    // Readable, and every NORMAL write READ_ONLY with its reason.
+    // Readable, and every NORMAL write READ_ONLY with its reason — a new issue past the lifetime
+    // limit in the issue service's own envelope, 400 TENANT_READ_ONLY_OVER_QUOTA (TAS-556).
     const page = await api.listIssues(MOCK_TENANT_PROJECT_IDS.longNameProject);
     expect(page.items.length).toBeGreaterThan(0);
-    expect(facts(await caught(api.createIssue(MOCK_TENANT_PROJECT_IDS.longNameProject, issue, key())))).toEqual({
-      status: 403,
-      code: "READ_ONLY",
-      reasons: ["OVER_QUOTA"],
+    const refused = await caught(api.createIssue(MOCK_TENANT_PROJECT_IDS.longNameProject, issue, key()));
+    expect(facts(refused)).toEqual({ status: 400, code: "READ_ONLY", reasons: ["OVER_QUOTA"] });
+    expect(apiErrorFacts(refused)).toMatchObject({
+      code: "FAILED_PRECONDITION",
+      message: "TENANT_READ_ONLY_OVER_QUOTA",
+      details: { code: "READ_ONLY", reason: "OVER_QUOTA", quotaKind: "TASK_LIFETIME", quotaLimit: "50", quotaUsed: "64" },
     });
+    const target = page.items[0];
+    const edit = await caught(api.updateIssue(MOCK_TENANT_PROJECT_IDS.longNameProject, target.id, { summary: "Not now" }, target.version));
+    expect(facts(edit)).toEqual({ status: 403, code: "READ_ONLY", reasons: ["OVER_QUOTA"] });
+    expect(apiErrorFacts(edit)).toMatchObject({ code: "PERMISSION_DENIED", message: "READ_ONLY", details: { code: "READ_ONLY", reason: "OVER_QUOTA" } });
     // Applied once per value: read again, nothing moves.
     const version = (await api.getEntitlement(LN)).version;
     await api.getTenant(LN);

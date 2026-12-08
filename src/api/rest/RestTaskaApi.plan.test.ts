@@ -218,9 +218,15 @@ describe("the plan reads on the wire (TAS-512)", () => {
 });
 
 describe("parity: a new issue at the task limit (§5)", () => {
-  it("both implementations answer 422 QUOTA_EXCEEDED with no reasons and a request id", async () => {
+  it("both implementations answer the gateway's legacy envelope — 400 FAILED_PRECONDITION, QUOTA_EXCEEDED in details — with no reasons and a request id (TAS-556)", async () => {
     gateway();
-    answers[`POST /projects/${MOCK_PROJECT_IDS.web}/issues`] = () => problem(422, "QUOTA_EXCEEDED");
+    answers[`POST /projects/${MOCK_PROJECT_IDS.web}/issues`] = () =>
+      json(400, {
+        code: "FAILED_PRECONDITION",
+        message: "QUOTA_EXCEEDED",
+        details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME", quotaLimit: "50", quotaUsed: "50" },
+        requestId: "rid-quota",
+      });
     const { api: rest } = await inNorthwind();
     const input = { summary: "One more", description: "", issueType: "TASK", priority: "LOW" } as const;
     const facts = (error: unknown) => ({ status: apiErrorFacts(error).status, code: refusalCode(error), reasons: [...refusalReasons(error)], id: typeof apiErrorFacts(error).requestId });
@@ -232,7 +238,8 @@ describe("parity: a new issue at the task limit (§5)", () => {
     await mock.signIn({ email: "anna@example.com", password: "x" });
     await mock.enterCompany(NORTHWIND);
     const viaMock = await mock.createIssue(MOCK_PROJECT_IDS.web, input, crypto.randomUUID()).catch((failure: unknown) => failure);
-    expect(facts(viaRest)).toEqual({ status: 422, code: "QUOTA_EXCEEDED", reasons: [], id: "string" });
+    expect(facts(viaRest)).toEqual({ status: 400, code: "QUOTA_EXCEEDED", reasons: [], id: "string" });
+    expect(apiErrorFacts(viaMock)).toMatchObject({ code: apiErrorFacts(viaRest).code, details: apiErrorFacts(viaRest).details });
     expect(facts(viaMock)).toEqual(facts(viaRest));
   });
 });

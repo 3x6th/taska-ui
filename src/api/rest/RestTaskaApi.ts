@@ -306,6 +306,8 @@ interface RestUser {
    * is taken (`toUser`).
    */
   avatarUnavailable?: unknown;
+  /** Native web sessions only (develop `51aeb232`); only a real boolean is taken. */
+  passwordSet?: unknown;
 }
 
 /**
@@ -931,6 +933,7 @@ interface RestListAttachmentsResponse {
 interface RestAttachmentUploadTicket {
   uploadUrl?: string;
   objectKey?: string;
+  expiresInSeconds?: unknown;
 }
 
 interface RestAttachmentDownloadUrl {
@@ -1021,7 +1024,9 @@ interface RestCommentsListResponse {
  * notification is the reader's by construction, and the issue it is about is
  * stated by id rather than by a path to be parsed.
  */
-type RestNotification = Omit<Notification, "issueId" | "issueKey" | "projectId" | "readAt"> & {
+type RestNotification = Omit<Notification, "issueId" | "issueKey" | "projectId" | "readAt" | "tenantId"> & {
+  /** The company the notification belongs to (develop `51aeb232`, native storage); absent on classic. */
+  tenantId?: unknown;
   issueId?: string | null;
   issueKey?: string | null;
   projectId?: string | null;
@@ -1346,11 +1351,21 @@ export class RestTaskaApi implements TaskaApi {
     );
   }
 
+  /**
+   * The body carries only what was stated, in one order. `inAppEnabled` goes
+   * only from the companies build (`this.web`): the classic profile refuses
+   * the field outright (`NotificationPreferencesPatchDto`, develop `51aeb232`),
+   * so anywhere else it is dropped here rather than sent.
+   */
   async updateNotificationPreferences(input: NotificationPreferencesPatch): Promise<NotificationPreferences> {
+    const body: NotificationPreferencesPatch = {};
+    if (this.web && input.inAppEnabled !== undefined) body.inAppEnabled = input.inAppEnabled;
+    if (input.emailEnabled !== undefined) body.emailEnabled = input.emailEnabled;
+    if (input.telegramEnabled !== undefined) body.telegramEnabled = input.telegramEnabled;
     return toNotificationPreferences(
       await this.request<RestNotificationPreferences>("/users/me/notification-preferences", {
         method: "PATCH",
-        body: input,
+        body,
       }),
     );
   }
@@ -1410,16 +1425,18 @@ export class RestTaskaApi implements TaskaApi {
    * disconnect it. Both lists also read an optional `tenantId` that neither DTO
    * declares (`toTenantId`; asks K3 and K5 in docs/ai/API-DIVERGENCE.md
    * «TAS-509»): today's gateway sends none, so every row names no company.
-   * `DELETE /users/me/connected-apps/{appId}` never carries a company — the
-   * gateway binds no `tenantId` query and would revoke the app everywhere
-   * anyway (B2, ask K6).
+   * `DELETE /users/me/connected-apps/{appId}` carries `?tenantId=` when the
+   * row named a company: since develop `51aeb232` the gateway binds it and
+   * revokes only that (app, company) connection (K6 closed, TAS-556); without
+   * it, the app in every company.
    */
   async listConnectedApps(): Promise<ConnectedApps> {
     return toConnectedApps(await this.request<unknown>("/users/me/connected-apps"));
   }
 
-  async revokeConnectedApp(appId: string): Promise<void> {
-    await this.request<void>(`/users/me/connected-apps/${this.segment(appId)}`, { method: "DELETE" });
+  async revokeConnectedApp(appId: string, tenantId: string | null): Promise<void> {
+    const query = tenantId === null ? "" : this.query(new URLSearchParams({ tenantId }));
+    await this.request<void>(`/users/me/connected-apps/${this.segment(appId)}${query}`, { method: "DELETE" });
   }
 
   async listAccessTokens(): Promise<AccessTokenList> {
@@ -2114,21 +2131,16 @@ export class RestTaskaApi implements TaskaApi {
           },
           bearer,
         ),
-      // TAS-544: the body field by field in the blueprint's order, `approved`
-      // always true, so a retry with the same key sends the same bytes; the
-      // answer with its `X-Request-Id`, checked by the session layer.
+      // TAS-544, TAS-556: exactly the contract's two fields in its order —
+      // the gateway refuses any other key (`additionalProperties: false`) — so
+      // a retry with the same key sends the same bytes; the answer with its
+      // `X-Request-Id`, checked by the session layer.
       approveTenantOAuthGrant: async (bearer, body, idempotencyKey) => {
         const answer = await this.transmit<unknown>(
           "/auth/tenant-oauth-consents",
           {
             method: "POST",
-            body: {
-              clientId: body.clientId,
-              tenantId: body.tenantId,
-              scopes: [...body.scopes],
-              authorizationRequestId: body.authorizationRequestId,
-              approved: true,
-            },
+            body: { tenantId: body.tenantId, authorizationRequestId: body.authorizationRequestId },
             headers: key(idempotencyKey),
           },
           bearer,
@@ -2955,7 +2967,15 @@ export class RestTaskaApi implements TaskaApi {
         body: { fileName: input.fileName, contentType: input.contentType, sizeBytes: input.sizeBytes },
       },
     );
-    return { uploadUrl: response.uploadUrl ?? "", objectKey: response.objectKey ?? "" };
+    // `expiresInSeconds` (develop `51aeb232`): the link's real lifetime, read
+    // only as a whole number of seconds above zero — anything else is `null`,
+    // and the screen then names no lifetime rather than one it made up.
+    const lifetime = response.expiresInSeconds;
+    return {
+      uploadUrl: response.uploadUrl ?? "",
+      objectKey: response.objectKey ?? "",
+      expiresInSeconds: typeof lifetime === "number" && Number.isSafeInteger(lifetime) && lifetime > 0 ? lifetime : null,
+    };
   }
 
   /**
@@ -3202,7 +3222,14 @@ export class RestTaskaApi implements TaskaApi {
     };
   }
 
-  async addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput): Promise<IssueWorklog> {
+  /**
+   * The three work-log writes carry the caller's `Idempotency-Key` (TAS-556,
+   * develop `51aeb232`): one per intent, the same on a retry — required by the
+   * trusted profile, ignored by the classic one. **No `If-Match`**: the route
+   * accepts one, but the client has no version to send — `IssueWorklogResponseDto`
+   * has no `version` (the gateway's `IssueWorklogMapper` drops the proto's).
+   */
+  async addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput, idempotencyKey: string): Promise<IssueWorklog> {
     const response = await this.request<RestWorklog>(this.worklogsPath(projectId, issueId), {
       method: "POST",
       body: {
@@ -3210,6 +3237,7 @@ export class RestTaskaApi implements TaskaApi {
         workDate: input.workDate,
         ...(input.comment !== undefined ? { comment: input.comment } : {}),
       },
+      headers: { "Idempotency-Key": idempotencyKey },
     });
     return this.toWorklog(response);
   }
@@ -3217,15 +3245,17 @@ export class RestTaskaApi implements TaskaApi {
   /**
    * Sends exactly the fields it is given and nothing else: an absent field is
    * "unchanged" to the server, so filling one in would overwrite somebody
-   * else's edit (there is no `If-Match` on this route). An empty input is sent
-   * as it is and refused by the server with `400`; not sending one is the
-   * caller's job.
+   * else's edit — and nothing here can detect one: the route takes `If-Match`,
+   * but the work-log answer carries no version to put in it (see
+   * `addIssueWorklog`). An empty input is sent as it is and refused by the
+   * server with `400`; not sending one is the caller's job.
    */
   async updateIssueWorklog(
     projectId: string,
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    idempotencyKey: string,
   ): Promise<IssueWorklog> {
     const body: UpdateIssueWorklogInput = {};
     if (input.spentMinutes !== undefined) body.spentMinutes = input.spentMinutes;
@@ -3233,14 +3263,15 @@ export class RestTaskaApi implements TaskaApi {
     if (input.comment !== undefined) body.comment = input.comment;
     const response = await this.request<RestWorklog>(
       `${this.worklogsPath(projectId, issueId)}/${this.segment(worklogId)}`,
-      { method: "PUT", body },
+      { method: "PUT", body, headers: { "Idempotency-Key": idempotencyKey } },
     );
     return this.toWorklog(response);
   }
 
-  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string): Promise<void> {
+  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, idempotencyKey: string): Promise<void> {
     await this.request<void>(`${this.worklogsPath(projectId, issueId)}/${this.segment(worklogId)}`, {
       method: "DELETE",
+      headers: { "Idempotency-Key": idempotencyKey },
     });
   }
 
@@ -3552,28 +3583,55 @@ export class RestTaskaApi implements TaskaApi {
     };
   }
 
-  async addComment(projectId: string, issueId: string, body: string): Promise<IssueComment> {
+  /**
+   * The three comment writes (TAS-556, develop `51aeb232`). Each carries the
+   * caller's `Idempotency-Key` — one per intent, the same on a retry, which the
+   * trusted profile requires (`IssueSubresourceScope`: 400
+   * `IDEMPOTENCY_KEY_REQUIRED` without it) and the classic profile ignores.
+   * Update and delete carry `If-Match: "N"` with the version the reader saw,
+   * but only an integer ≥ 1 — anything else would be the gateway's 400
+   * `INVALID_VERSION`, so no header goes instead; the classic profile ignores
+   * it. The 401 re-send (`exchange`, or the session layer's) repeats the same
+   * options, so it carries the same key.
+   */
+  async addComment(projectId: string, issueId: string, body: string, idempotencyKey: string): Promise<IssueComment> {
     const response = await this.request<RestComment>(this.commentsPath(projectId, issueId), {
       method: "POST",
       body: { body },
+      headers: { "Idempotency-Key": idempotencyKey },
     });
     return this.toComment(response);
   }
 
-  async updateComment(projectId: string, issueId: string, commentId: string, body: string): Promise<IssueComment> {
+  async updateComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    body: string,
+    expectedVersion: number | null,
+    idempotencyKey: string,
+  ): Promise<IssueComment> {
     const response = await this.request<RestComment>(
       `${this.commentsPath(projectId, issueId)}/${this.segment(commentId)}`,
       {
         method: "PUT",
         body: { body },
+        headers: subresourceHeaders(idempotencyKey, expectedVersion),
       },
     );
     return this.toComment(response);
   }
 
-  async deleteComment(projectId: string, issueId: string, commentId: string): Promise<void> {
+  async deleteComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    expectedVersion: number | null,
+    idempotencyKey: string,
+  ): Promise<void> {
     await this.request<void>(`${this.commentsPath(projectId, issueId)}/${this.segment(commentId)}`, {
       method: "DELETE",
+      headers: subresourceHeaders(idempotencyKey, expectedVersion),
     });
   }
 
@@ -4035,6 +4093,8 @@ export class RestTaskaApi implements TaskaApi {
             avatarId: typeof avatar?.id === "string" && avatar.id ? avatar.id : null,
           }),
       ...(typeof user.avatarUnavailable === "boolean" ? { avatarUnavailable: user.avatarUnavailable } : {}),
+      // Only where the answer said (TAS-556); absent is «did not say», read as «has one».
+      ...(typeof user.passwordSet === "boolean" ? { passwordSet: user.passwordSet } : {}),
     };
   }
 
@@ -4444,6 +4504,8 @@ export class RestTaskaApi implements TaskaApi {
       createdAt: notification.createdAt,
       readAt: notification.readAt ?? null,
       sourceEventId: notification.sourceEventId,
+      // A company id or nothing: absent, `null`, empty or not a UUID is `null`.
+      tenantId: toTenantId(notification.tenantId),
     };
   }
 
@@ -4658,6 +4720,21 @@ function refusalOf(response: Response, data: unknown): ApiError {
   );
 }
 
+/**
+ * `Idempotency-Key`, and `If-Match: "N"` only for a version that is an integer
+ * ≥ 1 within the gateway's int — the comment update and delete (TAS-556).
+ * Anything else sends no `If-Match`: the gateway would refuse it 400
+ * `INVALID_VERSION` rather than skip the check.
+ */
+function subresourceHeaders(idempotencyKey: string, expectedVersion: number | null): Record<string, string> {
+  return {
+    "Idempotency-Key": idempotencyKey,
+    ...(expectedVersion !== null && Number.isInteger(expectedVersion) && expectedVersion >= 1 && expectedVersion <= 2_147_483_647
+      ? { "If-Match": ifMatch(expectedVersion) }
+      : {}),
+  };
+}
+
 interface RequestOptions {
   method?: string;
   body?: unknown;
@@ -4711,9 +4788,21 @@ function toProjectRole(value: unknown): ProjectRole | null {
  * `NotificationPreferencesDto` as it arrives (TAS-387): `telegramStatus` is
  * read as `unknown`, so a status the enum grows later reaches the profile as
  * "this build does not know it" rather than as a value it was never written
- * for (TAS-173).
+ * for (TAS-173). The four fields of develop `51aeb232` are `unknown` too: the
+ * classic profile answers `inAppEnabled: true` and none of the three
+ * `*Available`, so each is narrowed to what the domain type says.
  */
-type RestNotificationPreferences = Omit<NotificationPreferences, "telegramStatus"> & { telegramStatus?: unknown };
+type RestNotificationPreferences = Omit<
+  NotificationPreferences,
+  "telegramStatus" | "inAppEnabled" | "inAppAvailable" | "emailAvailable" | "telegramNotificationsAvailable"
+> & {
+  telegramStatus?: unknown;
+  inAppEnabled?: unknown;
+  inAppAvailable?: unknown;
+  emailAvailable?: unknown;
+  telegramNotificationsAvailable?: unknown;
+  policyVersion?: unknown;
+};
 
 /** One of the five statuses the contract lists, or `null` for anything else. */
 function toTelegramStatus(value: unknown): TelegramStatus | null {
@@ -4727,7 +4816,25 @@ function toTelegramStatus(value: unknown): TelegramStatus | null {
 }
 
 function toNotificationPreferences(wire: RestNotificationPreferences): NotificationPreferences {
-  return { ...wire, telegramStatus: toTelegramStatus(wire.telegramStatus) };
+  const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
+  const {
+    inAppEnabled,
+    inAppAvailable,
+    emailAvailable,
+    telegramNotificationsAvailable,
+    policyVersion: _policyVersion,
+    telegramStatus,
+    ...rest
+  } = wire;
+  return {
+    ...rest,
+    // Only an explicit `false` turns the inbox off: the classic answer is `true`.
+    inAppEnabled: inAppEnabled !== false,
+    inAppAvailable: flag(inAppAvailable),
+    emailAvailable: flag(emailAvailable),
+    telegramNotificationsAvailable: flag(telegramNotificationsAvailable),
+    telegramStatus: toTelegramStatus(telegramStatus),
+  };
 }
 
 /**

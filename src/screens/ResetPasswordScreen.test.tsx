@@ -94,7 +94,7 @@ describe("with a link", () => {
     const field = screen.getByLabelText("New password");
     expect(field).toHaveFocus();
     expect(field).toHaveAttribute("autocomplete", "new-password");
-    expect(field).toHaveAccessibleDescription("At least 12 characters.");
+    expect(field).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol.");
     expect(screen.getByRole("button", { name: "Show password" })).toHaveAttribute("aria-pressed", "false");
     expect(state.calls).toEqual([]);
   });
@@ -206,14 +206,14 @@ describe("with a link", () => {
   it("a violation on newPassword: the server's words, the field marked and described by them", async () => {
     holdRecoveryToken(TOKEN);
     state.answers.push(() =>
-      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "newPassword", code: "INVALID", message: "The new password must be 12 to 128 characters." }] })),
+      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "newPassword", code: "INVALID", message: "The new password must be 8 to 128 characters." }] })),
     );
     open();
     await setPassword("short");
-    expect(await screen.findByRole("alert")).toHaveTextContent("The new password must be 12 to 128 characters.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The new password must be 8 to 128 characters.");
     const field = screen.getByLabelText("New password");
     expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription("At least 12 characters. The new password must be 12 to 128 characters.");
+    expect(field).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. The new password must be 8 to 128 characters.");
   });
 
   it("no answer: «may or may not», and the retry carries the same key and body", async () => {

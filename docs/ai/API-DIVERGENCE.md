@@ -1029,6 +1029,8 @@ Same rule as above: "Closed by" is settled, the rest is live.
 
 ### Backend PR #178 (TAS-118), merged: the work log, and what the panel makes up for
 
+> **At develop `51aeb232` (TAS-556):** writes carry `Idempotency-Key`; no `If-Match` (no REST version, BA1); `INVALID_WORK_DATE` is shown in the date field («TAS-556»).
+
 - **TAS-417 (2026-10-26):** rows carry `author` (backend TAS-421), so the member join is gone; the list is paged (100 per page, «Show more»), its order and `id` tie-break are in the contract. The time total is the live entry «The work log total is a client sum» above.
 
 - **Endpoint:** `GET|POST /api/v1/projects/{projectId}/issues/{issueId}/worklogs`,
@@ -2180,7 +2182,46 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-556: the gateway at develop `51aeb232` — six company routes outside `openapi.yml`, write conditions on comments and work log, tenant refusals in the old envelope
+
+- **Pinned:** `docs/contract/openapi.yml` and the blueprint at `51aeb232` (2026-12-08, TAS-556). The full reading is
+  api-contract-guard's pre-build pass of 2026-12-08 (B1–B3, BA1–BA7), read in the backend code at that commit; nothing
+  below was measured on a trusted stand — the stand is classic.
+- **Stand, no token, 2026-12-08:** `GET /users/me` with `X-Request-Id: not-a-uuid` → 401 (classic profile);
+  `GET /billing/plans` → 503 `UNAVAILABLE` «Tenant RPC trust unavailable»; `POST /auth/tenant-oauth-consents` and
+  `POST /auth/tenant-sessions` → 401; `POST /auth/web-sessions/refresh` and `POST /auth/password-recovery` with `{}` →
+  400 `VALIDATION_FAILED` on `Idempotency-Key` (before authentication); a non-UUID company id on `GET …/members`,
+  `GET …/quotas`, `POST …/leave`, `POST …/cancel-creation` → 400 «Invalid request parameters» (mapped and deployed).
+- **Six routes in `TenantManagementController` and not in `openapi.yml`:** `POST /tenants/{tenantId}/cancel-creation`
+  (`{confirmed}`, `Idempotency-Key` + `If-Match`, 200 Tenant), `PATCH …/members/{userId}/role` (`{role}`, key +
+  If-Match, 200 Membership), `PATCH …/members/{userId}/state` (`{state}`, key + If-Match, 200 Membership),
+  `DELETE …/members/{userId}` (key + If-Match, 202 Operation), `POST …/leave` (`{confirmed}`, key, 202 Operation),
+  `GET …/quotas` (200 QuotaSnapshot). Their DTOs (`ChangeMemberRoleRequestDto`, `ChangeMemberStateRequestDto`,
+  `QuotaSnapshotDto`, `TenantAggregateQuota*`) sit in the yml with no path using them, and the yml header claims fifteen
+  ready operations. The client's transport (`b2bTransport`) already matches the controller. **UI:** unchanged, on the
+  mock behind the flag. **Removal:** the six paths published (comment 16117 on TAS-536, BA2).
+- **Comments and work log (TAS-362):** every add, edit and delete carries `Idempotency-Key` — required in trusted mode
+  (`IssueSubresourceScope.java:25-27`, 400 `IDEMPOTENCY_KEY_REQUIRED`), ignored by classic; one key per intent, the 401
+  re-send keeps it. Comment edit and delete carry `If-Match: "<version>"` when the read version is ≥ 1; a native
+  mismatch is 409 `ABORTED` «VERSION_CONFLICT» with no `details.code`, a reused key with another body 409
+  `ALREADY_EXISTS` (BA3: no machine codes on these). The work log has no `If-Match`: `IssueWorklogResponseDto` has no
+  `version` — the proto carries it and `IssueWorklogMapper` drops it (BA1). The work date may be at most «today +
+  maxFutureDays», the value only on the server, the refusal `INVALID_WORK_DATE` not named in the yml (BA5); the client
+  keeps its stricter no-future-dates rule and shows the server's refusal in the date field (DESIGN §4.54).
+- **Tenant refusals on the old data routes:** issue create at the lifetime limit → 400 `FAILED_PRECONDITION` with
+  `details.code QUOTA_EXCEEDED`; over the limit → 400 `FAILED_PRECONDITION`, `details{code:READ_ONLY,
+  reason:OVER_QUOTA}`, `reasons:[OVER_QUOTA]`; every other content write under a restriction → 403
+  `PERMISSION_DENIED`, `details.code READ_ONLY` — while `upload-url` answers 422 Problem. **UI:** `refusalCode` reads
+  `code`, then `details.code`, then `details.reason`, and every refused write says §4.35's reason phrase; the mock's
+  issue create answers the gateway's shape. **Removal:** one shape (BA4).
+- **Approve with a company (TAS-543):** the body is exactly `{tenantId, authorizationRequestId}` (`additionalProperties:
+  false`; the old five-field body was a 400); 403 `ACCOUNT_MISMATCH` is named only in the operation's description, not
+  in the ErrorCode enum (BA7) — the client reads it from `code` without adding it to the B2B codes.
+- **Asks (2026-12-08):** BA2 — comment 16117 on TAS-536; BA1, BA3–BA7 — TAS-558 (filed by TAS-556).
+
 ### TAS-537: seven company routes are in the gateway contract (develop `a0499412`) and unreachable on the stand
+
+> **At develop `51aeb232` (TAS-556, 2026-12-08):** the yml publishes twenty-three blueprint operations (README of `docs/contract/b2b/`); six more live only in the controller («TAS-556» above). The stand is still classic: `GET /billing/plans` → 503 «Tenant RPC trust unavailable».
 
 - **Endpoints** (develop's `api-gateway/src/main/resources/static/openapi.yml` at `a0499412`, vendored at that commit
   since TAS-540): `GET /api/v1/tenants` (listTenants, TAS-338),
@@ -2246,7 +2287,9 @@ Everything below is the entry as it stood, in the past tense.
     200. The re-read shows the company paused; recorded, not compensated.
   - Mutation answers (rename, pause, resume) carry no `membership`; `TenantDto` drops the proto's `creationOperationId`,
     `creationKind` and `planVersionId` (`TenantRegistryClient.toRestTenant`). Carrying them would remove TAS-501's
-    sessionStorage record of the operation id (A11). Ask A129 on TAS-536.
+    sessionStorage record of the operation id (A11). Ask A129 on TAS-536. **At develop `51aeb232` (TAS-556):** the
+    gateway maps `creationOperationId` (`TenantRegistryClient.java:392-393`) and `CompanySetupScreen` reads it — A129
+    answered for that field; `creationKind` and `planVersionId` were not re-checked.
   - `Tenant.name` is up to 128 code points on the wire; requests are 1–120 (`TenantName`, no leading or trailing
     whitespace, no ISO control character). The client's rule already matches.
 - **Turning the flag on** additionally needs trusted mode on and tenant-service deployed together with TAS-536's session
@@ -2425,6 +2468,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-502: company members and invitations ship ahead of the gateway, on the B2B blueprint
 
+> **At develop `51aeb232` (TAS-556):** `listTenantMembers` is in the yml; role, state, removal, leave and the quota snapshot are in `TenantManagementController` only, verified against the client's transport («TAS-556», BA2).
+
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; none of these is in the gateway contract at `a0499412`):
   `GET /api/v1/tenants/{tenantId}/members` (listTenantMembers), `PATCH …/members/{userId}/role`
   (setTenantMemberRole), `PATCH …/members/{userId}/state` (setTenantMemberState), `DELETE …/members/{userId}`
@@ -2524,6 +2569,8 @@ Everything below is the entry as it stood, in the past tense.
 - **Removal:** delete with the flag, after the probe.
 
 ### TAS-527: account password change, email change and password recovery ship ahead of the gateway, on the B2B blueprint
+
+> **At develop `51aeb232` (TAS-556):** recovery request and completion are in the yml (TAS-327). The new password is 8–128 characters, by default with an uppercase letter, a digit and a symbol, ≤ 72 UTF-8 bytes (A102 answered: the hint said 12). `passwordSet` (native only, `null` otherwise) is read: `false` draws «no password yet», and the recovery link sets the first one (`PasswordRecoveryStore.java:403-406` upserts).
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, unchanged at `43d6c89d`; none in `openapi.yml`):
   `POST /api/v1/auth/password-recovery` (requestPasswordRecovery) and `POST /api/v1/auth/password-recovery/complete`
@@ -3124,6 +3171,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-512: the company plan, usage and the explanation of restrictions ship ahead of the gateway, on the B2B blueprint
 
+> **At develop `51aeb232` (TAS-556):** subscription, entitlement, catalogue and project task quota are in the yml. `SubscriptionDto.announcedTerms` (the catalogue's notice of new terms, TAS-483) and `currentTerms` exist — the «New terms» row and the plan-name fallback read them (owner only: the subscription read is the owner's). `PLAN_TERMS_NOTICE` and `BILLING_NOTICE` are notification types now. Tenant refusals on old data routes arrive in the legacy envelope («TAS-556», BA4) — A6 answered by that shape.
+
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml`, at develop `a0499412` since TAS-537; written at `758f8fc6`; none of its B2B routes is in the gateway contract at `a0499412`):
   `GET /api/v1/tenants/{tenantId}/billing/entitlement` (getEntitlement, every member, new), `GET …/quotas`
   (getTenantQuotas, now SEAT, PROJECT and STORAGE_BYTES), `GET …/billing/subscription` (getSubscription, owner only,
@@ -3531,6 +3580,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-509: access tokens and app connections bound to one company ship ahead of the gateway, on the B2B blueprint
 
+> **At develop `51aeb232` (TAS-556): K3, K5, K6 closed.** Connected-app rows are one per (app, company) with `tenantId`; `DELETE /users/me/connected-apps/{appId}?tenantId=` revokes in that company, without it in every company — the client sends the row's `tenantId`. Left: no way to revoke only a company-less row (BA6).
+
 - **Endpoints, at the pass's pin develop `a0499412`** (`docs/contract/b2b/b2b-openapi.yaml` — the operation and its
   schemas are identical at develop `758f8fc6` and `a0499412`; TAS-537 re-pins the copy to `a0499412`; not in that
   pin's `openapi.yml` — the repository's snapshot has since moved to `d2d9a55d` in TAS-548, where the route is
@@ -3658,6 +3709,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-544: choosing one company for an app's OAuth connection ships ahead of the gateway and of the consent page's hand-off
 
+> **At develop `51aeb232` (TAS-556):** the route is in the yml and the body is exactly `{tenantId, authorizationRequestId}` (the five-field body was a 400 — fixed); answer `{grantId, tenantId, redirectPath}`; 403 `ACCOUNT_MISMATCH` (does not consume the request, BA7) and 409 `INVALID_STATE`. oauth-server's consent page knows `tenant_choice=cancelled` (TAS-543). Not measured: the stand is classic.
+
 - **Endpoint, at the pass's pin develop `d2d9a55d`** (read in develop's `docs/b2b/contracts/b2b-openapi.yaml`; the
   repository's vendored copy is pinned at `758f8fc6` and TAS-537 owns re-pinning it): `POST
   /api/v1/auth/tenant-oauth-consents` (approveTenantOAuthGrant, `x-policy` WEB_TENANT, `Idempotency-Key`, body
@@ -3756,6 +3809,8 @@ Everything below is the entry as it stood, in the past tense.
   pending-request check; the rest is deleted with the flag, after the probe.
 
 ### TAS-507: one account name and photo across companies — today's routes, and what waits for TAS-366 and TAS-477
+
+> **At develop `51aeb232` (TAS-556):** `PATCH /users/me` is session-scoped (PAT and OAuth → 403 `SESSION_REQUIRED`); the account name is 1–128 code points everywhere, the join form's maximum moved to 128. Avatar answers are presigned URLs only (TAS-550); confirm with `AVATAR_UPLOAD` off → 403 `CAPABILITY_DISABLED`, said by DESIGN §4.54.
 
 Read at develop `d2d9a55d` (2026-11-30). The blueprint has no profile or avatar operation; the
 four write routes are today's, already global to the account, and deployed (no-token probes:
@@ -7758,6 +7813,8 @@ to `sizeBytes` so the refusal happens in bean validation as a 400 like its two
 siblings. Raised on TAS-131.
 
 ### The attachment limits are pinned from the backend's YAML, not from the contract
+
+> **At develop `51aeb232` (TAS-556):** the upload link's lifetime is on the wire — `expiresInSeconds` (required; classic 900, native ≤ 300) — and the expired-link sentence reads it.
 
 The contract stated neither until PR #147 merged, stated the ceiling from
 develop `1cfe4d7` — `maximum: 2097152` on `CreateAttachmentUploadUrlRequestDto.sizeBytes`

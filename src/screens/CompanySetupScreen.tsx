@@ -152,7 +152,8 @@ export function CompanySetupScreen({
       return null;
     }
   });
-  const operationId = creation?.operationId ?? null;
+  /** This tab's own creation's operation, when it made the company. */
+  const createdHere = creation?.operationId ?? null;
   const canRead = session === "open";
 
   // The company as the server has it now: read with its session on arrival,
@@ -188,11 +189,18 @@ export function CompanySetupScreen({
         // The slot's own re-read is the first after `paidSeen`: the cadence starts at 1 s after it.
         return Date.now() - paidSeen.at >= POLL_LIMIT_MS ? false : pollDelay(Math.max(0, reads - paidSeen.reads - 1));
       }
-      if (lifecycle !== "PROVISIONING" || operationId !== null || Date.now() - pollStarted >= POLL_LIMIT_MS) return false;
+      const followed = createdHere ?? query.state.data?.creationOperationId ?? row?.creationOperationId ?? null;
+      if (lifecycle !== "PROVISIONING" || followed !== null || Date.now() - pollStarted >= POLL_LIMIT_MS) return false;
       return pollDelay(reads - 1);
     },
   });
   const tenant: Tenant | null = tenantQuery.data ?? row;
+  /**
+   * The operation to follow: this tab's creation's, else the one the company
+   * names (`creationOperationId`, develop `51aeb232`, TAS-556) — so another
+   * tab, or a reload after the creation's record went, follows it too.
+   */
+  const operationId = createdHere ?? tenant?.creationOperationId ?? null;
   // Until the company answers, a content refusal's reason is what is known:
   // `PENDING_FIRST_PAYMENT` is «awaiting first payment» in the server's words.
   const lifecycle =

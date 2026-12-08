@@ -56,7 +56,8 @@ function ConnectedAppsList({ userId }: { userId: string }) {
     (target === "heading" ? heading.current : buttons.current.get(target))?.focus();
   });
   const revoke = useMutation({
-    mutationFn: (app: ConnectedApp) => taskaApi.revokeConnectedApp(app.appId),
+    // Today's build: the account's connections, no company (`null` — the app everywhere).
+    mutationFn: (app: ConnectedApp) => taskaApi.revokeConnectedApp(app.appId, null),
     onMutate: async (app) => {
       await client.cancelQueries({ queryKey: key });
       const index = client.getQueryData<ConnectedApps>(key)?.items.findIndex((item) => item.appId === app.appId) ?? -1;

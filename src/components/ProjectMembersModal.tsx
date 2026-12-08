@@ -19,7 +19,7 @@ import { deletedPerson } from "../lib/people";
 import { projectContextKey } from "../lib/projectContext";
 import { shortKey } from "../screens/admin/columns";
 import type { Membership } from "../api/tenantMembers";
-import { useCompanies, useCompanyName } from "../hooks/useCompanies";
+import { useAddressedCompanyName, useCompanies, useCompanyName } from "../hooks/useCompanies";
 import { useCompanyAddress } from "../lib/companyAddress";
 import { readerAccess } from "../screens/company/companyMembers";
 import { COMPANY_MEMBERS_KEY } from "../screens/company/companyMembersQuery";
@@ -1486,9 +1486,11 @@ function MemberRow({
  * people, belong under it rather than in its place.
  */
 function MemberNoteDetail({ error }: { error: unknown }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const { requestId } = apiErrorFacts(error);
   // The server's words, or ours for an archived project's refusal (§5.7).
-  const message = refusalWords(error);
+  const message = refusalWords(error, refusalCompany);
   if (!message && !requestId) return null;
   return (
     <p className="member-note-detail">

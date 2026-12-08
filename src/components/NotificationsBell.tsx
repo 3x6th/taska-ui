@@ -4,10 +4,12 @@ import { Bell } from "lucide-react";
 import { useCallback, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
-import { notificationRoute } from "../domain/notifications";
+import { companyNotificationTarget, notificationRoute } from "../domain/notifications";
 import type { Notification, NotificationPage } from "../domain/types";
 import { useDismissOnOutside } from "../hooks/useDismissOnOutside";
 import { useTriggerAnchor } from "../hooks/useTriggerAnchor";
+import { companyRoute } from "../lib/companies";
+import { useCompanyAddress } from "../lib/companyAddress";
 import { relativeTime } from "../lib/format";
 import { STALE_TIME_MS } from "../lib/queryClient";
 import { ApiNotice } from "./ApiNotice";
@@ -74,6 +76,7 @@ export function NotificationsBell({
   bar: RefObject<HTMLElement | null>;
 }) {
   const navigate = useNavigate();
+  const address = useCompanyAddress();
   const [open, setOpen] = useState(false);
   // Wraps the bell as well as the panel, which is what keeps the dismissal
   // below from fighting the bell's own toggle: a press on the trigger of an
@@ -136,10 +139,14 @@ export function NotificationsBell({
       </button>
       {open ? (
         <NotificationsPopover
+          companies={address !== null}
           notifications={notificationsQuery.data?.items ?? []}
-          onNavigate={(route) => {
+          onNavigate={(route, tenantId) => {
             setOpen(false);
-            navigate(route);
+            // A row of a named company opens there, across the prefix — another
+            // company is entered as the switcher enters it (§4.12, §4.34).
+            if (address !== null && tenantId !== null) address.go(companyRoute(tenantId, route));
+            else navigate(route);
           }}
         />
       ) : null}
@@ -175,11 +182,15 @@ function withRead(page: NotificationPage, ids: Set<string> | null, readAt: strin
  * rollback still have to land in the cache the bell reads.
  */
 function NotificationsPopover({
+  companies,
   notifications,
   onNavigate,
 }: {
+  /** The companies build: a row's `tenantId` names the company its route opens in (§4.12). */
+  companies: boolean;
   notifications: Notification[];
-  onNavigate: (route: string) => void;
+  /** `tenantId`: the company to open `route` in, or `null` for the tab's own. */
+  onNavigate: (route: string, tenantId: string | null) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -256,7 +267,10 @@ function NotificationsPopover({
       ) : null}
       <div className="notification-list">
         {notifications.map((notification) => {
-          const route = notificationRoute(notification);
+          // Today's build reads no `tenantId`: the route alone, in the tab's router.
+          const plain = companies ? null : notificationRoute(notification);
+          const target = companies ? companyNotificationTarget(notification) : plain === null ? null : { tenantId: null, route: plain };
+          const route = target?.route ?? null;
           return (
             <button
               // A row with nothing behind it still marks itself read, so it stays
@@ -266,7 +280,7 @@ function NotificationsPopover({
               key={notification.id}
               onClick={() => {
                 markRead.mutate(notification.id);
-                if (route) onNavigate(route);
+                if (target) onNavigate(target.route, target.tenantId);
               }}
               type="button"
             >

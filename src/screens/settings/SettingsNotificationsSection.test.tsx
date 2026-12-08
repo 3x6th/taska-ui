@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NotificationPreferences, NotificationPreferencesPatch } from "../../domain/types";
 import { telegramDeliveryErrorText } from "../../lib/format";
+import { companiesHarness } from "../../test/companiesHarness";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection";
 import { notificationPreferencesKey, telegramBotUrl } from "./notificationPreferencesQuery";
 
@@ -13,6 +14,10 @@ const { api } = vi.hoisted(() => ({
     createTelegramLink: vi.fn(),
     confirmTelegramLink: vi.fn(),
     disconnectTelegram: vi.fn(),
+    // The companies build's name of the tab's company (TAS-556).
+    listTenants: vi.fn(),
+    currentWorkspace: vi.fn(() => null),
+    onWorkspaceChange: vi.fn(() => () => {}),
   },
 }));
 vi.mock("../../api/client", () => ({ taskaApi: api }));
@@ -28,6 +33,10 @@ const initial = (): NotificationPreferences => ({
   telegramLinkId: null,
   telegramLinkExpiresAt: null,
   telegramError: null,
+  inAppEnabled: true,
+  inAppAvailable: null,
+  emailAvailable: null,
+  telegramNotificationsAvailable: null,
 });
 let row: NotificationPreferences;
 let client: QueryClient;
@@ -49,6 +58,9 @@ beforeEach(() => {
   row = initial();
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   api.getNotificationPreferences.mockImplementation(async () => ({ ...row }));
+  api.currentWorkspace.mockReturnValue(null);
+  api.onWorkspaceChange.mockReturnValue(() => {});
+  api.listTenants.mockResolvedValue({ items: [{ id: NORTHWIND, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: null, version: "1" }] });
   api.updateNotificationPreferences.mockImplementation(
     async (input: NotificationPreferencesPatch) => (row = { ...row, ...input }),
   );
@@ -58,6 +70,16 @@ afterEach(() => {
   // Back to the browser's own focus state, for a case that set it by hand.
   focusManager.setFocused(undefined);
 });
+
+const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
+
+/** The companies build: the section under the tab's company's address. */
+const drawInCompany = () => {
+  const harness = companiesHarness({ companyId: NORTHWIND, path: "/settings/notifications" });
+  render(<SettingsNotificationsSection userId="anna" />, { wrapper: harness.wrapper });
+  return harness;
+};
+const inTaska = () => screen.getByRole("switch", { name: "In Taska" });
 
 const UNAVAILABLE_NOTE =
   "The connected bot cannot deliver notifications right now. You can disconnect Telegram and connect again when it is available.";
@@ -592,4 +614,79 @@ it("turns safe Telegram delivery codes into readable text without exposing unkno
     "FUTURE_INTERNAL_CODE",
   ];
   for (const code of everyCode) expect(telegramDeliveryErrorText(code)).not.toMatch(/retry/i);
+});
+
+describe("the companies build's choices (Notifications «Сборка компаний», TAS-556)", () => {
+  it("draws «In Taska» first, for the tab's company, and its PATCH carries that field alone — optimistic, rolled back on a refusal", async () => {
+    let reject: (reason: Error) => void = () => {};
+    api.updateNotificationPreferences.mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    drawInCompany();
+    await screen.findByRole("switch", { name: "In Taska" });
+    expect(screen.getAllByRole("switch").map((item) => item.getAttribute("aria-labelledby"))).toEqual([
+      "notification-in-app-title",
+      "notification-email-title",
+      "notification-telegram-title",
+    ]);
+    await waitFor(() => expect(inTaska()).toHaveAccessibleDescription("Notifications in your Taska inbox for Northwind."));
+    expect(inTaska()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(inTaska());
+    await waitFor(() => expect(inTaska()).toHaveAttribute("aria-checked", "false"));
+    expect(api.updateNotificationPreferences).toHaveBeenCalledWith({ inAppEnabled: false });
+    await act(async () => reject(Object.assign(new Error("Refused"), { requestId: "request-7" })));
+    await waitFor(() => expect(inTaska()).toHaveAttribute("aria-checked", "true"));
+  });
+
+  it("a channel Taska has turned off: its sentence for a description, the switch steadily unavailable, nothing sent", async () => {
+    row = { ...initial(), inAppAvailable: false, emailAvailable: false, telegramNotificationsAvailable: false };
+    drawInCompany();
+    await screen.findByRole("switch", { name: "In Taska" });
+    for (const name of ["In Taska", "Email", "Telegram"]) {
+      const control = screen.getByRole("switch", { name });
+      expect(control, name).toHaveAccessibleDescription(
+        "Taska has turned these notifications off for now. Your choice is kept for when they’re back.",
+      );
+      expect(control, name).toHaveAttribute("aria-disabled", "true");
+      expect(control, name).toHaveAttribute("data-unavailable", "true");
+      fireEvent.click(control);
+    }
+    expect(api.updateNotificationPreferences).not.toHaveBeenCalled();
+  });
+
+  it("the lead names the tab's company — «this company» until its name is read — and says nothing of an inbox always kept", async () => {
+    let answer: (value: unknown) => void = () => {};
+    api.listTenants.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    drawInCompany();
+    expect(screen.getByText("Choose where to receive updates about your work in this company.")).toBeVisible();
+    await act(async () =>
+      answer({ items: [{ id: NORTHWIND, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: null, version: "1" }] }),
+    );
+    expect(await screen.findByText("Choose where to receive updates about your work in Northwind.")).toBeVisible();
+    expect(screen.queryByText(/always kept/)).toBeNull();
+  });
+
+  it("true or absent availability keeps each row as it was", async () => {
+    row = { ...initial(), inAppAvailable: true, emailAvailable: null };
+    drawInCompany();
+    await screen.findByRole("switch", { name: "In Taska" });
+    expect(inTaska()).not.toHaveAttribute("data-unavailable");
+    expect(email()).toHaveAccessibleDescription("anna@example.com");
+    expect(email()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("today's build draws no «In Taska», and reads no availability", async () => {
+    row = { ...initial(), emailAvailable: false };
+    draw();
+    await load();
+    expect(screen.queryByRole("switch", { name: "In Taska" })).toBeNull();
+    expect(email()).toHaveAccessibleDescription("anna@example.com");
+    expect(email()).not.toHaveAttribute("data-unavailable");
+  });
 });

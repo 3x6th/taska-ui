@@ -664,6 +664,9 @@ describe("the company's name, owner and pause on the wire (TAS-504, api-contract
       // TAS-512: the announced terms, absent here.
       scheduledPlanVersionId: null,
       scheduledEffectiveAt: null,
+      // TAS-556: the terms in force and the announced ones, absent here.
+      currentTerms: null,
+      announcedTerms: null,
     });
     const read = sent.find((request) => request.url === `/api/v1/tenants/${NORTHWIND}/billing/subscription`);
     expect(read?.method).toBe("GET");
@@ -824,7 +827,7 @@ describe("a token for one company on the wire (TAS-509, api-contract-guard rulin
     expect(closed).toMatchObject([{ reason: "MEMBERSHIP_INACTIVE", tenantId: NORTHWIND }]);
   });
 
-  it("the lists read the company each row names and DELETE never carries one", async () => {
+  it("the lists read the company each row names, and DELETE names it as ?tenantId= only when the row has one (TAS-556)", async () => {
     const { sent } = blueprintGateway((request) => {
       if (request.url === "/api/v1/users/me/connected-apps") {
         return json(200, { available: true, items: [{ appId: "4c7dd987-4192-4b58-a16c-55bb07c01a28", name: "Claude", host: "claude.ai", scopes: ["read"], connectedAt: "2026-11-01T10:00:00Z", lastUsedAt: "2026-11-02T10:00:00Z", expiresAt: "2026-12-01T10:00:00Z", tenantId: GLOBEX }] });
@@ -836,9 +839,33 @@ describe("a token for one company on the wire (TAS-509, api-contract-guard rulin
     await api.signIn({ email: "anna@example.com", password: "x" });
     await api.enterCompany(NORTHWIND);
     expect((await api.listConnectedApps()).items.map((item) => item.tenantId)).toEqual([GLOBEX]);
-    await api.revokeConnectedApp("4c7dd987-4192-4b58-a16c-55bb07c01a28");
-    const revoke = sent.find((request) => request.method === "DELETE" && request.url.includes("/connected-apps/"));
-    expect(revoke?.url).toBe("/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28");
+    await api.revokeConnectedApp("4c7dd987-4192-4b58-a16c-55bb07c01a28", GLOBEX);
+    await api.revokeConnectedApp("4c7dd987-4192-4b58-a16c-55bb07c01a28", null);
+    const revokes = sent.filter((request) => request.method === "DELETE" && request.url.includes("/connected-apps/"));
+    expect(revokes.map((request) => request.url)).toEqual([
+      `/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28?tenantId=${GLOBEX}`,
+      "/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28",
+    ]);
+  });
+});
+
+describe("the notification choices in the companies build (TAS-556, TAS-325)", () => {
+  it("PATCH carries inAppEnabled — the one field only this build sends — and the read's availability comes back", async () => {
+    const prefs = { emailEnabled: true, telegramEnabled: false, email: "anna@example.com", telegramAvailable: true, telegramStatus: "NOT_CONNECTED" };
+    const { sent } = blueprintGateway((request) =>
+      request.url === "/api/v1/users/me/notification-preferences" ? json(200, { ...prefs, inAppEnabled: false, inAppAvailable: true, emailAvailable: false }) : undefined,
+    );
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.updateNotificationPreferences({ inAppEnabled: false, emailEnabled: true })).resolves.toMatchObject({
+      inAppEnabled: false,
+      inAppAvailable: true,
+      emailAvailable: false,
+      telegramNotificationsAvailable: null,
+    });
+    const patch = sent.find((request) => request.method === "PATCH" && request.url === "/api/v1/users/me/notification-preferences");
+    expect(patch?.body).toEqual({ inAppEnabled: false, emailEnabled: true });
   });
 });
 
@@ -846,7 +873,7 @@ describe("an app's connection approved for one company on the wire (TAS-544, api
   const ORIGIN = "https://oauth.example";
   const STATE = "Kx7~state";
   const GRANT = "3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
-  const input = { clientId: "https://claude.ai/oauth/client", scopes: ["read"] as const, authorizationRequestId: STATE };
+  const input = { authorizationRequestId: STATE };
   const consentRoute = (request: Sent) => request.url === "/api/v1/auth/tenant-oauth-consents";
   const approved = (overrides: Record<string, unknown> = {}) =>
     json(201, { grantId: GRANT, redirectPath: `/consent?state=Kx7%7Estate&tenant_grant=${GRANT}`, tenantId: NORTHWIND, ...overrides }, { "X-Request-Id": "rid-201" });
@@ -874,7 +901,7 @@ describe("an app's connection approved for one company on the wire (TAS-544, api
     expect(post?.method).toBe("POST");
     expect(post?.headers).toMatchObject({ Authorization: "Bearer t1-access", "Idempotency-Key": KEY, "Content-Type": "application/json" });
     expect(JSON.stringify(post?.body)).toBe(
-      `{"clientId":"https://claude.ai/oauth/client","tenantId":"${NORTHWIND}","scopes":["read"],"authorizationRequestId":"${STATE}","approved":true}`,
+      `{"tenantId":"${NORTHWIND}","authorizationRequestId":"${STATE}"}`,
     );
   });
 

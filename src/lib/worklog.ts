@@ -13,6 +13,15 @@ import { formatDuration, parseDuration } from "./planning";
 export const WORKLOG_DURATION_HINT = "e.g. 1h 30m, 90m, 1.5h";
 
 /**
+ * The date box's own slot when the server refused the day (DESIGN.md §4.54,
+ * TAS-556): 400 `INVALID_ARGUMENT` with `details.code` `INVALID_WORK_DATE` —
+ * past «today + maxFutureDays», a number only the server holds. The client's
+ * rule (no future day) is stricter, so this is a reader whose today is not the
+ * server's.
+ */
+export const WORKLOG_DATE_REFUSED = "Taska didn’t accept this date. Choose an earlier day.";
+
+/**
  * `spentMinutes` is `int32` on the wire and the server sets no upper bound of
  * its own, so this is the largest value the field can carry at all — not a
  * product limit. A draft past it is refused here rather than sent to fail as an

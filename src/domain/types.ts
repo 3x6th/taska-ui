@@ -173,6 +173,9 @@ export type NotificationType =
   | "MEMBER_REMOVED"
   | "PERSONAL_ACCESS_TOKEN_CREATED"
   | "PERSONAL_ACCESS_TOKEN_REVOKED"
+  | "BILLING_NOTICE"
+  | "PLAN_TERMS_NOTICE"
+  | "USER_PASSWORD_CHANGED"
   | "UNKNOWN";
 
 export interface User {
@@ -251,6 +254,15 @@ export interface User {
    *   `false`: it is "the server did not say", which is a third answer.
    */
   avatarUnavailable?: boolean;
+  /**
+   * `passwordSet` from `GET /users/me` (`ValidateAccessTokenResponseDto`,
+   * develop `51aeb232`): whether the account has a password of its own —
+   * filled in a native web session only. Absent when the answer did not say
+   * (absent, `null`, the classic profile) or the `User` came from anywhere
+   * else, which Settings › Account reads as «has one» (DESIGN.md §4.42
+   * «Пароля нет»); only `false` is «none».
+   */
+  passwordSet?: boolean | null;
 }
 
 /**
@@ -1467,6 +1479,13 @@ export interface AttachmentUploadTicket {
   uploadUrl: string;
   /** Opaque; a bare UUID today. The only thing leg 3 identifies the object by. */
   objectKey: string;
+  /**
+   * The link's real lifetime in seconds (`expiresInSeconds`, required since
+   * develop `51aeb232`): 900 on the classic profile, at most 300 on the native
+   * one. `null` when the answer carried no whole number above zero — then no
+   * lifetime is named to the reader (DESIGN.md §4.54 «Срок ссылки загрузки»).
+   */
+  expiresInSeconds: number | null;
 }
 
 /**
@@ -1811,6 +1830,14 @@ export interface Notification {
   createdAt: string;
   readAt: string | null;
   sourceEventId: string;
+  /**
+   * The company the notification belongs to (`NotificationResponseDto.tenantId`,
+   * develop `51aeb232`, native storage) — the company its target opens in
+   * (DESIGN.md §4.12 «Компания уведомления»). `null` when absent, empty or not
+   * a UUID — every classic row; then the tab's company, as before. Read only
+   * by the companies build.
+   */
+  tenantId: string | null;
 }
 
 /**
@@ -2120,6 +2147,22 @@ export type TelegramStatus = "NOT_CONNECTED" | "PENDING" | "AWAITING_CONFIRMATIO
 
 /** Current-user delivery channels (TAS-387). The in-app inbox is independent. */
 export interface NotificationPreferences {
+  /**
+   * The inbox switch, saved per company (develop `51aeb232`). The classic
+   * profile always answers `true` — it has no switch — and the companies
+   * build alone draws a row for it (DESIGN.md Notifications «Сборка компаний»).
+   */
+  inAppEnabled: boolean;
+  /**
+   * Whether Taska has each channel on for now — `inAppAvailable` the inbox,
+   * `emailAvailable` email, `telegramNotificationsAvailable` Telegram's
+   * notifications (`telegramAvailable` below is the bot integration, a
+   * separate fact). `false` is «turned off for now»; `null` — absent, `null`,
+   * every classic answer — is the row as before. `policyVersion` is not read.
+   */
+  inAppAvailable: boolean | null;
+  emailAvailable: boolean | null;
+  telegramNotificationsAvailable: boolean | null;
   emailEnabled: boolean;
   telegramEnabled: boolean;
   email: string;
@@ -2137,6 +2180,12 @@ export interface NotificationPreferences {
 }
 
 export interface NotificationPreferencesPatch {
+  /**
+   * The companies build only (develop `51aeb232`, native storage): the classic
+   * profile refuses the field, so `RestTaskaApi` never sends it outside a
+   * companies-build session.
+   */
+  inAppEnabled?: boolean;
   emailEnabled?: boolean;
   telegramEnabled?: boolean;
 }

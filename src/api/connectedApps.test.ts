@@ -11,7 +11,7 @@ describe("connected apps transport", () => {
     const api = new RestTaskaApi();
     // Read field by field since TAS-509 (guard N1): the DTO declares no company, so the row names none.
     expect(await api.listConnectedApps()).toEqual({ available: true, items: [{ ...app, tenantId: null }] });
-    await api.revokeConnectedApp(app.appId);
+    await api.revokeConnectedApp(app.appId, null);
     expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([["/api/v1/users/me/connected-apps", "GET"], [`/api/v1/users/me/connected-apps/${app.appId}`, "DELETE"]]);
   });
   it("preserves the disabled state and propagates a 503", async () => {
@@ -42,11 +42,11 @@ describe("connected apps transport", () => {
     const before = await api.listConnectedApps();
     expect(before.items).toHaveLength(1);
     await api.login({ email: "mark@example.com", password: "any" });
-    await api.revokeConnectedApp(before.items[0].appId);
+    await api.revokeConnectedApp(before.items[0].appId, null);
     await api.login({ email: "anna@example.com", password: "any" });
     expect((await api.listConnectedApps()).items).toEqual(before.items);
-    await api.revokeConnectedApp(before.items[0].appId);
-    await api.revokeConnectedApp(before.items[0].appId);
+    await api.revokeConnectedApp(before.items[0].appId, null);
+    await api.revokeConnectedApp(before.items[0].appId, null);
     expect(await api.listConnectedApps()).toEqual({ available: true, items: [] });
   });
 });

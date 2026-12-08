@@ -146,9 +146,9 @@ describe("the account's lists, shared by every tab", () => {
       ["Claude", IN],
       ["Claude", NW],
     ]);
-    await first.revokeConnectedApp(MOCK_APP_IDS.claude.toUpperCase());
+    await first.revokeConnectedApp(MOCK_APP_IDS.claude.toUpperCase(), null);
     expect((await second.listConnectedApps()).items.map((item) => item.name)).toEqual(["ChatGPT"]);
-    await expect(first.revokeConnectedApp("not-an-app")).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    await expect(first.revokeConnectedApp("not-an-app", null)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });
 });
 

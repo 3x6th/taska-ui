@@ -27,6 +27,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     pageReads: [] as { page?: number; pageSize?: number }[],
     writeFailure: null as Error | null,
     updates: [] as unknown[],
+    /** Each write's `Idempotency-Key`, in order (TAS-556). */
+    keys: [] as string[],
     /** What a write answers with, author left out unless a test says otherwise. */
     updateAnswer: null as IssueWorklog | null,
     /** Every read after the first never answers: what is drawn is what the section put in the cache. */
@@ -54,17 +56,20 @@ const { fakeApi, state } = vi.hoisted(() => {
         hasMore: state.hasMore === undefined ? page * pageSize + items.length < state.worklogs.length : state.hasMore,
       } satisfies IssueWorklogPage;
     },
-    addIssueWorklog: async () => {
+    addIssueWorklog: async (_p: string, _i: string, _input: unknown, key: string) => {
+      state.keys.push(key);
       if (state.writeFailure) throw state.writeFailure;
       throw new Error("not used");
     },
-    updateIssueWorklog: async (_p: string, _i: string, _w: string, input: unknown) => {
+    updateIssueWorklog: async (_p: string, _i: string, _w: string, input: unknown, key: string) => {
+      state.keys.push(key);
       state.updates.push(input);
       if (state.writeFailure) throw state.writeFailure;
       if (state.updateAnswer) return state.updateAnswer;
       throw new Error("not used");
     },
-    deleteIssueWorklog: async () => {
+    deleteIssueWorklog: async (_p: string, _i: string, _w: string, key: string) => {
+      state.keys.push(key);
       if (state.writeFailure) throw state.writeFailure;
     },
   };
@@ -118,6 +123,7 @@ describe("the work log section", () => {
     state.pageReads = [];
     state.writeFailure = null;
     state.updates = [];
+    state.keys = [];
     state.updateAnswer = null;
     state.rereadsHeld = false;
   });
@@ -182,6 +188,66 @@ describe("the work log section", () => {
     await waitFor(() => expect(document.querySelectorAll(".worklog-row")).toHaveLength(1));
     expect(within(form).getByLabelText("Time spent")).toHaveValue("2h");
     expect(screen.getByText("req-251")).toBeVisible();
+  });
+
+  it("a refused day is the date box's: its sentence under Date, focused, and no notice (§4.54, TAS-556)", async () => {
+    state.writeFailure = Object.assign(new Error("Invalid request parameters"), {
+      status: 400,
+      code: "INVALID_ARGUMENT",
+      requestId: "req-date",
+      details: { code: "INVALID_WORK_DATE" },
+    });
+    renderSection();
+    await screen.findByText("Pairing");
+    const form = screen.getByRole("form", { name: "Log work" });
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+
+    const date = within(form).getByLabelText("Date");
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    expect(date).toHaveAttribute("aria-invalid", "true");
+    await waitFor(() => expect(date).toHaveFocus());
+    expect(screen.queryByText(/was not saved/)).toBeNull();
+    expect(screen.queryByText("req-date")).toBeNull();
+    expect(within(form).getByLabelText("Time spent")).toHaveValue("2h");
+    // Another day clears it.
+    fireEvent.change(date, { target: { value: "2026-06-01" } });
+    expect(date).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("an edit's refused day reopens the editor with the sentence under its Date", async () => {
+    state.writeFailure = Object.assign(new Error("Invalid request parameters"), { status: 400, code: "INVALID_ARGUMENT", details: { code: "INVALID_WORK_DATE" } });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit 45m logged/ }));
+    const editor = screen.getByRole("form", { name: /^Edit 45m logged/ });
+    fireEvent.change(within(editor).getByLabelText("Time spent"), { target: { value: "1h" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    const date = await waitFor(() => within(screen.getByRole("form", { name: /^Edit 45m logged/ })).getByLabelText("Date"));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    await waitFor(() => expect(date).toHaveFocus());
+    expect(screen.queryByText(/was not saved/)).toBeNull();
+  });
+
+  it("each write carries a key: the same one when the same entry is sent again after no answer, a new one after a refusal (§4.54)", async () => {
+    state.writeFailure = new TypeError("Failed to fetch");
+    renderSection();
+    await screen.findByText("Pairing");
+    const form = screen.getByRole("form", { name: "Log work" });
+    const send = async () => {
+      fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+      await waitFor(() => expect(screen.getByText(/Your work log entry was not saved/)).toBeVisible());
+    };
+    await send();
+    await send();
+    expect(state.keys).toHaveLength(2);
+    expect(state.keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(state.keys[1]).toBe(state.keys[0]);
+    state.writeFailure = refusal("Not allowed role", 403, "PERMISSION_DENIED");
+    await send();
+    await send();
+    expect(state.keys[2]).toBe(state.keys[0]);
+    expect(state.keys[3]).not.toBe(state.keys[0]);
   });
 
   it("marks Log work aria-disabled while the duration is empty", async () => {

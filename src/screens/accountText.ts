@@ -13,8 +13,12 @@ import { tooManyAttemptsText } from "./authText";
  * words.
  */
 
-/** Under every new password (B5): the blueprint's bound only — never §4.27's stand policy (F7, ask A102). */
-export const NEW_PASSWORD_HINT = "At least 12 characters.";
+/**
+ * Under every new password of a reset or a change (DESIGN.md §4.42, TAS-556):
+ * the gateway's policy at develop `51aeb232` — 8 to 128 characters, with these
+ * classes by default (ask A102 answered). `/join` keeps its own 12.
+ */
+export const NEW_PASSWORD_HINT = "At least 8 characters, with an uppercase letter, a digit and a symbol.";
 
 export const FORGOT_LEAD = "Enter the email you sign in with. If it belongs to a Taska account, we’ll send a link to choose a new password.";
 

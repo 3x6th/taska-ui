@@ -4,11 +4,20 @@
 `docs/b2b/contracts/` — the analysis package TAS-268 finished on 2026-11-03. They
 describe companies (tenants), memberships, invitations, per-tab tenant sessions,
 billing and the GLOBAL_ADMIN surface **as the backend intends to build them**.
-Pinned at develop `a0499412` (2026-11-18, re-pinned by TAS-537). At that commit
-seven of its 86 operations are on the gateway and in its `openapi.yml`:
+Pinned at develop `51aeb232` (2026-12-08, re-pinned by TAS-556). At that commit
+twenty-three of its 87 operations are on the gateway and in its `openapi.yml`:
 `listTenants`, `getTenant`, `renameTenant` (TAS-338, TAS-333), `pauseTenant`,
-`resumeTenant`, `setPlatformBlock` (TAS-480) and `getTenantCapabilities`
-(TAS-497). The rest is not.
+`resumeTenant`, `setPlatformBlock` (TAS-480), `getTenantCapabilities`
+(TAS-497), `createTenantPersonalToken` (TAS-542) and the fifteen the gateway
+added between `d2d9a55d` and `51aeb232` (TAS-536, TAS-543, TAS-327, TAS-459) —
+`createTenant`, `getTenantOperation`, `createTenantSession`,
+`refreshWebSession`, `revokeTenantSession`, `listTenantMembers`,
+`transferTenantOwnership`, `listBillingPlans`, `getSubscription`,
+`getEntitlement`, `getProjectTaskQuota`, `requestPasswordRecovery`,
+`completePasswordRecovery`, `deleteProjectIrreversibly` and
+`approveTenantOAuthGrant` (TAS-543). Six more company routes are in the
+gateway's `TenantManagementController` but not in its `openapi.yml`
+(`docs/ai/API-DIVERGENCE.md` «TAS-556»). The rest is not on the gateway.
 
 They are here for the same reason `docs/contract/pending/` exists: the frontend
 is asked to be ready before the backend, and a read-only reviewer can only audit

@@ -903,6 +903,29 @@ describe("Settings → My profile", () => {
         expect(state.memberReads).toBe(0);
       });
 
+      it("says photo uploads are off on 403 CAPABILITY_DISABLED, keeps the photo, and reads nothing again (§4.54, TAS-556)", async () => {
+        state.avatarUrl = FACE;
+        state.confirmFailure = Object.assign(new Error("Avatar uploads are disabled"), {
+          code: "CAPABILITY_DISABLED",
+          status: 403,
+          requestId: REQUEST_ID,
+          details: null,
+          reasons: [],
+        });
+        const client = seededClient(FACE);
+        renderOnProfile({ client });
+        const trigger = await openOnProfile();
+
+        pick(imageFile());
+
+        expect(await screen.findByText("Photo uploads are turned off for now, so your photo was not changed.")).toBeVisible();
+        expect(screen.queryByText(/Avatar uploads are disabled/)).toBeNull();
+        expect(trigger.querySelector("img")).toHaveAttribute("src", FACE);
+        await settle();
+        // A definite refusal: the profile is not read again to find out.
+        expect(state.reads).toEqual(["me"]);
+      });
+
       it("keeps «Uploading…» and both buttons in flight through the re-read, with no interim «not saved»", async () => {
         state.avatarUrl = FACE;
         state.confirmFailure = storageFailure();

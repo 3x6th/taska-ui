@@ -14253,6 +14253,12 @@ a.auth-ghost,
   cursor: progress;
 }
 
+/* «Set a password» is a router link in the secondary recipe (§4.42 «Пароля
+   нет», TAS-556): as with Telegram's link, only the underline has to go. */
+a.settings-account-trigger {
+  text-decoration: none;
+}
+
 /* The refusal 8 under the action row (B6), not the stack's 13. */
 .settings-account-form > .error-note {
   margin-top: -5px;

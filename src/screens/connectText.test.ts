@@ -3,6 +3,7 @@ import { TenancyUnavailableError, WorkspaceClosedError } from "../api/errors";
 import type { WorkspaceClosedEvent } from "../api/TaskaApi";
 import { MismatchedApprovalError } from "../lib/connectRequest";
 import {
+  CONNECT_ACCOUNT_MISMATCH_TEXT,
   CONNECT_SPENT_TEXT,
   CONNECT_UNKNOWN_TEXT,
   approveRefusal,
@@ -140,6 +141,17 @@ describe("the approval refused", () => {
       requestId: "rid-INVALID_STATE",
       effect: "spent",
     });
+  });
+
+  it("403 ACCOUNT_MISMATCH — as a Problem's code or in the legacy envelope's details — says another account, with no tail, and re-keys (TAS-556)", () => {
+    const expected = { text: CONNECT_ACCOUNT_MISMATCH_TEXT, serverWords: null, requestId: "rid-ACCOUNT_MISMATCH", effect: "rekey" };
+    expect(approveRefusal(problem(403, "ACCOUNT_MISMATCH"), null, "Initech", true)).toEqual(expected);
+    expect(
+      approveRefusal(problem(403, "PERMISSION_DENIED", { requestId: "rid-ACCOUNT_MISMATCH", details: { code: "ACCOUNT_MISMATCH" } }), null, "Initech", true),
+    ).toEqual(expected);
+    expect(CONNECT_ACCOUNT_MISMATCH_TEXT).toBe(
+      "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+    );
   });
 
   it("CAPABILITY_DISABLED by details.disabledFlags: MCP — no tail; only FREE_MCP — the free plan, the tail per BL2", () => {

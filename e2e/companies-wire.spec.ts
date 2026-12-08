@@ -66,7 +66,7 @@ test("a wire invoice: its bank details verbatim, Copy copies the server's exact 
     "Waiting for the bank transfer. If you’ve already sent it, there’s nothing more to do — this invoice shows it once Taska has matched it.",
   );
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
-  await expect(bank(page).locator(".company-bank-lead")).toHaveText(/^Send €20\.00 to this account\. It has to arrive by [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d\.$/);
+  await expect(bank(page).locator(".company-bank-lead")).toHaveText(/^Send €20\.00 to this account\. It has to arrive by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\.$/);
   await expect(bankValue(page, "Beneficiary")).toHaveText("Taska Mock S.L. (test only)");
   await expect(bankValue(page, "IBAN")).toHaveText("XX00 MOCK 0000 0000 0000 0000");
   await expect(bankValue(page, "BIC")).toHaveText("MOCKESM0XXX");
@@ -120,7 +120,7 @@ test("12 of 20: Received and what is left, the rule; past the due date it is to 
   const partial = receipt("r-partial", "1200");
   await onRenewal(page, partial);
   await expect(stateBlock(page)).toHaveText(
-    /^Part of the bank transfer has arrived\. The invoice is paid once all of it has\. If the rest doesn’t arrive by [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d, the €12\.00 that arrived is refunded\.$/,
+    /^Part of the bank transfer has arrived\. The invoice is paid once all of it has\. If the rest doesn’t arrive by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d, the €12\.00 that arrived is refunded\.$/,
   );
   await expect(fact(page, "Status")).toHaveText("Part paid");
   await expect(fact(page, "Received")).toHaveText("€12.00Counts only once all €20.00 has arrived.");
@@ -148,7 +148,7 @@ test("12 of 20: Received and what is left, the rule; past the due date it is to 
   ).toBeVisible();
   const row = refundRow(page, "Bank transfer not completed in time");
   await expect(row).toContainText("€12.00");
-  await expect(row).toContainText(/Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}/);
+  await expect(row).toContainText(/Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/);
   await expect(row.locator(".company-refund-status .company-marker")).toHaveText("requested");
   await expect(row).not.toContainText("TSK-2026-00904");
 
@@ -157,12 +157,12 @@ test("12 of 20: Received and what is left, the rule; past the due date it is to 
   await page.reload();
   // TAS-516 (T3): the history, each step from its own field — requested, approved, then the server's send date.
   await expect(refundRow(page, "Bank transfer not completed in time")).toContainText(
-    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2} · Approved [A-Z][a-z]{2} \d{1,2} · Taska aims to send it by [A-Z][a-z]{2} \d{1,2}/,
+    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Approved [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Taska aims to send it by [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/,
   );
   await setHooks(page, { ...expired, returnUnallocated: ["r-partial"], evidenceComplete: ["r-partial"], refundProgress: { "r-partial": "CONFIRMED" } });
   await page.reload();
   await expect(refundRow(page, "Bank transfer not completed in time")).toContainText(
-    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2} · Approved [A-Z][a-z]{2} \d{1,2} · Refunded [A-Z][a-z]{2} \d{1,2}/,
+    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Approved [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Refunded [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/,
   );
   await expect(refundRow(page, "Bank transfer not completed in time").locator(".company-refund-status .company-marker")).toHaveText("refunded");
   await page.goto(renewalPath);
@@ -235,7 +235,7 @@ test("a late first payment: the old invoice can no longer be paid and names its 
   await page.goto(companyPath(CY, "/company/billing"));
   const row = refundRow(page, "First payment arrived late");
   await expect(row).toContainText("€20.00");
-  await expect(row).toContainText(/Bank transfer · Requested [A-Z][a-z]{2} \d{1,2} · Approved [A-Z][a-z]{2} \d{1,2} · Sent [A-Z][a-z]{2} \d{1,2} · Refunded [A-Z][a-z]{2} \d{1,2}/);
+  await expect(row).toContainText(/Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Approved [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Sent [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Refunded [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/);
 });
 
 test("Items and the billing details as issued — a rename leaves an old invoice's buyer as it was", async ({ page }) => {
@@ -243,7 +243,7 @@ test("Items and the billing details as issued — a rename leaves an old invoice
   await page.goto(companyPath(CY, `/company/billing/${INVOICE.cyberdynePlanChange}`));
   const items = page.getByRole("region", { name: "Items" });
   await expect(items.locator(".company-item-row")).toHaveText(["Business planNet $35.81 · VAT $7.52$43.33", "Total$43.33"]);
-  await expect(items.locator(".company-items-fx")).toHaveText(/^Converted at 1 EUR = 1\.0832 USD, from Mock FX desk on [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d\.$/);
+  await expect(items.locator(".company-items-fx")).toHaveText(/^Converted at 1 EUR = 1\.0832 USD, from Mock FX desk on [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\.$/);
   await page.goto(companyPath(CY, `/company/billing/${INVOICE.cyberdyneInitial}`));
   await expect(page.getByRole("region", { name: "Items" }).locator(".company-item-row")).toHaveText([
     "Team plan€15.00",
@@ -338,7 +338,9 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
   await expect(bankValue(page, "Reference").locator(".company-bank-value")).toHaveText("TASKA-TSK-2026-01009");
   await expect(bank(page).locator(".company-bank-note")).toContainText(
-    /If it arrives after [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d, it’s refunded and Taska issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d\./,
+    // The creation deadline is 30 days out, so from December on it carries the next year (`formatDeadline`);
+    // the 7-day due date does from about Dec 25. Every date in this spec allows for one.
+    /If it arrives after [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d, it’s refunded and Taska issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\./,
   );
   await expect(page.getByRole("button", { name: "Download PDF of invoice TSK-2026-01009" })).toBeVisible();
 

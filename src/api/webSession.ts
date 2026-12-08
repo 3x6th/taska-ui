@@ -431,11 +431,14 @@ export interface B2bTransport {
   createTenantPersonalToken(bearer: string | null, body: TenantPersonalTokenBody, idempotencyKey: string): Promise<unknown>;
 
   /**
-   * `POST /auth/tenant-oauth-consents` `{clientId, tenantId, scopes,
-   * authorizationRequestId, approved}`, in that order, with that company's
-   * WEB_TENANT and the caller's `Idempotency-Key` — 201 `OAuthConsentResult`
-   * (TAS-544). Answers the body and the response's `X-Request-Id` (`null` when
-   * there was none), so a 201 that fails the answer check still names itself.
+   * `POST /auth/tenant-oauth-consents` `{tenantId, authorizationRequestId}`, in
+   * that order and nothing else — the gateway's `TenantOAuthConsentRequestDto`
+   * is `additionalProperties: false` with those two fields at develop
+   * `51aeb232` (TAS-556, B1): the server takes the client and the scopes from
+   * the authorization request itself — with that company's WEB_TENANT and the
+   * caller's `Idempotency-Key` — 201 `TenantOAuthConsentResultDto` (TAS-544).
+   * Answers the body and the response's `X-Request-Id` (`null` when there was
+   * none), so a 201 that fails the answer check still names itself.
    */
   approveTenantOAuthGrant(
     bearer: string | null,
@@ -444,13 +447,14 @@ export interface B2bTransport {
   ): Promise<{ body: unknown; requestId: string | null }>;
 }
 
-/** `OAuthConsentRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
+/**
+ * `TenantOAuthConsentRequestDto` as the session layer hands it to a transport:
+ * exactly these two fields, in the contract's order (develop `51aeb232`,
+ * TAS-556) — any other key is refused 400 by the gateway.
+ */
 export interface TenantOAuthConsentBody {
-  clientId: string;
   tenantId: string;
-  scopes: readonly ["read"] | readonly ["read", "write"];
   authorizationRequestId: string;
-  approved: true;
 }
 
 /** `PersonalTokenRequest` as the session layer hands it to a transport: built field by field, in the blueprint's order. */
@@ -1835,13 +1839,7 @@ export class WebSessionClient {
   ): Promise<ApprovedOAuthGrant> {
     const origin = oauthOrigin();
     if (origin === null) throw new TenancyUnavailableError("approveTenantOAuthGrant");
-    const body: TenantOAuthConsentBody = {
-      clientId: input.clientId,
-      tenantId,
-      scopes: [...input.scopes] as TenantOAuthConsentBody["scopes"],
-      authorizationRequestId: input.authorizationRequestId,
-      approved: true,
-    };
+    const body: TenantOAuthConsentBody = { tenantId, authorizationRequestId: input.authorizationRequestId };
     const { body: answer, requestId } = await this.inCompany(tenantId, (bearer) =>
       this.transport.approveTenantOAuthGrant(bearer, body, idempotencyKey),
     );

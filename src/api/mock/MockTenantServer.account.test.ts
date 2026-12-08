@@ -49,7 +49,7 @@ async function signedIn(api: TaskaApi, email = "anna@example.com", password = "m
 }
 
 describe("the five routes are routed and keep their own keys (F6)", () => {
-  it("each is the session layer's, and the server's record is untouched by them (v15 since TAS-516's merge train)", async () => {
+  it("each is the session layer's, and the server's record is untouched by them (v16 since TAS-556)", async () => {
     for (const name of [
       "requestPasswordRecovery",
       "completePasswordRecovery",
@@ -60,7 +60,7 @@ describe("the five routes are routed and keep their own keys (F6)", () => {
     ] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v15");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v16");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
     expect(MOCK_MAILBOX_KEY).toBe("taska.mockMailbox.v1");
   });
@@ -144,6 +144,26 @@ describe("password recovery (requestPasswordRecovery, completePasswordRecovery)"
     const lost = await caught(api.completePasswordRecovery(token, PASSWORD, "key-2"));
     expect(apiErrorFacts(lost).status).toBeNull();
     await expect(api.completePasswordRecovery(token, PASSWORD, "key-2")).resolves.toBeUndefined();
+  });
+});
+
+describe("the passwordUnset hook (TAS-556, DESIGN.md §4.42 «Пароля нет»)", () => {
+  it("absent, the profile leaves passwordSet out; true, GET and PATCH /users/me say false — until the link sets a password", async () => {
+    const { local, open } = browser();
+    const api = open();
+    await signedIn(api);
+    expect(await api.getCurrentUser()).not.toHaveProperty("passwordSet");
+
+    hooks(local, { passwordUnset: true });
+    await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "anna@example.com", passwordSet: false });
+    await expect(api.updateMyDisplayName("Anna Petrova")).resolves.toMatchObject({ displayName: "Anna Petrova", passwordSet: false });
+
+    // The recovery link sets the first password: from then on the profile says there is one.
+    await api.requestPasswordRecovery("anna@example.com", "key-1");
+    await api.completePasswordRecovery(tokenOf(mailbox(local)[0]), PASSWORD, "key-2");
+    const fresh = open();
+    await signedIn(fresh, "anna@example.com", PASSWORD);
+    await expect(fresh.getCurrentUser()).resolves.toMatchObject({ passwordSet: true });
   });
 });
 

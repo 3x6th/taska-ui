@@ -6,7 +6,8 @@ import { ANNA, B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signI
  * «сборка B2B», §4.45) against the third e2e server: a token issued for the
  * tab's company and named in another tab (AC1), a FREE company's refusal with
  * Revoke still there (AC2), the lost answer's replay, the value gone with the
- * dialog (AC4), the app-wide Disconnect, and `/account` from the picker.
+ * dialog (AC4), Disconnect of one company's connection (TAS-556, K6 closed at
+ * develop `51aeb232`), and `/account` from the picker.
  *
  * On the mock by default Northwind and Globex are FREE, so they refuse a new
  * token (`FREE_PERSONAL_API_TOKENS` off); Initech is paid — and paused, which
@@ -115,7 +116,7 @@ test("an answer that never came: the fields lock, Create token again replays the
   await expect(list.getByRole("listitem").filter({ hasText: "Replayed runner" })).toHaveCount(1);
 });
 
-test("Disconnect on an app connected in two companies names both and takes both rows (app-wide)", async ({ page }) => {
+test("Disconnect on an app connected in two companies ends the pressed company's connection alone (TAS-556)", async ({ page }) => {
   await signedIn(page);
   await page.goto(companyPath(COMPANY.northwind, "/settings/connected-apps"));
   const list = page.getByRole("list", { name: "Your connected apps" });
@@ -124,16 +125,25 @@ test("Disconnect on an app connected in two companies names both and takes both 
   // The B2B server has the authorization server's origin (TAS-544): the steps, the company chosen on the way.
   const guide = page.getByRole("region", { name: "Connect an AI app" });
   await expect(guide.getByText("Choose Connect, sign in to Taska, choose a company and allow access.")).toBeVisible();
-  await list.getByRole("button", { name: "Disconnect Claude from every company" }).first().click();
+  await list.getByRole("button", { name: "Disconnect Claude from Northwind" }).click();
   await expect(
-    page.getByText(
-      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Initech and Northwind. It will need your permission to connect again.",
-    ),
+    page.getByText("Disconnect Claude from Northwind? Its access there stops at once, and it will need your permission to connect again."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Disconnect app" }).click();
-  await expect(list.getByRole("listitem")).toHaveCount(1);
-  await expect(list.getByRole("listitem")).toContainText("ChatGPT");
-  await expect(page.getByRole("button", { name: "Disconnect ChatGPT" })).toBeFocused();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem").filter({ hasText: "Company: Initech" })).toContainText("Claude");
+  await expect(list.getByRole("listitem").filter({ hasText: "Company: Northwind" })).toHaveCount(0);
+  // No row after the pressed one: the last one before it.
+  await expect(list.getByRole("button", { name: "Disconnect Claude from Initech" })).toBeFocused();
+  // The answer, not only the optimistic removal, before the reload.
+  await expect(page.locator(".visually-hidden[role=status]").filter({ hasText: "Claude was disconnected" })).toHaveText(
+    "Claude was disconnected from Northwind.",
+  );
+  // The server's word, in another load: Initech's connection is still there.
+  await page.reload();
+  const again = page.getByRole("list", { name: "Your connected apps" });
+  await expect(again.getByRole("listitem")).toHaveCount(2);
+  await expect(again.getByRole("button", { name: "Disconnect Claude from Initech" })).toBeVisible();
 });
 
 test("/account from the picker: every token and app outside every company, revoke there, and back to the picker", async ({ page }) => {

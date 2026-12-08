@@ -61,6 +61,15 @@ export function useCompanyName(companyId: string | null): string | null {
 }
 
 /**
+ * The name of the company the tab is addressed to — what §4.35's refusal
+ * phrase names (`refusalWords`, TAS-556) — or `null` outside one, and always in
+ * today's build.
+ */
+export function useAddressedCompanyName(): string | null {
+  return useCompanyName(useCompanyAddress()?.companyId ?? null);
+}
+
+/**
  * The tab's company's state marker (TAS-512, DESIGN.md §4.34): «blocked»,
  * «paused» or «read-only», or `null`. From what the tab already holds — the
  * company as last read (`["tenant", id]`, never fetched here) or its row of

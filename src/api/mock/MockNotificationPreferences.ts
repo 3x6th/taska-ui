@@ -3,20 +3,36 @@ import type { NotificationPreferences, NotificationPreferencesPatch, TelegramLin
 const LINK_TTL = 10 * 60 * 1000;
 const failure = (code: string, message: string) => Object.assign(new Error(message), { code });
 
+/** The three channels the native profile can turn off (develop `51aeb232`). */
+export type MockNotificationChannel = "IN_APP" | "EMAIL" | "TELEGRAM";
+
 /**
  * In-memory current-user fixture. Nothing contacts Telegram or fabricates a
  * /start on a timer. Tests supply the external event explicitly through the
  * store's receiveStart/stop fixture methods; neither is part of TaskaApi.
+ *
+ * Two profiles (TAS-556): the classic one — today's build — answers
+ * `inAppEnabled: true` and none of the three `*Available`, and refuses
+ * `inAppEnabled` in a PATCH; the native one (`native`, set by the companies
+ * build's server for each company's store) keeps `inAppEnabled` per row and
+ * answers each channel's availability — `true` unless `channelsOff` names it.
  */
 export class MockNotificationPreferences {
   private readonly preferences = new Map<string, NotificationPreferences>();
   private readonly links = new Map<string, Omit<TelegramLink, "preferences">>();
   available = true;
+  native = false;
+  /** The native profile's channels Taska has turned off for now — the `notificationChannelsOff` hook. */
+  channelsOff: ReadonlySet<MockNotificationChannel> = new Set();
 
   get(user: User): NotificationPreferences {
     let row = this.preferences.get(user.id);
     if (!row) {
       row = {
+        inAppEnabled: true,
+        inAppAvailable: null,
+        emailAvailable: null,
+        telegramNotificationsAvailable: null,
         emailEnabled: true,
         telegramEnabled: false,
         email: user.email,
@@ -36,14 +52,22 @@ export class MockNotificationPreferences {
     row.email = user.email;
     // With the integration off, a saved binding is reported as UNAVAILABLE.
     const telegramStatus = !this.available && row.telegramStatus === "CONNECTED" ? "UNAVAILABLE" : row.telegramStatus;
-    return structuredClone({ ...row, telegramAvailable: this.available, telegramStatus });
+    const profile = this.native
+      ? {
+          inAppEnabled: row.inAppEnabled,
+          inAppAvailable: !this.channelsOff.has("IN_APP"),
+          emailAvailable: !this.channelsOff.has("EMAIL"),
+          telegramNotificationsAvailable: !this.channelsOff.has("TELEGRAM"),
+        }
+      : { inAppEnabled: true, inAppAvailable: null, emailAvailable: null, telegramNotificationsAvailable: null };
+    return structuredClone({ ...row, ...profile, telegramAvailable: this.available, telegramStatus });
   }
 
   update(user: User, input: NotificationPreferencesPatch): NotificationPreferences {
     const entries = Object.entries(input);
-    const invalid = entries.some(
-      ([key, value]) => !["emailEnabled", "telegramEnabled"].includes(key) || typeof value !== "boolean",
-    );
+    // `inAppEnabled` is the native profile's only: classic refuses it explicitly.
+    const fields = this.native ? ["inAppEnabled", "emailEnabled", "telegramEnabled"] : ["emailEnabled", "telegramEnabled"];
+    const invalid = entries.some(([key, value]) => !fields.includes(key) || typeof value !== "boolean");
     if (!entries.length || invalid) {
       throw failure("INVALID_ARGUMENT", "Provide emailEnabled or telegramEnabled as a boolean");
     }

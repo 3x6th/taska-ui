@@ -129,7 +129,7 @@ test.describe("the reset by an emailed link (AC: recovery never says whether an 
     await expect(page.getByLabel("New password")).toHaveAccessibleDescription("Enter a new password.");
     await page.getByLabel("New password").fill("short");
     await page.getByRole("button", { name: "Set new password" }).click();
-    await expect(page.getByRole("alert")).toHaveText("The new password must be 12 to 128 characters.");
+    await expect(page.getByRole("alert")).toHaveText("The new password must be 8 to 128 characters.");
     await expect(page.getByLabel("New password")).toHaveAttribute("aria-invalid", "true");
 
     // Nothing but the form in flight between the press and `/login`, through the 204 and the sign-out (B1).

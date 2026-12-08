@@ -1,14 +1,19 @@
 # Vendored B2B target contract — a blueprint, not a served API.
 # Source: https://github.com/VladislavYurin/taska-backend/blob/develop/docs/b2b/contracts/b2b-openapi.yaml
-# Backend commit: a049941233b0ffb9895ecf2a2b8d44951db50214 (develop, 2026-11-18)
-# Fetched: 2026-11-20
+# Backend commit: 51aeb23251ac11daf88c835e600c2ed9cc74238b (develop, 2026-12-08)
+# Fetched: 2026-12-08
 #
-# Seven operations of this file are on the gateway at that commit and are in
-# its openapi.yml: listTenants, getTenant, renameTenant, pauseTenant,
-# resumeTenant, setPlatformBlock and getTenantCapabilities. For those the
+# Twenty-three operations of this file are on the gateway at that commit and
+# are in its openapi.yml: listTenants, getTenant, renameTenant, pauseTenant,
+# resumeTenant, setPlatformBlock, getTenantCapabilities, createTenant,
+# getTenantOperation, createTenantSession, refreshWebSession,
+# revokeTenantSession, listTenantMembers, transferTenantOwnership,
+# listBillingPlans, getSubscription, getEntitlement, getProjectTaskQuota,
+# createTenantPersonalToken, approveTenantOAuthGrant, requestPasswordRecovery,
+# completePasswordRecovery and deleteProjectIrreversibly. For those the
 # gateway's version is the truth and this one is history. Everything else here
 # is the normative target the backend's B2B implementation tickets (TAS-306 and
-# on) build against, and the frontend's TAS-500…517 build against it on the
+# on) build against, and the frontend's TAS-500…544 build against it on the
 # mock until each route lands. See docs/contract/b2b/README.md.
 #
 openapi: 3.0.3
@@ -25,6 +30,8 @@ paths:
   /api/v1/tenants:
     post:
       operationId: createTenant
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:create. PAID создаётся асинхронно; FREE требует configured identity/HMAC/purpose providers и без них отвечает 503 без записи компании.
       summary: createTenant
       tags:
       - Tenant
@@ -217,6 +224,8 @@ paths:
   /api/v1/tenants/{tenantId}/cancel-creation:
     post:
       operationId: cancelTenantCreation
+      x-tas-536-ready-contract: >-
+        Собственник с текущей WEB_GLOBAL (tenants:create) или WEB_TENANT (write), подтверждение и If-Match. Административный обход владельца этим REST не добавляется.
       summary: cancelTenantCreation
       tags:
       - Tenant
@@ -426,6 +435,8 @@ paths:
   /api/v1/tenants/{tenantId}/members:
     get:
       operationId: listTenantMembers
+      x-tas-536-ready-contract: >-
+        Текущее tenant membership и read: WEB_TENANT/USER_PAT/USER_OAUTH. Global admin без tenant credential этим REST не поддерживается.
       summary: listTenantMembers
       tags:
       - Tenant
@@ -466,6 +477,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}/role:
     patch:
       operationId: setTenantMemberRole
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match. Защита владельца и последнего администратора остаётся у tenant-service; global admin bypass не добавляется.
       summary: setTenantMemberRole
       tags:
       - Tenant
@@ -525,6 +538,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}/state:
     patch:
       operationId: setTenantMemberState
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match; global admin bypass не добавляется.
       summary: setTenantMemberState
       tags:
       - Tenant
@@ -584,6 +599,8 @@ paths:
   /api/v1/tenants/{tenantId}/members/{userId}:
     delete:
       operationId: removeTenantMember
+      x-tas-536-ready-contract: >-
+        Текущий TENANT_ADMIN в выбранной компании, write, If-Match; защищённый владелец не исключается; global admin bypass не добавляется.
       summary: removeTenantMember
       tags:
       - Tenant
@@ -637,6 +654,8 @@ paths:
   /api/v1/tenants/{tenantId}/leave:
     post:
       operationId: leaveTenant
+      x-tas-536-ready-contract: >-
+        Текущий участник выходит только сам с write и confirmed=true; If-Match не требуется. Владелец сначала передаёт владение.
       summary: leaveTenant
       tags:
       - Tenant
@@ -685,6 +704,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations:
     get:
       operationId: listTenantInvitations
+      x-tas-536-deferred-to: TAS-335
       summary: listTenantInvitations
       tags:
       - Tenant
@@ -723,6 +743,7 @@ paths:
       - $ref: '#/components/parameters/Limit'
     post:
       operationId: createTenantInvitation
+      x-tas-536-deferred-to: TAS-335
       summary: createTenantInvitation
       tags:
       - Tenant
@@ -771,6 +792,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations/{invitationId}/resend:
     post:
       operationId: resendTenantInvitation
+      x-tas-536-deferred-to: TAS-339
       summary: resendTenantInvitation
       tags:
       - Tenant
@@ -819,6 +841,7 @@ paths:
   /api/v1/tenants/{tenantId}/invitations/{invitationId}:
     delete:
       operationId: revokeTenantInvitation
+      x-tas-536-deferred-to: TAS-339
       summary: revokeTenantInvitation
       tags:
       - Tenant
@@ -868,6 +891,7 @@ paths:
   /api/v1/tenant-invitations/preview:
     post:
       operationId: previewTenantInvitation
+      x-tas-536-deferred-to: TAS-336
       summary: previewTenantInvitation
       tags:
       - Tenant
@@ -909,6 +933,7 @@ paths:
   /api/v1/tenant-invitations/accept:
     post:
       operationId: acceptTenantInvitation
+      x-tas-536-deferred-to: TAS-336
       summary: acceptTenantInvitation
       tags:
       - Tenant
@@ -950,6 +975,8 @@ paths:
   /api/v1/tenants/{tenantId}/quotas:
     get:
       operationId: getTenantQuotas
+      x-tas-536-ready-contract: >-
+        Текущее tenant membership и read. Только SEAT, PROJECT, STORAGE_BYTES; projectId и lifetime project quotas в агрегат не публикуются.
       summary: getTenantQuotas
       tags:
       - Tenant
@@ -1027,6 +1054,8 @@ paths:
   /api/v1/tenants/{tenantId}/operations/{operationId}:
     get:
       operationId: getTenantOperation
+      x-tas-536-ready-contract: >-
+        Tenant provisioning читает исходный actor с WEB_GLOBAL/WEB_TENANT. PROJECT_DELETE сохраняет project ACL, tenant PAT/OAuth и отдельную current admin/MFA проверку для WEB_GLOBAL; global роль сама по себе не даёт tenant authority.
       summary: getTenantOperation
       tags:
       - Tenant
@@ -1312,6 +1341,7 @@ paths:
   /api/v1/auth/web-sessions:
     post:
       operationId: startWebSession
+      x-tas-536-deferred-to: TAS-328
       summary: startWebSession
       tags:
       - Account
@@ -1353,6 +1383,8 @@ paths:
   /api/v1/auth/web-sessions/refresh:
     post:
       operationId: refreshWebSession
+      x-tas-536-ready-contract: >-
+        Публичный маршрут с refresh credential и Idempotency-Key; access token не требуется.
       summary: refreshWebSession
       tags:
       - Account
@@ -1482,6 +1514,8 @@ paths:
   /api/v1/auth/tenant-sessions:
     post:
       operationId: createTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; выбранная компания проверяется auth/tenant primary.
       summary: createTenantSession
       tags:
       - Account
@@ -1524,6 +1558,8 @@ paths:
   /api/v1/auth/tenant-sessions/{sessionId}:
     delete:
       operationId: revokeTenantSession
+      x-tas-536-ready-contract: >-
+        Текущий WEB_GLOBAL, tenants:select; разрешён отзыв только собственной tenant-сессии.
       summary: revokeTenantSession
       tags:
       - Account
@@ -1562,6 +1598,7 @@ paths:
   /api/v1/auth/password-recovery:
     post:
       operationId: requestPasswordRecovery
+      x-runtime-implemented-by: TAS-327
       summary: requestPasswordRecovery
       tags:
       - Account
@@ -1603,6 +1640,7 @@ paths:
   /api/v1/auth/password-recovery/complete:
     post:
       operationId: completePasswordRecovery
+      x-runtime-implemented-by: TAS-327
       summary: completePasswordRecovery
       tags:
       - Account
@@ -1874,9 +1912,13 @@ paths:
     post:
       operationId: createTenantPersonalToken
       summary: createTenantPersonalToken
+      description: >-
+        WEB_TENANT same-company issuance. Token metadata and revoke use the existing
+        GET /api/v1/users/me/access-tokens and DELETE /api/v1/users/me/access-tokens/{tokenId}.
+        Idempotency-Key is a canonical lowercase UUID; write includes read in the returned metadata.
       tags:
       - Account
-      x-policy: WEB_ACCOUNT
+      x-policy: WEB_TENANT
       x-implementation-tas:
       - TAS-463
       responses:
@@ -1916,11 +1958,16 @@ paths:
     post:
       operationId: approveTenantOAuthGrant
       summary: approveTenantOAuthGrant
+      description: >-
+        TAS-543: accepts only tenantId and authorizationRequestId. Account/client/scopes are checked
+        against the pending OAuth request before approval. ACCOUNT_MISMATCH is403 without consuming
+        the request; an expired/used request is409 INVALID_STATE; authority outage is503.
       tags:
       - Account
-      x-policy: WEB_ACCOUNT
+      x-policy: WEB_TENANT
       x-implementation-tas:
       - TAS-498
+      - TAS-543
       responses:
         '201':
           description: Success
@@ -1957,6 +2004,8 @@ paths:
   /api/v1/billing/plans:
     get:
       operationId: listBillingPlans
+      x-tas-536-ready-contract: >-
+        Публичный каталог опубликованных тарифов без tenant/account данных; служебный read с purpose billing.
       summary: listBillingPlans
       tags:
       - Billing
@@ -2673,6 +2722,8 @@ paths:
   /api/v1/tenants/{tenantId}/billing/entitlement:
     get:
       operationId: getEntitlement
+      x-tas-536-ready-contract: >-
+        Текущий tenant-bound credential, read и активное membership по tenant primary. Финансовые документы сохраняют отдельные owner/admin правила; entitlement не даёт финансовых прав.
       summary: getEntitlement
       tags:
       - Billing
@@ -3725,6 +3776,8 @@ paths:
   /api/v1/tenants/{tenantId}/projects/{projectId}/task-quota:
     get:
       operationId: getProjectTaskQuota
+      x-tas-536-ready-contract: >-
+        Текущая выбранная компания, read и current project ACL. Владелец данных — issue-service; чужой проект не раскрывается.
       summary: getProjectTaskQuota
       tags:
       - Tenant
@@ -3938,8 +3991,57 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AssignUnmatchedWireReceiptRequest'
+  /api/v1/tenants/{tenantId}/projects/{projectId}/deletion:
+    post:
+      tags: [Project Deletion]
+      operationId: deleteProjectIrreversibly
+      x-pat-scope: write
+      summary: Подтвердить безвозвратное удаление проекта
+      description: Отдельная операция PROJECT_DELETE. Содержимое закрывается для новых изменений; квоты освобождаются после подтверждённой очистки владельцев. Архивирование прежним DELETE не изменяется. Повтор actor-bound ключа возвращает ту же операцию; другой ключ для удаляемого проекта получает 409. JSON подтверждения ограничен 16 KiB; превышение даёт 400 VALIDATION_FAILED без создания операции.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+        - name: If-Match
+          in: header
+          description: Сильная quoted decimal версия проекта; отсутствие даёт 428, stale версия — 412.
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectDeletionConfirmationDto'
+      responses:
+        '202':
+          description: Принятая или повторная операция удаления
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400': { description: Некорректный запрос }
+        '401': { description: Требуется аутентификация }
+        '403': { description: Недостаточно прав или capability }
+        '404': { description: Проект недоступен }
+        '409': { description: Конфликт ключа или проект уже удаляется }
+        '412': { description: Устаревшая версия }
+        '422': { description: Требуется подтверждение ключа проекта }
+        '428': { description: Отсутствует If-Match }
+        '503': { description: Primary authority временно недоступна }
+
 components:
   schemas:
+    ProjectDeletionConfirmationDto:
+      type: object
+      additionalProperties: false
+      required: [confirmed, confirmedProjectKey]
+      properties:
+        confirmed: { type: boolean }
+        confirmedProjectKey: { type: string, minLength: 1, maxLength: 64 }
+
     ErrorCode:
       type: string
       enum:
@@ -3974,6 +4076,7 @@ components:
       - DEPENDENCY_UNAVAILABLE
       - POLICY_NOT_CONFIGURED
       - VALIDATION_FAILED
+      - ACCOUNT_MISMATCH
     RestrictionCode:
       type: string
       enum:
@@ -4007,6 +4110,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        details:
+          type: object
+          additionalProperties: {type: string}
+          description: Безопасные параметры отказа (maxLifetimeDays, limit, disabledFlags).
         type:
           type: string
           minLength: 1
@@ -4428,7 +4535,7 @@ components:
         displayName:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 128
         email:
           type: string
           format: email
@@ -4649,7 +4756,7 @@ components:
         displayName:
           type: string
           minLength: 1
-          maxLength: 120
+          maxLength: 128
         password:
           type: string
           minLength: 12
@@ -4991,8 +5098,9 @@ components:
           maxLength: 512
         newPassword:
           type: string
-          minLength: 12
+          minLength: 8
           maxLength: 128
+          description: Общая configurable PasswordValidator policy; default upper/digit/special, максимум72 UTF-8 bytes BCrypt.
       required:
       - token
       - newPassword
@@ -5004,10 +5112,12 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+          description: Общая configurable PasswordValidator policy; default upper/digit/special, максимум72 UTF-8 bytes BCrypt.
         newPassword:
           type: string
-          minLength: 12
+          minLength: 8
           maxLength: 128
+          description: Общая configurable PasswordValidator policy; default upper/digit/special, максимум72 UTF-8 bytes BCrypt.
       required:
       - currentPassword
       - newPassword
@@ -5229,6 +5339,7 @@ components:
           minLength: 1
           maxLength: 100
         scopes:
+          description: write включает read; сервис сохраняет и возвращает канонический набор read,write.
           type: array
           items:
             type: string
@@ -5277,6 +5388,12 @@ components:
         expiresAt:
           type: string
           format: date-time
+        tokenPrefix:
+          type: string
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
         revoked:
           type: boolean
       required:
@@ -5488,35 +5605,17 @@ components:
       type: object
       additionalProperties: false
       properties:
-        clientId:
-          type: string
-          minLength: 1
-          maxLength: 300
         tenantId:
           type: string
           format: uuid
-        scopes:
-          type: array
-          items:
-            type: string
-            enum:
-            - read
-            - write
-          maxItems: 2
-          minItems: 1
-          uniqueItems: true
         authorizationRequestId:
           type: string
           minLength: 1
           maxLength: 256
-        approved:
-          type: boolean
+          pattern: '^[A-Za-z0-9_.~=-]{1,256}$'
       required:
-      - clientId
       - tenantId
-      - scopes
       - authorizationRequestId
-      - approved
     OAuthConsentResult:
       type: object
       additionalProperties: false
@@ -5704,12 +5803,49 @@ components:
           - DISABLED
           - CONSENTED
           - SUSPENDED
+        announcedTerms:
+          $ref: '#/components/schemas/PlanTermsNotice'
+        currentTerms:
+          $ref: '#/components/schemas/PlanVersion'
       required:
       - tenantId
       - planVersionId
       - version
       - renewalCancelled
       - autopayState
+    PlanTermsNotice:
+      type: object
+      additionalProperties: false
+      description: Next mandatory catalog change. A missing effectiveAt means durable inbox or paid anchor is still pending.
+      properties:
+        source: {type: string, enum: [CATALOG_NOTICE], description: Catalog warning; voluntary changes use scheduled fields.}
+        id:
+          type: string
+          format: uuid
+        plan:
+          $ref: '#/components/schemas/PlanVersion'
+        state:
+          type: string
+          enum:
+          - PENDING_INBOX
+          - NOTICE_CREATED
+        warningSeconds:
+          type: integer
+          format: int64
+          minimum: 86400
+          maximum: 31536000
+        inboxCreatedAt:
+          type: string
+          format: date-time
+        effectiveAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - plan
+      - state
+      - warningSeconds
+
     SubscriptionPeriod:
       type: object
       additionalProperties: false
@@ -7067,6 +7203,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        disabledFlags:
+          type: array
+          items: {type: string}
+          description: Disabled flag keys explaining pat.create CAPABILITY_DISABLED.
         action:
           type: string
           minLength: 1
