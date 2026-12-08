@@ -69,7 +69,13 @@ import {
   LEGACY_TENANCY,
 } from "../TaskaApi";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
-import type { AccountDeletionOperation, DeleteAccountOptions, DeletionPrerequisites } from "../accountDeletion";
+import type {
+  AccountDeletionChallenge,
+  AccountDeletionOperation,
+  DeleteAccountOptions,
+  DeletionChannelName,
+  DeletionPrerequisites,
+} from "../accountDeletion";
 import { attachmentRefusal, attachmentRefusalKind } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
@@ -1755,6 +1761,10 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("requestAccountEmailChange").requestAccountEmailChange(newEmail, currentPassword, idempotencyKey);
   }
 
+  async resendAccountEmailChange(challengeId: string, idempotencyKey: string): Promise<EmailChangeChallenge> {
+    return this.companies("resendAccountEmailChange").resendAccountEmailChange(challengeId, idempotencyKey);
+  }
+
   async confirmAccountEmailChange(challengeId: string, code: string, idempotencyKey: string): Promise<void> {
     return this.companies("confirmAccountEmailChange").confirmAccountEmailChange(challengeId, code, idempotencyKey);
   }
@@ -1773,8 +1783,8 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getAccountDeletionPrerequisites").getAccountDeletionPrerequisites();
   }
 
-  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
-    return this.companies("createAccountDeletionChallenge").createAccountDeletionChallenge(idempotencyKey);
+  async createAccountDeletionChallenge(channel: DeletionChannelName, idempotencyKey: string): Promise<AccountDeletionChallenge> {
+    return this.companies("createAccountDeletionChallenge").createAccountDeletionChallenge(channel, idempotencyKey);
   }
 
   async deleteAccount(
@@ -2058,6 +2068,11 @@ export class RestTaskaApi implements TaskaApi {
           },
           bearer,
         ),
+      // TAS-559: no body and no `Content-Type` — the gateway refuses any body,
+      // `{}` included, 400 on `body`; one `Idempotency-Key`, as the invitation's
+      // resend sends it.
+      resendAccountEmailChange: (bearer, challengeId, idempotencyKey) =>
+        send(`/account/email-changes/${this.segment(challengeId)}/resend`, { method: "POST", headers: key(idempotencyKey) }, bearer),
       confirmAccountEmailChange: async (bearer, body, idempotencyKey) => {
         await send(
           "/account/email-changes/confirm",

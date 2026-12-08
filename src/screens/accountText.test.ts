@@ -1,14 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import {
+  CODE_NOT_RIGHT_TEXT,
+  RESEND_UNREADABLE_TEXT,
+  VIOLATION_SENTENCES,
   answered,
   backLabel,
+  codeResentStatus,
+  codeResentText,
   codeSentText,
+  companiesCountText,
+  deletionCodeTargetText,
   isDeadCode,
   isDeadLink,
+  isEmailInUse,
+  isOperatorRequired,
+  isWholeCode,
   normalizeCode,
+  ownedResolution,
   recoveryLead,
   recoverySentText,
+  resendOutcomeUnknown,
+  tooManyWaitSeconds,
   violatedFields,
   violationLines,
 } from "./accountText";
@@ -50,25 +63,41 @@ describe("the dead link and the dead code", () => {
   });
 });
 
-describe("the violations' lines (B6)", () => {
-  it("one alone: the server's words as they came, and the field it names", () => {
-    const error = problem(400, "VALIDATION_FAILED", [{ field: "currentPassword", code: "MISMATCH", message: "The current password is not correct." }]);
-    expect(violationLines(error, FIELDS)).toEqual([{ field: "currentPassword", text: "The current password is not correct." }]);
+describe("the violations' lines (B6; DESIGN.md §4.55 R3)", () => {
+  it("one alone: the client's own sentence for its field — never the gateway's «Invalid value» — and the field it names", () => {
+    const error = problem(400, "VALIDATION_FAILED", [{ field: "currentPassword", code: "INVALID_VALUE", message: "Invalid value" }]);
+    expect(violationLines(error, FIELDS)).toEqual([{ field: "currentPassword", text: "That password isn’t right." }]);
     expect([...violatedFields(error, FIELDS)]).toEqual(["currentPassword"]);
   });
 
-  it("several: in the form's order, each of the form's prefixed with its label; a field it does not have unmarked, last", () => {
+  it("the map: one sentence per field, the sentence naming it — no «Label:» prefix", () => {
+    expect(VIOLATION_SENTENCES).toEqual({
+      newEmail: "Enter a valid email address.",
+      email: "Enter a valid email address.",
+      currentPassword: "That password isn’t right.",
+      newPassword: "That password doesn’t meet the rule under New password.",
+      code: "That code isn’t right.",
+    });
+  });
+
+  it("several: in the form's order, one line per field; any field outside the form or the map is one general line, unmarked, last", () => {
     const error = problem(400, "VALIDATION_FAILED", [
       { field: "body", code: "X", message: "Something about the body." },
       { field: "newPassword", code: "INVALID", message: "Too short." },
       { field: "currentPassword", code: "INVALID", message: "Too long." },
+      { field: "currentPassword", code: "INVALID", message: "Again." },
+      { field: "code", code: "INVALID", message: "Not this form's." },
     ]);
     expect(violationLines(error, FIELDS)).toEqual([
-      { field: "currentPassword", text: "Current password: Too long." },
-      { field: "newPassword", text: "New password: Too short." },
-      { field: null, text: "Something about the body." },
+      { field: "currentPassword", text: "That password isn’t right." },
+      { field: "newPassword", text: "That password doesn’t meet the rule under New password." },
+      { field: null, text: null },
     ]);
     expect([...violatedFields(error, FIELDS)].sort()).toEqual(["currentPassword", "newPassword"]);
+    // A field the form has but the map does not name is the general line too.
+    expect(violationLines(problem(400, "VALIDATION_FAILED", [{ field: "token", code: "X", message: "m" }]), [{ name: "token", label: "Token" }])).toEqual([
+      { field: null, text: null },
+    ]);
   });
 
   it("none for anything but a 400 — and never from the server's words", () => {
@@ -85,7 +114,8 @@ describe("the code step's sentence and the code as sent", () => {
     expect(codeSentText({ delivery: "EMAIL", maskedDestination: "a•••@example.com", expiresAt: at(13, 10) }, now)).toBe(
       "We sent a code to a•••@example.com. It works until 13:10.",
     );
-    expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: "@an•••", expiresAt: null }, now)).toBe("We sent a code to @an••• in Telegram.");
+    // TELEGRAM's mask — the server's Russian literal — is never printed (TAS-559 guard 3.4).
+    expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: "Telegram (привязан)", expiresAt: null }, now)).toBe("We sent a code to your Telegram.");
     expect(codeSentText({ delivery: "EMAIL", maskedDestination: null, expiresAt: null }, now)).toBe("We sent a code by email.");
     expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: null, expiresAt: null }, now)).toBe("We sent a code to your Telegram.");
     expect(codeSentText({ delivery: "PIGEON", maskedDestination: null, expiresAt: null }, now)).toBe("We sent you a code.");
@@ -96,10 +126,72 @@ describe("the code step's sentence and the code as sent", () => {
     expect(normalizeCode(" 1234 5678 ")).toBe("12345678");
     expect(normalizeCode("1234-5678")).toBe("12345678");
     expect(normalizeCode("1234 5678–−")).toBe("12345678");
-    // No truncation, no other digits converted, nothing refused: the server's 400 decides.
+    // No truncation, no other digits converted: `isWholeCode` decides what may be sent.
     expect(normalizeCode("123456789")).toBe("123456789");
     expect(normalizeCode("١٢٣٤٥٦٧٨")).toBe("١٢٣٤٥٦٧٨");
     expect(normalizeCode("12ab")).toBe("12ab");
+  });
+
+  it("only eight ASCII digits, once normalized, may be sent; anything else is R3's sentence on Code (H1b)", () => {
+    expect(isWholeCode(normalizeCode(" 1234-5678 "))).toBe(true);
+    for (const typed of ["", "1234567", "123456789", "١٢٣٤٥٦٧٨", "1234567a", "12345678\n9"]) expect(isWholeCode(normalizeCode(typed)), typed).toBe(false);
+    expect(CODE_NOT_RIGHT_TEXT).toBe("That code isn’t right.");
+    expect(VIOLATION_SENTENCES.code).toBe(CODE_NOT_RIGHT_TEXT);
+  });
+});
+
+describe("the email change at 270ac16d (DESIGN.md §4.55 A)", () => {
+  const now = new Date(2026, 10, 11, 13, 0);
+
+  it("a new code: the sentence with the challenge's unchanged deadline, and the status without it", () => {
+    const challenge = { maskedDestination: "n***@example.com", expiresAt: new Date(2026, 10, 11, 13, 10).toISOString() };
+    expect(codeResentText(challenge, now)).toBe("We sent a new code to n***@example.com. It works until 13:10.");
+    expect(codeResentStatus(challenge)).toBe("We sent a new code to n***@example.com.");
+    expect(codeResentText({ maskedDestination: null, expiresAt: null }, now)).toBe("We sent a new code by email.");
+  });
+
+  it("the wait after a 429: Retry-After, else details.retryAfterSeconds, else the minute", () => {
+    expect(tooManyWaitSeconds(Object.assign(problem(429, "RATE_LIMITED"), { retryAfterSeconds: 42 }))).toBe(42);
+    expect(tooManyWaitSeconds(Object.assign(problem(429, "RATE_LIMITED"), { details: { retryAfterSeconds: "30" } }))).toBe(30);
+    expect(tooManyWaitSeconds(Object.assign(problem(429, "RATE_LIMITED"), { details: { retryAfterSeconds: "soon" } }))).toBe(60);
+    expect(tooManyWaitSeconds(problem(429, "RATE_LIMITED"))).toBe(60);
+  });
+
+  it("Send a new code's unknown outcome: no status, a 408 or any 5xx; an unreadable 201 and every other status were answered (N1)", () => {
+    for (const status of [null, 408, 500, 503, 504]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(true);
+    for (const status of [400, 403, 404, 409, 422, 429]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(false);
+    expect(resendOutcomeUnknown(new MalformedAnswerError())).toBe(false);
+    expect(RESEND_UNREADABLE_TEXT).toBe("Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.");
+  });
+
+  it("EMAIL_IN_USE is a 409 and OPERATOR_REQUIRED a 403 — by status and code both", () => {
+    expect(isEmailInUse(problem(409, "EMAIL_IN_USE"))).toBe(true);
+    expect(isEmailInUse(problem(409, "INVALID_STATE"))).toBe(false);
+    expect(isEmailInUse(problem(400, "EMAIL_IN_USE"))).toBe(false);
+    expect(isOperatorRequired(problem(403, "OPERATOR_REQUIRED"))).toBe(true);
+    expect(isOperatorRequired(problem(403, "SESSION_REQUIRED"))).toBe(false);
+  });
+});
+
+describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
+  it("an owned company's way out: the first known resolution in the table's order, with its place or none", () => {
+    expect(ownedResolution(["DELETE", "TRANSFER"])).toEqual({ text: "Transfer ownership in Company\u00a0›\u00a0General.", to: "/company/general" });
+    expect(ownedResolution(["CANCEL_CREATION"])).toEqual({ text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" });
+    expect(ownedResolution(["WAIT_FOR_DELETION"])).toEqual({ text: "It’s being deleted. Check again once it’s gone.", to: null });
+    expect(ownedResolution(["DELETE"])).toEqual({
+      text: "It has to be deleted, and this version of Taska can’t delete companies yet.",
+      to: null,
+    });
+    expect(ownedResolution([])).toEqual({ text: null, to: "/company/general" });
+    expect(ownedResolution(["SOMETHING_NEW"])).toEqual({ text: null, to: "/company/general" });
+  });
+
+  it("where the code goes with one channel, never Telegram's mask; a count with nobody named", () => {
+    expect(deletionCodeTargetText({ channel: "EMAIL", maskedDestination: "d***@example.com" })).toBe("We’ll send a code to d***@example.com.");
+    expect(deletionCodeTargetText({ channel: "EMAIL", maskedDestination: null })).toBe("We’ll send a code to your email.");
+    expect(deletionCodeTargetText({ channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" })).toBe("We’ll send a code to your Telegram.");
+    expect(companiesCountText("1")).toBe("1 company");
+    expect(companiesCountText("1000000000000000000")).toBe("1000000000000000000 companies");
   });
 });
 

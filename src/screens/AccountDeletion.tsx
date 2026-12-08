@@ -1,34 +1,34 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router-dom";
-import type { ConfirmationChallengeView } from "../api/accountCredentials";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import {
   DeletionUnconfirmedError,
   deletionVerdict,
   isUnknownAnswer,
   leavesDeletionUnknown,
+  type AccountDeletionChallenge,
   type AccountDeletionOperation,
   type DeletionBlockers,
+  type DeletionChannelName,
   type DeletionVerdict,
+  type OfferedChannel,
+  type OwnedTenant,
 } from "../api/accountDeletion";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
-import type { Tenant } from "../api/tenants";
 import { AddressLink } from "../components/CompanyRouter";
 import { ErrorNote } from "../components/ErrorNote";
-import { useCompanies } from "../hooks/useCompanies";
 import { useMutation } from "../hooks/useMutation";
 import { usePressKeys } from "../hooks/usePressKeys";
 import { accountDeletionLost, accountDeletionOpen, sendAccountDeletion } from "../lib/accountDeletion";
 import { COMPANIES_ROUTE, companyRoute } from "../lib/companies";
-import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import {
   ACCOUNT_CHANGED_TEXT,
   ACCOUNT_DELETION_LOST_TEXT,
   ACCOUNT_NOT_DELETED_NOT_READY_TEXT,
   ACCOUNT_NOT_DELETED_TEXT,
   CODE_HINT,
+  CODE_NOT_RIGHT_TEXT,
   DEAD_CODE_TEXT,
   DELETION_ACKNOWLEDGEMENT,
   DELETION_ACKNOWLEDGEMENT_MISSING,
@@ -39,9 +39,13 @@ import {
   DELETION_CODE_LOST_TEXT,
   DELETION_CODE_NOT_SENT_TEXT,
   DELETION_CODE_UNREADABLE_TEXT,
+  DELETION_CHANNEL_LEGEND,
+  DELETION_CHANNEL_TITLES,
   DELETION_CONSEQUENCES,
   DELETION_DATA_LINES,
   DELETION_DATA_TITLE,
+  DELETION_DELETING_TEXT,
+  DELETION_NO_CHANNEL_TEXT,
   DELETION_NOT_ACCEPTED_TEXT,
   DELETION_NOT_READY_TEXT,
   DELETION_READ_FAILED_TEXT,
@@ -49,23 +53,25 @@ import {
   DELETION_REFUSED_TEXT,
   LAST_ADMIN_GROUP_TEXT,
   LAST_ADMIN_GROUP_TITLE,
-  OWNED_GROUP_RULE,
   OWNED_GROUP_TEXT,
   OWNED_GROUP_TITLE,
+  TELEGRAM_CODE_HINT,
   UNNAMED_COMPANY,
   answered,
   codeSentText,
+  companiesCountText,
   deletionCodeTargetText,
   failedOperationDetail,
   isDeadCode,
   isInvalidState,
   isMembershipChange,
   isPolicyNotConfigured,
+  isWholeCode,
   isTooMany,
   moreCompaniesText,
   normalizeCode,
+  ownedResolution,
   tooManyText,
-  unnamedCompaniesText,
   violationLines,
   type FormField,
 } from "./accountText";
@@ -79,12 +85,13 @@ import {
  * full-width action and the ghosts in the card), Cancel (a ghost link to the
  * companies on the page) and `Esc` (nothing on the page).
  *
- * The flow: one read of the prerequisites on arrival (R3, R4), with the
- * companies' names from the account client's list in parallel (api-contract-
- * guard N1) → blocked, not ready, refused, or the consequences and «Send code»
- * (R6, R7) → the code step: the code, the acknowledgement and «Delete account»
- * (R8, R9) → `/account-deleted`, which `App` opens when the outcome is held
- * (R11, R12). Nothing is optimistic; nothing is remembered once the body goes.
+ * The flow: one read of the prerequisites on arrival (R3, R4) — the
+ * companies' names come in it (DESIGN.md §4.55 R7) → already being deleted,
+ * not ready, blocked, refused, no channel, or the consequences, the channel
+ * and «Send code» (§4.55 R6, R10) → the code step: the code, the
+ * acknowledgement and «Delete account» (R8, R9) → `/account-deleted`, which
+ * `App` opens when the outcome is held (R11, R12). Nothing is optimistic;
+ * nothing is remembered once the body goes.
  */
 
 export type AccountDeletionVariant = "panel" | "page";
@@ -128,8 +135,6 @@ export function AccountDeletion({
   onPending?: (pending: boolean) => void;
 }) {
   const page = variant === "page";
-  const companies = useCompanies();
-  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const [check, setCheck] = useState<Check>({ kind: "loading" });
   /** «Check again» / «Try again» is out: the content stays and the button is in flight (R4e, R5). */
   const [rereading, setRereading] = useState<"again" | "retry" | null>(null);
@@ -137,10 +142,16 @@ export function AccountDeletion({
   const [underNote, setUnderNote] = useState(false);
   const [readKey, setReadKey] = useState(0);
   const [step, setStep] = useState<"check" | "code" | "dead">("check");
-  const [challenge, setChallenge] = useState<{ value: ConfirmationChallengeView; sentence: string } | null>(null);
+  /** The code's challenge, the sentence drawn from it, and the channel it went by (§4.55 R11). */
+  const [challenge, setChallenge] = useState<{ value: AccountDeletionChallenge; sentence: string; channel: DeletionChannelName } | null>(
+    null,
+  );
+  /** The channel chosen (§4.55 R10): Email first; kept by Start over and by a re-read that still offers it. */
+  const [channel, setChannel] = useState<DeletionChannelName>("EMAIL");
   const [code, setCode] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
-  const [missing, setMissing] = useState<"code" | "ack" | null>(null);
+  /** What the press found missing: no code, a code that is not eight digits (H1b), or no tick. */
+  const [missing, setMissing] = useState<"code" | "codeFormat" | "ack" | null>(null);
   const [note, setNote] = useState<TopNote | null>(null);
   /** After a 202, or an outcome this tab cannot confirm: in flight until `App` navigates (R9). */
   const [finishing, setFinishing] = useState(false);
@@ -287,13 +298,15 @@ export function AccountDeletion({
   };
 
   const send = useMutation({
-    mutationFn: (key: string) => taskaApi.createAccountDeletionChallenge(key),
+    mutationFn: (input: { channel: DeletionChannelName; key: string }) => taskaApi.createAccountDeletionChallenge(input.channel, input.key),
     gcTime: 0,
     retry: false,
-    onSuccess: (answer) => {
+    onSuccess: (answer, input) => {
       sendKeys.answered();
       send.reset();
-      setChallenge({ value: answer, sentence: codeSentText(answer) });
+      // The channel asked for stands in for a `delivery` the answer left out — so Telegram's mask is never printed (guard 3.4).
+      const delivered = { ...answer, delivery: answer.delivery ?? input.channel };
+      setChallenge({ value: answer, sentence: codeSentText(delivered), channel: input.channel });
       setCode("");
       setAcknowledged(false);
       setMissing(null);
@@ -391,10 +404,22 @@ export function AccountDeletion({
     onCancel?.();
   };
 
+  const verdict = check.kind === "answered" ? check.verdict : null;
+  const offered: readonly OfferedChannel[] = verdict?.kind === "allowed" ? verdict.channels : [];
+  /** The chosen channel among those the read offers — the first when it no longer offers the one chosen. */
+  const chosen = offered.find((item) => item.channel === channel) ?? offered[0] ?? null;
+
   const sendCode = () => {
-    if (pending) return;
+    if (pending || chosen === null) return;
     setNote(null);
-    send.mutate(sendKeys.take({ channel: "EMAIL" }));
+    send.mutate({ channel: chosen.channel, key: sendKeys.take({ channel: chosen.channel }) });
+  };
+
+  /** Another channel: a new intent, so a new key (§4.55 R10). Refused while a write is out. */
+  const choose = (next: DeletionChannelName) => {
+    if (pending || next === channel) return;
+    setChannel(next);
+    sendKeys.drop();
   };
 
   const deleteAccount = () => {
@@ -402,6 +427,13 @@ export function AccountDeletion({
     const value = normalizeCode(code);
     if (value === "") {
       setMissing("code");
+      moveFocus("code");
+      return;
+    }
+    // Not eight digits: refused here, with no request (§4.55 R3, H1b) — the
+    // server's 400 on the form would end a lost press's unknown outcome.
+    if (!isWholeCode(value)) {
+      setMissing("codeFormat");
       moveFocus("code");
       return;
     }
@@ -449,24 +481,15 @@ export function AccountDeletion({
 
   /* ---------------------------------------------------------------- parts */
 
-  const verdict = check.kind === "answered" ? check.verdict : null;
-  const namesPending = verdict?.kind === "blocked" && companies.isPending;
-  const loading = check.kind === "loading" || underNote || namesPending;
+  const loading = check.kind === "loading" || underNote;
 
-  const statusText =
-    loading
-      ? DELETION_CHECKING_TEXT
-      : check.kind === "failed"
-        ? readFailedText(check.error)
-        : verdict === null
-          ? ""
-          : verdict.kind === "not-ready"
-            ? DELETION_NOT_READY_TEXT
-            : verdict.kind === "blocked"
-              ? DELETION_BLOCKED_TEXT
-              : verdict.kind === "refused"
-                ? DELETION_REFUSED_TEXT
-                : DELETION_ALLOWED_STATUS;
+  const statusText = loading
+    ? DELETION_CHECKING_TEXT
+    : check.kind === "failed"
+      ? readFailedText(check.error)
+      : verdict === null
+        ? ""
+        : verdictStatus(verdict);
 
   const back = page ? (
     <BackToCompanies pending={pending} />
@@ -549,6 +572,14 @@ export function AccountDeletion({
     );
   } else if (verdict === null) {
     content = null;
+  } else if (verdict.kind === "deleting" || verdict.kind === "no-channel") {
+    // §4.55 R6 (1), R10: nothing to do here — the panel's Cancel, the page's way back.
+    content = (
+      <>
+        <p className="deletion-lead">{verdict.kind === "deleting" ? DELETION_DELETING_TEXT : DELETION_NO_CHANNEL_TEXT}</p>
+        {page ? back : <div className="settings-account-actions">{cancelButton}</div>}
+      </>
+    );
   } else if (verdict.kind === "not-ready") {
     content = (
       <>
@@ -563,25 +594,25 @@ export function AccountDeletion({
           <>
             <p className="deletion-lead">{DELETION_BLOCKED_TEXT}</p>
             {verdict.owned.count !== "0" ? (
-              <BlockerGroup
-                companies={companies.data ?? null}
-                group={verdict.owned}
-                linkTo="/settings/company"
-                rule={OWNED_GROUP_RULE}
-                text={OWNED_GROUP_TEXT}
-                textId={ids.owned}
-                title={OWNED_GROUP_TITLE}
-              />
+              <BlockerGroup group={verdict.owned} text={OWNED_GROUP_TEXT} textId={ids.owned} title={OWNED_GROUP_TITLE}>
+                {(company) => <OwnedRow company={company} key={company.id} />}
+              </BlockerGroup>
             ) : null}
             {verdict.lastAdmin.count !== "0" ? (
-              <BlockerGroup
-                companies={companies.data ?? null}
-                group={verdict.lastAdmin}
-                linkTo="/settings/members"
-                text={LAST_ADMIN_GROUP_TEXT}
-                textId={ids.lastAdmin}
-                title={LAST_ADMIN_GROUP_TITLE}
-              />
+              <BlockerGroup group={verdict.lastAdmin} text={LAST_ADMIN_GROUP_TEXT} textId={ids.lastAdmin} title={LAST_ADMIN_GROUP_TITLE}>
+                {(company) => (
+                  <li key={company.id}>
+                    <AddressLink
+                      aria-describedby={ids.lastAdmin}
+                      className="admin-note-link deletion-company-link"
+                      path={companyRoute(company.id, "/company/members")}
+                      title={companyName(company)}
+                    >
+                      {companyName(company)}
+                    </AddressLink>
+                  </li>
+                )}
+              </BlockerGroup>
             ) : null}
           </>
         ) : (
@@ -649,14 +680,14 @@ export function AccountDeletion({
             <label htmlFor={ids.code}>Code</label>
             <input
               aria-describedby={[ids.sent, ids.codeHint, marked ? ids.codeLine : null].filter(Boolean).join(" ")}
-              aria-invalid={missing === "code" || marked || undefined}
+              aria-invalid={missing === "code" || missing === "codeFormat" || marked || undefined}
               autoComplete="one-time-code"
               className="settings-account-code"
               id={ids.code}
               inputMode="numeric"
               onChange={(event) => {
                 setCode(event.target.value);
-                if (missing === "code") setMissing(null);
+                if (missing === "code" || missing === "codeFormat") setMissing(null);
                 deleteKeys.drop();
               }}
               readOnly={pending}
@@ -666,7 +697,13 @@ export function AccountDeletion({
               value={code}
             />
             <p className="auth-field-hint" id={ids.codeHint}>
-              {missing === "code" ? "Enter the code." : CODE_HINT}
+              {missing === "code"
+                ? "Enter the code."
+                : missing === "codeFormat"
+                  ? CODE_NOT_RIGHT_TEXT
+                  : (challenge.value.delivery ?? challenge.channel) === "TELEGRAM"
+                  ? TELEGRAM_CODE_HINT
+                  : CODE_HINT}
             </p>
           </div>
           <div className="deletion-ack-field">
@@ -733,7 +770,11 @@ export function AccountDeletion({
       content = (
         <>
           {consequences}
-          <p className="deletion-lead">{deletionCodeTargetText(me.data?.email ?? null)}</p>
+          {offered.length > 1 && chosen !== null ? (
+            <ChannelChoice chosen={chosen.channel} offered={offered} onChoose={choose} pending={pending} />
+          ) : chosen !== null ? (
+            <p className="deletion-lead">{deletionCodeTargetText(chosen)}</p>
+          ) : null}
           {actions(
             <button aria-disabled={pending || undefined} className={actionClass} onClick={sendCode} ref={sendRef} type="button">
               Send code
@@ -790,39 +831,49 @@ export function DeletionDataLines({ titled = true }: { titled?: boolean }) {
   );
 }
 
+/** The read's state as the status region says it (R2; §4.55 R6). */
+function verdictStatus(verdict: DeletionVerdict): string {
+  switch (verdict.kind) {
+    case "deleting":
+      return DELETION_DELETING_TEXT;
+    case "not-ready":
+      return DELETION_NOT_READY_TEXT;
+    case "blocked":
+      return DELETION_BLOCKED_TEXT;
+    case "refused":
+      return DELETION_REFUSED_TEXT;
+    case "no-channel":
+      return DELETION_NO_CHANNEL_TEXT;
+    case "allowed":
+      return DELETION_ALLOWED_STATUS;
+  }
+}
+
+/** A company's name as a row draws it: the server's, or «Unnamed company» for `''`. */
+const companyName = (company: { name: string }) => (company.name.trim() === "" ? UNNAMED_COMPANY : company.name);
+
 /**
- * One blocked group (R5): its title and the server's count, the instruction,
- * the companies the list could name — sorted by name, at most ten, each a link
- * to where it is fixed — and the rest as «and {n} more». No claim about a
- * single company's plan: the owned group's rule is said of all of them.
+ * One blocked group (R5; §4.55 R7): its title and the server's count, the
+ * instruction, the companies the read named — sorted by name, then id, at
+ * most ten, each drawn by `children` — and the rest as «and {n} more». A count
+ * above zero with nobody named is one row that is not a link: «{n} companies».
  */
-function BlockerGroup({
+function BlockerGroup<Row extends { id: string; name: string }>({
   title,
   text,
   textId,
-  rule,
   group,
-  companies,
-  linkTo,
+  children,
 }: {
   title: string;
   text: string;
   textId: string;
-  rule?: string;
-  group: DeletionBlockers;
-  companies: readonly Tenant[] | null;
-  linkTo: "/settings/company" | "/settings/members";
+  group: DeletionBlockers<Row>;
+  children: (company: Row) => ReactNode;
 }) {
-  const named =
-    companies === null
-      ? []
-      : group.ids
-          .map((id) => {
-            const tenant = companies.find((item) => item.id === id);
-            return tenant ? { id, name: tenant.name ?? UNNAMED_COMPANY } : null;
-          })
-          .filter((item): item is { id: string; name: string } => item !== null)
-          .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+  const named = [...group.rows].sort(
+    (a, b) => companyName(a).localeCompare(companyName(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
   const shown = named.slice(0, GROUP_ROWS);
   const rest = BigInt(group.count) - BigInt(shown.length);
   return (
@@ -835,27 +886,99 @@ function BlockerGroup({
       </p>
       <ul className="deletion-companies">
         {shown.length === 0 ? (
-          <li className="deletion-more">{unnamedCompaniesText(group.count)}</li>
+          <li className="deletion-more">{companiesCountText(group.count)}</li>
         ) : (
           <>
-            {shown.map((company) => (
-              <li key={company.id}>
-                <AddressLink
-                  aria-describedby={textId}
-                  className="admin-note-link deletion-company-link"
-                  path={companyRoute(company.id, linkTo)}
-                  title={company.name}
-                >
-                  {company.name}
-                </AddressLink>
-              </li>
-            ))}
+            {shown.map((company) => children(company))}
             {rest > 0n ? <li className="deletion-more">{moreCompaniesText(rest.toString())}</li> : null}
           </>
         )}
       </ul>
-      {rule ? <p className="deletion-group-rule">{rule}</p> : null}
     </section>
+  );
+}
+
+/**
+ * A company the account owns (§4.55 R8): its name, and on a second line the
+ * way out its first known resolution names. With a place to do it the whole
+ * row is one link — to Company › General, or to the company's projects where
+ * its creation is cancelled; without one it is plain text.
+ */
+function OwnedRow({ company }: { company: OwnedTenant }) {
+  const { text, to } = ownedResolution(company.resolutions);
+  const name = companyName(company);
+  const lines = (
+    <>
+      <span className="deletion-owned-name" title={name}>
+        {name}
+      </span>
+      {text !== null ? <span className="deletion-owned-guidance">{text}</span> : null}
+    </>
+  );
+  return (
+    <li className="deletion-owned">
+      {to !== null ? (
+        <AddressLink className="deletion-owned-link" path={companyRoute(company.id, to)}>
+          {lines}
+        </AddressLink>
+      ) : (
+        lines
+      )}
+    </li>
+  );
+}
+
+/**
+ * Where the code goes, when the read offers two channels (§4.55 R10): a radio
+ * group, Email first with its mask, Telegram with none — the server's mask for
+ * it is never printed. In flight the radios refuse a click and the arrows,
+ * keep their Tab stop and are not dimmed (§4.51).
+ */
+function ChannelChoice({
+  offered,
+  chosen,
+  pending,
+  onChoose,
+}: {
+  offered: readonly OfferedChannel[];
+  chosen: DeletionChannelName;
+  pending: boolean;
+  onChoose: (channel: DeletionChannelName) => void;
+}) {
+  const base = useId();
+  return (
+    <fieldset className={`token-access deletion-channels${pending ? " is-busy" : ""}`}>
+      <legend>{DELETION_CHANNEL_LEGEND}</legend>
+      <div className="token-access-options">
+        {offered.map((option) => {
+          const described = option.channel === "EMAIL" && option.maskedDestination !== null;
+          return (
+            <label className="token-access-option" key={option.channel}>
+              <input
+                aria-describedby={described ? `${base}-${option.channel}-description` : undefined}
+                aria-disabled={pending || undefined}
+                aria-labelledby={`${base}-${option.channel}-title`}
+                checked={chosen === option.channel}
+                name={`${base}-channel`}
+                onChange={() => onChoose(option.channel)}
+                type="radio"
+                value={option.channel}
+              />
+              <span className="token-access-text">
+                <span className="token-access-title" id={`${base}-${option.channel}-title`}>
+                  {DELETION_CHANNEL_TITLES[option.channel]}
+                </span>
+                {described ? (
+                  <span className="token-access-description deletion-channel-mask" id={`${base}-${option.channel}-description`}>
+                    {option.maskedDestination}
+                  </span>
+                ) : null}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
@@ -880,7 +1003,8 @@ function SendRefusal({ error }: { error: unknown }) {
   let sentence: ReactNode;
   let words: string | null = null;
   if (error instanceof MalformedAnswerError) sentence = DELETION_CODE_UNREADABLE_TEXT;
-  else if (lines.length > 0) sentence = lines.map((line, index) => <span className="error-note-line" key={index}>{line.text}</span>);
+  // A violation of a field Send code has none of (`channel`): the sentence alone, no words (§4.55 R3).
+  else if (lines.length > 0) sentence = DELETION_CODE_NOT_SENT_TEXT;
   else if (isTooMany(error)) sentence = tooManyText(error);
   else if (isUnknownAnswer(error)) {
     // None, 408 or 5xx (build NB1): the code may or may not have gone; with an answer, its words and id.
@@ -919,7 +1043,8 @@ function DeleteRefusal({ error, unknown, lineId }: { error: unknown; unknown: bo
       <ErrorNote live="alert" ref={ref} requestId={requestId}>
         {lines.map((line, index) => (
           <span className="error-note-line" id={index === first ? lineId : undefined} key={index}>
-            {line.text}
+            {/* A field outside the step (`confirmed`, `challengeId`): the sentence, no words (§4.55 R3). */}
+            {line.text ?? ACCOUNT_NOT_DELETED_TEXT}
           </span>
         ))}
       </ErrorNote>

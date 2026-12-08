@@ -3,7 +3,7 @@ import { MemoryStorage } from "../../test/memoryStorage";
 import { DeletionUnconfirmedError } from "../accountDeletion";
 import { WorkspaceClosedError, apiErrorFacts, refusalCode, refusalViolations } from "../errors";
 import type { TaskaApi } from "../TaskaApi";
-import { createLocalLockManager } from "../webSession";
+import { WebSessionClient, createLocalLockManager } from "../webSession";
 import { MOCK_ACCOUNT_IDS } from "./MockTaskaApi";
 import {
   MOCK_ACCOUNTS_KEY,
@@ -21,9 +21,11 @@ import { MockTaskaStore } from "./MockTaskaApi";
 
 /*
  * The companies mock's account deletion (TAS-508, api-contract-guard §4, B5,
- * N3): who is blocked, the purpose-bound code, the checks in their order, and
- * what the 202 takes — every one of them the mock's answer where the
- * blueprint is silent (docs/ai/API-DIVERGENCE.md «TAS-508»).
+ * N3; TAS-559 guard 3.8 at develop `270ac16d`): who is blocked and how they
+ * get out, the channels, the purpose-bound code, the checks in their order,
+ * the replay keyed on the bearer, and what the 202 takes — every one of them
+ * the mock's answer where the gateway is not run (docs/ai/API-DIVERGENCE.md
+ * «TAS-508», «TAS-559»).
  */
 
 const DANA = MOCK_COMPANIES_ACCOUNTS.dana;
@@ -57,25 +59,32 @@ async function signedIn(api: TaskaApi, email: string) {
   return api;
 }
 
+/** A minute and a second on the lifecycle clock, so another challenge is not 429 (TAS-559). */
+let ahead = 0;
+const minuteLater = (local: MemoryStorage) => {
+  ahead += 61_000;
+  hooks(local, { clockOffsetMs: ahead });
+};
+
 /** Dana's code, sent and read from the stand-in inbox. */
-async function deletionCode(api: TaskaApi, local: MemoryStorage) {
-  const challenge = await api.createAccountDeletionChallenge(key());
+async function deletionCode(api: TaskaApi, local: MemoryStorage, channel: "EMAIL" | "TELEGRAM" = "EMAIL") {
+  const challenge = await api.createAccountDeletionChallenge(channel, key());
   const mail = lastCode(local, "ACCOUNT_DELETION_CODE");
   return { challenge, code: mail?.code ?? "" };
 }
 
 describe("the three routes", () => {
-  it("are the session layer's, and the server's record is v16 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts, v14 for TAS-514's bank receipts and refunds, v15 for TAS-516's payment facts, paid periods and disputes, v16 for TAS-556's announced terms and two-field approvals", () => {
+  it("are the session layer's, and the server's record is v17 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts, v14 for TAS-514's bank receipts and refunds, v15 for TAS-516's payment facts, paid periods and disputes, v16 for TAS-556's announced terms and two-field approvals, v17 for TAS-559's sessions' assurance", () => {
     for (const name of ["getAccountDeletionPrerequisites", "createAccountDeletionChallenge", "deleteAccount"] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v16");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v17");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
   });
 });
 
-describe("the prerequisites (§4: owners in any lifecycle but DELETED, the only active admin)", () => {
-  it("Anna owns Northwind and is its only active admin — both lists, one company twice; Umbrella's suspension blocks nothing", async () => {
+describe("the prerequisites (TAS-559 guard 3.8a: owners in any lifecycle but DELETED and OWNER_CANCELLED, the only active admin)", () => {
+  it("Anna owns Northwind and is its only active admin — both lists, one company twice, named, with its ways out and the channel", async () => {
     const { open } = browser();
     const api = await signedIn(open(), "anna@example.com");
     expect(await api.getAccountDeletionPrerequisites()).toEqual({
@@ -86,18 +95,38 @@ describe("the prerequisites (§4: owners in any lifecycle but DELETED, the only 
       ownedTenantCount: "1",
       lastAdminTenantCount: "1",
       hasMore: false,
+      reason: "OWNER_MEMBERSHIP_PROTECTED",
+      channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+      ownedTenants: [{ id: ids.northwind, name: "Northwind", lifecycle: "ACTIVE", resolutions: ["TRANSFER", "DELETE"] }],
+      lastAdminTenants: [{ id: ids.northwind, name: "Northwind" }],
     });
   });
 
-  it("Tom: owned in every lifecycle but DELETED (closed and cancelled included); last admin where Priya is not a second", async () => {
+  it("Tom: owned in id order, Wayne's cancelled creation no longer counted; each company's way out by its lifecycle", async () => {
     const { open } = browser();
     const api = await signedIn(open(), "tom@example.com");
     const answer = await api.getAccountDeletionPrerequisites();
-    // TAS-514's Cyberdyne Systems (created 40 days before the seed) is Tom's too, with Priya its second admin — and so
-    // is TAS-516's Soylent Corp (created a day before its previous paid month, so before Cyberdyne), Priya its second admin.
-    expect(answer.ownedTenantIds).toEqual([ids.umbrella, ids.massive, ids.soylent, ids.cyberdyne, ids.stark, ids.wayne]);
-    expect(answer.lastAdminTenantIds).toEqual([ids.massive, ids.stark, ids.wayne]);
-    expect([answer.ownedTenantCount, answer.lastAdminTenantCount, answer.allowed]).toEqual(["6", "3", false]);
+    // TAS-514's Cyberdyne Systems and TAS-516's Soylent Corp are Tom's too, Priya their second admin.
+    expect(answer.ownedTenantIds).toEqual([ids.umbrella, ids.massive, ids.stark, ids.cyberdyne, ids.soylent]);
+    expect(answer.lastAdminTenantIds).toEqual([ids.massive, ids.stark]);
+    expect([answer.ownedTenantCount, answer.lastAdminTenantCount, answer.allowed, answer.reason]).toEqual([
+      "5",
+      "2",
+      false,
+      "OWNER_MEMBERSHIP_PROTECTED",
+    ]);
+    expect(answer.ownedTenants.map((tenant) => tenant.id)).toEqual(answer.ownedTenantIds);
+    for (const tenant of answer.ownedTenants) {
+      const expected =
+        tenant.lifecycle === "DELETING"
+          ? ["WAIT_FOR_DELETION"]
+          : tenant.lifecycle === "PROVISIONING" || tenant.lifecycle === "AWAITING_PAYMENT" || tenant.lifecycle === "AUTO_CLOSED"
+            ? ["CANCEL_CREATION"]
+            : ["TRANSFER", "DELETE"];
+      expect(tenant.resolutions, `${tenant.name} ${tenant.lifecycle}`).toEqual(expected);
+    }
+    // Stark awaits its first payment: its creation is what is cancelled.
+    expect(answer.ownedTenants.find((tenant) => tenant.id === ids.stark)?.resolutions).toEqual(["CANCEL_CREATION"]);
   });
 
   it("Sofia's deleted Vandelay does not count; Nina, in no company, and Dana, a plain member, may delete", async () => {
@@ -110,22 +139,52 @@ describe("the prerequisites (§4: owners in any lifecycle but DELETED, the only 
     }
   });
 
-  it("the hooks: not provisioned — policyReady and allowed false; not allowed — with nothing to name (A157)", async () => {
+  it("the hooks: not provisioned — policyReady and allowed false; already being deleted — ACCOUNT_DELETING, nothing counted", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), "nina@example.com");
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: false, ownedTenantCount: "0" });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: false, ownedTenantCount: "0", reason: null });
     hooks(local, { accountDeletionAllowed: false });
-    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: true, ownedTenantCount: "0" });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({
+      allowed: false,
+      policyReady: true,
+      ownedTenantCount: "0",
+      reason: "ACCOUNT_DELETING",
+    });
+    // An owner under way: nothing counted, nothing named.
+    const anna = await signedIn(open(), "anna@example.com");
+    expect(await anna.getAccountDeletionPrerequisites()).toMatchObject({
+      ownedTenantCount: "0",
+      lastAdminTenantCount: "0",
+      ownedTenantIds: [],
+      ownedTenants: [],
+      lastAdminTenants: [],
+      reason: "ACCOUNT_DELETING",
+    });
+    hooks(local, { accountDeletionAllowed: false, accountDeletionReason: "INVALID_STATE" });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, reason: "INVALID_STATE" });
+  });
+
+  it("the channels: EMAIL by default; TELEGRAM with the server's literal mask under the hook; none at all", async () => {
+    const { local, open } = browser();
+    const api = await signedIn(open(), "nina@example.com");
+    expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([{ channel: "EMAIL", maskedDestination: "n***@example.com" }]);
+    hooks(local, { accountDeletionChannels: ["TELEGRAM", "EMAIL"] });
+    expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([
+      { channel: "EMAIL", maskedDestination: "n***@example.com" },
+      { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+    ]);
+    hooks(local, { accountDeletionChannels: [] });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: true, channels: [] });
   });
 });
 
-describe("the challenge (B5b, A152)", () => {
+describe("the challenge (B5b; TAS-559 guard 3.8b)", () => {
   it("a DELETE_ACCOUNT challenge to the account's own address; the code in the inbox, only its digest in the record", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
     const { challenge, code } = await deletionCode(api, local);
-    expect(challenge).toMatchObject({ delivery: "EMAIL", maskedDestination: "d•••@example.com" });
+    expect(challenge).toMatchObject({ delivery: "EMAIL", maskedDestination: "d***@example.com" });
     expect(lastCode(local, "ACCOUNT_DELETION_CODE")).toMatchObject({ to: DANA.email, challengeId: challenge.challengeId });
     expect(code).toMatch(/^[0-9]{8}$/);
     expect(local.getItem(MOCK_ACCOUNTS_KEY)).not.toContain(code);
@@ -134,11 +193,40 @@ describe("the challenge (B5b, A152)", () => {
   it("an owner is 409 OWNER_MEMBERSHIP_PROTECTED first, a last admin 409 LAST_ADMIN, the unprovisioned 503 — never INVALID_STATE", async () => {
     const { local, open } = browser();
     const anna = await signedIn(open(), "anna@example.com");
-    expect(facts(await caught(anna.createAccountDeletionChallenge(key())))).toEqual({ status: 409, code: "OWNER_MEMBERSHIP_PROTECTED" });
+    expect(facts(await caught(anna.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 409, code: "OWNER_MEMBERSHIP_PROTECTED" });
     const nina = await signedIn(open(), "nina@example.com");
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(facts(await caught(nina.createAccountDeletionChallenge(key())))).toEqual({ status: 503, code: "POLICY_NOT_CONFIGURED" });
+    expect(facts(await caught(nina.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    hooks(local, { accountDeletionAllowed: false });
+    expect(facts(await caught(nina.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 409, code: "INVALID_STATE" });
     expect(mailbox(local)).toEqual([]);
+  });
+
+  it("TELEGRAM when linked: its own delivery, the literal mask, the code in the inbox marked as Telegram's", async () => {
+    const { local, open } = browser();
+    const api = await signedIn(open(), DANA.email);
+    hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
+    const { challenge, code } = await deletionCode(api, local, "TELEGRAM");
+    expect(challenge).toMatchObject({ delivery: "TELEGRAM", maskedDestination: "Telegram (привязан)" });
+    expect(lastCode(local, "ACCOUNT_DELETION_CODE")).toMatchObject({ channel: "TELEGRAM", challengeId: challenge.challengeId });
+    await expect(api.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
+  });
+
+  it("another within 60 s of the last is 429 with the wait; the same key for another channel is 409 IDEMPOTENCY_CONFLICT", async () => {
+    const { local, open } = browser();
+    const api = await signedIn(open(), DANA.email);
+    hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
+    const press = key();
+    const first = await api.createAccountDeletionChallenge("EMAIL", press);
+    // The same press again is its answer, not a second challenge.
+    await expect(api.createAccountDeletionChallenge("EMAIL", press)).resolves.toEqual(first);
+    expect(facts(await caught(api.createAccountDeletionChallenge("TELEGRAM", press)))).toEqual({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    const early = await caught(api.createAccountDeletionChallenge("EMAIL", key()));
+    expect(facts(early)).toEqual({ status: 429, code: "RATE_LIMITED" });
+    expect(apiErrorFacts(early).details).toEqual({ retryAfterSeconds: "60" });
+    hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], clockOffsetMs: 61_000 });
+    await expect(api.createAccountDeletionChallenge("EMAIL", key())).resolves.toMatchObject({ delivery: "EMAIL" });
+    expect(mailbox(local).filter((entry) => entry.kind === "ACCOUNT_DELETION_CODE")).toHaveLength(2);
   });
 
   it("TELEGRAM is 409 INVALID_STATE always; a channel outside the enum is a violation on `channel`", async () => {
@@ -160,7 +248,7 @@ describe("purpose isolation (B5e: «чужой purpose код не удаляе�
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
     const deletion = await deletionCode(api, local);
-    const change = await api.requestAccountEmailChange("dana.new@example.com", null, key());
+    const change = await api.requestAccountEmailChange("dana.new@example.com", "mock-accepts-anything", key());
     const changeCode = lastCode(local, "EMAIL_CHANGE_CODE")?.code ?? "";
 
     // The other purpose's challenge is unknown to each confirm.
@@ -170,6 +258,7 @@ describe("purpose isolation (B5e: «чужой purpose код не удаляе�
       code: "RESOURCE_NOT_FOUND",
     });
     // The email change did not close the deletion's challenge; a new deletion challenge closes the old one, not the email's.
+    minuteLater(local);
     const second = await deletionCode(api, local);
     expect(facts(await caught(api.deleteAccount(deletion.challenge.challengeId, deletion.code, key())))).toEqual({
       status: 404,
@@ -177,13 +266,13 @@ describe("purpose isolation (B5e: «чужой purpose код не удаляе�
     });
     await api.confirmAccountEmailChange(change.challengeId, changeCode, key());
     await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "dana.new@example.com" });
-    await expect(api.deleteAccount(second.challenge.challengeId, second.code, key())).resolves.toMatchObject({ state: "PENDING" });
+    await expect(api.deleteAccount(second.challenge.challengeId, second.code, key())).resolves.toMatchObject({ state: "RUNNING" });
   });
 
   it("a challenge stored before TAS-508 carries no purpose and is an email change's", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
-    await api.requestAccountEmailChange("dana.old@example.com", null, key());
+    await api.requestAccountEmailChange("dana.old@example.com", "mock-accepts-anything", key());
     const change = lastCode(local, "EMAIL_CHANGE_CODE");
     const record = JSON.parse(local.getItem(MOCK_ACCOUNTS_KEY) ?? "{}") as { challenges: Record<string, { purpose?: string }> };
     delete record.challenges[change?.challengeId ?? ""].purpose;
@@ -197,7 +286,7 @@ describe("purpose isolation (B5e: «чужой purpose код не удаляе�
 });
 
 describe("the code (A150)", () => {
-  it("wrong: 400 violation on code, MISMATCH; the fifth wrong one 422; expired 422; a body without `confirmed: true` is a violation", async () => {
+  it("wrong: 400 on code, INVALID_VALUE «Invalid value» (guard 3.8c); the fifth wrong one 422; expired 422", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
     const { challenge, code } = await deletionCode(api, local);
@@ -205,13 +294,14 @@ describe("the code (A150)", () => {
     for (let attempt = 1; attempt <= 4; attempt += 1) {
       const refused = await caught(api.deleteAccount(challenge.challengeId, wrong, key()));
       expect(facts(refused)).toEqual({ status: 400, code: "VALIDATION_FAILED" });
-      expect(refusalViolations(refused)).toEqual([{ field: "code", code: "MISMATCH", message: "The code is not correct." }]);
+      expect(refusalViolations(refused)).toEqual([{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }]);
     }
     expect(facts(await caught(api.deleteAccount(challenge.challengeId, wrong, key())))).toEqual({ status: 422, code: "CONFIRMATION_EXPIRED" });
     expect(facts(await caught(api.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 422, code: "CONFIRMATION_EXPIRED" });
 
+    minuteLater(local);
     const next = await deletionCode(api, local);
-    hooks(local, { clockOffsetMs: 11 * 60_000 });
+    hooks(local, { clockOffsetMs: ahead + 11 * 60_000 });
     expect(facts(await caught(api.deleteAccount(next.challenge.challengeId, next.code, key())))).toEqual({ status: 422, code: "CONFIRMATION_EXPIRED" });
   });
 
@@ -244,7 +334,7 @@ describe("the code (A150)", () => {
 });
 
 describe("the 202 and what it takes (A153, A154, N3)", () => {
-  it("PENDING; every session revoked at once; a replay of the same key is 401 TOKEN_REVOKED — unconfirmed", async () => {
+  it("RUNNING, DELETE_ACCOUNT; every session revoked at once; the same bearer, challenge and code get the same 202 again (guard 3.8d, e)", async () => {
     const { local, open } = browser();
     const dana = await signedIn(open(), DANA.email);
     await dana.enterCompany(PIED);
@@ -252,14 +342,47 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     const { challenge, code } = await deletionCode(dana, local);
     const press = key();
     const operation = await dana.deleteAccount(challenge.challengeId, code, press);
-    expect(operation).toMatchObject({ type: "deleteAccount", state: "PENDING" });
+    expect(operation).toMatchObject({ type: "DELETE_ACCOUNT", state: "RUNNING" });
     expect(operation?.createdAt).toBe(operation?.updatedAt);
 
-    // The same key again, as after an unknown answer — the sessions it would go with are revoked, the session
-    // checked before the receipt: unconfirmed.
-    expect(await caught(dana.deleteAccount(challenge.challengeId, code, press, { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+    // The same press again, as after an unknown answer — the session it went with is revoked, but the receipt is
+    // read before the session: the same 202, with any key, for 24 hours.
+    await expect(dana.deleteAccount(challenge.challengeId, code, press, { afterUnknown: true })).resolves.toEqual(operation);
+    await expect(dana.deleteAccount(challenge.challengeId, code, key(), { afterUnknown: true })).resolves.toEqual(operation);
     // The other tab's session is dead too: its next request signs it out.
     expect(await caught(other.listTenants())).toBeInstanceOf(WorkspaceClosedError);
+  });
+
+  it("another bearer on a challenge that made an operation is 404, before its session is looked at — why the client pins the first (guard 3.5)", async () => {
+    const local = new MemoryStorage();
+    const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
+    const transport = server.transport();
+    const first = (await transport.startWebSession({ email: "nina@example.com", password: "x" }, key())) as { accessToken: string };
+    const second = (await transport.startWebSession({ email: "nina@example.com", password: "x" }, key())) as { accessToken: string };
+    const challenge = (await transport.createAccountDeletionChallenge(first.accessToken, { channel: "EMAIL" }, key())) as { challengeId: string };
+    const code = lastCode(local, "ACCOUNT_DELETION_CODE")?.code ?? "";
+    const body = { challengeId: challenge.challengeId, code, confirmed: true as const };
+    const made = await transport.deleteAccount(first.accessToken, body, key());
+    expect(made).toMatchObject({ type: "DELETE_ACCOUNT", state: "RUNNING" });
+    await expect(transport.deleteAccount(first.accessToken, body, key())).resolves.toEqual(made);
+    expect(facts(await caught(transport.deleteAccount(second.accessToken, body, key())))).toEqual({ status: 404, code: "RESOURCE_NOT_FOUND" });
+    expect(facts(await caught(transport.deleteAccount(first.accessToken, { ...body, code: code === "00000000" ? "11111111" : "00000000" }, key())))).toEqual({
+      status: 404,
+      code: "RESOURCE_NOT_FOUND",
+    });
+  });
+
+  it("a refused attempt is kept for its key: the same press is the same refusal, without spending an attempt; another body 409", async () => {
+    const { local, open } = browser();
+    const dana = await signedIn(open(), DANA.email);
+    const { challenge, code } = await deletionCode(dana, local);
+    const wrong = code === "00000000" ? "11111111" : "00000000";
+    const press = key();
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      expect(facts(await caught(dana.deleteAccount(challenge.challengeId, wrong, press)))).toEqual({ status: 400, code: "VALIDATION_FAILED" });
+    }
+    expect(facts(await caught(dana.deleteAccount(challenge.challengeId, code, press)))).toEqual({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    await expect(dana.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
   });
 
   it("memberships end, seats free, invitations by and to the account revoked, assignments cleared; companies and issues stay", async () => {
@@ -327,9 +450,80 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     hooks(local, { refuseNext: { deleteAccount: { status: 429, code: "RATE_LIMITED", retryAfterSeconds: 30 } } });
     expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 429, code: "RATE_LIMITED" });
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 503, code: "POLICY_NOT_CONFIGURED" });
+    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    hooks(local, { accountDeletionAllowed: false });
+    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 409, code: "INVALID_STATE" });
     hooks(local, {});
-    await expect(nina.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "PENDING" });
+    await expect(nina.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
     expect(MOCK_ACCOUNT_IDS.nina).toBeTruthy();
+  });
+});
+
+describe("after an unknown answer, any 404 on its challenge is «couldn't confirm» — through the session layer (DESIGN.md §4.55, guard H1, release-reviewer H1a)", () => {
+  /**
+   * Nina's browser: the session layer over the mock's own transport, whose
+   * `deleteAccount` answers can be dropped one press at a time — sent and
+   * applied (or refused) by the server, and then lost on the way back.
+   */
+  async function nina() {
+    const local = new MemoryStorage();
+    const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
+    const transport = server.transport();
+    const lose: boolean[] = [];
+    const bearers: string[] = [];
+    const web = new WebSessionClient({
+      transport: {
+        ...transport,
+        deleteAccount: async (bearer, body, idempotencyKey) => {
+          bearers.push(bearer);
+          const answer = transport.deleteAccount(bearer, body, idempotencyKey);
+          if (lose.shift() !== true) return answer;
+          await answer.catch(() => undefined);
+          throw new TypeError("Failed to fetch");
+        },
+      },
+      local,
+      session: new MemoryStorage(),
+      locks: createLocalLockManager(),
+      events: null,
+    });
+    await web.signIn({ email: "nina@example.com", password: "mock-accepts-anything" });
+    const challenge = await web.createAccountDeletionChallenge("EMAIL", key());
+    const code = lastCode(local, "ACCOUNT_DELETION_CODE")?.code ?? "";
+    const other = code === "00000000" ? "11111111" : "00000000";
+    return { web, local, lose, bearers, challengeId: challenge.challengeId, code, other };
+  }
+
+  const deleted = (local: MemoryStorage) => Object.keys((JSON.parse(local.getItem(MOCK_ACCOUNTS_KEY) ?? "{}") as { deleted?: object }).deleted ?? {});
+
+  it("(a) X lost — it landed — then Y on the same challenge: the server's 404 is unconfirmed, not a dead code", async () => {
+    const { web, local, lose, challengeId, code, other } = await nina();
+    lose.push(true);
+    expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
+    expect(deleted(local)).toEqual([MOCK_ACCOUNT_IDS.nina]);
+    expect(await caught(web.deleteAccount(challengeId, other, key(), { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+  });
+
+  it("(b) X lost, then Y answered 404 and that answer lost too; Y's pinned retry, answered 404, is unconfirmed", async () => {
+    const { web, lose, bearers, challengeId, code, other } = await nina();
+    lose.push(true, true);
+    expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
+    const pressY = key();
+    expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(TypeError);
+    expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+    // Every press went with the one bearer: the pinned retry renews nothing.
+    expect(new Set(bearers).size).toBe(1);
+  });
+
+  it("(c) X lost, then X again with the same bearer: the 202 the deletion made", async () => {
+    const { web, lose, bearers, challengeId, code } = await nina();
+    lose.push(true);
+    const press = key();
+    expect(await caught(web.deleteAccount(challengeId, code, press))).toBeInstanceOf(TypeError);
+    await expect(web.deleteAccount(challengeId, code, press, { afterUnknown: true })).resolves.toMatchObject({
+      type: "DELETE_ACCOUNT",
+      state: "RUNNING",
+    });
+    expect(bearers[1]).toBe(bearers[0]);
   });
 });

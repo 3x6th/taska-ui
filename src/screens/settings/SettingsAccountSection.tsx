@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
-import type { EmailChangeChallenge } from "../../api/accountCredentials";
-import { apiErrorFacts, reportable } from "../../api/errors";
+import { MalformedAnswerError, type EmailChangeChallenge } from "../../api/accountCredentials";
+import { apiErrorFacts, refusalViolations, reportable } from "../../api/errors";
 import { taskaApi } from "../../api/client";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useMutation } from "../../hooks/useMutation";
@@ -11,18 +11,41 @@ import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { FORGOT_PASSWORD_ROUTE } from "../../lib/recoveryLink";
 import { AccountDeletion } from "../AccountDeletion";
 import {
-  CODE_HINT,
+  CODE_MISSING_HINT,
+  CODE_NOT_RIGHT_TEXT,
+  CODE_RESEND_LOST_TEXT,
   DEAD_CODE_TEXT,
   DELETION_ZONE_TEXT,
   EMAIL_CHANGED_TEXT,
+  EMAIL_IN_USE_TEXT,
+  EMAIL_TAKEN_TEXT,
   NEW_PASSWORD_HINT,
+  NO_PASSWORD_EMAIL_LEAD,
+  NO_PASSWORD_REAUTH_TEXT,
+  OPERATOR_REQUIRED_TEXT,
   PASSWORD_CHANGED_TEXT,
+  RESEND_FAILED_TEXT,
+  RESEND_LABEL,
+  RESEND_READY_HINT,
+  RESEND_TOO_MANY_LEAD,
+  RESEND_TOO_MANY_TAIL,
+  RESEND_UNREADABLE_TEXT,
+  RESEND_WAIT_LEAD,
+  codeResentStatus,
+  codeResentText,
   codeSentText,
   isDeadCode,
+  isEmailInUse,
+  isOperatorRequired,
+  isTooMany,
   normalizeCode,
+  tooManyWaitSeconds,
+  isWholeCode,
+  resendOutcomeUnknown,
   violatedFields,
   type FormField,
 } from "../accountText";
+import { formatCountdown, tooManyAttemptsText } from "../authText";
 import { CredentialRefusal, PasswordField } from "../credentialFields";
 import type { ForgotPasswordState } from "../ForgotPasswordScreen";
 
@@ -40,6 +63,8 @@ const EMAIL_FIELDS: readonly FormField[] = [
   { name: "newEmail", label: "New email" },
   { name: "currentPassword", label: "Current password" },
 ];
+/** Step 1 of an account with no password (§4.55 R5): New email alone. */
+const NO_PASSWORD_EMAIL_FIELDS: readonly FormField[] = [{ name: "newEmail", label: "New email" }];
 const CODE_FIELDS: readonly FormField[] = [{ name: "code", label: "Code" }];
 const PASSWORD_FIELDS: readonly FormField[] = [
   { name: "currentPassword", label: "Current password" },
@@ -129,11 +154,7 @@ export function SettingsAccountSection() {
             <div className="settings-row-text">
               <h2 className="settings-row-title">Email</h2>
               {user ? (
-                <>
-                  <p className="settings-row-description settings-account-email">{user.email}</p>
-                  {/* The change asks for the current password, which this account does not have. */}
-                  {noPassword ? <p className="settings-row-description">Set a password first to change your email.</p> : null}
-                </>
+                <p className="settings-row-description settings-account-email">{user.email}</p>
               ) : meQuery.isError ? (
                 // A state found on arrival, not an answer to a press: not live.
                 <p className="settings-account-unloaded">Your email could not be loaded.</p>
@@ -144,7 +165,8 @@ export function SettingsAccountSection() {
                 </p>
               )}
             </div>
-            {user && !noPassword && open !== "email" ? (
+            {/* An account with no password changes it too, within 5 minutes of a sign-in (§4.55 R5). */}
+            {user && open !== "email" ? (
               <button
                 aria-disabled={busy || undefined}
                 className="secondary-button compact-button settings-account-trigger"
@@ -155,9 +177,10 @@ export function SettingsAccountSection() {
                 Change email
               </button>
             ) : null}
-            {user && !noPassword && open === "email" ? (
+            {user && open === "email" ? (
               <EmailChangeForm
                 email={user.email}
+                noPassword={noPassword}
                 onCancel={() => closeForm("email", false)}
                 onDone={() => finished("email", EMAIL_CHANGED_TEXT)}
                 onPending={setBusy}
@@ -289,23 +312,29 @@ function ForgotCurrentPassword({ email }: { email: string | null }) {
 }
 
 /**
- * Change email (B9): step 1 — New email, Current password — then the code
- * step, with the sentence of where the code went, Code, Change email, Start
- * over and Cancel. A dead code (422 `CONFIRMATION_EXPIRED`, 404) takes the
- * code step's field and buttons for «Start over» and «Cancel».
+ * Change email (B9, DESIGN.md §4.55 A): step 1 — New email, Current password
+ * (none for an account with no password, R5) — then the code step, with the
+ * sentence of where the code went, Code, «Send a new code» under it (R1),
+ * Change email, Start over and Cancel. A dead code (422
+ * `CONFIRMATION_EXPIRED`, 404) and an address another account took meanwhile
+ * (409 `EMAIL_IN_USE`, R2) take the code step's field and buttons for «Start
+ * over» and «Cancel».
  */
 function EmailChangeForm({
   email,
+  noPassword,
   onCancel,
   onDone,
   onPending,
 }: {
   email: string;
+  /** `passwordSet === false` (§4.55 R5): no Current password, and the start's refusal on it is a stale sign-in. */
+  noPassword: boolean;
   onCancel: () => void;
   onDone: () => void;
   onPending: (pending: boolean) => void;
 }) {
-  const [step, setStep] = useState<"start" | "code" | "dead">("start");
+  const [step, setStep] = useState<"start" | "code" | "dead" | "taken">("start");
   const [newEmail, setNewEmail] = useState("");
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
@@ -313,18 +342,63 @@ function EmailChangeForm({
   /** In memory only (B9): what the code confirms, and the sentence drawn from it when it came — static. */
   const [challenge, setChallenge] = useState<{ value: EmailChangeChallenge; sentence: string } | null>(null);
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
-  const [focus, setFocus] = useState<{ target: "newEmail" | "currentPassword" | "code" | "dead" } | null>({ target: "newEmail" });
+  const [focus, setFocus] = useState<{ target: "newEmail" | "newEmail-select" | "currentPassword" | "code" | "dead" } | null>({
+    target: "newEmail",
+  });
+  /** The refusal that ended the code step — its request id is the dead or taken block's. */
+  const [ended, setEnded] = useState<unknown>(null);
+  /** R1's countdown: when a new code may be asked for, and the clock it is drawn against (§4.31's timer). */
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(0);
+  /** The wait was a 429's: the hint offers Start over beside it (ask B1). */
+  const [tooMany, setTooMany] = useState(false);
+  const [announcement, setAnnouncement] = useState<{ key: number; text: string } | null>(null);
   const newEmailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const deadRef = useRef<HTMLDivElement>(null);
   const ids = useFieldIds();
   const sentId = useId();
+  const leadId = useId();
   const startKeys = usePressKeys();
   const confirmKeys = usePressKeys();
+  const resendKeys = usePressKeys();
+
+  /** The wait from an answer: none, 0 or not a whole 0–60 — ready at once; the server says a wait with a 429 (§4.55 R1). */
+  const startCountdown = (seconds: number | null) => {
+    const wait = countdownFrom(seconds);
+    setNow(wait.now);
+    setResendAt(wait.until);
+  };
+  const counting = step === "code" && now < resendAt;
+
+  // Once a second while the wait runs, on the second's edge (§4.31's countdown, ForgotPasswordScreen's timer).
+  useEffect(() => {
+    if (!counting) return;
+    let timer = 0;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      const left = resendAt - current;
+      if (left > 0) timer = window.setTimeout(tick, left % 1000 || 1000);
+    };
+    timer = window.setTimeout(tick, (resendAt - Date.now()) % 1000 || 1000);
+    return () => window.clearTimeout(timer);
+  }, [counting, resendAt]);
+
+  const announce = (text: string) => setAnnouncement((last) => ({ key: (last?.key ?? 0) + 1, text }));
+
+  /** The code step gives way to a block that only Start over and Cancel leave (B12, R2). */
+  const endCodeStep = (next: "dead" | "taken", error: unknown) => {
+    setEnded(error);
+    setCode("");
+    setMissing(new Set());
+    setStep(next);
+    setFocus({ target: "dead" });
+  };
 
   const start = useMutation({
-    mutationFn: (input: { newEmail: string; currentPassword: string; key: string }) =>
+    mutationFn: (input: { newEmail: string; currentPassword: string | null; key: string; noPassword: boolean }) =>
       taskaApi.requestAccountEmailChange(input.newEmail, input.currentPassword, input.key),
     // The current password is in the mutation's `variables`: gone from the
     // cache once nothing observes it, and dropped from this one below.
@@ -340,10 +414,17 @@ function EmailChangeForm({
       setCode("");
       setMissing(new Set());
       setChallenge({ value: answer, sentence: codeSentText(answer) });
+      setTooMany(false);
+      setAnnouncement(null);
+      startCountdown(answer.retryAfterSeconds);
       setStep("code");
       setFocus({ target: "code" });
     },
-    onError: (error) => startKeys.answered(error),
+    onError: (error) => {
+      startKeys.answered(error);
+      // The address is taken, and Enter was pressed in New email: it stays, selected, to retype at once (R2).
+      if (isEmailInUse(error) && document.activeElement === newEmailRef.current) newEmailRef.current?.select();
+    },
   });
 
   const confirm = useMutation({
@@ -359,9 +440,11 @@ function EmailChangeForm({
     onError: (error) => {
       confirmKeys.answered(error);
       if (isDeadCode(error)) {
-        setCode("");
-        setStep("dead");
-        setFocus({ target: "dead" });
+        endCodeStep("dead", error);
+        return;
+      }
+      if (isEmailInUse(error)) {
+        endCodeStep("taken", error);
         return;
       }
       // A refused code from Enter in Code: the code stays, selected, to retype at once (Q4).
@@ -369,7 +452,43 @@ function EmailChangeForm({
     },
   });
 
-  const pending = start.isPending || confirm.isPending;
+  const resend = useMutation({
+    mutationFn: (input: { challengeId: string; key: string }) => taskaApi.resendAccountEmailChange(input.challengeId, input.key),
+    gcTime: 0,
+    retry: false,
+    onSuccess: (answer) => {
+      resendKeys.answered();
+      resend.reset();
+      // The new code replaces the old: Code empty, its key new, the form's refusal gone (R1).
+      setChallenge({ value: answer, sentence: codeResentText(answer) });
+      setCode("");
+      setMissing(new Set());
+      confirm.reset();
+      confirmKeys.drop();
+      setTooMany(false);
+      startCountdown(answer.retryAfterSeconds);
+      announce(codeResentStatus(answer));
+    },
+    onError: (error) => {
+      // No status, a 408 or a 5xx: a code may have gone — the same key on the next press (R1, N1).
+      if (!resendOutcomeUnknown(error)) resendKeys.answered(error);
+      if (isTooMany(error)) {
+        // The wait again, from the server's; the status says it, no note (R1, §4.31).
+        const seconds = tooManyWaitSeconds(error);
+        setTooMany(true);
+        startCountdown(seconds);
+        announce(tooManyAttemptsText(seconds));
+        return;
+      }
+      if (isDeadCode(error)) {
+        endCodeStep("dead", error);
+        return;
+      }
+      if (isEmailInUse(error)) endCodeStep("taken", error);
+    },
+  });
+
+  const pending = start.isPending || confirm.isPending || resend.isPending;
   useEffect(() => {
     onPending(pending);
     return () => onPending(false);
@@ -380,7 +499,10 @@ function EmailChangeForm({
     if (focus.target === "dead") deadRef.current?.focus();
     else if (focus.target === "code") codeRef.current?.focus();
     else if (focus.target === "currentPassword") passwordRef.current?.focus();
-    else newEmailRef.current?.focus();
+    else {
+      newEmailRef.current?.focus();
+      if (focus.target === "newEmail-select") newEmailRef.current?.select();
+    }
   }, [focus]);
 
   const cancel = () => {
@@ -393,13 +515,20 @@ function EmailChangeForm({
     const address = newEmail.trim();
     const empty = new Set<string>();
     if (address === "") empty.add("newEmail");
-    if (password === "") empty.add("currentPassword");
+    if (!noPassword && password === "") empty.add("currentPassword");
     if (empty.size > 0) {
       setMissing(empty);
       setFocus({ target: empty.has("newEmail") ? "newEmail" : "currentPassword" });
       return;
     }
-    start.mutate({ newEmail: address, currentPassword: password, key: startKeys.take({ newEmail: address, currentPassword: password }) });
+    // No password (R5): the body has no `currentPassword` at all.
+    const currentPassword = noPassword ? null : password;
+    start.mutate({
+      newEmail: address,
+      currentPassword,
+      key: startKeys.take({ newEmail: address, currentPassword }),
+      noPassword,
+    });
   };
 
   const changeEmail = () => {
@@ -410,34 +539,60 @@ function EmailChangeForm({
       setFocus({ target: "code" });
       return;
     }
+    // Not eight digits: refused here, with no request, in R3's words on Code (H1b).
+    if (!isWholeCode(value)) {
+      setMissing(new Set(["codeFormat"]));
+      setFocus({ target: "code" });
+      return;
+    }
     const { challengeId } = challenge.value;
+    resend.reset();
     confirm.mutate({ challengeId, code: value, key: confirmKeys.take({ challengeId, code: value }) });
   };
 
-  /** Step 1 again with the address kept, the password to type again, and a new key on Send code (B9, Q5). */
+  /** R1: a new code to the pending address — refused while the wait runs or anything is out. */
+  const sendNewCode = () => {
+    if (pending || counting || challenge === null) return;
+    const { challengeId } = challenge.value;
+    confirm.reset();
+    resend.mutate({ challengeId, key: resendKeys.take({ challengeId }) });
+  };
+
+  /**
+   * Step 1 again with the address kept, the password to type again, and a new
+   * key on Send code (B9, Q5). From the taken address (R2) the address is
+   * selected, to retype; with no password, focus is New email (R5).
+   */
   const startOver = () => {
     if (pending) return;
+    const from = step;
     setStep("start");
     setChallenge(null);
     setCode("");
     setPassword("");
     setShown(false);
     setMissing(new Set());
+    setEnded(null);
+    setTooMany(false);
+    setResendAt(0);
+    setAnnouncement(null);
     start.reset();
     confirm.reset();
+    resend.reset();
     startKeys.drop();
     confirmKeys.drop();
-    setFocus({ target: "currentPassword" });
+    resendKeys.drop();
+    setFocus({ target: from === "taken" ? "newEmail-select" : noPassword ? "newEmail" : "currentPassword" });
   };
 
   const onKeyDown = formKeys(pending, cancel);
 
-  if (step === "dead") {
+  if (step === "dead" || step === "taken") {
     return (
       <div className="form-stack settings-account-form" onKeyDown={onKeyDown}>
-        {/* A state the press led to, which takes focus: not live (B12). */}
+        {/* A state the press led to, which takes focus: not live (B12, R2). */}
         <div className="settings-account-dead" ref={deadRef} tabIndex={-1}>
-          <ErrorNote requestId={apiErrorFacts(confirm.error).requestId}>{DEAD_CODE_TEXT}</ErrorNote>
+          <ErrorNote requestId={apiErrorFacts(ended).requestId}>{step === "dead" ? DEAD_CODE_TEXT : EMAIL_TAKEN_TEXT}</ErrorNote>
         </div>
         <div className="settings-account-actions">
           <button className="primary-button compact-button" onClick={startOver} type="button">
@@ -453,6 +608,7 @@ function EmailChangeForm({
 
   if (step === "code" && challenge !== null) {
     const refusal = reportable(confirm.error);
+    const resendRefusal = reportable(resend.error);
     const marked = refusal === null ? new Set<string>() : violatedFields(refusal, CODE_FIELDS);
     const hintId = ids.reason("code");
     return (
@@ -472,7 +628,7 @@ function EmailChangeForm({
           <label htmlFor={ids.field("code")}>Code</label>
           <input
             aria-describedby={describedBy(sentId, hintId, marked.has("code") && ids.line("code"))}
-            aria-invalid={missing.has("code") || marked.has("code") || undefined}
+            aria-invalid={missing.has("code") || missing.has("codeFormat") || marked.has("code") || undefined}
             autoComplete="one-time-code"
             className="settings-account-code"
             id={ids.field("code")}
@@ -489,8 +645,31 @@ function EmailChangeForm({
             value={code}
           />
           <p className="auth-field-hint" id={hintId}>
-            {missing.has("code") ? "Enter the code." : CODE_HINT}
+            {missing.has("code") ? (
+              CODE_MISSING_HINT
+            ) : missing.has("codeFormat") ? (
+              CODE_NOT_RIGHT_TEXT
+            ) : counting ? (
+              <>
+                {tooMany ? RESEND_TOO_MANY_LEAD : RESEND_WAIT_LEAD} <span className="auth-countdown">{formatCountdown(resendAt - now)}</span>
+                {tooMany ? RESEND_TOO_MANY_TAIL : "."}
+              </>
+            ) : (
+              RESEND_READY_HINT
+            )}
           </p>
+          {/* §4.1's two kinds of `aria-disabled`: in flight while anything is
+              out (no fade), unavailable while the wait runs. Either way it
+              keeps its Tab stop, and the handler refuses (R1). */}
+          <button
+            aria-describedby={hintId}
+            aria-disabled={counting || pending || undefined}
+            className={`admin-note-link settings-account-forgot settings-account-resend${counting && !pending ? " is-waiting" : ""}`}
+            onClick={sendNewCode}
+            type="button"
+          >
+            {RESEND_LABEL}
+          </button>
         </div>
         <div className="settings-account-actions">
           <button aria-disabled={pending || undefined} className="primary-button compact-button" type="submit">
@@ -504,21 +683,47 @@ function EmailChangeForm({
           </button>
         </div>
         {refusal !== null ? (
-          <CredentialRefusal
-            error={refusal}
-            failed="Your email was not changed."
-            fields={CODE_FIELDS}
-            key={confirm.submittedAt}
-            lineId={ids.line}
-            lost="The server could not be reached, so your email may or may not have changed. Press Change email again to make sure."
-          />
+          isOperatorRequired(refusal) ? (
+            <ErrorNote key={confirm.submittedAt} live="alert" requestId={apiErrorFacts(refusal).requestId}>
+              {OPERATOR_REQUIRED_TEXT}
+            </ErrorNote>
+          ) : (
+            <CredentialRefusal
+              error={refusal}
+              failed="Your email was not changed."
+              fields={CODE_FIELDS}
+              key={confirm.submittedAt}
+              lineId={ids.line}
+              lost="The server could not be reached, so your email may or may not have changed. Press Change email again to make sure."
+            />
+          )
         ) : null}
+        {resendRefusal !== null && !isTooMany(resendRefusal) ? <ResendRefusal error={resendRefusal} key={resend.submittedAt} /> : null}
+        {/* Mounted with the code step and never re-mounted, so each answer to
+            Send a new code is a change to announce; keyed inside, so the same
+            line twice is said twice (R1, §4.31). */}
+        <p className="visually-hidden" role="status">
+          {announcement ? <span key={announcement.key}>{announcement.text}</span> : null}
+        </p>
       </form>
     );
   }
 
   const refusal = reportable(start.error);
-  const marked = refusal === null ? new Set<string>() : violatedFields(refusal, EMAIL_FIELDS);
+  // The refusal is read against what was true at the press (R5): an account with no password then.
+  const pressedWithoutPassword = start.variables?.noPassword === true;
+  const startFields = noPassword ? NO_PASSWORD_EMAIL_FIELDS : EMAIL_FIELDS;
+  const staleSignIn =
+    refusal !== null &&
+    pressedWithoutPassword &&
+    apiErrorFacts(refusal).status === 400 &&
+    refusalViolations(refusal).some((violation) => violation.field === "currentPassword");
+  const marked =
+    refusal === null || staleSignIn
+      ? new Set<string>()
+      : isEmailInUse(refusal)
+        ? new Set(["newEmail"])
+        : violatedFields(refusal, startFields);
   return (
     <form
       className="form-stack settings-account-form"
@@ -529,10 +734,19 @@ function EmailChangeForm({
         sendCode();
       }}
     >
+      {noPassword ? (
+        <p className="settings-account-note" id={leadId}>
+          {NO_PASSWORD_EMAIL_LEAD}
+        </p>
+      ) : null}
       <div className="field">
         <label htmlFor={ids.field("newEmail")}>New email</label>
         <input
-          aria-describedby={describedBy(missing.has("newEmail") && ids.reason("newEmail"), marked.has("newEmail") && ids.line("newEmail"))}
+          aria-describedby={describedBy(
+            noPassword && leadId,
+            missing.has("newEmail") && ids.reason("newEmail"),
+            marked.has("newEmail") && ids.line("newEmail"),
+          )}
           aria-invalid={missing.has("newEmail") || marked.has("newEmail") || undefined}
           autoCapitalize="off"
           autoComplete="email"
@@ -554,36 +768,38 @@ function EmailChangeForm({
           </p>
         ) : null}
       </div>
-      <PasswordField
-        after={
-          <>
-            {missing.has("currentPassword") ? (
-              <p className="auth-field-hint" id={ids.reason("currentPassword")}>
-                Enter your current password.
-              </p>
-            ) : null}
-            <ForgotCurrentPassword email={email} />
-          </>
-        }
-        autoComplete="current-password"
-        describedBy={describedBy(
-          missing.has("currentPassword") && ids.reason("currentPassword"),
-          marked.has("currentPassword") && ids.line("currentPassword"),
-        )}
-        id={ids.field("currentPassword")}
-        inputRef={passwordRef}
-        invalid={missing.has("currentPassword") || marked.has("currentPassword")}
-        label="Current password"
-        onChange={(value) => {
-          setPassword(value);
-          setMissing((current) => without(current, "currentPassword"));
-          startKeys.drop();
-        }}
-        onToggle={() => setShown((value) => !value)}
-        readOnly={pending}
-        shown={shown}
-        value={password}
-      />
+      {noPassword ? null : (
+        <PasswordField
+          after={
+            <>
+              {missing.has("currentPassword") ? (
+                <p className="auth-field-hint" id={ids.reason("currentPassword")}>
+                  Enter your current password.
+                </p>
+              ) : null}
+              <ForgotCurrentPassword email={email} />
+            </>
+          }
+          autoComplete="current-password"
+          describedBy={describedBy(
+            missing.has("currentPassword") && ids.reason("currentPassword"),
+            marked.has("currentPassword") && ids.line("currentPassword"),
+          )}
+          id={ids.field("currentPassword")}
+          inputRef={passwordRef}
+          invalid={missing.has("currentPassword") || marked.has("currentPassword")}
+          label="Current password"
+          onChange={(value) => {
+            setPassword(value);
+            setMissing((current) => without(current, "currentPassword"));
+            startKeys.drop();
+          }}
+          onToggle={() => setShown((value) => !value)}
+          readOnly={pending}
+          shown={shown}
+          value={password}
+        />
+      )}
       <div className="settings-account-actions">
         <button aria-disabled={pending || undefined} className="primary-button compact-button" type="submit">
           Send code
@@ -592,17 +808,64 @@ function EmailChangeForm({
           Cancel
         </button>
       </div>
-      {refusal !== null ? (
+      {refusal === null ? null : staleSignIn || isOperatorRequired(refusal) ? (
+        // R5 and R4: the client's sentence and the id, no words, nothing marked.
+        <ErrorNote key={start.submittedAt} live="alert" requestId={apiErrorFacts(refusal).requestId}>
+          {staleSignIn ? NO_PASSWORD_REAUTH_TEXT : OPERATOR_REQUIRED_TEXT}
+        </ErrorNote>
+      ) : isEmailInUse(refusal) ? (
+        // R2: the sentence names New email, which it describes; no words.
+        <ErrorNote key={start.submittedAt} live="alert" requestId={apiErrorFacts(refusal).requestId}>
+          <span className="error-note-line" id={ids.line("newEmail")}>
+            {EMAIL_IN_USE_TEXT}
+          </span>
+        </ErrorNote>
+      ) : (
         <CredentialRefusal
           error={refusal}
           failed="Your email was not changed."
-          fields={EMAIL_FIELDS}
+          fields={startFields}
           key={start.submittedAt}
           lineId={ids.line}
           lost="The server could not be reached, so the code may or may not have been sent. Send it again to make sure."
         />
-      ) : null}
+      )}
     </form>
+  );
+}
+
+/**
+ * Send a new code's refusal under the row (§4.55 R1), an alert remounted per
+ * press, for the answers that keep the code step: an unreadable 201 — no
+ * words, no id; no status, a 408 or a 5xx — «may or may not», the same key
+ * next time (N1); a Taska administrator (R4); any other 4xx «A new code was
+ * not sent.» with the server's words and id. A 429 is the hint and the status, not a note; a dead
+ * code and a taken address end the step.
+ */
+function ResendRefusal({ error }: { error: unknown }) {
+  const { message, requestId } = apiErrorFacts(error);
+  if (error instanceof MalformedAnswerError) {
+    return <ErrorNote live="alert">{RESEND_UNREADABLE_TEXT}</ErrorNote>;
+  }
+  if (resendOutcomeUnknown(error)) {
+    // No status, a 408 or a 5xx (R1, release-reviewer N1): «may or may not», with the id when it answered.
+    return (
+      <ErrorNote live="alert" requestId={requestId}>
+        {CODE_RESEND_LOST_TEXT}
+      </ErrorNote>
+    );
+  }
+  if (isOperatorRequired(error)) {
+    return (
+      <ErrorNote live="alert" requestId={requestId}>
+        {OPERATOR_REQUIRED_TEXT}
+      </ErrorNote>
+    );
+  }
+  return (
+    <ErrorNote live="alert" requestId={requestId} serverWords={message}>
+      {RESEND_FAILED_TEXT}
+    </ErrorNote>
   );
 }
 
@@ -760,6 +1023,12 @@ function PasswordChangeForm({
       ) : null}
     </form>
   );
+}
+
+/** A countdown started now, from an answer's or a refusal's wait — only ever from a handler, never in render. */
+function countdownFrom(seconds: number | null): { now: number; until: number } {
+  const now = Date.now();
+  return { now, until: seconds !== null && seconds > 0 ? now + seconds * 1000 : 0 };
 }
 
 const without = (set: ReadonlySet<string>, name: string): ReadonlySet<string> => {

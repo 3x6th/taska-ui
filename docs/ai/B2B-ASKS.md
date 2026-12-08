@@ -21,6 +21,25 @@ sessionStorage record stays for the key); **A127** — the trusted profile keeps
 on the old data routes come in the legacy envelope (`API-DIVERGENCE.md` «TAS-556»). The rows below keep their
 `a0499412` verdicts; this paragraph overrides them.
 
+**Update at develop `270ac16d` (TAS-559, 2026-12-08).** Read in code by api-contract-guard's pre-build pass, not
+measured (the stand is classic; the six account routes answer 401 without a token, so they are deployed). Email change
+(TAS-479) and account deletion (TAS-461) are on the gateway and in its `openapi.yml`. The asks of TAS-508 (A150–A160,
+TAS-461 comments 15119 and 15605, TAS-494 comment 15120) were filed after this file was made and have no table rows;
+they are reconciled here. **Answered:** **A100** — an address in use is 409 `EMAIL_IN_USE` on start and confirm;
+**A104** — `POST /account/email-changes/{challengeId}/resend`; **A150** — a wrong code is a 400 violation on `code`, an
+expired one 422 `CONFIRMATION_EXPIRED`, an unknown, used or superseded challenge 404; **A151** — the blocker refusals
+are 409 `OWNER_MEMBERSHIP_PROTECTED` and 409 `LAST_ADMIN`; **A152** — the read returns `channels` and the challenge
+takes `{channel}` EMAIL or TELEGRAM; **A153** — the 202 operation is `DELETE_ACCOUNT` in `RUNNING`, `SUCCEEDED` or
+`MANUAL_REVIEW`, never `FAILED`; **A154** — a delete is replayed for 24 h from a receipt keyed on the bearer, so a retry
+sends the original bearer; **A156** — `ownedTenants` carry `lifecycle` and `resolutions`, and a cancelled or deleted
+company does not block; **A157** — `ownedTenants` and `lastAdminTenants` carry the names; **A159** — the retention
+wording as the guard read it at `270ac16d`; **A160** — a mutation deadline is 504. **Partly:** **A98** — the email
+change start answers a wrong current password as a violation on `currentPassword` (`PUT /account/password` untouched);
+**A155** — the read says `reason: ACCOUNT_DELETING`, the commands still say 409 `INVALID_STATE` (asked again as B6 in
+[TAS-560](https://jira.ozero.dev/browse/TAS-560)). **Open:** **A158** (financial documents, TAS-482). **Not mappable:**
+**A106**, **A109** — no code at `270ac16d` answers or contradicts them. The new asks B1–B9 are in
+[TAS-560](https://jira.ozero.dev/browse/TAS-560); `API-DIVERGENCE.md` «TAS-559» says what each costs the UI.
+
 Verdicts:
 
 - **ANSWERED** — merged code or the contract settles the ask; the row says which way and whether only at gRPC level.

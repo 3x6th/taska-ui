@@ -1,5 +1,5 @@
 <!-- Vendored from https://github.com/VladislavYurin/taska-backend/blob/develop/docs/b2b/contracts/README.md
-     Backend commit: 51aeb23251ac11daf88c835e600c2ed9cc74238b (develop, 2026-12-08). Relative links point into the backend repository. -->
+     Backend commit: 270ac16d081779a88ca1cd94493d6a9a8e5a5b5d (develop, 2026-12-08). Relative links point into the backend repository. -->
 # B2B contracts — TAS-305 / TAS-470 / TAS-471
 
 Это нормативный blueprint для implementation, а не действующий API. Проверенный код: `af7ab57ead44304b89bbd47dabeeba45b761ce16`; решения: [актуальная бизнес-спецификация](../ai-business-spec.md), включая уточнения владельца от 03.11.2026. [Инвентарь baseline](../api-inventory.md) отделён от [целевого OpenAPI](b2b-openapi.yaml) и [целевого proto](b2b.proto). Согласованные модели: [данные](../target-data-model.md), [матрица доступа](../access-control.md), [async/files](../async-and-files.md), [retention ES_V1](../retention-policy.md) и [policy JSON](../schemas/retention-policy.json). Ни static OpenAPI, ни `grpc-common-lib/src/main/proto/v1`, ни generated code этой аналитикой не изменяются.

@@ -26,11 +26,15 @@ import {
   DeletionUnconfirmedError,
   deleteAccountBody,
   deletionChallengeBody,
+  isDefiniteDeletionRefusal,
+  isUnknownAnswer,
   toDeletionPrerequisites,
+  type AccountDeletionChallenge,
   type AccountDeletionOperation,
   type DeleteAccountBody,
   type DeleteAccountOptions,
   type DeletionChallengeBody,
+  type DeletionChannelName,
   type DeletionPrerequisites,
 } from "./accountDeletion";
 import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
@@ -359,8 +363,14 @@ export interface B2bTransport {
   completePasswordRecovery(body: PasswordRecoveryCompleteBody, idempotencyKey: string): Promise<void>;
   /** `PUT /account/password` `{currentPassword, newPassword}` with WEB_GLOBAL; 204. */
   changeAccountPassword(bearer: string, body: PasswordChangeBody, idempotencyKey: string): Promise<void>;
-  /** `POST /account/email-changes` `{newEmail, currentPassword?}` with WEB_GLOBAL; 201 `ConfirmationChallenge`. */
+  /** `POST /account/email-changes` `{newEmail, currentPassword?}` with WEB_GLOBAL; 201 `EmailChangeChallenge`. */
   requestAccountEmailChange(bearer: string, body: EmailChangeStartBody, idempotencyKey: string): Promise<unknown>;
+  /**
+   * `POST /account/email-changes/{challengeId}/resend` with WEB_GLOBAL, **no
+   * body and no `Content-Type`** (any body, `{}` included, is the gateway's 400
+   * on `body`); 201 `EmailChangeChallenge` (TAS-559).
+   */
+  resendAccountEmailChange(bearer: string, challengeId: string, idempotencyKey: string): Promise<unknown>;
   /** `POST /account/email-changes/confirm` `{challengeId, code}` with WEB_GLOBAL; 204. */
   confirmAccountEmailChange(bearer: string, body: EmailChangeConfirmBody, idempotencyKey: string): Promise<void>;
 
@@ -373,7 +383,7 @@ export interface B2bTransport {
 
   /** `GET /account/deletion-prerequisites` with WEB_GLOBAL; 200 `DeletionPrerequisites`. */
   getAccountDeletionPrerequisites(bearer: string): Promise<unknown>;
-  /** `POST /account/deletion-challenges` `{channel}` with WEB_GLOBAL; 201 `ConfirmationChallenge`. */
+  /** `POST /account/deletion-challenges` `{channel}` with WEB_GLOBAL; 201 `AccountDeletionChallengeDto`. */
   createAccountDeletionChallenge(bearer: string, body: DeletionChallengeBody, idempotencyKey: string): Promise<unknown>;
   /** `POST /account/deletion` `{challengeId, code, confirmed}` with WEB_GLOBAL; 202 `Operation`. */
   deleteAccount(bearer: string, body: DeleteAccountBody, idempotencyKey: string): Promise<unknown>;
@@ -777,6 +787,17 @@ export class WebSessionClient {
    * counts as «left» on a retry (ruling 2b; not an unreachable refresh, L-a).
    */
   private leaveRefusedBySelection: string | null = null;
+  /**
+   * The account deletion whose answer never came (TAS-559, guard 3.5): the
+   * bearer it went with, for its challenge and code, in memory only. The
+   * server replays a deletion by that bearer's digest, the challenge and the
+   * code before it looks at the session, so the retry of the same press sends
+   * exactly this bearer — not a renewed one, which it would answer 404 once
+   * the first press made an operation. Let go on a 202, a definite refusal,
+   * and whenever the account's epoch moves (sign-out, another account, an
+   * expiry).
+   */
+  private lostDeletion: { userId: string; bearer: string; challengeId: string; code: string } | null = null;
   private readonly expired = new SessionExpiredSignal();
   private readonly changeListeners = new Set<() => void>();
   /** `onAccountChanged` (TAS-527). */
@@ -1576,6 +1597,21 @@ export class WebSessionClient {
   }
 
   /**
+   * `POST /account/email-changes/{challengeId}/resend` with the account
+   * session (TAS-559, guard 2.1): the same challenge with a new code. Nothing
+   * about the account changed, so no tab is told. A 201 that does not narrow,
+   * or that names another challenge, is malformed: the code it may have sent
+   * cannot be confirmed through the challenge the screen holds.
+   */
+  async resendAccountEmailChange(challengeId: string, idempotencyKey: string): Promise<EmailChangeChallenge> {
+    const challenge = toEmailChangeChallenge(
+      await this.accountCommand((bearer) => this.transport.resendAccountEmailChange(bearer, challengeId, idempotencyKey)),
+    );
+    if (challenge === null || challenge.challengeId !== challengeId) throw new MalformedAnswerError();
+    return challenge;
+  }
+
+  /**
    * `POST /account/email-changes/confirm` with the account session. On the
    * 204 every tab of the account is told, this one included, and each re-reads
    * `GET /users/me`: the new address comes from that answer and from nowhere
@@ -1610,9 +1646,9 @@ export class WebSessionClient {
     return prerequisites;
   }
 
-  /** `POST /account/deletion-challenges` `{channel: "EMAIL"}` with the account session; only a `DELETE_ACCOUNT` challenge is one. */
-  async createAccountDeletionChallenge(idempotencyKey: string): Promise<EmailChangeChallenge> {
-    const body = deletionChallengeBody();
+  /** `POST /account/deletion-challenges` `{channel}` with the account session; only a `DELETE_ACCOUNT` challenge is one. */
+  async createAccountDeletionChallenge(channel: DeletionChannelName, idempotencyKey: string): Promise<AccountDeletionChallenge> {
+    const body = deletionChallengeBody(channel);
     const challenge = toConfirmationChallenge(
       await this.accountCommand((bearer) => this.transport.createAccountDeletionChallenge(bearer, body, idempotencyKey)),
       "DELETE_ACCOUNT",
@@ -1638,6 +1674,16 @@ export class WebSessionClient {
    *   renewal that succeeded (`proof`), or whose renewal got no answer, is
    *   answered as it came;
    * - anything else as it came.
+   *
+   * The retry of a press whose answer never came — `afterUnknown`, the same
+   * challenge and code, the same account — goes with **the bearer that press
+   * went with** (`lostDeletion`, guard 3.5), unrenewed: a 401 on it is
+   * `DeletionUnconfirmedError` (the gateway does not check the token's age
+   * here, so a receipt is found for 24 h by an expired one). While that press
+   * is open, any 404 on its challenge — the same code or another, pinned or
+   * not — is `DeletionUnconfirmedError` too: the server answers 404 to every
+   * bearer and code but the ones that started the deletion (§4.55, H1). A 202
+   * or another definite refusal lets the bearer go.
    */
   async deleteAccount(
     challengeId: string,
@@ -1648,12 +1694,51 @@ export class WebSessionClient {
     const body = deleteAccountBody(challengeId, code);
     const epoch = this.accountEpoch;
     await this.settled();
-    if (epoch !== this.accountEpoch || this.readAccount() === null) throw new WorkspaceClosedError();
+    const account = this.readAccount();
+    if (epoch !== this.accountEpoch || account === null) throw new WorkspaceClosedError();
+    const lost = this.lostDeletion;
+    const pinned =
+      options.afterUnknown === true &&
+      lost !== null &&
+      lost.userId === account.userId &&
+      lost.challengeId === challengeId &&
+      lost.code === code
+        ? lost.bearer
+        : null;
+    let sentWith: string | null = pinned;
     let answer: unknown;
     try {
-      answer = await this.withAccount((bearer) => this.transport.deleteAccount(bearer, body, idempotencyKey), { proof: true });
+      answer =
+        pinned !== null
+          ? await this.transport.deleteAccount(pinned, body, idempotencyKey)
+          : await this.withAccount(
+              (bearer) => {
+                sentWith = bearer;
+                return this.transport.deleteAccount(bearer, body, idempotencyKey);
+              },
+              { proof: true },
+            );
     } catch (error) {
       if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
+      // While an unknown outcome is open on this challenge, a 404 on it is no
+      // dead code: the server answers one to any bearer or code but those of a
+      // press that already started the deletion (DESIGN §4.55 «404 после
+      // неизвестного исхода», api-contract-guard H1). Read before a 404 counts
+      // as definite and lets the bearer go.
+      if (
+        apiErrorFacts(error).status === 404 &&
+        lost !== null &&
+        lost.userId === account.userId &&
+        lost.challengeId === challengeId
+      ) {
+        throw new DeletionUnconfirmedError();
+      }
+      if (isUnknownAnswer(error) && sentWith !== null) {
+        this.lostDeletion = { userId: account.userId, bearer: sentWith, challengeId, code };
+      } else if (isDefiniteDeletionRefusal(error)) {
+        this.lostDeletion = null;
+      }
+      if (pinned !== null && apiErrorFacts(error).status === 401) throw new DeletionUnconfirmedError();
       if (error instanceof AccountGone) {
         if (!error.refused || options.afterUnknown === true) throw new DeletionUnconfirmedError();
         this.expireAccount();
@@ -1662,6 +1747,7 @@ export class WebSessionClient {
       if (apiErrorFacts(error).status === 401 && options.afterUnknown === true) throw new DeletionUnconfirmedError();
       throw error;
     }
+    this.lostDeletion = null;
     return toTenantOperation(answer);
   }
 
@@ -2573,6 +2659,7 @@ export class WebSessionClient {
     // before it says anything about the next one (release-reviewer R2-M1).
     this.lostLeaves.clear();
     this.leaveRefusedBySelection = null;
+    this.lostDeletion = null;
     this.moveEpoch();
     this.liftRestriction();
   }

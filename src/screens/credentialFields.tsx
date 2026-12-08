@@ -77,10 +77,11 @@ export function PasswordField({
  * §7), an alert — it answers a press — mounted afresh per attempt by the
  * caller's `key`, with the request id under it:
  *
- * - a 400 with `violations`: the server's words, one line each, in the form's
- *   field order (`violationLines`); a line that names a field carries the id
- *   the field is described by. No sentence of the client's — none for a wrong
- *   current password, none for an address in use (A98, A100);
+ * - a 400 with `violations`: the client's own sentence per field (DESIGN.md
+ *   §4.55 R3, `violationLines`), in the form's field order, never the
+ *   server's words (the gateway's are always «Invalid value»); a line that
+ *   names a field carries the id the field is described by; a violation of a
+ *   field outside the form or the map is `failed`, with no words;
  * - a 429: `Too many attempts. Try again in {wait}.`;
  * - no HTTP status: `lost` — the press may or may not have landed — with no
  *   words, there were none; or `failed` when the form has no such sentence;
@@ -116,7 +117,7 @@ export function CredentialRefusal({
           if (line.field !== null) named.add(line.field);
           return (
             <span className="error-note-line" id={first && line.field !== null ? lineId(line.field) : undefined} key={index}>
-              {line.text}
+              {line.text ?? failed}
             </span>
           );
         })}

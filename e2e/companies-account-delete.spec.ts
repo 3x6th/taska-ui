@@ -3,11 +3,14 @@ import { B2B, COMPANY, companyPath, inCompany, setHooks, signIn } from "./compan
 
 /*
  * TAS-508 against the companies build (art-director R1–R17, api-contract-guard
- * B1–B7): the blocked list for an owner, a plain member's deletion from
- * Settings › Account by the emailed code to `/account-deleted` and signed out
- * — the other tab following — the door from `/companies` for an account with
- * no company, a wrong and a dead code, and a lost answer ending on the
- * unconfirmed page. Today's build has none of it.
+ * B1–B7), caught up to develop `270ac16d` by TAS-559 (DESIGN.md §4.55 B): the
+ * blocked list for an owner, each row by its way out, a plain member's
+ * deletion from Settings › Account by the emailed code to `/account-deleted`
+ * and signed out — the other tab following — the door from `/companies` for an
+ * account with no company, a wrong and a dead code, a second code within the
+ * minute, a lost answer pressed again with the same session, the choice of
+ * Telegram, and an account with no channel or already being deleted. Today's
+ * build has none of it.
  *
  * The code is read from the companies mock's stand-in inbox,
  * `taska.mockMailbox.v1`, here and only here. Each test runs in a fresh
@@ -20,12 +23,18 @@ interface Mail {
   to: string;
   kind: string;
   code?: string;
+  /** TAS-559: a code sent to the account's Telegram rather than its address. */
+  channel?: "TELEGRAM";
 }
 
+const deletionMail = async (page: Page) =>
+  (await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "[]") as Mail[], MAILBOX)).filter(
+    (mail) => mail.kind === "ACCOUNT_DELETION_CODE",
+  );
+
 async function deletionCode(page: Page): Promise<string> {
-  const read = () => page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "[]") as Mail[], MAILBOX);
-  await expect.poll(async () => (await read()).filter((mail) => mail.kind === "ACCOUNT_DELETION_CODE").length).toBeGreaterThan(0);
-  return (await read()).filter((mail) => mail.kind === "ACCOUNT_DELETION_CODE").at(-1)?.code ?? "";
+  await expect.poll(async () => (await deletionMail(page)).length).toBeGreaterThan(0);
+  return (await deletionMail(page)).at(-1)?.code ?? "";
 }
 
 async function openAccount(page: Page, companyId: string) {
@@ -36,8 +45,12 @@ async function openAccount(page: Page, companyId: string) {
 
 const zone = (page: Page) => page.locator(".settings-account-zone");
 
-/** Signed in, Nina lands on the picker's empty card — then the deletion page. */
-async function ninaOnDeletePage(page: Page) {
+/** Signed in, Nina lands on the picker's empty card — then the deletion page; `hooks` are the mock's before she signs in. */
+async function ninaOnDeletePage(page: Page, hooks: Record<string, unknown> | null = null) {
+  if (hooks !== null) {
+    await page.goto(`${B2B}/login`);
+    await setHooks(page, hooks);
+  }
   await signIn(page, "nina@example.com");
   await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
   await page.goto(`${B2B}/delete-account`);
@@ -68,9 +81,13 @@ test("Anna owns Northwind and is its only admin: both groups name it, linked to 
   await expect(zone(page).locator(".deletion-lead")).toHaveText("Your account can’t be deleted yet.");
   const owned = zone(page).locator(".deletion-group").filter({ hasText: "Companies you own" });
   await expect(owned.getByRole("heading", { level: 3 })).toHaveText("Companies you own 1");
-  await expect(owned.getByRole("link", { name: "Northwind" })).toHaveAttribute("href", `/c/${COMPANY.northwind}/settings/company`);
+  await expect(owned.locator(".deletion-group-text")).toHaveText("You can’t leave a company you own.");
+  // An open company's first way out is TRANSFER (§4.55 R8): the whole row one link, to Company › General.
+  const northwind = owned.getByRole("link", { name: /^Northwind/ });
+  await expect(northwind).toHaveAttribute("href", `/c/${COMPANY.northwind}/company/general`);
+  await expect(northwind.locator(".deletion-owned-guidance")).toHaveText("Transfer ownership in Company\u00a0›\u00a0General.");
   const lastAdmin = zone(page).locator(".deletion-group").filter({ hasText: "the only active admin" });
-  await expect(lastAdmin.getByRole("link", { name: "Northwind" })).toHaveAttribute("href", `/c/${COMPANY.northwind}/settings/members`);
+  await expect(lastAdmin.getByRole("link", { name: "Northwind" })).toHaveAttribute("href", `/c/${COMPANY.northwind}/company/members`);
   await expect(page.getByRole("button", { name: "Send code" })).toHaveCount(0);
   // Still blocked: focus stays on Check again.
   await page.getByRole("button", { name: "Check again" }).click();
@@ -96,10 +113,12 @@ test("Dana, a plain member, deletes her account from Settings › Account: being
   }
   await openAccount(page, COMPANY.piedPiper);
   await openPanel(page);
-  await expect(page.getByText("We’ll send a code to dana@example.com.")).toBeVisible();
+  // One channel offered: its mask from the read (§4.55 R10).
+  await expect(page.getByText("We’ll send a code to d***@example.com.")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
   await expect(page.getByText("Anything under a legal hold is also kept separately, until the hold ends.")).toBeVisible();
   await sendCode(page);
-  await expect(page.getByText(/^We sent a code to d•••@example\.com\. It works until /)).toBeVisible();
+  await expect(page.getByText(/^We sent a code to d\*\*\*@example\.com\. It works until /)).toBeVisible();
   const code = await deletionCode(page);
 
   // Nothing is sent without the tick.
@@ -145,14 +164,15 @@ test("Nina, in no company: /companies → Delete account → /delete-account →
   await expect(page.locator(".auth-card")).toHaveCount(1);
 });
 
-test("a wrong code is the server's words on Code; a dead code — past its ten minutes — is one sentence, focused; Start over goes back", async ({
+test("a wrong code is the client's sentence on Code; a dead code — past its ten minutes — is one sentence, focused; Start over goes back", async ({
   page,
 }) => {
   await ninaOnDeletePage(page);
   await sendCode(page);
   const code = await deletionCode(page);
   await confirmDeletion(page, code === "00000000" ? "11111111" : "00000000");
-  await expect(page.getByRole("alert")).toHaveText("The code is not correct.");
+  await expect(page.getByRole("alert")).toHaveText("That code isn’t right.");
+  await expect(page.getByText("Invalid value")).toHaveCount(0);
   await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("checkbox")).toBeChecked();
 
@@ -167,7 +187,21 @@ test("a wrong code is the server's words on Code; a dead code — past its ten m
   await expect(page.getByRole("button", { name: "Send code" })).toBeFocused();
 });
 
-test("a lost answer: «may or may not», and the retry — its sessions revoked by the deletion — ends on the unconfirmed page", async ({ page }) => {
+test("a second code within the minute: the 429's wait, then a code once the minute is out", async ({ page }) => {
+  await ninaOnDeletePage(page);
+  await sendCode(page);
+  await page.getByRole("button", { name: "Start over" }).click();
+  await expect(page.getByRole("button", { name: "Send code" })).toBeFocused();
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Too many attempts. Try again in 60 seconds.");
+  await expect(page.getByLabel("Code")).toHaveCount(0);
+  expect(await deletionMail(page)).toHaveLength(1);
+  await setHooks(page, { clockOffsetMs: 61_000 });
+  await sendCode(page);
+  expect(await deletionMail(page)).toHaveLength(2);
+});
+
+test("a lost answer: «may or may not», and the retry — the same session, held for it — finds the deletion it started", async ({ page }) => {
   await ninaOnDeletePage(page);
   await sendCode(page);
   const code = await deletionCode(page);
@@ -176,13 +210,81 @@ test("a lost answer: «may or may not», and the retry — its sessions revoked 
   await expect(page.getByRole("alert")).toHaveText(
     "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.",
   );
+  // The deletion revoked every session; the press again carries the one that sent it, and the server answers it as before (guard 3.8d).
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeFocused();
+  await expect(page.getByText(/^Reference [0-9a-f-]{36}$/)).toBeVisible();
+  await expect(page.getByText("Your session expired", { exact: false })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
+test("a lost answer, then other codes: one not eight digits is refused here and keeps the outcome open; another the server refuses is «couldn't confirm» (§4.55, H1, H1b)", async ({
+  page,
+}) => {
+  await ninaOnDeletePage(page);
+  await sendCode(page);
+  const code = await deletionCode(page);
+  await setHooks(page, { loseAnswer: ["deleteAccount"] });
+  await confirmDeletion(page, code);
+  const lost = "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
+  await expect(page.getByRole("alert")).toHaveText(lost);
+
+  // Seven digits: refused here, with no request — the outcome stays unknown, and the note says so.
+  await page.getByLabel("Code").fill(code.slice(0, 7));
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.getByLabel("Code")).toBeFocused();
+  await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Code")).toHaveAccessibleDescription(/That code isn’t right\./);
+  await expect(page.getByRole("alert")).toHaveText(lost);
+  await expect(page).toHaveURL(`${B2B}/delete-account`);
+
+  // Another eight: the deletion the first press started answers it 404 — which can't tell, so it is never a dead code.
+  await page.getByLabel("Code").fill(code === "00000000" ? "11111111" : "00000000");
   await page.getByRole("button", { name: "Delete account" }).click();
   await expect(page).toHaveURL(`${B2B}/account-deleted`);
   await expect(page.getByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toBeFocused();
-  await expect(page.getByText("You’re signed out in this browser. Your account may or may not have been deleted.")).toBeVisible();
-  await expect(page.getByText(/^Reference/)).toHaveCount(0);
-  await expect(page.getByText("Your session expired", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("This code can’t be used any more", { exact: false })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
+test("two channels: Email with its mask, Telegram with none; a code sent to Telegram is said so, and deletes the account", async ({ page }) => {
+  await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
+  const channels = page.getByRole("group", { name: "Send the code to" });
+  const email = channels.getByRole("radio", { name: "Email" });
+  const telegram = channels.getByRole("radio", { name: "Telegram" });
+  await expect(email).toBeChecked();
+  await expect(email).toHaveAccessibleDescription("n***@example.com");
+  await expect(telegram).not.toBeChecked();
+  await expect(telegram).toHaveAccessibleDescription("");
+  await telegram.check();
+  await expect(telegram).toBeFocused();
+  await sendCode(page);
+  await expect(page.getByText(/^We sent a code to your Telegram\. It works until /)).toBeVisible();
+  await expect(page.getByText("Didn’t get it? Start over to send a new code.")).toBeVisible();
+  // The server's mask for Telegram is its Russian literal: never printed (guard 3.4).
+  await expect(page.locator("body")).not.toContainText("привязан");
+  const code = await deletionCode(page);
+  expect((await deletionMail(page)).at(-1)?.channel).toBe("TELEGRAM");
+  await confirmDeletion(page, code);
+  await expect(page).toHaveURL(`${B2B}/account-deleted`);
+  await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
+});
+
+test.describe("an account the server will not send a code for (§4.55 R9, R10): the reason, and only the way back", () => {
+  for (const [title, hooks, lead] of [
+    ["no verified email and no Telegram", { accountDeletionChannels: [] }, "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it."],
+    ["already being deleted", { accountDeletionAllowed: false }, "Your account is already being deleted."],
+  ] as const) {
+    test(title, async ({ page }) => {
+      await ninaOnDeletePage(page, hooks);
+      await expect(page.locator(".deletion-lead")).toHaveText(lead);
+      await expect(page.getByRole("button", { name: "Send code" })).toHaveCount(0);
+      await expect(page.getByRole("radio")).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Back to companies" })).toBeVisible();
+      await setHooks(page, null);
+    });
+  }
 });
 
 test.describe("Back from /account-deleted (release-reviewer B1): /login, never a blank page", () => {
@@ -227,7 +329,9 @@ test.describe("Back from /account-deleted (release-reviewer B1): /login, never a
 
 /** Which of `selector`'s elements answer a 44 target centred on them (§7, R14; the TAS-527 E12 probe). */
 const missingTargets = (page: Page, selector: string) =>
-  page.evaluate((query) => {
+  page.evaluate(async (query) => {
+    // Measured once the fonts have landed: a swap between two boxes moves them.
+    await document.fonts.ready;
     const hit = (element: Element) => {
       const box = element.getBoundingClientRect();
       const x = box.left + Math.min(box.width / 2, 20);
@@ -251,9 +355,17 @@ test("R14: at 390 the panel's controls, the company links and the acknowledgemen
   expect(trigger).toEqual({ count: 1, missing: [] });
   await openPanel(page);
   await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
-  const blocked = await missingTargets(page, ".deletion-company-link, .deletion-body .settings-account-actions button");
+  const blocked = await missingTargets(page, ".deletion-owned-link, .deletion-company-link, .deletion-body .settings-account-actions button");
   expect(blocked.count).toBe(4);
   expect(blocked.missing).toEqual([]);
+});
+
+test("R14 (§4.55 R10): at 390 each channel answers a 44 target", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "the ≤820 rule");
+  await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
+  await expect(page.getByRole("radio", { name: "Telegram" })).toBeVisible();
+  const channels = await missingTargets(page, ".deletion-channels .token-access-option");
+  expect(channels).toEqual({ count: 2, missing: [] });
 });
 
 test("today's build has no entry: neither route exists", async ({ page }) => {

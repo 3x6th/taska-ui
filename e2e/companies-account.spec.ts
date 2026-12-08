@@ -129,7 +129,8 @@ test.describe("the reset by an emailed link (AC: recovery never says whether an 
     await expect(page.getByLabel("New password")).toHaveAccessibleDescription("Enter a new password.");
     await page.getByLabel("New password").fill("short");
     await page.getByRole("button", { name: "Set new password" }).click();
-    await expect(page.getByRole("alert")).toHaveText("The new password must be 8 to 128 characters.");
+    // The client's sentence for `newPassword` (§4.55 R3, the credential forms' shared map): the gateway's words are «Invalid value».
+    await expect(page.getByRole("alert")).toHaveText("That password doesn’t meet the rule under New password.");
     await expect(page.getByLabel("New password")).toHaveAttribute("aria-invalid", "true");
 
     // Nothing but the form in flight between the press and `/login`, through the 204 and the sign-out (B1).
@@ -254,20 +255,32 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await a.getByLabel("New email").fill("sofia@example.com");
     await a.getByLabel("Current password", { exact: true }).fill("anything");
     await a.getByRole("button", { name: "Send code" }).click();
-    // An address in use: no sentence of the client's (A100).
-    await expect(a.getByRole("alert")).toHaveText("Your email was not changed.");
+    // An address in use (409 EMAIL_IN_USE, §4.55 R2): the client's sentence, on New email, no words.
+    await expect(a.getByRole("alert")).toHaveText("That email already belongs to a Taska account.");
+    await expect(a.getByLabel("New email")).toHaveAttribute("aria-invalid", "true");
     await a.getByLabel("New email").fill("anna.new@example.com");
     await a.getByRole("button", { name: "Send code" }).click();
     await expect(a.getByLabel("Code")).toBeFocused();
-    await expect(a.getByText(/^We sent a code to a•••@example\.com\. It works until /)).toBeVisible();
+    await expect(a.getByText(/^We sent a code to a\*\*\*@example\.com\. It works until /)).toBeVisible();
+    // The 201's wait (retryAfterSeconds 60): Send a new code waits it out (R1).
+    await expect(a.locator(".settings-account-form .auth-field-hint")).toHaveText(/^You can send a new code in (1:00|0:[0-5]\d)\.$/);
+    await expect(a.getByRole("button", { name: "Send a new code" })).toHaveAttribute("aria-disabled", "true");
     // The password left memory with the 201.
     await expect(a.locator('input[type="password"]')).toHaveCount(0);
 
     const { code } = await lastMail(a, "EMAIL_CHANGE_CODE");
+    // Not eight digits: the client's refusal on Code, with no request (§4.55 R3, H1b).
+    await a.getByLabel("Code").fill("1234567");
+    await a.getByRole("button", { name: "Change email" }).click();
+    await expect(a.getByLabel("Code")).toBeFocused();
+    await expect(a.getByLabel("Code")).toHaveAccessibleDescription(/That code isn’t right\./);
+    await expect(a.getByRole("alert")).toHaveCount(0);
     const wrong = code === "00000000" ? "11111111" : "00000000";
     await a.getByLabel("Code").fill(wrong);
     await a.getByLabel("Code").press("Enter");
-    await expect(a.getByRole("alert")).toHaveText("The code is not correct.");
+    // The client's sentence for `code` (R3): the gateway's words are only ever «Invalid value».
+    await expect(a.getByRole("alert")).toHaveText("That code isn’t right.");
+    await expect(a.getByText("Invalid value")).toHaveCount(0);
     await expect(a.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
     await a.getByLabel("Code").fill(`${code?.slice(0, 4)}-${code?.slice(4)}`);
     await a.getByRole("button", { name: "Change email" }).click();
@@ -331,7 +344,8 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await page.getByLabel("Current password", { exact: true }).fill("not it");
     await page.getByLabel("New password", { exact: true }).fill("another long password");
     await page.getByRole("button", { name: "Change password" }).click();
-    await expect(page.getByRole("alert")).toHaveText("The current password is not correct.");
+    await expect(page.getByRole("alert")).toHaveText("That password isn’t right.");
+    await expect(page.getByText("Invalid value")).toHaveCount(0);
     await expect(page.getByLabel("Current password", { exact: true })).toHaveAttribute("aria-invalid", "true");
     await expect(page).toHaveURL(companyPath(COMPANY.northwind, "/settings/account"));
     expect(await storedOutsideTheInbox(page)).not.toContain(PASSWORD);
@@ -341,6 +355,142 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await page.evaluate(() => window.localStorage.removeItem("taska.webSession"));
     await signInWith(page, "anna@example.com", PASSWORD);
     await expect(page).toHaveURL(/\/companies$|\/c\//);
+  });
+
+  test("R1: Send a new code waits out the minute, then sends a code that replaces the old; a 429 says its wait with Start over beside it; a lost answer is pressed again with the same key", async ({
+    page,
+  }) => {
+    await inCompany(page, "Northwind", COMPANY.northwind);
+    await openAccount(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill("anna.new@example.com");
+    await page.getByLabel("Current password", { exact: true }).fill("anything");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByLabel("Code")).toBeFocused();
+    const codes = async () => (await mailbox(page)).filter((mail) => mail.kind === "EMAIL_CHANGE_CODE").map((mail) => mail.code ?? "");
+    await expect.poll(codes).toHaveLength(1);
+    const [first] = await codes();
+    const resend = page.getByRole("button", { name: "Send a new code" });
+    const hint = page.locator(".settings-account-form .auth-field-hint");
+    const status = page.locator(".settings-account-form [role=status]");
+
+    // While the minute runs the button keeps its Tab stop, after Code, and a press sends nothing.
+    await expect(resend).toHaveAttribute("aria-disabled", "true");
+    await page.getByLabel("Code").focus();
+    await page.keyboard.press("Tab");
+    await expect(resend).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(await codes()).toHaveLength(1);
+
+    // The rest of the minute, skipped twice: on the page's clock for the countdown, on the mock's lifecycle clock for the server.
+    await page.clock.install();
+    await page.clock.fastForward(61_000);
+    await setHooks(page, { clockOffsetMs: 61_000 });
+    await expect(hint).toHaveText("Didn’t get it? Check your spam folder, or send a new code.", { timeout: 10_000 });
+    await expect(resend).not.toHaveAttribute("aria-disabled");
+    await page.getByLabel("Code").fill(first);
+    await resend.click();
+    await expect(status).toHaveText("We sent a new code to a***@example.com.");
+    await expect(page.getByText(/^We sent a new code to a\*\*\*@example\.com\. It works until /)).toBeVisible();
+    // The new code replaces the old: Code empty, the wait again.
+    await expect(page.getByLabel("Code")).toHaveValue("");
+    await expect(hint).toHaveText(/^You can send a new code in (1:00|0:[0-5]\d)\.$/);
+    await expect.poll(codes).toHaveLength(2);
+    const [, second] = await codes();
+    expect(second).not.toBe(first);
+    await page.getByLabel("Code").fill(first);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That code isn’t right.");
+
+    // A 429: the refusal's own wait in the hint, Start over beside it; the status says it, no note.
+    await page.clock.fastForward(61_000);
+    await expect(resend).not.toHaveAttribute("aria-disabled", { timeout: 10_000 });
+    await setHooks(page, {
+      clockOffsetMs: 122_000,
+      refuseNext: { resendAccountEmailChange: { status: 429, code: "RATE_LIMITED", retryAfterSeconds: 42 } },
+    });
+    await resend.click();
+    await expect(hint).toHaveText(/^Too many attempts\. You can send a new code in 0:[0-4]\d, or start over to get a new code\.$/);
+    await expect(status).toHaveText("Too many attempts. Try again in 42 seconds.");
+    await expect(resend).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(await codes()).toHaveLength(2);
+
+    // A lost answer: the code went all the same; pressed again, the same key answers the same code.
+    await page.clock.fastForward(43_000);
+    await expect(resend).not.toHaveAttribute("aria-disabled", { timeout: 10_000 });
+    await setHooks(page, { clockOffsetMs: 165_000, loseAnswer: ["resendAccountEmailChange"] });
+    await resend.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "The server could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.",
+    );
+    await expect.poll(codes).toHaveLength(3);
+    await resend.click();
+    await expect(status).toHaveText("We sent a new code to a***@example.com.");
+    expect(await codes()).toHaveLength(3);
+    await page.getByLabel("Code").fill((await codes())[2]);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Email changed." })).toBeVisible();
+    await expect(page.locator(".settings-account-email")).toHaveText("anna.new@example.com");
+  });
+
+  test("R3/R4: a malformed address is the client's sentence on New email; a Taska administrator is told who can change it, nothing marked", async ({
+    page,
+  }) => {
+    await inCompany(page, "Northwind", COMPANY.northwind);
+    await openAccount(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill("not an address");
+    await page.getByLabel("Current password", { exact: true }).fill("anything");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Enter a valid email address.");
+    await expect(page.getByLabel("New email")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("Invalid value")).toHaveCount(0);
+
+    await setHooks(page, { refuseNext: { requestAccountEmailChange: { status: 403, code: "OPERATOR_REQUIRED" } } });
+    await page.getByLabel("New email").fill("anna.new@example.com");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.",
+    );
+    await expect(page.getByLabel("New email")).not.toHaveAttribute("aria-invalid");
+    await expect(page.getByLabel("Current password", { exact: true })).not.toHaveAttribute("aria-invalid");
+  });
+
+  test("R5: an account with no password changes its email with no password field within 5 minutes of signing in; later it is told to sign in again", async ({
+    page,
+  }) => {
+    // A sign-in of an account with no password stands for a provider's (the mock has none).
+    await page.goto(`${B2B}/login`);
+    await setHooks(page, { passwordUnset: true });
+    await inCompany(page, "Northwind", COMPANY.northwind);
+    await openAccount(page);
+    await expect(page.getByText("Set a password first", { exact: false })).toHaveCount(0);
+    await page.getByRole("button", { name: "Change email" }).click();
+    const lead = page.getByText("Your account has no password, so you can change your email only within 5 minutes of signing in.");
+    await expect(lead).toBeVisible();
+    await expect(page.getByLabel("New email")).toBeFocused();
+    await expect(page.getByLabel("New email")).toHaveAccessibleDescription(/within 5 minutes of signing in/);
+    await expect(page.getByLabel("Current password", { exact: true })).toHaveCount(0);
+    await page.getByLabel("New email").fill("anna.new@example.com");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByLabel("Code")).toBeFocused();
+    await expect(page.getByText(/^We sent a code to a\*\*\*@example\.com\. It works until /)).toBeVisible();
+
+    // Start over: back to New email — there is no password to type again.
+    await page.getByRole("button", { name: "Start over" }).click();
+    await expect(page.getByLabel("New email")).toBeFocused();
+    await expect(page.getByLabel("New email")).toHaveValue("anna.new@example.com");
+
+    // The sign-in is older than 5 minutes now: the client's sentence, nothing marked.
+    await setHooks(page, { passwordUnset: true, clockOffsetMs: 301_000 });
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.",
+    );
+    await expect(page.getByLabel("New email")).not.toHaveAttribute("aria-invalid");
+    await expect(page.getByText("Invalid value")).toHaveCount(0);
   });
 
   test("«Forgot your current password?» leaves the company for /forgot-password with the account's address", async ({ page }) => {
@@ -360,7 +510,9 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await inCompany(page, "Northwind", COMPANY.northwind);
     await openAccount(page);
     await page.getByRole("button", { name: "Change password" }).click();
-    const targets = await page.evaluate(() => {
+    const targets = await page.evaluate(async () => {
+      // Measured once the fonts have landed: a swap between two boxes moves them.
+      await document.fonts.ready;
       const hit = (element: Element) => {
         const box = element.getBoundingClientRect();
         const x = box.left + box.width / 2;
@@ -379,6 +531,32 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     });
     expect(targets.length).toBeGreaterThan(4);
     expect(targets.filter((target) => !target.ok)).toEqual([]);
+
+    // The code step (§4.55 R1): Send a new code under the hint, and the row under it.
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill("anna.new@example.com");
+    await page.getByLabel("Current password", { exact: true }).fill("anything");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByLabel("Code")).toBeFocused();
+    const codeStep = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const hit = (element: Element) => {
+        element.scrollIntoView({ block: "center" });
+        const box = element.getBoundingClientRect();
+        const x = box.left + Math.min(box.width / 2, 20);
+        const top = box.top + box.height / 2 - 21.5;
+        const bottom = box.top + box.height / 2 + 21.5;
+        const at = (y: number) => {
+          const found = document.elementFromPoint(x, y);
+          return found === element || element.contains(found);
+        };
+        return { name: element.textContent?.trim(), ok: at(top) && at(bottom) };
+      };
+      return [...document.querySelectorAll(".settings-account-actions button, .settings-account-resend")].map(hit);
+    });
+    expect(codeStep.map((target) => target.name)).toEqual(["Send a new code", "Change email", "Start over", "Cancel"]);
+    expect(codeStep.filter((target) => !target.ok)).toEqual([]);
   });
 });
 

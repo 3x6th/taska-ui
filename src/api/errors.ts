@@ -525,6 +525,11 @@ export const B2B_ERROR_CODES = [
   "DEPENDENCY_UNAVAILABLE",
   "POLICY_NOT_CONFIGURED",
   "VALIDATION_FAILED",
+  // TAS-559 (develop `270ac16d`, TAS-479): the email change's own codes — an
+  // address another account holds (409 on start and confirm), and a Taska
+  // administrator, whose email only the operators change (403).
+  "EMAIL_IN_USE",
+  "OPERATOR_REQUIRED",
 ] as const;
 export type B2bErrorCode = (typeof B2B_ERROR_CODES)[number];
 

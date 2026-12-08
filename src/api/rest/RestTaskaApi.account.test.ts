@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
+import { MalformedAnswerError } from "../accountCredentials";
 import { TenancyUnavailableError, apiErrorFacts, refusalCode, refusalRetryAfter, refusalViolations } from "../errors";
 import { MockTaskaApi } from "../mock/MockTaskaApi";
 import { MOCK_TENANT_IDS } from "../mock/MockTenantServer";
@@ -65,8 +66,30 @@ function gateway() {
     if (path === "/account/email-changes") {
       return json(201, { challengeId: "c-1", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "n•••@example.com" });
     }
+    if (path === "/account/email-changes/c-1/resend") {
+      return json(201, {
+        challengeId: "c-1",
+        purpose: "CHANGE_EMAIL",
+        expiresAt: "2026-11-11T10:10:00Z",
+        delivery: "EMAIL",
+        maskedDestination: "n***@example.com",
+        retryAfterSeconds: 60,
+      });
+    }
     if (path === "/account/deletion-prerequisites") {
-      return json(200, { allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false });
+      return json(200, {
+        allowed: true,
+        ownedTenantIds: [],
+        lastAdminTenantIds: [],
+        policyReady: true,
+        ownedTenantCount: "0",
+        lastAdminTenantCount: "0",
+        hasMore: false,
+        reason: "",
+        channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+        ownedTenants: [],
+        lastAdminTenants: [],
+      });
     }
     if (path === "/account/deletion-challenges") {
       return json(201, { challengeId: "d-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-20T10:10:00Z", delivery: "EMAIL", maskedDestination: "a•••@example.com" });
@@ -109,6 +132,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
         () => api.completePasswordRecovery("t".repeat(43), "a long new password", "k"),
         () => api.changeAccountPassword("p", "a long new password", "k"),
         () => api.requestAccountEmailChange("new@example.com", "p", "k"),
+        () => api.resendAccountEmailChange("c", "k"),
         () => api.confirmAccountEmailChange("c", "12345678", "k"),
       ]) {
         await expect(call()).rejects.toBeInstanceOf(TenancyUnavailableError);
@@ -130,6 +154,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       expiresAt: "2026-11-11T10:10:00Z",
       delivery: "EMAIL",
       maskedDestination: "n•••@example.com",
+      retryAfterSeconds: null,
     });
     await api.confirmAccountEmailChange("c-1", "12345678", "k-5");
     expect(sent.slice(before)).toEqual([
@@ -157,6 +182,38 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       },
       { url: "/api/v1/account/email-changes/confirm", method: "POST", authorization: "Bearer g0-access", key: "k-5", body: '{"challengeId":"c-1","code":"12345678"}' },
     ]);
+  });
+
+  it("Send a new code (TAS-559 guard 2.1): POST …/{challengeId}/resend with WEB_GLOBAL, the key, no body and no Content-Type", async () => {
+    const { fetch, sent } = gateway();
+    const api = await inNorthwind();
+    const before = sent.length;
+    await expect(api.resendAccountEmailChange("c-1", "k-6")).resolves.toEqual({
+      challengeId: "c-1",
+      expiresAt: "2026-11-11T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "n***@example.com",
+      retryAfterSeconds: 60,
+    });
+    expect(sent.slice(before)).toEqual([
+      { url: "/api/v1/account/email-changes/c-1/resend", method: "POST", authorization: "Bearer g0-access", key: "k-6", body: undefined },
+    ]);
+    const init = fetch.mock.calls.at(-1)?.[1] as RequestInit;
+    expect(Object.keys(init.headers as Record<string, string>).map((name) => name.toLowerCase())).not.toContain("content-type");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("a resend's 201 naming another challenge, or not narrowing, is MalformedAnswerError — never a code to use", async () => {
+    gateway();
+    const api = await inNorthwind();
+    for (const body of [
+      { challengeId: "c-2", purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "n***@example.com", retryAfterSeconds: 60 },
+      { challengeId: "c-1", purpose: "DELETE_ACCOUNT", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "n***@example.com" },
+      { challengeId: "c-1" },
+    ]) {
+      answers["POST /account/email-changes/c-1/resend"] = () => json(201, body);
+      await expect(api.resendAccountEmailChange("c-1", "k")).rejects.toBeInstanceOf(MalformedAnswerError);
+    }
   });
 
   it("a 401 on the recovery is the link's: no refresh, the session and the company kept", async () => {
@@ -206,11 +263,11 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       new Response(
         JSON.stringify({
           type: "about:blank",
-          title: "Invalid request",
+          title: "VALIDATION_FAILED",
           status: 400,
           code: "VALIDATION_FAILED",
           requestId: "rid-v",
-          violations: [{ field: "code", code: "INVALID", message: "The code must be 8 digits." }],
+          violations: [{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }],
         }),
         { status: 400, headers: { "Content-Type": "application/problem+json" } },
       );
@@ -238,7 +295,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       wait: refusalRetryAfter(error),
       id: typeof apiErrorFacts(error).requestId,
     });
-    expect(facts(restCode)).toEqual({ status: 400, code: "VALIDATION_FAILED", violations: [{ field: "code", code: "INVALID" }], wait: null, id: "string" });
+    expect(facts(restCode)).toEqual({ status: 400, code: "VALIDATION_FAILED", violations: [{ field: "code", code: "INVALID_VALUE" }], wait: null, id: "string" });
     expect(facts(mockCode)).toEqual(facts(restCode));
     expect(facts(restWait)).toEqual({ status: 429, code: "RATE_LIMITED", violations: [], wait: 42, id: "string" });
     expect(facts(mockWait)).toEqual(facts(restWait));
@@ -251,7 +308,7 @@ describe("deleting the account on the wire (TAS-508)", () => {
     for (const api of [new RestTaskaApi("/api/v1"), new MockTaskaApi()]) {
       for (const call of [
         () => api.getAccountDeletionPrerequisites(),
-        () => api.createAccountDeletionChallenge("k"),
+        () => api.createAccountDeletionChallenge("EMAIL", "k"),
         () => api.deleteAccount("c", "12345678", "k"),
       ]) {
         await expect(call()).rejects.toBeInstanceOf(TenancyUnavailableError);
@@ -264,12 +321,19 @@ describe("deleting the account on the wire (TAS-508)", () => {
     const { sent } = gateway();
     const api = await inNorthwind();
     const before = sent.length;
-    await expect(api.getAccountDeletionPrerequisites()).resolves.toMatchObject({ allowed: true, ownedTenantCount: "0" });
-    await expect(api.createAccountDeletionChallenge("k-1")).resolves.toMatchObject({ challengeId: "d-1", maskedDestination: "a•••@example.com" });
+    await expect(api.getAccountDeletionPrerequisites()).resolves.toMatchObject({
+      allowed: true,
+      ownedTenantCount: "0",
+      reason: null,
+      channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }],
+    });
+    await expect(api.createAccountDeletionChallenge("EMAIL", "k-1")).resolves.toMatchObject({ challengeId: "d-1", maskedDestination: "a•••@example.com" });
+    await expect(api.createAccountDeletionChallenge("TELEGRAM", "k-3")).resolves.toMatchObject({ challengeId: "d-1" });
     await expect(api.deleteAccount("d-1", "12345678", "k-2")).resolves.toMatchObject({ id: "op-1", state: "PENDING" });
     expect(sent.slice(before)).toEqual([
       { url: "/api/v1/account/deletion-prerequisites", method: "GET", authorization: "Bearer g0-access", key: undefined, body: undefined },
       { url: "/api/v1/account/deletion-challenges", method: "POST", authorization: "Bearer g0-access", key: "k-1", body: '{"channel":"EMAIL"}' },
+      { url: "/api/v1/account/deletion-challenges", method: "POST", authorization: "Bearer g0-access", key: "k-3", body: '{"channel":"TELEGRAM"}' },
       {
         url: "/api/v1/account/deletion",
         method: "POST",

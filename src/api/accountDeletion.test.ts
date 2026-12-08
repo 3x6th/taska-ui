@@ -27,6 +27,10 @@ const wire = (overrides: Record<string, unknown> = {}) => ({
   ownedTenantCount: "0",
   lastAdminTenantCount: "0",
   hasMore: false,
+  reason: "",
+  channels: [{ channel: "EMAIL", maskedDestination: "d***@example.com" }],
+  ownedTenants: [],
+  lastAdminTenants: [],
   ...overrides,
 });
 
@@ -38,12 +42,16 @@ const prerequisites = (overrides: Partial<DeletionPrerequisites> = {}): Deletion
   ownedTenantCount: "0",
   lastAdminTenantCount: "0",
   hasMore: false,
+  reason: null,
+  channels: [{ channel: "EMAIL", maskedDestination: "d***@example.com" }],
+  ownedTenants: [],
+  lastAdminTenants: [],
   ...overrides,
 });
 
 const refusal = (status: number, code: string) => Object.assign(new Error(code), { status, code, requestId: "rid" });
 
-describe("toDeletionPrerequisites (B7)", () => {
+describe("toDeletionPrerequisites (B7, TAS-559 guard 3.1)", () => {
   it("keeps a whole answer, the counts as sent and each sample deduplicated", () => {
     expect(
       toDeletionPrerequisites(
@@ -57,6 +65,46 @@ describe("toDeletionPrerequisites (B7)", () => {
       ownedTenantCount: "1000000000000000000",
       lastAdminTenantCount: "0",
       hasMore: false,
+      reason: null,
+      channels: [{ channel: "EMAIL", maskedDestination: "d***@example.com" }],
+      ownedTenants: [],
+      lastAdminTenants: [],
+    });
+  });
+
+  it("reads the reason, the channels and both named samples: first of each, unreadable entries dropped, unknown values kept", () => {
+    const read = toDeletionPrerequisites(
+      wire({
+        reason: "SOMETHING_NEW",
+        channels: [
+          { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+          { channel: "EMAIL", maskedDestination: 7 },
+          { channel: "EMAIL", maskedDestination: "second" },
+          { channel: "" },
+          "EMAIL",
+          { channel: "PIGEON", maskedDestination: null },
+        ],
+        ownedTenants: [
+          { id: "t-1", name: "", lifecycle: "ACTIVE", resolutions: ["TRANSFER", "DELETE", 3, "TRANSFER", "NEW_WAY"] },
+          { id: "t-1", name: "again" },
+          { name: "no id" },
+          { id: "t-2", name: 5, resolutions: "TRANSFER" },
+        ],
+        lastAdminTenants: [{ id: "a-1", name: "Acme" }, { id: "a-1", name: "Acme 2" }, { id: 9 }],
+      }),
+    );
+    expect(read).toMatchObject({
+      reason: "SOMETHING_NEW",
+      channels: [
+        { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+        { channel: "EMAIL", maskedDestination: null },
+        { channel: "PIGEON", maskedDestination: null },
+      ],
+      ownedTenants: [
+        { id: "t-1", name: "", lifecycle: "ACTIVE", resolutions: ["TRANSFER", "DELETE", "NEW_WAY"] },
+        { id: "t-2", name: "", lifecycle: null, resolutions: [] },
+      ],
+      lastAdminTenants: [{ id: "a-1", name: "Acme" }],
     });
   });
 
@@ -72,28 +120,66 @@ describe("toDeletionPrerequisites (B7)", () => {
       wire({ ownedTenantCount: "01" }),
       wire({ lastAdminTenantCount: "-1" }),
       wire({ lastAdminTenantCount: "12345678901234567890" }),
+      wire({ channels: undefined }),
+      wire({ channels: { channel: "EMAIL" } }),
+      wire({ ownedTenants: null }),
+      wire({ lastAdminTenants: "a" }),
     ]) {
       expect(toDeletionPrerequisites(broken)).toBeNull();
     }
   });
 });
 
-describe("deletionVerdict — R4's order, first match wins, and never on doubt", () => {
-  it("not ready wins over everything, then blocked, then not allowed; allowed only with both counts zero", () => {
+describe("deletionVerdict — §4.55 R6's order, first match wins, and never on doubt", () => {
+  const owned = { id: "x", name: "X", lifecycle: "ACTIVE", resolutions: ["TRANSFER"] };
+
+  it("already being deleted wins over everything; then not ready, blocked, not allowed; allowed only with both counts zero", () => {
+    expect(deletionVerdict(prerequisites({ reason: "ACCOUNT_DELETING", policyReady: false, ownedTenantCount: "2", allowed: false }))).toEqual({
+      kind: "deleting",
+    });
     expect(deletionVerdict(prerequisites({ policyReady: false, ownedTenantCount: "2", allowed: true }))).toEqual({ kind: "not-ready" });
-    expect(deletionVerdict(prerequisites({ ownedTenantCount: "2", ownedTenantIds: ["x"], allowed: true }))).toEqual({
+    expect(deletionVerdict(prerequisites({ ownedTenantCount: "2", ownedTenantIds: ["x"], ownedTenants: [owned], allowed: true }))).toEqual({
       kind: "blocked",
-      owned: { count: "2", ids: ["x"] },
-      lastAdmin: { count: "0", ids: [] },
+      owned: { count: "2", rows: [owned] },
+      lastAdmin: { count: "0", rows: [] },
     });
     expect(deletionVerdict(prerequisites({ lastAdminTenantCount: "1", allowed: false })).kind).toBe("blocked");
     expect(deletionVerdict(prerequisites({ allowed: false }))).toEqual({ kind: "refused" });
-    expect(deletionVerdict(prerequisites())).toEqual({ kind: "allowed" });
+    expect(deletionVerdict(prerequisites({ allowed: false, reason: "INVALID_STATE" }))).toEqual({ kind: "refused" });
+    expect(deletionVerdict(prerequisites())).toEqual({
+      kind: "allowed",
+      channels: [{ channel: "EMAIL", maskedDestination: "d***@example.com" }],
+    });
   });
 
   it("zero counts beside a sample the counts deny fail closed to «can't be deleted right now»", () => {
     expect(deletionVerdict(prerequisites({ ownedTenantIds: ["x"] }))).toEqual({ kind: "refused" });
     expect(deletionVerdict(prerequisites({ lastAdminTenantIds: ["x"] }))).toEqual({ kind: "refused" });
+    expect(deletionVerdict(prerequisites({ ownedTenants: [owned] }))).toEqual({ kind: "refused" });
+    expect(deletionVerdict(prerequisites({ lastAdminTenants: [{ id: "x", name: "X" }] }))).toEqual({ kind: "refused" });
+    expect(deletionVerdict(prerequisites({ allowed: false, reason: "LAST_ADMIN" }))).toEqual({ kind: "refused" });
+  });
+
+  it("offers EMAIL then TELEGRAM, whatever order they came in, and nothing else; none offered is no channel", () => {
+    expect(
+      deletionVerdict(
+        prerequisites({
+          channels: [
+            { channel: "PIGEON", maskedDestination: null },
+            { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+            { channel: "EMAIL", maskedDestination: "d***@example.com" },
+          ],
+        }),
+      ),
+    ).toEqual({
+      kind: "allowed",
+      channels: [
+        { channel: "EMAIL", maskedDestination: "d***@example.com" },
+        { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+      ],
+    });
+    expect(deletionVerdict(prerequisites({ channels: [] }))).toEqual({ kind: "no-channel" });
+    expect(deletionVerdict(prerequisites({ channels: [{ channel: "PIGEON", maskedDestination: null }] }))).toEqual({ kind: "no-channel" });
   });
 });
 
@@ -120,9 +206,36 @@ describe("the challenge's purpose (B5e, B7)", () => {
   });
 });
 
+describe("the email change's challenge (TAS-559 guard 2.2, 2.4)", () => {
+  const challenge = (retryAfterSeconds?: unknown) => ({
+    challengeId: "c-1",
+    purpose: "CHANGE_EMAIL",
+    expiresAt: "2026-11-20T10:10:00Z",
+    delivery: "EMAIL",
+    maskedDestination: "n***@example.com",
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+  });
+
+  it("keeps a whole 0–60 wait, and reads anything else — missing, fractional, out of range — as none", () => {
+    expect(toEmailChangeChallenge(challenge(42))).toEqual({
+      challengeId: "c-1",
+      expiresAt: "2026-11-20T10:10:00Z",
+      delivery: "EMAIL",
+      maskedDestination: "n***@example.com",
+      retryAfterSeconds: 42,
+    });
+    expect(toEmailChangeChallenge(challenge(0))?.retryAfterSeconds).toBe(0);
+    expect(toEmailChangeChallenge(challenge(60))?.retryAfterSeconds).toBe(60);
+    for (const wait of [undefined, null, "42", 4.5, -1, 61]) {
+      expect(toEmailChangeChallenge(challenge(wait))?.retryAfterSeconds, String(wait)).toBeNull();
+    }
+  });
+});
+
 describe("the bodies (the blueprint's fields, in its order)", () => {
-  it("Email only, and `confirmed: true` — never anything else", () => {
-    expect(JSON.stringify(deletionChallengeBody())).toBe('{"channel":"EMAIL"}');
+  it("the channel chosen, and `confirmed: true` — never anything else", () => {
+    expect(JSON.stringify(deletionChallengeBody("EMAIL"))).toBe('{"channel":"EMAIL"}');
+    expect(JSON.stringify(deletionChallengeBody("TELEGRAM"))).toBe('{"channel":"TELEGRAM"}');
     expect(JSON.stringify(deleteAccountBody("c-1", "12345678"))).toBe('{"challengeId":"c-1","code":"12345678","confirmed":true}');
   });
 });

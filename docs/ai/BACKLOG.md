@@ -5555,3 +5555,63 @@ From frontend-builder's build report:
 - **A `node_modules/node_modules` self-link in a worktree** loads two copies of React and breaks e2e (memory: parallel
   session and worktree).
 
+
+### Left by TAS-559 (catch-up to backend develop `270ac16d`, 2026-12-08)
+
+Backend asks B1–B9 are [TAS-560](https://jira.ozero.dev/browse/TAS-560). Nothing here bites while the stand is classic.
+
+From art-director's pre-build ruling (non-blocking):
+
+- **«Forgot your current password?» 44 px target overlaps the row targets by 2.5–3.5 px at ≤ 820** (N1): give it the same
+  `margin-bottom: 4px` as «Send a new code» (§4.55 R1).
+- **«Invalid value» printed verbatim in other forms** (N2): since `270ac16d` every company route's `VALIDATION_FAILED` with
+  a field carries one violation `{field, INVALID_VALUE, "Invalid value"}`, so the admin, project and TAS-502/509/527 forms
+  that print `violations[].message` show «Invalid value» against the gateway. Own words per field, as §4.55 R3 does for
+  the account forms; B2 in TAS-560 removes the need.
+- **No countdown before a new deletion code** (N4): `AccountDeletionChallenge` has no `retryAfterSeconds`, and a second
+  challenge within 60 s is 429. Ask with TAS-560 when it is next read.
+
+From api-contract-guard's pre-build pass (non-blocking):
+
+- **«Server words» beside a generic sentence show a raw code** (4.2): on the Problem path the top-level `message` is the
+  code string, so «A new code was not sent.» + words reads `RATE_LIMITED`. Key on `violations[].field` and the code only.
+- **Company writes refuse 409 `INVALID_STATE` while an involved account is being deleted**, and `LAST_ADMIN` excludes
+  admins under deletion (§6). No client change; the generic refusal is honest.
+
+From api-contract-guard's post-build pass (APPROVE WITH NOTES):
+
+- **The mock's password change and recovery still send several violations in their own words**
+  (`MockTenantServer.ts` ~6737, ~6769, ~7356, ~7377, ~7381); the gateway sends one `{field, INVALID_VALUE, "Invalid
+  value"}`. The UI no longer prints the words, so the only difference is a possible second line on the mock (L3).
+- **A 429 on «Send a new code» shows no request id** (L4): the hint and the status say the wait, by the R1 ruling.
+
+From frontend-builder's build report:
+
+- ~~**Changing the code after a lost Delete press releases the pinned bearer**: if the first press did delete, the server
+  may then answer a definite 404 and the screen says «not deleted».~~ Closed in TAS-559's fix round (api-contract-guard H1,
+  release-reviewer H1a/H1b): any 404 on the challenge while the outcome is unknown is «couldn't confirm», and a code that is
+  not eight digits is refused with no request. Keeping the pin per challenge could not have worked — the server's proof
+  binds the code too.
+- **CANCEL_CREATION for a PROVISIONING company may end in a 409** on the `/projects` card (guard 3.9, B7 in TAS-560).
+- **`page.clock` does not drive the companies mock**, which captures `Date.now` when it is created: a time-gated server
+  step in e2e needs `clockOffsetMs` moved with the page clock (the R1 spec does both).
+- **The mock stands a passwordless account in for a SOCIAL session** (`passwordUnset` hook) and reaches
+  `OPERATOR_REQUIRED` only through `refuseNext`: the companies mock has no provider sign-in and its GLOBAL_ADMIN always
+  stops at MFA.
+
+From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story; non-blocking):
+
+- **The 404-after-unknown rule lives in memory only** (builder, fix round): after a reload the lost press is forgotten, and
+  a 404 on another code reads as a dead code again. Accepted: nothing of a deletion survives a reload; B9 (409
+  `ACCOUNT_DELETING`, TAS-560) removes the rule.
+
+- **The lost-resend note opens «The server could not be reached…»** but now also shows, with an id, after a 408 or 5xx
+  when the gateway did answer (release-reviewer re-verdict L1). A neutral lead — «Taska couldn’t confirm a new code was
+  sent…» — is art-director's call.
+- **A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
+  have landed; read it like the resend now does — «may or may not», the same key.
+
+From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy nit fixed in this story):
+
+- **The `.58` opacity of an unavailable button fades its focus ring to about 2.6:1 on the light page** (§4.1's shared rule;
+  «Send a new code» while waiting and §4.31's Resend link alike). Keep the ring at full strength on `aria-disabled`.
