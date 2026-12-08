@@ -5496,6 +5496,18 @@ the stand is classic.
   company inbox row's `tenantId` can differ from the tab's company (TENANT-INBOX.md says it should not — the route
   follows `tenantId` either way).
 
+From api-contract-guard's post-build pass (APPROVE WITH NOTES, no blockers; B1–B3 closed):
+
+- **A comment or work-log refusal in trusted mode shows a raw machine code** (N1): `RESOURCE_NOT_FOUND` /
+  `RESOURCE_AUTHOR_REQUIRED` arrive as the legacy envelope's `message` with no `details.code`
+  (`TenantIssueSubresourceStore.java:214-219, :228, :450-452`), and `BoardScreen.tsx` ~6377 and
+  `IssueWorklogSection.tsx` ~196 print it; a second comment delete (404) leaves the stale row. Client fix when the flag
+  nears: 404 on a comment or work-log delete is gone + re-read (as `linkAlreadyGone`), 404 on an edit its own sentence.
+  Backend ask BA8, comment 16123 on TAS-558.
+- **`linkAlreadyThere` and `commentChangedElsewhere` match any 409** (N3, `BoardScreen.tsx` ~5107, ~6246): trusted mode
+  can also answer a link create 409 `ABORTED` and a comment write 409 `ALREADY_EXISTS` (key reuse). Neither is reachable
+  today; match on the code alone when this is next touched.
+
 From frontend-builder's build report:
 
 - **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.

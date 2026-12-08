@@ -2287,7 +2287,9 @@ Everything below is the entry as it stood, in the past tense.
     200. The re-read shows the company paused; recorded, not compensated.
   - Mutation answers (rename, pause, resume) carry no `membership`; `TenantDto` drops the proto's `creationOperationId`,
     `creationKind` and `planVersionId` (`TenantRegistryClient.toRestTenant`). Carrying them would remove TAS-501's
-    sessionStorage record of the operation id (A11). Ask A129 on TAS-536.
+    sessionStorage record of the operation id (A11). Ask A129 on TAS-536. **At develop `51aeb232` (TAS-556):** the
+    gateway maps `creationOperationId` (`TenantRegistryClient.java:392-393`) and `CompanySetupScreen` reads it — A129
+    answered for that field; `creationKind` and `planVersionId` were not re-checked.
   - `Tenant.name` is up to 128 code points on the wire; requests are 1–120 (`TenantName`, no leading or trailing
     whitespace, no ISO control character). The client's rule already matches.
 - **Turning the flag on** additionally needs trusted mode on and tenant-service deployed together with TAS-536's session
