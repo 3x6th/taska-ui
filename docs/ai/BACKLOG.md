@@ -5530,6 +5530,13 @@ From the builder's fix round:
 - **Does the gateway's `PATCH /users/me` answer carry `passwordSet`?** If not (the field is nullable), a rename brings
   «Change password» back for a passwordless account until `["me"]` is read again. Check on a native stand.
 
+From art-director's re-verdict (APPROVE; not caused by the fix):
+
+- **A comment's successful Save or Cancel drops focus to `<body>`** (predates TAS-556): return it to that comment's
+  «Edit» button, with the same `pendingEditorFocus` approach the conflict path now uses.
+- **The Account lead flips while `["me"]` loads**: a passwordless account sees «This email and password sign you in…»
+  for under a second before the passwordless lead.
+
 From frontend-builder's build report:
 
 - **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.
