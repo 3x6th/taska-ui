@@ -33,6 +33,7 @@ const {
   holdAttachmentsRead,
   seedDownloadUrl,
   failUpload,
+  setUploadLifetime,
   failBytes,
   bytesReads,
   uploadLog,
@@ -351,6 +352,8 @@ const {
     /** The list re-read held open, so a test can read the cache the mutation left rather than the answer that replaced it. */
     attachmentsHeld: boolean;
     uploadUrlFailure?: Error;
+    /** The ticket's `expiresInSeconds` (TAS-556): the classic profile's 900 unless a test says otherwise. */
+    uploadExpiresInSeconds: number | null;
     putFailure?: Error;
     /**
      * A confirm that rejects. `landsAnyway` is the case the panel exists to get
@@ -511,6 +514,7 @@ const {
     downloadUrl: "https://store.example/taska-attachments/obj?X-Amz-Signature=abc",
     bytesReads: [],
     uploadLog: [],
+    uploadExpiresInSeconds: 900,
     deleted_attachments: [],
     attachmentsHeld: false,
     deleteHeld: false,
@@ -1118,7 +1122,7 @@ const {
     createAttachmentUploadUrl: async (_projectId: string, _issueId: string, input: { fileName: string }) => {
       state.uploadLog.push(`sign ${input.fileName}`);
       if (state.uploadUrlFailure) throw state.uploadUrlFailure;
-      return { uploadUrl: "https://store.example/obj?X-Amz-Signature=abc", objectKey: "obj-1" };
+      return { uploadUrl: "https://store.example/obj?X-Amz-Signature=abc", objectKey: "obj-1", expiresInSeconds: state.uploadExpiresInSeconds };
     },
     putAttachmentBytes: async () => {
       if (state.putFailure) throw state.putFailure;
@@ -1285,6 +1289,9 @@ const {
     },
     seedDownloadUrl: (url: string) => {
       state.downloadUrl = url;
+    },
+    setUploadLifetime: (seconds: number | null) => {
+      state.uploadExpiresInSeconds = seconds;
     },
     failUpload: (where: "sign" | "put" | "confirm", error: Error, landsAnyway = false) => {
       if (where === "sign") state.uploadUrlFailure = error;
@@ -1556,6 +1563,7 @@ const {
       state.attachmentsFailure = undefined;
       state.attachmentsHeld = false;
       state.uploadUrlFailure = undefined;
+      state.uploadExpiresInSeconds = 900;
       state.putFailure = undefined;
       state.confirmFailure = undefined;
       state.confirmLandsAnyway = false;
@@ -2798,6 +2806,7 @@ describe("a notification that is pressed", () => {
     createdAt: "2026-08-01T08:00:00Z",
     readAt: null,
     sourceEventId: `event-${over.id}`,
+    tenantId: null,
     ...over,
   });
 
@@ -2907,6 +2916,7 @@ describe("what the bell and its rows say is unread", () => {
     createdAt: "2026-08-01T08:00:00Z",
     readAt,
     sourceEventId: `event-${id}`,
+    tenantId: null,
   });
 
   const bell = () => screen.getByRole("button", { name: /^Notifications(, \d+ unread)?$/ });
@@ -5385,6 +5395,147 @@ describe("deleting a comment from the issue panel", () => {
   });
 });
 
+describe("a link that is there already, or gone already (§4.54, TAS-556)", () => {
+  const ISSUE_PATH = `/projects/${PROJECT_ID}/issues/issue-1`;
+  const api = fakeApi as unknown as Record<string, unknown>;
+  const linksSection = async () => {
+    const panel = within(await screen.findByRole("dialog", { name: "TAS-102 issue" }));
+    return within((await panel.findByRole("heading", { name: /^Links/ })).closest("section") as HTMLElement);
+  };
+
+  beforeEach(() => {
+    reset();
+    window.localStorage.clear();
+  });
+  afterEach(() => {
+    delete api.createIssueLink;
+    delete api.deleteIssueLink;
+  });
+
+  it("a repeat refused 409 ALREADY_EXISTS says the other end is linked already, with no server words", async () => {
+    seedExtraIssues([{ id: "issue-2", issueKey: "TAS-103", summary: "Something to link" }]);
+    api.createIssueLink = vi.fn(() =>
+      Promise.reject(Object.assign(new Error("Issue link already exists"), { status: 409, code: "ALREADY_EXISTS", requestId: "req-dup" })),
+    );
+    renderBoard(ISSUE_PATH);
+    const links = await linksSection();
+    const target = (await links.findByLabelText("Issue")) as HTMLSelectElement;
+    await waitFor(() => expect(target.options.length).toBeGreaterThan(1));
+    fireEvent.change(target, { target: { value: "issue-2" } });
+    fireEvent.click(links.getByRole("button", { name: "Link" }));
+    expect(await links.findByText("TAS-103 is already linked to this issue.")).toBeVisible();
+    expect(links.queryByText("Issue link already exists")).toBeNull();
+  });
+
+  it("a delete answered 404 leaves the row gone, with no refusal", async () => {
+    seedLinks([
+      {
+        id: "link-1",
+        projectId: PROJECT_ID,
+        sourceIssueId: "issue-1",
+        targetIssueId: "issue-9",
+        viewLinkType: "RELATES_TO",
+        createdBy: "user-anna",
+        createdAt: "2026-09-01T09:10:00Z",
+        target: { id: "issue-9", issueKey: "TAS-109", summary: "Gone elsewhere", projectId: PROJECT_ID, statusKey: "TODO" },
+      },
+    ]);
+    // Removed elsewhere first: the server has it no more.
+    api.deleteIssueLink = vi.fn(() => {
+      seedLinks([]);
+      return Promise.reject(Object.assign(new Error("Issue link not found"), { status: 404, code: "NOT_FOUND", requestId: "req-404" }));
+    });
+    renderBoard(ISSUE_PATH);
+    const links = await linksSection();
+    fireEvent.click(await links.findByRole("button", { name: "Remove link to TAS-109" }));
+    await waitFor(() => expect(api.deleteIssueLink).toHaveBeenCalled());
+    await waitFor(() => expect(links.queryByText("Gone elsewhere")).toBeNull());
+    expect(links.queryByText("Issue link not found")).toBeNull();
+    expect(links.queryByRole("button", { name: /Copy request id/ })).toBeNull();
+  });
+});
+
+describe("a comment changed elsewhere (§4.54, TAS-556)", () => {
+  const ISSUE_PATH = `/projects/${PROJECT_ID}/issues/issue-1`;
+  const api = fakeApi as unknown as Record<string, unknown>;
+  const anna: IssueComment = {
+    id: "comment-1",
+    issueId: "issue-1",
+    projectId: PROJECT_ID,
+    authorUserId: "user-anna",
+    author: null,
+    body: "Retry guard is in review.",
+    createdAt: "2026-08-01T09:30:00Z",
+    updatedAt: "2026-08-01T09:30:00Z",
+    version: 3,
+  };
+  const aborted = () => Object.assign(new Error("Comment version mismatch"), { status: 409, code: "ABORTED", requestId: "req-409" });
+  const openRow = async () => {
+    const panel = within(await screen.findByRole("dialog", { name: "TAS-102 issue" }));
+    const row = (await panel.findByText(anna.body)).closest(".comment-item") as HTMLElement;
+    return { panel, row: within(row) };
+  };
+
+  beforeEach(() => {
+    reset();
+    window.localStorage.clear();
+    seedComments([anna]);
+  });
+  afterEach(() => {
+    delete api.updateComment;
+  });
+
+  it("an edit refused 409: the editor keeps the text, the list is read again, and saving again carries the version it read, under a new key", async () => {
+    const calls: Array<{ version: number | null; key: string; body: string }> = [];
+    api.updateComment = vi.fn(async (_p: string, _i: string, _c: string, body: string, version: number | null, key: string) => {
+      calls.push({ version, key, body });
+      if (calls.length === 1) {
+        // Another tab saved first: the list now holds version 4.
+        seedComments([{ ...anna, body: "Changed elsewhere.", version: 4 }]);
+        throw aborted();
+      }
+      seedComments([{ ...anna, body, version: (version ?? 0) + 1 }]);
+      return { ...anna, body, version: (version ?? 0) + 1 };
+    });
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    fireEvent.click(await row.findByRole("button", { name: "Edit" }));
+    const editor = panel.getByRole("button", { name: "Save" }).closest(".comment-item") as HTMLElement;
+    fireEvent.change(within(editor).getByRole("textbox"), { target: { value: "My edit." } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+
+    expect(
+      await panel.findByText(
+        "Your edit to this comment was not saved: the comment was changed elsewhere after you opened it. Your text is still in the box — save again to replace the latest version.",
+      ),
+    ).toBeVisible();
+    expect(within(editor).getByRole("textbox")).toHaveValue("My edit.");
+    expect(calls[0].version).toBe(3);
+    await waitFor(() => expect(sectionReads().comments).toBeGreaterThan(1));
+
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toMatchObject({ version: 4, body: "My edit." });
+    expect(calls[1].key).not.toBe(calls[0].key);
+    expect(await panel.findByText("My edit.")).toBeVisible();
+  });
+
+  it("a delete refused 409: not deleted, the list read again, and the row stays", async () => {
+    failCommentDelete(aborted());
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    const reads = sectionReads().comments;
+    fireEvent.click(await row.findByRole("button", { name: "Delete" }));
+    fireEvent.click(row.getByRole("button", { name: "Delete comment" }));
+    expect(
+      await panel.findByText("This comment was not deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version."),
+    ).toBeVisible();
+    await waitFor(() => expect(sectionReads().comments).toBeGreaterThan(reads));
+    expect(panel.getByText(anna.body)).toBeVisible();
+    expect(deletedComments()).toEqual([]);
+  });
+});
+
 /**
  * The panel's Planning block (TAS-189). One test, and it is about the reading
  * rather than the writing: minutes have to arrive as a duration, a calendar day
@@ -6164,6 +6315,29 @@ describe("issue attachments", () => {
 
     await section();
     expect(await notes().findByText(/15 minutes from the moment the file is chosen/i)).toBeVisible();
+  });
+
+  it("states the lifetime the ticket gave, and none when it gave none (TAS-556)", async () => {
+    setUploadLifetime(300);
+    failUpload("put", new ObjectStoreError("The file store answered 403.", "STORAGE_REJECTED", 403));
+    renderBoard(ISSUE_PATH);
+    await section();
+    chooseFile();
+    expect(
+      await notes().findByText(
+        "notes.txt was not uploaded: the file store would not accept the upload link. A link lasts 5 minutes from the moment the file is chosen — choose it again to retry.",
+      ),
+    ).toBeVisible();
+    cleanup();
+
+    setUploadLifetime(null);
+    renderBoard(ISSUE_PATH);
+    await section();
+    chooseFile();
+    expect(
+      await notes().findByText("notes.txt was not uploaded: the file store would not accept the upload link. Choose the file again to retry."),
+    ).toBeVisible();
+    expect(notes().queryByText(/minutes? from the moment/)).toBeNull();
   });
 
   it("re-reads the list after a failed confirm and does not claim the file was lost when it was not", async () => {

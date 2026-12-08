@@ -69,7 +69,11 @@ test("the owner of Umbrella sees the money: price, paid until and automatic paym
   await openPlan(page, COMPANY.umbrella);
   await expect(page.getByText("The plan Umbrella is on and what it uses.", { exact: true })).toBeVisible();
   // TAS-515: no Team v1 → v2 «announcement» — develop writes the scheduled fields for the owner's own change only.
-  await expect(labels(page)).toHaveText(["Plan", "Price", "Paid until", "Automatic payments", "Projects", "Seats", "Storage", "Issues per project"]);
+  // TAS-556: the catalogue's notice of Team v2's terms is its own row, «New terms» — a notice, nothing to press.
+  await expect(labels(page)).toHaveText(["Plan", "Price", "Paid until", "Automatic payments", "New terms", "Projects", "Seats", "Storage", "Issues per project"]);
+  await expect(fact(page, "New terms")).toContainText("Team · version 2");
+  await expect(fact(page, "New terms")).toContainText("Taska is changing the terms of this plan. They apply on their own from that date.");
+  await expect(fact(page, "New terms").getByRole("button")).toHaveCount(0);
   await expect(fact(page, "Price")).toHaveText("€15 a month");
   await expect(fact(page, "Automatic payments")).toHaveText("On");
   await expect(fact(page, "Issues per project")).toHaveText("No limit");

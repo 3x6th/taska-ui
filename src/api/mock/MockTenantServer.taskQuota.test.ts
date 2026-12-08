@@ -164,7 +164,7 @@ describe("who reads (§6 rule 1, §1)", () => {
 });
 
 describe("the lifecycle and restriction gates (§6 rule 5)", () => {
-  it("never refused for OVER_QUOTA: LNG moved to FREE reads 64 of 50 — and its create is READ_ONLY [OVER_QUOTA]", async () => {
+  it("never refused for OVER_QUOTA: LNG moved to FREE reads 64 of 50 — and its create is READ_ONLY [OVER_QUOTA], 400 in the legacy envelope (TAS-556)", async () => {
     const { api } = await inCompany("priya@example.com", LN, (set) => set({ applyPlan: { [LN]: MOCK_PLAN_IDS.free } }));
     await expect(api.getProjectTaskQuota(LN, MOCK_TENANT_PROJECT_IDS.longNameProject)).resolves.toEqual({
       projectId: MOCK_TENANT_PROJECT_IDS.longNameProject,
@@ -173,7 +173,7 @@ describe("the lifecycle and restriction gates (§6 rule 5)", () => {
       unlimited: false,
     });
     expect(facts(await caught(api.createIssue(MOCK_TENANT_PROJECT_IDS.longNameProject, issue, key())))).toEqual({
-      status: 403,
+      status: 400,
       code: "READ_ONLY",
       reasons: ["OVER_QUOTA"],
     });

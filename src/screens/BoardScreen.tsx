@@ -12,12 +12,12 @@ import {
 } from "@dnd-kit/core";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, replaceEqualDeep, useInfiniteQuery, usePrefetchInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
-import { useCompanyMarker, useCompanyName } from "../hooks/useCompanies";
+import { useAddressedCompanyName, useCompanyMarker, useCompanyName } from "../hooks/useCompanies";
 import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress";
-import { companyWriteRefusalText, quotaRefusalText, writeRefusalText } from "../lib/companyRestrictions";
+import { companyWriteRefusalText, quotaRefusalText } from "../lib/companyRestrictions";
 import { CompanyMarkerWord } from "../components/CompanyMarkerWord";
 import { refreshAfterRefusal } from "./company/companyPlan";
-import { keyFor, type SentIntent } from "../lib/intentKey";
+import { keyFor, sendIntent, type SentIntent } from "../lib/intentKey";
 import { NewIssueCount } from "../components/ProjectIssueCount";
 import {
   ISSUE_CREATE_UNCONFIRMED,
@@ -2535,6 +2535,8 @@ function IssuePanel({
    */
   onDeleted: (issue: Pick<Issue, "id" | "issueKey" | "status">, alreadyGone: boolean) => void;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const queryClient = useQueryClient();
   const meta = useMeta();
   const issueQuery = useQuery({
@@ -3383,7 +3385,7 @@ function IssuePanel({
     : conflict
       ? issueConflictText(conflict.fields)
       : writeError
-        ? writeFailureText(writeError, editRefusal === writeError ? updateIssue.variables?.patch : undefined)
+        ? writeFailureText(writeError, editRefusal === writeError ? updateIssue.variables?.patch : undefined, refusalCompany)
         : null;
   // The id that finds the refusal in the gateway log, beside the sentence and
   // outside its live region — `WatcherNoteDetail`'s rule: an assertive region
@@ -4102,6 +4104,8 @@ function IssueWatchersSection({
    */
   isProjectViewer: boolean;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const queryClient = useQueryClient();
   const [picked, setPicked] = useState("");
   const [notice, setNotice] = useState<WatcherNotice | null>(null);
@@ -4259,7 +4263,7 @@ function IssueWatchersSection({
     },
     onError: (error, _variables, context) => {
       rollback(context?.previous);
-      setNotice({ error, tone: "error", text: watcherFailureText(error, "You were not subscribed to this issue.") });
+      setNotice({ error, tone: "error", text: watcherFailureText(error, refusalCompany, "You were not subscribed to this issue.") });
     },
     onSettled: settle,
   });
@@ -4282,7 +4286,7 @@ function IssueWatchersSection({
     },
     onError: (error, _variables, context) => {
       rollback(context?.previous);
-      setNotice({ error, tone: "error", text: watcherFailureText(error, "You are still watching this issue.") });
+      setNotice({ error, tone: "error", text: watcherFailureText(error, refusalCompany, "You are still watching this issue.") });
     },
     onSettled: settle,
   });
@@ -4308,6 +4312,7 @@ function IssueWatchersSection({
         tone: "error",
         text: watcherFailureText(
           error,
+          refusalCompany,
           subject.reader
             ? "You were not subscribed to this issue."
             : `${subject.name} was not subscribed to this issue.`,
@@ -4392,6 +4397,7 @@ function IssueWatchersSection({
         tone: "error",
         text: watcherFailureText(
           error,
+          refusalCompany,
           subject.reader
             ? "You are still watching this issue."
             : `${subject.name} is still watching this issue.`,
@@ -4615,7 +4621,7 @@ function IssueWatchersSection({
         <p aria-live="polite" className="watcher-note-sentence">
           {notice?.text ?? ""}
         </p>
-        <WatcherNoteDetail error={notice?.error} sentence={notice?.text} />
+        <WatcherNoteDetail company={refusalCompany} error={notice?.error} sentence={notice?.text} />
       </div>
 
       {/* A part that did not load says so where "nobody is watching" would
@@ -4846,10 +4852,10 @@ function watcherSubject(
  * the server's, and it renders again — and because `null` is also the honest
  * answer for an error that is not an `ApiError` at all.
  */
-function WatcherNoteDetail({ error, sentence }: { error: unknown; sentence?: string }) {
+function WatcherNoteDetail({ company, error, sentence }: { company: string | null; error: unknown; sentence?: string }) {
   const { requestId } = apiErrorFacts(error);
   // The same words `watcherFailureText` prefers, so the two compare equal.
-  const message = refusalWords(error);
+  const message = refusalWords(error, company);
   const gatewayWords = message && message !== sentence ? message : null;
   if (!gatewayWords && !requestId) return null;
 
@@ -4880,10 +4886,11 @@ function WatcherNoteDetail({ error, sentence }: { error: unknown; sentence?: str
  * the issue is already open and readable, so the two answers mean different
  * things and are worth different sentences.
  */
-function watcherFailureText(error: unknown, fallback: string): string {
+function watcherFailureText(error: unknown, company: string | null, fallback: string): string {
   const { status, code } = apiErrorFacts(error);
-  // The server's words, or ours for an archived project's refusal (§5.7).
-  const message = refusalWords(error);
+  // The server's words, or ours for an archived project's refusal (§5.7) or a
+  // company's restriction (§4.35).
+  const message = refusalWords(error, company);
   if (message) return message;
   if (status === 403 || code === "PERMISSION_DENIED") {
     return "The server refused: only a project admin may change who else watches this issue.";
@@ -4907,6 +4914,8 @@ function IssueLabelsSection({
   issueId: string;
   canEdit: boolean;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const queryClient = useQueryClient();
   const [picked, setPicked] = useState("");
 
@@ -4983,7 +4992,7 @@ function IssueLabelsSection({
   // mutation error is always about the action just taken; a query error is
   // about the background.
   const failure = addLabel.error ?? removeLabel.error ?? projectLabelsQuery.error;
-  const error = failure ? (refusalWords(failure) ?? failure.message) : undefined;
+  const error = failure ? (refusalWords(failure, refusalCompany) ?? failure.message) : undefined;
 
   return (
     <section className="issue-labels">
@@ -5094,6 +5103,18 @@ function IssueLabelsSection({
  */
 const optimisticLinkId = "tk-optimistic-link";
 
+/** A link write refused as a repeat of an active link (§4.54, TAS-364): 409 `ALREADY_EXISTS`. */
+function linkAlreadyThere(error: unknown): boolean {
+  const { status, code } = apiErrorFacts(error);
+  return status === 409 || code === "ALREADY_EXISTS";
+}
+
+/** A link delete answered 404: the link is gone already, which is what the reader asked for (§4.54). */
+function linkAlreadyGone(error: unknown): boolean {
+  const { status, code } = apiErrorFacts(error);
+  return status === 404 || code === "NOT_FOUND";
+}
+
 function IssueLinksSection({
   projectId,
   issueId,
@@ -5103,6 +5124,8 @@ function IssueLinksSection({
   issueId: string;
   canEdit: boolean;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const relationLabelId = useId();
@@ -5200,7 +5223,9 @@ function IssueLinksSection({
       linksCache.set((current) => (current ?? []).filter((link) => link.id !== linkId));
       return { previousLinks };
     },
-    onError: (_error, _linkId, context) => {
+    onError: (error, _linkId, context) => {
+      // Already gone (§4.54): the row stays gone, without a refusal.
+      if (linkAlreadyGone(error)) return;
       linksCache.restore(context?.previousLinks);
     },
     onSettled: invalidateLinks,
@@ -5222,8 +5247,20 @@ function IssueLinksSection({
   // `IssueLabelsSection`: with a cached page plus a failed background refetch
   // the picker is still populated, so a refused link would be explained by the
   // refetch rather than by the refusal.
-  const failure = createLink.error ?? deleteLink.error ?? projectIssuesQuery.error;
-  const error = localError ?? (failure ? (refusalWords(failure) ?? failure.message) : undefined);
+  const deleteRefusal = deleteLink.error && !linkAlreadyGone(deleteLink.error) ? deleteLink.error : null;
+  const failure = createLink.error ?? deleteRefusal ?? projectIssuesQuery.error;
+  // A repeat of a link that is there (§4.54): said with the other end's key; the list is read again on settle.
+  const repeatedKey =
+    createLink.error && failure === createLink.error && linkAlreadyThere(createLink.error) && createLink.variables
+      ? (issueById.get(createLink.variables.targetIssueId)?.issueKey ?? "The chosen issue")
+      : null;
+  const error =
+    localError ??
+    (repeatedKey !== null
+      ? `${repeatedKey} is already linked to this issue.`
+      : failure
+        ? (refusalWords(failure, refusalCompany) ?? failure.message)
+        : undefined);
 
   return (
     <section className="issue-links">
@@ -5549,7 +5586,7 @@ function IssueAttachmentsSection({
       attachmentsCache.restore(context?.previous);
       say({
         tone: "error",
-        text: refusalWords(error) ?? "The attachment could not be removed.",
+        text: refusalWords(error, attachCompany) ?? "The attachment could not be removed.",
         requestId: apiErrorFacts(error).requestId,
       });
     },
@@ -5699,7 +5736,7 @@ function IssueAttachmentsSection({
         // §4.40: the storage limit is this leg's 422 alone; §4.35: a restriction's reason, the prefix kept.
         text:
           quotaRefusalText(error, "attachment", { company: attachCompany, fileName: file.name }) ??
-          `${file.name} was not attached. ${writeRefusalText(error, attachCompany) ?? refusalWords(error) ?? "The upload could not be prepared."}`,
+          `${file.name} was not attached. ${refusalWords(error, attachCompany) ?? "The upload could not be prepared."}`,
         requestId: apiErrorFacts(error).requestId,
       });
       return;
@@ -5717,7 +5754,7 @@ function IssueAttachmentsSection({
       // anything else that failed here is said with the id it carries.
       addNotice({
         tone: "error",
-        text: uploadFailureText(error, file.name),
+        text: uploadFailureText(error, file.name, ticket.expiresInSeconds),
         requestId: error instanceof ObjectStoreError ? null : apiErrorFacts(error).requestId,
       });
       return;
@@ -5785,7 +5822,7 @@ function IssueAttachmentsSection({
       afterUploadRefusal(error);
       addNotice({
         tone: "error",
-        text: `${file.name} was not attached. ${writeRefusalText(error, attachCompany) ?? refusalWords(error) ?? "The upload could not be confirmed."}`,
+        text: `${file.name} was not attached. ${refusalWords(error, attachCompany) ?? "The upload could not be confirmed."}`,
         requestId: apiErrorFacts(error).requestId,
       });
     }
@@ -6166,10 +6203,13 @@ function countByName(attachments: IssueAttachment[] | undefined, fileName: strin
  *   so the sentence names the possibilities instead of choosing one, and says
  *   where the request was going, because "storage" being a different server
  *   from Taska is the fact that makes it make sense.
- * - **403.** The signature stopped being accepted. Fifteen minutes from the
- *   moment the file was chosen, or a `Content-Type` that did not match what was
- *   signed — either way, not a permission problem and not something the same
- *   link will ever survive. Choosing the file again mints a new one.
+ * - **403.** The signature stopped being accepted. The link's lifetime ran out
+ *   — the ticket's `expiresInSeconds` from the moment the file was chosen (900
+ *   on the classic profile, at most 300 on the native one, TAS-556 §4.54) — or
+ *   a `Content-Type` that did not match what was signed — either way, not a
+ *   permission problem and not something the same link will ever survive.
+ *   Choosing the file again mints a new one. The lifetime is said only when
+ *   the ticket gave it in whole minutes; it is never guessed.
  * - **anything else.** The store's own status, printed as the store's.
  *
  * And one that is not a failure of the store at all: the link leg 1 handed back
@@ -6177,7 +6217,7 @@ function countByName(attachments: IssueAttachment[] | undefined, fileName: strin
  * that is where it is caught — see `requireUsableUploadUrl` — and it must not
  * borrow the CORS sentence, which would name a cause that was never reached.
  */
-function uploadFailureText(error: unknown, fileName: string) {
+function uploadFailureText(error: unknown, fileName: string, expiresInSeconds: number | null) {
   const failure = objectStoreUploadFailure(error);
   if (!failure) {
     return `${fileName} was not uploaded. ${apiErrorFacts(error).message ?? "The upload failed."}`;
@@ -6189,10 +6229,29 @@ function uploadFailureText(error: unknown, fileName: string) {
     return `${fileName} was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through Taska, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
   }
   if (failure.kind === "expired") {
-    return `${fileName} was not uploaded: the file store would not accept the upload link. A link lasts 15 minutes from the moment the file is chosen — choose it again to retry.`;
+    const minutes = expiresInSeconds !== null && expiresInSeconds % 60 === 0 ? expiresInSeconds / 60 : null;
+    return minutes === null
+      ? `${fileName} was not uploaded: the file store would not accept the upload link. Choose the file again to retry.`
+      : `${fileName} was not uploaded: the file store would not accept the upload link. A link lasts ${minutes} ${minutes === 1 ? "minute" : "minutes"} from the moment the file is chosen — choose it again to retry.`;
   }
   return `${fileName} was not uploaded: the file store answered ${failure.storeStatus}.`;
 }
+
+/**
+ * A comment write refused because another one got there first (DESIGN.md
+ * §4.54): 409, `ABORTED` — the version the edit or delete carried is no longer
+ * the comment's. Not `isConflict`, which also answers yes to an archived
+ * project's and a company's restriction's refusals.
+ */
+function commentChangedElsewhere(error: unknown): boolean {
+  const { status, code } = apiErrorFacts(error);
+  return status === 409 || code === "ABORTED";
+}
+
+const COMMENT_EDIT_CONFLICT =
+  "Your edit to this comment was not saved: the comment was changed elsewhere after you opened it. Your text is still in the box — save again to replace the latest version.";
+const COMMENT_DELETE_CONFLICT =
+  "This comment was not deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version.";
 
 function CommentsSection({
   projectId,
@@ -6226,6 +6285,10 @@ function CommentsSection({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The version the open editor's save carries (§4.54): the comment's when the
+  // editor opened, so a write elsewhere meanwhile is refused rather than
+  // overwritten; after that refusal, the version the list read again holds.
+  const [editingVersion, setEditingVersion] = useState<number | null>(null);
   // The comment whose Delete has asked (TAS-259). One at a time, and never
   // together with an open editor — the work log's rule.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -6247,30 +6310,71 @@ function CommentsSection({
       queryClient.invalidateQueries({ queryKey: ["issue", projectId, issueId] }),
     ]);
 
+  /*
+   * One `Idempotency-Key` per intent (DESIGN.md §4.54, `sendIntent`): the same
+   * key only when the same write is pressed again after an answer that never
+   * came; new text, another comment or another version is a new intent. Edit
+   * and delete carry the version the list read (`If-Match`); a 409 `ABORTED`
+   * says another write got there first, and the list is read again so the next
+   * press carries the version it has now.
+   */
+  const sentAdd = useRef<SentIntent | null>(null);
+  const sentUpdate = useRef<SentIntent | null>(null);
+  const sentDelete = useRef<SentIntent | null>(null);
+  const refusalCompany = useAddressedCompanyName();
+
   const addComment = useMutation({
-    mutationFn: (body: string) => taskaApi.addComment(projectId, issueId, body),
+    mutationFn: (body: string) =>
+      sendIntent(sentAdd, JSON.stringify([issueId, body]), (key) => taskaApi.addComment(projectId, issueId, body, key)),
     onSuccess: async () => {
       setDraft("");
       await refresh();
     },
   });
   const updateComment = useMutation({
-    mutationFn: ({ commentId, body }: { commentId: string; body: string }) =>
-      taskaApi.updateComment(projectId, issueId, commentId, body),
+    mutationFn: ({ commentId, body, version }: { commentId: string; body: string; version: number }) =>
+      sendIntent(sentUpdate, JSON.stringify([commentId, version, body]), (key) =>
+        taskaApi.updateComment(projectId, issueId, commentId, body, version, key),
+      ),
     onSuccess: async () => {
       setEditingId(null);
       await refresh();
     },
+    // The editor stays open with the reader's text (§4.54); the list behind it
+    // is read again, and saving again carries the version it read.
+    onError: async (error, { commentId }) => {
+      if (!commentChangedElsewhere(error)) return;
+      await refresh();
+      const latest = queryClient
+        .getQueryData(commentsRead.queryKey)
+        ?.pages.flatMap((page) => page.items)
+        .find((item) => item.id === commentId);
+      if (latest) setEditingVersion(latest.version);
+    },
   });
   const deleteComment = useMutation({
-    mutationFn: (commentId: string) => taskaApi.deleteComment(projectId, issueId, commentId),
+    mutationFn: ({ commentId, version }: { commentId: string; version: number }) =>
+      sendIntent(sentDelete, JSON.stringify([commentId, version]), (key) =>
+        taskaApi.deleteComment(projectId, issueId, commentId, version, key),
+      ),
     onSuccess: refresh,
+    onError: (error) => {
+      if (commentChangedElsewhere(error)) void refresh();
+    },
   });
 
   const comments = commentsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const totalCount = commentsQuery.data?.pages[0]?.totalCount ?? comments.length;
-  const mutationError = reportable(addComment.error) ?? reportable(updateComment.error) ?? reportable(deleteComment.error);
-  const mutationWords = mutationError ? (refusalWords(mutationError) ?? mutationError.message) : "";
+  const updateError = reportable(updateComment.error);
+  const deleteError = reportable(deleteComment.error);
+  const mutationError = reportable(addComment.error) ?? updateError ?? deleteError;
+  const mutationWords = !mutationError
+    ? ""
+    : mutationError === updateError && commentChangedElsewhere(updateError)
+      ? COMMENT_EDIT_CONFLICT
+      : mutationError === deleteError && commentChangedElsewhere(deleteError)
+        ? COMMENT_DELETE_CONFLICT
+        : (refusalWords(mutationError, refusalCompany) ?? mutationError.message);
   const mutationRequestId = mutationError ? apiErrorFacts(mutationError).requestId : null;
   // The composer stays for a draft the right to comment left unsent — an archive,
   // or a refusal that read the role again and found a VIEWER (§5.7) — read-only
@@ -6308,13 +6412,13 @@ function CommentsSection({
     setEditingId(null);
     setConfirmingId((current) => (current === commentId ? null : commentId));
   };
-  const acceptConfirm = (commentId: string) => {
+  const acceptConfirm = (comment: IssueComment) => {
     setConfirmingId(null);
     // The row leaves with the button that removed it once the thread is read
     // again, so focus goes to the heading now rather than to a button that is
     // about to be disabled and then gone.
     headingRef.current?.focus();
-    deleteComment.mutate(commentId);
+    deleteComment.mutate({ commentId: comment.id, version: comment.version });
   };
 
   return (
@@ -6397,12 +6501,13 @@ function CommentsSection({
           onStartEdit={() => {
             setConfirmingId(null);
             setEditingId(comment.id);
+            setEditingVersion(comment.version);
           }}
           onCancelEdit={() => setEditingId(null)}
-          onSave={(body) => updateComment.mutate({ commentId: comment.id, body })}
+          onSave={(body) => updateComment.mutate({ commentId: comment.id, body, version: editingVersion ?? comment.version })}
           onOpenConfirm={() => openConfirm(comment.id)}
           onCancelConfirm={() => setConfirmingId(null)}
-          onAcceptConfirm={() => acceptConfirm(comment.id)}
+          onAcceptConfirm={() => acceptConfirm(comment)}
         />
       ))}
 
@@ -6850,6 +6955,8 @@ function ProjectLabelsModal({
   onClose: () => void;
   onLabelDeleted: (labelId: string) => void;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [color, setColor] = useState(labelColorChoices[0]);
@@ -6948,7 +7055,7 @@ function ProjectLabelsModal({
 
   const refusal = createLabel.error ?? updateLabel.error ?? deleteLabel.error;
   const failure = labelsQuery.error ?? refusal;
-  const error = failure ? (refusalWords(failure) ?? failure.message) : undefined;
+  const error = failure ? (refusalWords(failure, refusalCompany) ?? failure.message) : undefined;
   /**
    * The note on screen is this dialog's `PROJECT_ARCHIVED` refusal, which says
    * what the archive line would (§5.7): then it stands in for the line, and is
@@ -7765,7 +7872,7 @@ function CreateIssueModal({
         ? (typeRefused ??
           companyRefused ??
           (unconfirmed ? ISSUE_CREATE_UNCONFIRMED : null) ??
-          refusalWords(createIssue.error) ??
+          refusalWords(createIssue.error, formCompany) ??
           createIssue.error.message)
         : null;
   /**
@@ -8533,7 +8640,7 @@ function issueConflictText(fields: ConflictField[]): string {
  * reader). The panel reads conflicts off its `conflict` state and not through
  * here, so this is the guard for whatever reads a write's error next.
  */
-function writeFailureText(error: Error, sent: UpdateIssueInput | undefined): string {
+function writeFailureText(error: Error, sent: UpdateIssueInput | undefined, company: string | null): string {
   // An archive that landed while the panel was open (§5.7): our sentence in
   // place of the server's, the request id beside it as usual.
   if (isProjectArchived(error)) return PROJECT_ARCHIVED_SENTENCE;
@@ -8542,7 +8649,8 @@ function writeFailureText(error: Error, sent: UpdateIssueInput | undefined): str
     if (sent.startDate !== undefined && sent.dueDate === undefined) return planningDateOrderAdvice("startDate");
     if (sent.dueDate !== undefined && sent.startDate === undefined) return planningDateOrderAdvice("dueDate");
   }
-  return error.message;
+  // A company's restriction (§4.35, TAS-556): its phrase, naming the company.
+  return refusalWords(error, company) ?? error.message;
 }
 
 async function invalidateBoard(queryClient: ReturnType<typeof useQueryClient>, projectId: string) {

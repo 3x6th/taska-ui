@@ -251,7 +251,9 @@ describe("a company that has never opened (B4, B5)", () => {
       expect(closed).toEqual([]);
       expect(api.currentWorkspace()?.tenantId).toBe(MOCK_TENANT_IDS.stark);
       // Writes are READ_ONLY with the reason; the reader's own notifications still answer.
-      await expect(api.createProject({ projectKey: "NEW", name: "New" })).rejects.toMatchObject({ status: 403, code: "READ_ONLY" });
+      const write = await caught(api.createProject({ projectKey: "NEW", name: "New" }));
+      expect(apiErrorFacts(write)).toMatchObject({ status: 403, code: "PERMISSION_DENIED", details: { code: "READ_ONLY", reason: "PENDING_FIRST_PAYMENT" } });
+      expect(refusalCode(write)).toBe("READ_ONLY");
       await expect(api.listNotifications()).resolves.toBeTruthy();
       // The company itself: read, and not stopped by the restriction.
       const stark = await api.getTenant(MOCK_TENANT_IDS.stark);

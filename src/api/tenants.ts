@@ -1,15 +1,13 @@
 /**
  * Companies — the blueprint's tenants (TAS-500, `docs/contract/b2b/b2b-openapi.yaml`
- * at develop `a0499412`, `Tenant` and `TenantPage`), reached only in the B2B
- * build (`src/lib/tenancy.ts`).
+ * and the gateway contract at develop `51aeb232`, `Tenant` and `TenantPage`),
+ * reached only in the B2B build (`src/lib/tenancy.ts`).
  *
- * `listTenants`, `getTenant`, `renameTenant`, `pauseTenant`, `resumeTenant`,
- * `setPlatformBlock` and `getTenantCapabilities` are in the gateway contract at
- * develop `a0499412`. On the stand they answer 503 `UNAVAILABLE` until
- * tenant-service and the trusted RPC context are deployed (the three reads
- * measured 2026-11-20; the writes not probed). Every other companies route is
- * the static-resource 404, except `createTenant`: 405 `METHOD_NOT_ALLOWED`,
- * the path being mapped for GET.
+ * The companies routes are in the gateway contract at develop `51aeb232`,
+ * `createTenant` included (TAS-536). The stand runs that commit in the classic
+ * profile, where they are not served for real (measured 2026-11-20 at
+ * `a0499412`: the reads 503 `UNAVAILABLE`, the rest the static-resource 404);
+ * nothing here compensates for it (TAS-556).
  *
  * The UI says "company"; the code keeps the contract's "tenant" so a reader can
  * find each name in the yaml.
@@ -75,6 +73,12 @@ export interface Tenant {
   creationDeadline: string | null;
   /** The entity version, a decimal string (contracts §1). */
   version: string | null;
+  /**
+   * The operation that is creating this company (`TenantDto.creationOperationId`,
+   * develop `51aeb232`), or `null` when absent — so a setup screen opened
+   * without the creating tab's memory still has an operation to follow.
+   */
+  creationOperationId: string | null;
 }
 
 /** `TenantPage`, as sent: `nextCursor` is absent at the end of the list. */
@@ -114,6 +118,7 @@ export function toTenant(wire: unknown): Tenant | null {
     createdAt: text(row.createdAt),
     creationDeadline: text(row.creationDeadline),
     version: text(row.version),
+    creationOperationId: text(row.creationOperationId),
   };
 }
 
@@ -152,11 +157,11 @@ export async function readAllTenants(list: (params: ListTenantsParams) => Promis
 
 /*
  * The blueprint's creation routes (`docs/contract/b2b/b2b-openapi.yaml` at
- * develop `a0499412`: `listBillingPlans`, `createTenant`, `getTenant`,
- * `getTenantOperation`, `cancelTenantCreation`). Only `getTenant` is in the
- * gateway contract (the top of this file); of the other four `createTenant` is
- * 405 `METHOD_NOT_ALLOWED` (the path is mapped for GET) and the rest the
- * static-resource 404 (docs/ai/API-DIVERGENCE.md «TAS-501»). Every enum is read
+ * develop `51aeb232`: `listBillingPlans`, `createTenant`, `getTenant`,
+ * `getTenantOperation`, `cancelTenantCreation`). The first four are in the
+ * gateway contract at that commit, `cancelTenantCreation` is not yet; the
+ * stand's classic profile serves none of them for real
+ * (docs/ai/API-DIVERGENCE.md «TAS-501»). Every enum is read
  * as a known value or the server's own string (TAS-173); money stays a string
  * of minor units — no float ever holds a price (contracts §1, `Money`).
  */
@@ -400,6 +405,23 @@ export interface Subscription {
   scheduledPlanVersionId: string | null;
   /** When the scheduled plan starts — an instant, or `null` when absent or unreadable. */
   scheduledEffectiveAt: string | null;
+  /**
+   * The plan version the company is on now, in full (`SubscriptionDto.currentTerms`,
+   * develop `51aeb232`, TAS-483) — so a version the catalogue no longer lists
+   * can still be named and priced (DESIGN.md §4.40 «Plan»). `null` when absent
+   * or without a usable `id`.
+   */
+  currentTerms: PlanVersion | null;
+  /**
+   * A catalogue notice of new terms for the current plan (`PlanTermsNoticeDto`,
+   * develop `51aeb232`, TAS-483) — not the owner's choice, which is
+   * `scheduledPlanVersionId`. `plan` is the version that will apply;
+   * `effectiveAt` an instant, or `null` while the server has not set the date.
+   * `null` when absent or when `plan` does not narrow. `source`, `id`,
+   * `state`, `warningSeconds` and `inboxCreatedAt` are not read: nothing draws
+   * them (§4.40 «New terms»).
+   */
+  announcedTerms: { plan: PlanVersion; effectiveAt: string | null } | null;
 }
 
 /**
@@ -427,7 +449,17 @@ export function toSubscription(wire: unknown): Subscription {
     renewalCancelled: typeof row.renewalCancelled === "boolean" ? row.renewalCancelled : null,
     scheduledPlanVersionId: text(row.scheduledPlanVersionId),
     scheduledEffectiveAt: instant(row.scheduledEffectiveAt),
+    currentTerms: toPlanVersion(row.currentTerms),
+    announcedTerms: toAnnouncedTerms(row.announcedTerms),
   };
+}
+
+/** `PlanTermsNoticeDto` as the Plan page reads it: the plan and its date, or `null` without a readable plan. */
+function toAnnouncedTerms(wire: unknown): Subscription["announcedTerms"] {
+  if (typeof wire !== "object" || wire === null) return null;
+  const row = wire as Record<string, unknown>;
+  const plan = toPlanVersion(row.plan);
+  return plan === null ? null : { plan, effectiveAt: instant(row.effectiveAt) };
 }
 
 /* ----------------------------------------- the company's entitlement (TAS-512) */

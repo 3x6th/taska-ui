@@ -15,7 +15,6 @@ import {
   CONNECT_DOCUMENT_TITLE,
   CONNECT_ROUTE,
   appHostOf,
-  approvalScopes,
   asksWrite,
   cancelUrl,
   consentUrl,
@@ -25,6 +24,7 @@ import {
   pageNavigation,
   readConnectRequest,
   withKeyFor,
+  withoutKeyFor,
   writeConnectRequest,
   type ConnectRequest,
 } from "../lib/connectRequest";
@@ -325,11 +325,9 @@ function ConnectStep({
     remember(current);
     const seen = closures.current.seq;
     try {
-      const grant = await taskaApi.approveTenantOAuthGrant(
-        tenantId,
-        { clientId: current.clientId, scopes: approvalScopes(current.scope), authorizationRequestId: current.state },
-        key,
-      );
+      // TAS-556: the request's `state` only — the server reads the client and
+      // the scopes from the authorization request it holds.
+      const grant = await taskaApi.approveTenantOAuthGrant(tenantId, { authorizationRequestId: current.state }, key);
       if (!mounted.current) return;
       setPhase("continuing");
       setRefusal(null);
@@ -352,11 +350,16 @@ function ConnectStep({
         case "mismatch":
           setLock(answer.effect);
           break;
+        case "rekey":
+          // Nothing was spent (TAS-556): the next press goes with a new key.
+          current = withoutKeyFor(current, tenantId);
+          remember(current);
+          break;
         default:
           break;
       }
       // A definite refusal of a first approval: nothing was approved, the lock goes.
-      if (!uncertain && (answer.effect === "none" || answer.effect === "inactive")) remember(lockedTo(current, null));
+      if (!uncertain && (answer.effect === "none" || answer.effect === "inactive" || answer.effect === "rekey")) remember(lockedTo(current, null));
       say(answer);
       setPhase("idle");
     }

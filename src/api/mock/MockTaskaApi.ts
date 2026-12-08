@@ -401,6 +401,19 @@ export interface MockTenantSeed {
       story?: ReadonlyArray<MockSeedStep>;
     }>;
   }>;
+  /**
+   * TAS-556: notices the company's server sent one person — an owner's
+   * `BILLING_NOTICE` and `PLAN_TERMS_NOTICE` — about no issue and no project.
+   * Only `recipientId` reads them: the rest of this store's inbox is one list
+   * for whoever is signed in, as it always was.
+   */
+  notices?: ReadonlyArray<{
+    type: NotificationType;
+    title: string;
+    body: string;
+    recipientId: string;
+    createdAt: string;
+  }>;
 }
 
 /**
@@ -604,6 +617,10 @@ const META: EnumDictionaries = {
     pair("USER_UNBLOCKED", "User unblocked"),
     pair("PERSONAL_ACCESS_TOKEN_CREATED", "Personal access token created"),
     pair("PERSONAL_ACCESS_TOKEN_REVOKED", "Personal access token revoked"),
+    // TAS-556: `MetaServiceImpl` at 51aeb232, in the order of `NotificationTypeDto`.
+    pair("BILLING_NOTICE", "Billing notice"),
+    pair("PLAN_TERMS_NOTICE", "Upcoming plan terms"),
+    pair("USER_PASSWORD_CHANGED", "Password changed"),
     pair("ISSUE_COMMENT_CREATED", "Issue comment created"),
     pair("ISSUE_COMMENT_UPDATED", "Issue comment updated"),
     pair("ISSUE_COMMENT_DELETED", "Issue comment deleted"),
@@ -1930,6 +1947,12 @@ type StoredIssue = Omit<Issue, "timeSpentMinutes">;
  * today.
  */
 const WORKLOG_MAX_FUTURE_DAYS = 1;
+
+/** `day` (`yyyy-MM-dd`) moved by `days` on the UTC calendar — the server's day, not the reader's. */
+const utcAddDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** The native profile's upload link lifetime (TAS-556): at most 300 s there, 900 s on the classic profile. */
+const NATIVE_UPLOAD_TTL_MS = 5 * 60 * 1000;
 
 /** A comment as stored. Its author's name is looked up per read, as the server does (`commentView`). */
 type StoredIssueComment = Omit<IssueComment, "author">;
@@ -4311,6 +4334,11 @@ export class MockTaskaStore {
         for (const step of item.story ?? []) this.seedStep(issue, step, Date.parse(at));
       });
     }
+    for (const notice of seed.notices ?? []) {
+      const row = this.notification(notice.type, notice.title, notice.body, null, notice.createdAt, null);
+      this.notificationRecipients.set(row.id, notice.recipientId);
+      this.notifications.push(row);
+    }
   }
 
   /**
@@ -4356,6 +4384,43 @@ export class MockTaskaStore {
       const { uploadedBy, fileName, contentType, sizeBytes } = step;
       this.pushHistory(issue.id, "ATTACHMENT_UPLOADED", uploadedBy, { issueId: issue.id, uploadedBy, fileName, contentType, sizeBytes }, at);
     }
+  }
+
+  /**
+   * The trusted (native) profile of develop `51aeb232` (TAS-556), switched on
+   * by `MockTenantServer` for every store of the companies build — today's
+   * build's store stays the classic profile, which ignores `If-Match` on
+   * comments, words a far work date in its message only, hands out
+   * 15-minute upload links and has no inbox switch. Read by:
+   * `updateComment`/`deleteComment` (`If-Match`), `refuseFutureWorkDate`,
+   * `createAttachmentUploadUrl` (the link's lifetime), `createIssueLink` (the
+   * duplicate rule) and the notification settings. The idempotency keys are
+   * `MockTenantServer`'s (`subresourceWriteOnce`).
+   */
+  private nativeProfile = false;
+
+  /**
+   * `tenantId` is the company this store is, or `null` for the account's own
+   * store: every notification in its inbox carries it (`Notification.tenantId`,
+   * native storage) — the seed's, stamped here, and every one written later.
+   */
+  useNativeProfile(tenantId: string | null): void {
+    this.nativeProfile = true;
+    this.notificationPreferences.native = true;
+    this.inboxTenantId = tenantId;
+    for (const notification of this.notifications) notification.tenantId = tenantId;
+  }
+
+  /** The company every new notification of this store names (`useNativeProfile`); `null` in today's build. */
+  private inboxTenantId: string | null = null;
+
+  /** TAS-556: a seeded notice's one reader (`MockTenantSeed.notices`), by notification id; every other row is everybody's. */
+  private readonly notificationRecipients = new Map<string, string>();
+
+  /** Whether the signed-in reader may see this row: everyone, unless it was a notice to somebody else. */
+  private inboxOf(notification: Notification): boolean {
+    const recipient = this.notificationRecipients.get(notification.id);
+    return recipient === undefined || recipient === this.currentUserId;
   }
 
   /** The companies build's directory scope (see `directoryScope`); never called in today's build. */
@@ -6721,12 +6786,24 @@ export class MockTaskaStore {
     // Unknown target, a target in another project, and a deleted target all
     // answer the same way here, because findIssue is scoped to the project.
     const target = this.findIssue(projectId, input.targetIssueId);
-    const existing = this.links.find(
-      (link) =>
-        (link.sourceIssueId === issue.id && link.targetIssueId === target.id) ||
-        (link.sourceIssueId === target.id && link.targetIssueId === issue.id),
-    );
+    // The trusted profile (TAS-556, `TenantIssueLinkStore` at `51aeb232`): only
+    // the same active link is a repeat — `RELATES_TO` whichever way round,
+    // `BLOCKS` and `DUPLICATES` in their own direction. This store's classic
+    // rule refuses any second link between the two.
+    const existing = this.nativeProfile
+      ? this.links.find(
+          (link) =>
+            link.linkType === input.linkType &&
+            ((link.sourceIssueId === issue.id && link.targetIssueId === target.id) ||
+              (input.linkType === "RELATES_TO" && link.sourceIssueId === target.id && link.targetIssueId === issue.id)),
+        )
+      : this.links.find(
+          (link) =>
+            (link.sourceIssueId === issue.id && link.targetIssueId === target.id) ||
+            (link.sourceIssueId === target.id && link.targetIssueId === issue.id),
+        );
     if (existing) {
+      if (this.nativeProfile) throw new MockApiError("ALREADY_EXISTS", "ISSUE_LINK_EXISTS");
       throw new MockApiError("ALREADY_EXISTS", `${issue.issueKey} is already linked to ${target.issueKey}`);
     }
 
@@ -7407,11 +7484,14 @@ export class MockTaskaStore {
     const objectKey = makeId("object");
     const signedAt = new Date();
     const behaviour = uploadBehaviourFor(input.fileName);
+    // `expiresInSeconds` (develop `51aeb232`): the classic profile's 15 minutes,
+    // the native one's at most 5 (TAS-556).
+    const lifetimeMs = this.nativeProfile ? NATIVE_UPLOAD_TTL_MS : ATTACHMENT_PRESIGNED_TTL_MS;
     const query = new URLSearchParams({
       "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
       "X-Amz-Credential": `minioadmin/${signedAt.toISOString().slice(0, 10).replace(/-/g, "")}/us-east-1/s3/aws4_request`,
       "X-Amz-Date": `${signedAt.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
-      "X-Amz-Expires": String(Math.round(ATTACHMENT_PRESIGNED_TTL_MS / 1000)),
+      "X-Amz-Expires": String(Math.round(lifetimeMs / 1000)),
       "X-Amz-SignedHeaders": "content-type;host",
       "X-Amz-Signature": mockChecksum(new TextEncoder().encode(`${objectKey}:${input.contentType}`)),
     });
@@ -7427,12 +7507,12 @@ export class MockTaskaStore {
       // without waiting a quarter of an hour.
       expiresAt: input.fileName.toLowerCase().includes(MOCK_ATTACHMENT_TRIGGERS.expiredTicket)
         ? Date.now() - 60_000
-        : Date.now() + ATTACHMENT_PRESIGNED_TTL_MS,
+        : Date.now() + lifetimeMs,
       behaviour,
       sizeBytes: input.sizeBytes,
     });
 
-    return { uploadUrl, objectKey };
+    return { uploadUrl, objectKey, expiresInSeconds: Math.round(lifetimeMs / 1000) };
   }
 
   /**
@@ -8149,8 +8229,14 @@ export class MockTaskaStore {
     return this.commentView(comment, false);
   }
 
-  updateComment(projectId: string, issueId: string, commentId: string, body: string): IssueComment {
+  /**
+   * `expectedVersion` is `If-Match`: the trusted profile refuses a version that
+   * is not the comment's 409 `ABORTED` "VERSION_CONFLICT" (TAS-556); the
+   * classic profile ignores it, as this store does outside the companies build.
+   */
+  updateComment(projectId: string, issueId: string, commentId: string, body: string, expectedVersion: number | null = null): IssueComment {
     const comment = this.findOwnComment(projectId, issueId, commentId);
+    this.refuseStaleComment(comment, expectedVersion);
     comment.body = this.commentBody(body);
     comment.updatedAt = now();
     comment.version += 1;
@@ -8161,8 +8247,9 @@ export class MockTaskaStore {
     return this.commentView(comment, false);
   }
 
-  deleteComment(projectId: string, issueId: string, commentId: string): void {
+  deleteComment(projectId: string, issueId: string, commentId: string, expectedVersion: number | null = null): void {
     const comment = this.findOwnComment(projectId, issueId, commentId);
+    this.refuseStaleComment(comment, expectedVersion);
     this.commentsByIssue[comment.issueId] = (this.commentsByIssue[comment.issueId] ?? []).filter(
       (item) => item.id !== comment.id,
     );
@@ -8201,7 +8288,8 @@ export class MockTaskaStore {
   listNotifications(params: ListNotificationsParams = {}): NotificationPage {
     const offset = params.offset ?? 0;
     const pageSize = params.pageSize ?? 20;
-    const notifications = [...this.notifications]
+    const inbox = this.notifications.filter((notification) => this.inboxOf(notification));
+    const notifications = [...inbox]
       .filter((notification) => !params.unreadOnly || !notification.readAt)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -8209,12 +8297,12 @@ export class MockTaskaStore {
       items: notifications.slice(offset, offset + pageSize),
       pageSize,
       offset,
-      unreadCount: this.notifications.filter((notification) => !notification.readAt).length,
+      unreadCount: inbox.filter((notification) => !notification.readAt).length,
     };
   }
 
   markNotificationRead(notificationId: string): Notification {
-    const notification = this.notifications.find((item) => item.id === notificationId);
+    const notification = this.notifications.find((item) => item.id === notificationId && this.inboxOf(item));
     if (!notification) {
       throw new MockApiError("NOT_FOUND", "Notification not found");
     }
@@ -8226,7 +8314,7 @@ export class MockTaskaStore {
   markAllNotificationsRead(): { updatedCount: number } {
     let updatedCount = 0;
     this.notifications.forEach((notification) => {
-      if (!notification.readAt) {
+      if (!notification.readAt && this.inboxOf(notification)) {
         notification.readAt = now();
         updatedCount += 1;
       }
@@ -9447,6 +9535,7 @@ export class MockTaskaStore {
       createdAt,
       readAt,
       sourceEventId: makeId("event"),
+      tenantId: this.inboxTenantId,
     };
   }
 
@@ -9766,6 +9855,12 @@ export class MockTaskaStore {
   }
 
   // The gateway rejects edits and deletes from anyone but the comment author.
+  /** The trusted profile's `If-Match` on a comment (TAS-556): only a whole version ≥ 1 is a check, as on the wire. */
+  private refuseStaleComment(comment: StoredIssueComment, expectedVersion: number | null): void {
+    if (!this.nativeProfile || expectedVersion === null || !Number.isInteger(expectedVersion) || expectedVersion < 1) return;
+    if (comment.version !== expectedVersion) throw new MockApiError("ABORTED", "VERSION_CONFLICT");
+  }
+
   private findOwnComment(projectId: string, issueId: string, commentId: string): StoredIssueComment {
     const issue = this.findIssue(projectId, issueId);
     this.refuseArchivedWrite(projectId);
@@ -9802,6 +9897,14 @@ export class MockTaskaStore {
 
   /** The service's `workDate.isAfter(LocalDate.now().plusDays(maxFutureDays))`, against the mock's own today. */
   private refuseFutureWorkDate(workDate: string): void {
+    // The trusted profile (TAS-556): the server's own day, `details.code` and
+    // no prose (`TenantIssueSubresourceApi.write`, develop `51aeb232`).
+    if (this.nativeProfile) {
+      if (workDate > utcAddDays(new Date().toISOString().slice(0, 10), WORKLOG_MAX_FUTURE_DAYS)) {
+        throw new MockApiError("INVALID_ARGUMENT", "INVALID_WORK_DATE", { code: "INVALID_WORK_DATE" });
+      }
+      return;
+    }
     if (workDate > addDays(localDateOnly(), WORKLOG_MAX_FUTURE_DAYS)) {
       throw new MockApiError("INVALID_ARGUMENT", "WorkDate is too far in the future");
     }
@@ -10079,16 +10182,26 @@ export class MockTaskaApi implements TaskaApi {
     return wait(structuredClone(value));
   }
 
-  async revokeConnectedApp(appId: string): Promise<void> {
+  async revokeConnectedApp(appId: string, tenantId: string | null): Promise<void> {
     const userId = this.store.currentUser().id;
     await wait(null);
     // UUID path binding is done by the gateway before the request reaches auth.
     if (!/^[0-9a-f]{1,8}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,12}$/i.test(appId)) {
       throw new MockApiError("INVALID_ARGUMENT", "Invalid request parameters");
     }
+    // `?tenantId=` since develop `51aeb232` (`ConnectedAppsController`): a UUID or 400.
+    if (tenantId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenantId)) {
+      throw new MockApiError("INVALID_ARGUMENT", "Invalid tenantId");
+    }
     const canonicalId = appId.split("-").map((part, index) => part.padStart([8, 4, 4, 4, 12][index], "0")).join("-").toLowerCase();
+    const company = tenantId === null ? null : tenantId.toLowerCase();
     const value = this.store.connectedApps.get(userId);
-    if (value) value.items = value.items.filter((item) => item.appId.toLowerCase() !== canonicalId);
+    // With a company, only that connection — today's rows name none, so nothing matches it.
+    if (value) {
+      value.items = value.items.filter(
+        (item) => !(item.appId.toLowerCase() === canonicalId && (company === null || item.tenantId?.toLowerCase() === company)),
+      );
+    }
   }
 
   async listAccessTokens(): Promise<AccessTokenList> {
@@ -10734,7 +10847,9 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.listIssueWorklogs(projectId, issueId, params));
   }
 
-  async addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput): Promise<IssueWorklog> {
+  // `idempotencyKey`: the classic profile ignores it, and so does this store;
+  // the companies build's `MockTenantServer` keys these writes (TAS-556).
+  async addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput, _idempotencyKey: string): Promise<IssueWorklog> {
     return wait(this.store.addIssueWorklog(projectId, issueId, input));
   }
 
@@ -10743,11 +10858,12 @@ export class MockTaskaApi implements TaskaApi {
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    _idempotencyKey: string,
   ): Promise<IssueWorklog> {
     return wait(this.store.updateIssueWorklog(projectId, issueId, worklogId, input));
   }
 
-  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string): Promise<void> {
+  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, _idempotencyKey: string): Promise<void> {
     this.store.deleteIssueWorklog(projectId, issueId, worklogId);
     await wait(null);
   }
@@ -10833,16 +10949,32 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.listComments(projectId, issueId, params));
   }
 
-  async addComment(projectId: string, issueId: string, body: string): Promise<IssueComment> {
+  // The key: ignored here, as the classic profile ignores it — the companies
+  // build's `MockTenantServer` keys these writes. `expectedVersion` is checked
+  // by the store only in that build's trusted profile (TAS-556).
+  async addComment(projectId: string, issueId: string, body: string, _idempotencyKey: string): Promise<IssueComment> {
     return wait(this.store.addComment(projectId, issueId, body));
   }
 
-  async updateComment(projectId: string, issueId: string, commentId: string, body: string): Promise<IssueComment> {
-    return wait(this.store.updateComment(projectId, issueId, commentId, body));
+  async updateComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    body: string,
+    expectedVersion: number | null,
+    _idempotencyKey: string,
+  ): Promise<IssueComment> {
+    return wait(this.store.updateComment(projectId, issueId, commentId, body, expectedVersion));
   }
 
-  async deleteComment(projectId: string, issueId: string, commentId: string): Promise<void> {
-    this.store.deleteComment(projectId, issueId, commentId);
+  async deleteComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    expectedVersion: number | null,
+    _idempotencyKey: string,
+  ): Promise<void> {
+    this.store.deleteComment(projectId, issueId, commentId, expectedVersion);
     await wait(null);
   }
 

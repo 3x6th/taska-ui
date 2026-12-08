@@ -69,7 +69,7 @@ describe("one profile per account across companies (TAS-507)", () => {
     await api.enterCompany(GX);
     const opsIssue = cardsOf(await api.getBoard(OPS)).find((card) => card.issueKey === "OPS-3")!;
     await api.updateIssue(OPS, opsIssue.id, { assigneeId: ANNA }, opsIssue.version);
-    const comment = await api.addComment(OPS, opsIssue.id, "Before the rename");
+    const comment = await api.addComment(OPS, opsIssue.id, "Before the rename", "k72");
     expect(await annaOnBoard(api, OPS)).toEqual([{ displayName: "Anna Ivanova", avatarUrl: null }]);
     const colourInGlobex = (await memberRow(api, OPS, ANNA))?.color;
     const globexQuotas = await quotas(api, GX);

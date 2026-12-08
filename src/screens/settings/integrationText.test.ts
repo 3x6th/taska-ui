@@ -15,7 +15,9 @@ import {
   disconnectLabel,
   disconnectQuestion,
   disconnectRefusalText,
+  disconnectEnds,
   disconnectRefusedStatus,
+  disconnectScope,
   disconnectedStatus,
   isLoneUnboundApp,
   joinItems,
@@ -84,41 +86,68 @@ describe("the app-wide Disconnect (addendum ruling 2)", () => {
     ]);
   });
 
-  it("asks today's question only for an app's single row with no company", () => {
-    expect(disconnectQuestion("Claude", [rowCompany(null, tenants)])).toBe(
+  it("asks today's question for an app's single row with no company, and every company's for a company-less row among others", () => {
+    const lone = { kind: "lone" } as const;
+    const every = { kind: "every" } as const;
+    expect(disconnectQuestion("Claude", lone, [rowCompany(null, tenants)])).toBe(
       "Disconnect Claude? Its access will stop and it will need your permission to connect again.",
     );
-    expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, tenants)])).toBe(
-      "Disconnect Claude from every company? Its connection to Northwind stops at once, and it will need your permission to connect again.",
+    expect(disconnectQuestion("Claude", every, [rowCompany(NORTHWIND, tenants), rowCompany(null, tenants)])).toBe(
+      "Disconnect Claude from every company? A connection that names no company can’t be disconnected on its own, so both of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
     );
-    expect(disconnectQuestion("Claude", [rowCompany(GONE, tenants)])).toBe(
-      "Disconnect Claude from every company? Its connection to a company you can’t open stops at once, and it will need your permission to connect again.",
-    );
-    expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, null)])).toBe(
-      "Disconnect Claude from every company? Its connection to a company whose name didn’t load stops at once, and it will need your permission to connect again.",
-    );
-    expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, tenants), rowCompany(INITECH, tenants)])).toBe(
-      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Northwind and Initech. It will need your permission to connect again.",
-    );
-    expect(disconnectQuestion("Claude", [rowCompany(NORTHWIND, tenants), rowCompany(INITECH, tenants), rowCompany(null, tenants)])).toBe(
-      "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so all 3 of its connections stop at once: Northwind, Initech and one that names no company. It will need your permission to connect again.",
+    expect(disconnectQuestion("Claude", every, [rowCompany(NORTHWIND, tenants), rowCompany(INITECH, tenants), rowCompany(null, tenants)])).toBe(
+      "Disconnect Claude from every company? A connection that names no company can’t be disconnected on its own, so all 3 of its connections stop at once: Northwind, Initech and one that names no company. It will need your permission to connect again.",
     );
   });
 
-  it("names the trigger, the status and the refusal by whether the request reaches more than one row", () => {
+  it("asks about the row's own company for a row that names one (TAS-556: `?tenantId=`)", () => {
+    const rows = [app(NORTHWIND), app(INITECH)];
+    expect(disconnectScope(rows[0], rows, rowCompany(NORTHWIND, tenants))).toEqual({ kind: "company", item: "Northwind" });
+    expect(disconnectQuestion("Claude", { kind: "company", item: "Northwind" }, [])).toBe(
+      "Disconnect Claude from Northwind? Its access there stops at once, and it will need your permission to connect again.",
+    );
+    expect(disconnectScope(app(GONE), [app(GONE)], rowCompany(GONE, tenants))).toEqual({ kind: "company", item: "a company you can’t open" });
+    expect(disconnectScope(app(NORTHWIND), [app(NORTHWIND)], rowCompany(NORTHWIND, null))).toEqual({
+      kind: "company",
+      item: "a company whose name didn’t load",
+    });
+    expect(disconnectScope(app(null), [app(null)], rowCompany(null, tenants))).toEqual({ kind: "lone" });
+    expect(disconnectScope(app(null), [app(null), app(NORTHWIND)], rowCompany(null, tenants))).toEqual({ kind: "every" });
+  });
+
+  it("ends the pressed company's row alone, and every row of the app otherwise", () => {
+    const northwind = app(NORTHWIND);
+    const company = { kind: "company", item: "Northwind" } as const;
+    expect(disconnectEnds(company, northwind, app(NORTHWIND))).toBe(true);
+    expect(disconnectEnds(company, northwind, app(INITECH))).toBe(false);
+    expect(disconnectEnds(company, northwind, app(null))).toBe(false);
+    expect(disconnectEnds({ kind: "every" }, app(null), app(INITECH))).toBe(true);
+    expect(disconnectEnds({ kind: "every" }, app(null), { ...app(INITECH), appId: "another" })).toBe(false);
+  });
+
+  it("names the trigger, the status and the refusal by what the request ends", () => {
     expect(isLoneUnboundApp([app(null)])).toBe(true);
     expect(isLoneUnboundApp([app(NORTHWIND)])).toBe(false);
     expect(isLoneUnboundApp([app(null), app(null)])).toBe(false);
-    expect(disconnectLabel("Claude", true)).toBe("Disconnect Claude");
-    expect(disconnectLabel("Claude", false)).toBe("Disconnect Claude from every company");
-    expect(disconnectedStatus("Claude", true)).toBe("Claude was disconnected.");
-    expect(disconnectedStatus("Claude", false)).toBe("Claude was disconnected from every company.");
-    expect(disconnectRefusedStatus("Claude", true)).toBe("Could not confirm that Claude was disconnected.");
-    expect(disconnectRefusedStatus("Claude", false)).toBe("Could not confirm that Claude was disconnected from every company.");
-    expect(disconnectRefusalText("Claude", false)).toBe(
+    const lone = { kind: "lone" } as const;
+    const every = { kind: "every" } as const;
+    const company = { kind: "company", item: "Northwind" } as const;
+    expect(disconnectLabel("Claude", lone)).toBe("Disconnect Claude");
+    expect(disconnectLabel("Claude", every)).toBe("Disconnect Claude from every company");
+    expect(disconnectLabel("Claude", company)).toBe("Disconnect Claude from Northwind");
+    expect(disconnectedStatus("Claude", lone)).toBe("Claude was disconnected.");
+    expect(disconnectedStatus("Claude", every)).toBe("Claude was disconnected from every company.");
+    expect(disconnectedStatus("Claude", company)).toBe("Claude was disconnected from Northwind.");
+    expect(disconnectRefusedStatus("Claude", lone)).toBe("Could not confirm that Claude was disconnected.");
+    expect(disconnectRefusedStatus("Claude", every)).toBe("Could not confirm that Claude was disconnected from every company.");
+    expect(disconnectRefusedStatus("Claude", company)).toBe("Could not confirm that Claude was disconnected from Northwind.");
+    expect(disconnectRefusalText("Claude", every)).toBe(
       "The server could not confirm that Claude was disconnected from every company. Refresh the list to check.",
     );
-    expect(disconnectRefusalText("Claude", true)).toBe("The server could not confirm that Claude was disconnected. Refresh the list to check.");
+    expect(disconnectRefusalText("Claude", company)).toBe(
+      "The server could not confirm that Claude was disconnected from Northwind. Refresh the list to check.",
+    );
+    expect(disconnectRefusalText("Claude", lone)).toBe("The server could not confirm that Claude was disconnected. Refresh the list to check.");
   });
 });
 

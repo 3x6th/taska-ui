@@ -16,6 +16,7 @@ import type {
 import { UNDEPLOYED_ROUTE_MESSAGE } from "../api/TaskaApi";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts, isCommandPending, isUndeployedRoute } from "../api/errors";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import type {
   ProjectIssueType,
@@ -1530,6 +1531,8 @@ function AddTrigger({
  * the server's words and the request id (§4.28).
  */
 function WriteRefusal({ error, refusedSentence, label }: { error: Error; refusedSentence: string; label: string }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const facts = apiErrorFacts(error);
   if (isCommandPending(error)) return <PendingNote error={error} label={label} />;
   return isUndeployedRoute(error, UNDEPLOYED_ROUTE_MESSAGE) ? (
@@ -1540,7 +1543,7 @@ function WriteRefusal({ error, refusedSentence, label }: { error: Error; refused
       Workflow changes are not on this gateway yet, so this was not saved.
     </p>
   ) : (
-    <ErrorNote live="alert" requestId={facts.requestId} serverWords={refusalWords(error)}>
+    <ErrorNote live="alert" requestId={facts.requestId} serverWords={refusalWords(error, refusalCompany)}>
       {isTypeOperationPending(error)
         ? "Another change to this project’s types is still being applied, so this was not saved. Try again in a few seconds."
         : refusedSentence}

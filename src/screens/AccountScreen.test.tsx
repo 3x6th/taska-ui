@@ -102,16 +102,33 @@ describe("/account", () => {
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
-    fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
     expect(
       screen.getByText(
-        "Disconnect Claude from every company? Taska can’t disconnect it from one company at a time, so both of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
+        "Disconnect Claude from every company? A connection that names no company can’t be disconnected on its own, so both of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
       ),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     expect(await screen.findByText("No connected apps.")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Connected apps" })).toHaveFocus());
-    expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE);
+    expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, null);
+  });
+
+  it("disconnects the app from one company alone, sending it, and focus goes to the row left (TAS-556)", async () => {
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Connected apps 2" });
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from Northwind" }));
+    expect(
+      screen.getByText("Disconnect Claude from Northwind? Its access there stops at once, and it will need your permission to connect again."),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    const left = await screen.findByRole("list", { name: "Connected apps 1" });
+    expect(within(left).getByText("Company: Not stated")).toBeVisible();
+    await waitFor(() => expect(within(left).getByRole("button", { name: "Disconnect Claude" })).toHaveFocus());
+    expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, NORTHWIND);
+    const said = document.querySelectorAll(".account-section .visually-hidden[role=status]")[1];
+    await waitFor(() => expect(said?.textContent).toBe("Claude was disconnected from Northwind."));
   });
 
   it("says a failed read in each section, with Try again", async () => {
@@ -160,10 +177,13 @@ describe("/account when the tab's company closes while a write is out (release-r
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
-    fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     await waitFor(() => expect(status(1)).toBe("Claude was disconnected from every company."));
-    expect(api.revokeConnectedApp.mock.calls).toEqual([[CLAUDE], [CLAUDE]]);
+    expect(api.revokeConnectedApp.mock.calls).toEqual([
+      [CLAUDE, null],
+      [CLAUDE, null],
+    ]);
     expect(screen.getByText("No connected apps.")).toBeVisible();
   });
 
@@ -173,7 +193,7 @@ describe("/account when the tab's company closes while a write is out (release-r
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
     const reads = api.listConnectedApps.mock.calls.length;
-    fireEvent.click(within(list).getAllByRole("button", { name: "Disconnect Claude from every company" })[0]);
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     expect(
       await screen.findByText("The server could not confirm that Claude was disconnected from every company. Refresh the list to check."),

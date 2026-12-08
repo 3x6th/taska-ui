@@ -22,6 +22,7 @@ import {
   isUndeployedRoute,
   isWorkspaceClosed,
   refusalCode,
+  refusalDetailsCode,
   refusalReasons,
   reportable,
   toFieldViolations,
@@ -106,11 +107,46 @@ describe("the B2B refusal classifier (B6)", () => {
     expect(refusalCode(failure({ code: "PERMISSION_DENIED", details: inherited }))).toBeNull();
   });
 
+  it("reads the legacy envelope's details.code before its details.reason (develop 51aeb232, TAS-556)", () => {
+    // The old data routes' READ_ONLY: 403 PERMISSION_DENIED, the code and the first restriction in details.
+    const readOnly = failure({ code: "PERMISSION_DENIED", status: 403, message: "READ_ONLY", details: { code: "READ_ONLY", reason: "OWNER_PAUSE" }, reasons: ["OWNER_PAUSE"] });
+    expect(refusalCode(readOnly)).toBe("READ_ONLY");
+    expect(refusalReasons(readOnly)).toEqual(["OWNER_PAUSE"]);
+    // The task limit: 400 FAILED_PRECONDITION, QUOTA_EXCEEDED in details.code, no reason.
+    expect(refusalCode(failure({ code: "FAILED_PRECONDITION", status: 400, details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME" } }))).toBe(
+      "QUOTA_EXCEEDED",
+    );
+    // A details.code that is none of the blueprint's gives way to a reason that is.
+    expect(refusalCode(failure({ code: "FAILED_PRECONDITION", details: { code: "SOMETHING_NEW", reason: "LAST_ADMIN" } }))).toBe("LAST_ADMIN");
+    // A Problem's own code still wins.
+    expect(refusalCode(failure({ code: "MEMBERSHIP_INACTIVE", details: { code: "READ_ONLY" } }))).toBe("MEMBERSHIP_INACTIVE");
+    // Connect's ACCOUNT_MISMATCH is no companies' refusal: the screen reads it by details.code.
+    const mismatch = failure({ code: "PERMISSION_DENIED", status: 403, details: { code: "ACCOUNT_MISMATCH" } });
+    expect(refusalCode(mismatch)).toBeNull();
+    expect(refusalDetailsCode(mismatch)).toBe("ACCOUNT_MISMATCH");
+    expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: { code: "INVALID_WORK_DATE" } }))).toBe("INVALID_WORK_DATE");
+    expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: { reason: "X" } }))).toBeNull();
+    expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: Object.create({ code: "INVALID_WORK_DATE" }) }))).toBeNull();
+    expect(refusalDetailsCode(new TypeError("Failed to fetch"))).toBeNull();
+  });
+
+  it("a refused write's words name the company the page is in (TAS-556)", () => {
+    const paused = failure({ code: "PERMISSION_DENIED", status: 403, message: "READ_ONLY", details: { code: "READ_ONLY", reason: "OWNER_PAUSE" }, reasons: ["OWNER_PAUSE"] });
+    expect(refusalWords(paused, "Initech")).toBe("Initech is paused, so nothing in it can be changed.");
+    expect(refusalWords(paused)).toBe("This company is paused, so nothing in it can be changed.");
+    // Anything else keeps the server's words.
+    expect(refusalWords(failure({ code: "INVALID_ARGUMENT", status: 400, message: "Invalid request parameters" }), "Initech")).toBe(
+      "Invalid request parameters",
+    );
+  });
+
   it("knows the blueprint's 31 codes and none of the gateway's gRPC names", () => {
     expect(B2B_ERROR_CODES).toHaveLength(31);
     for (const grpc of ["NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "UNKNOWN"]) {
       expect(B2B_ERROR_CODES as readonly string[]).not.toContain(grpc);
     }
+    // Nor auth-service's consent refusal (TAS-556): Connect reads it itself.
+    expect(B2B_ERROR_CODES as readonly string[]).not.toContain("ACCOUNT_MISMATCH");
   });
 
   it("keeps a Problem's reasons and violations as they came, dropping only what is not one", () => {

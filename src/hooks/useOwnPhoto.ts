@@ -3,7 +3,7 @@ import { useMutation } from "./useMutation";
 import { useState } from "react";
 import { taskaApi } from "../api/client";
 import { AVATAR_ACCEPTED_SUMMARY, AVATAR_MAX_SIZE_BYTES, avatarRefusalKind, type AvatarRefusalKind } from "../api/avatars";
-import { apiErrorFacts, isUndeployedRoute } from "../api/errors";
+import { apiErrorFacts, isUndeployedRoute, refusalCode } from "../api/errors";
 import { objectStoreUploadFailure } from "../api/objectStore";
 import { UNDEPLOYED_ROUTE_MESSAGE } from "../api/TaskaApi";
 import type { Board, BoardIssue, ProjectContext, ProjectMember, ProjectStats, User } from "../domain/types";
@@ -200,6 +200,13 @@ export const PHOTO_MAYBE_SAVED_UNSHOWN =
 export const PHOTO_MAYBE_SAVED = "Your photo may or may not have been saved. Choose the photo again to make sure.";
 
 /**
+ * DESIGN.md §4.54 «Фото профиля»: the confirm refused 403 `CAPABILITY_DISABLED`
+ * — the platform has `AVATAR_UPLOAD` off (TAS-550). A definite refusal, so the
+ * previous photo stays and nothing is read again to find out.
+ */
+export const PHOTO_UPLOADS_OFF = "Photo uploads are turned off for now, so your photo was not changed.";
+
+/**
  * The reader's own photo, written (TAS-220): the three-leg upload and the
  * optimistic remove. Moved out of the profile menu with TAS-380, when the
  * controls moved to Settings → My profile; the logic, the cache writes and
@@ -307,6 +314,7 @@ export function useOwnPhoto(user: User | undefined) {
    * describe a step after the write and would read as a verdict beside them.
    */
   const afterFailedConfirm = async (before: User | undefined, error: unknown): Promise<PhotoNotice | null> => {
+    if (refusalCode(error) === "CAPABILITY_DISABLED") return { text: PHOTO_UPLOADS_OFF, error };
     let answer: User | null;
     try {
       answer = await taskaApi.getCurrentUser();

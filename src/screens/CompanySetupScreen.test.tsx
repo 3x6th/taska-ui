@@ -80,6 +80,7 @@ const tenant = (overrides: Partial<Tenant> = {}): Tenant => ({
   createdAt: "2026-10-15T09:00:00Z",
   creationDeadline: "2099-12-04T14:32:00Z",
   version: "3",
+  creationOperationId: null,
   ...overrides,
 });
 

@@ -1,4 +1,4 @@
-import { apiErrorFacts, isTenancyUnavailable, isWorkspaceClosed, refusalCode, refusalRetryAfter } from "../api/errors";
+import { apiErrorFacts, isTenancyUnavailable, isWorkspaceClosed, refusalCode, refusalDetailsCode, refusalRetryAfter } from "../api/errors";
 import type { WorkspaceClosedEvent } from "../api/TaskaApi";
 import { reasonedRefusal } from "../lib/companyRestrictions";
 import { isMismatchedApproval } from "../lib/connectRequest";
@@ -67,6 +67,11 @@ export type ConnectEffect =
   | "unknown"
   /** A 201 that failed the answer check: an approval exists — no navigation, locked, Continue steadily unavailable. */
   | "mismatch"
+  /**
+   * The server spent nothing — 403 `ACCOUNT_MISMATCH` (TAS-556): nothing locks,
+   * no row is switched off, the request stays, and the next press mints a new key.
+   */
+  | "rekey"
   /** Nothing beyond the sentence. */
   | "none";
 
@@ -79,6 +84,10 @@ export interface ConnectRefusal {
 }
 
 const tail = (another: boolean) => (another ? " Choose another company." : "");
+
+/** §4.51's row for 403 `ACCOUNT_MISMATCH` on the approval (TAS-556). */
+export const CONNECT_ACCOUNT_MISMATCH_TEXT =
+  "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.";
 
 /** The one sentence of a row that can no longer be chosen. */
 function rowRefusal(effect: "inactive" | "cant-open", company: string | null, another: boolean, requestId: string | null): ConnectRefusal {
@@ -157,6 +166,12 @@ export function approveRefusal(
     return other(closed.requestId);
   }
   const { status, requestId, message, details } = apiErrorFacts(error);
+  // §4.51 (TAS-556): the account signed in here is not the one the app's
+  // authorization request was started for — another company would not help.
+  // Not a blueprint code the gateway lists (`refusalCode`), so read as sent.
+  if (apiErrorFacts(error).code === "ACCOUNT_MISMATCH" || refusalDetailsCode(error) === "ACCOUNT_MISMATCH") {
+    return { text: CONNECT_ACCOUNT_MISMATCH_TEXT, serverWords: null, requestId, effect: "rekey" };
+  }
   const code = refusalCode(error);
   if (code === "MEMBERSHIP_INACTIVE") return rowRefusal("inactive", company, another, requestId);
   if (code === "INVALID_STATE") return { text: CONNECT_SPENT_TEXT, serverWords: null, requestId, effect: "spent" };

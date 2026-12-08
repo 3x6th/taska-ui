@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { notificationRoute } from "./notifications";
+import { BILLING_SECTION, companySections } from "../screens/company/sections";
+import { NOTICE_ROUTES, companyNotificationTarget, notificationRoute } from "./notifications";
 
 const PROJECT_ID = "2e74e49f-0f29-4e03-b4ec-adc4dbf2382e";
 const ISSUE_ID = "be54f4ca-3b2f-4d81-9f0a-1c7c0a5e11d2";
@@ -85,5 +86,37 @@ describe("where a notification goes when it is pressed", () => {
     // The reader is no longer on that project, so its board would end on the
     // not-found screen (§4.18).
     expect(notificationRoute(about("MEMBER_REMOVED", null, PROJECT_ID))).toBeNull();
+  });
+});
+
+describe("where a row goes in the companies build (§4.12 «Компания уведомления», TAS-556)", () => {
+  const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
+  const row = (notificationType: string, tenantId: string | null, issueId: string | null = null, projectId: string | null = null) => ({
+    notificationType,
+    issueId,
+    projectId,
+    tenantId,
+  });
+
+  it("the two notices go to the named company's Billing and Plan — the Company zone's own paths", () => {
+    expect(NOTICE_ROUTES.billing).toBe(BILLING_SECTION.path);
+    expect(NOTICE_ROUTES.plan).toBe(companySections.find((section) => section.id === "plan")?.path);
+    expect(companyNotificationTarget(row("BILLING_NOTICE", NORTHWIND))).toEqual({ tenantId: NORTHWIND, route: "/company/billing" });
+    expect(companyNotificationTarget(row("PLAN_TERMS_NOTICE", NORTHWIND))).toEqual({ tenantId: NORTHWIND, route: "/company/plan" });
+  });
+
+  it("a notice that names no company, and the password change, open nothing", () => {
+    expect(companyNotificationTarget(row("BILLING_NOTICE", null))).toBeNull();
+    expect(companyNotificationTarget(row("PLAN_TERMS_NOTICE", null))).toBeNull();
+    expect(companyNotificationTarget(row("USER_PASSWORD_CHANGED", NORTHWIND))).toBeNull();
+  });
+
+  it("every other row keeps its ids' route, inside the company it names — or the tab's when it names none", () => {
+    expect(companyNotificationTarget(row("ISSUE_ASSIGNED", NORTHWIND, ISSUE_ID, PROJECT_ID))).toEqual({
+      tenantId: NORTHWIND,
+      route: `/projects/${PROJECT_ID}/issues/${ISSUE_ID}`,
+    });
+    expect(companyNotificationTarget(row("PROJECT_ARCHIVED", null, null, PROJECT_ID))).toEqual({ tenantId: null, route: `/projects/${PROJECT_ID}/board` });
+    expect(companyNotificationTarget(row("ISSUE_DELETED", NORTHWIND, ISSUE_ID, PROJECT_ID))).toBeNull();
   });
 });

@@ -12,6 +12,8 @@ import type {
   TelegramLink,
   TelegramStatus,
 } from "../../domain/types";
+import { useAddressedCompanyName } from "../../hooks/useCompanies";
+import { useCompanyAddress } from "../../lib/companyAddress";
 import { telegramDeliveryErrorText } from "../../lib/format";
 import { notificationPreferencesKey, telegramBotUrl } from "./notificationPreferencesQuery";
 
@@ -47,9 +49,16 @@ const WAITING_STATUSES = ["PENDING", "AWAITING_CONFIRMATION"];
 /** The UNAVAILABLE note, which the Telegram switch also points at for its reason. */
 const TELEGRAM_NOTE_ID = "notification-telegram-note";
 
+/** A channel the platform has off (the companies build, TAS-556): the row's description, its switch steadily unavailable. */
+const CHANNEL_OFF_TEXT = "Taska has turned these notifications off for now.";
+
 /** Personal delivery choices. Inbox remains independent of both channels. */
 export function SettingsNotificationsSection({ userId }: { userId: string }) {
   const client = useQueryClient();
+  // The companies build (TAS-556, TAS-325): the choices are the tab's
+  // company's — «In Taska» first, and a channel the platform has off.
+  const companies = useCompanyAddress() !== null;
+  const companyName = useAddressedCompanyName();
   const key = notificationPreferencesKey(userId);
   const [link, setLink] = useState<TelegramLink | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -139,10 +148,14 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
   const bound = connected || unavailable;
   const awaiting = status === "AWAITING_CONFIRMATION";
   const pending = status === "PENDING" || awaiting;
+  // `false` only: `true`, `null` and absent keep the row as it was. Never read outside the companies build.
+  const inAppOff = companies && data?.inAppAvailable === false;
+  const emailOff = companies && data?.emailAvailable === false;
+  const telegramOff = companies && data?.telegramNotificationsAvailable === false;
   const available = data?.telegramAvailable === true && !unavailable;
   // On can always be turned off; it can be turned on only for a connected,
-  // available binding.
-  const canToggleTelegram = data?.telegramEnabled || (available && connected);
+  // available binding — and neither while the platform has the channel off.
+  const canToggleTelegram = !telegramOff && (data?.telegramEnabled || (available && connected));
   // Connect, the bot link and Confirm only for a state this build knows.
   const canLink = available && !bound && !unknownStatus;
   const safeUrl = link && link.linkId === data?.telegramLinkId ? telegramBotUrl(link.url) : null;
@@ -152,6 +165,8 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
   const accountSuffix = data?.telegramName && data.telegramUsername ? ` · @${data.telegramUsername}` : "";
 
   const telegramDescription = () => {
+    // In place of the binding's words; the connection block under the row stays.
+    if (telegramOff) return CHANNEL_OFF_TEXT;
     if (bound) return `${account}${accountSuffix}`;
     if (unknownStatus) return "Taska cannot read the state of this Telegram connection.";
     if (!available) return "Telegram notifications are not available right now.";
@@ -259,23 +274,56 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
           Your notification choices could not be refreshed. The last loaded choices are shown.
         </ApiNotice>
       ) : null}
+      {companies ? (
+        // «In Taska» (TAS-556): the inbox of the tab's company, first. Its
+        // `PATCH` carries this one field, which only this build ever sends.
+        <div className="settings-notification-row">
+          <div>
+            <h3 className="settings-row-title" id="notification-in-app-title">
+              In Taska
+            </h3>
+            <p className="settings-row-description" id="notification-in-app-description">
+              {inAppOff ? CHANNEL_OFF_TEXT : `Notifications in your Taska inbox for ${companyName ?? "this company"}.`}
+            </p>
+          </div>
+          <button
+            aria-checked={current.inAppEnabled}
+            aria-describedby="notification-in-app-description"
+            aria-disabled={inAppOff || mutation.isPending || undefined}
+            aria-labelledby="notification-in-app-title"
+            className="notification-switch"
+            data-busy={mutation.isPending || undefined}
+            data-unavailable={inAppOff || undefined}
+            onClick={() => {
+              if (!inAppOff) act({ type: "patch", input: { inAppEnabled: !current.inAppEnabled } });
+            }}
+            role="switch"
+            type="button"
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
       <div className="settings-notification-row">
         <div>
           <h3 className="settings-row-title" id="notification-email-title">
             Email
           </h3>
           <p className="settings-row-description" id="notification-email-description">
-            {current.email}
+            {emailOff ? CHANNEL_OFF_TEXT : current.email}
           </p>
         </div>
         <button
           aria-checked={current.emailEnabled}
           aria-describedby="notification-email-description"
-          aria-disabled={mutation.isPending || undefined}
+          aria-disabled={emailOff || mutation.isPending || undefined}
           aria-labelledby="notification-email-title"
           className="notification-switch"
           data-busy={mutation.isPending || undefined}
-          onClick={() => act({ type: "patch", input: { emailEnabled: !current.emailEnabled } })}
+          data-unavailable={emailOff || undefined}
+          onClick={() => {
+            if (!emailOff) act({ type: "patch", input: { emailEnabled: !current.emailEnabled } });
+          }}
           role="switch"
           type="button"
         >

@@ -11,13 +11,15 @@ import { formatDayWithYearIfOther } from "../../lib/format";
 import { focusNonControl } from "../../lib/inputModality";
 import {
   companyLineText,
+  disconnectEnds,
   disconnectLabel,
   disconnectQuestion,
   disconnectRefusalText,
   disconnectRefusedStatus,
+  disconnectScope,
   disconnectedStatus,
-  isLoneUnboundApp,
   rowCompany,
+  type DisconnectScope,
   type RowCompany,
 } from "./integrationText";
 import { resendOnceIfVoided } from "./accountRequests";
@@ -58,10 +60,12 @@ export function ConnectedAppsLoading() {
 /**
  * Connected apps in the companies build (TAS-509; DESIGN.md §5.9 «Connected
  * apps — сборка B2B», art-director's addendum ruling 2, api-contract-guard
- * ruling 4 and B2): one row per app and company, each saying its company, and
- * Disconnect on **the whole app** — the gateway's `DELETE` takes no company
- * (ask K6), so the question says every company, every row of the app leaves
- * at once, and a refusal brings them all back.
+ * ruling 4 and B2): one row per app and company, each saying its company.
+ * Disconnect ends **the pressed row's company** since develop `51aeb232`
+ * (TAS-556, K6 closed: `?tenantId=`) — the question names it and only that row
+ * leaves; a row that names no company can only be sent without one, which
+ * ends the app in every company (BA6), so its question says so and every row
+ * of the app leaves at once. A refusal brings back what left.
  *
  * Two placements: Settings › Connected apps under a company, with its lead and
  * the Connect an AI app block; and `/account` (§4.45), outside every company,
@@ -83,7 +87,7 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
   const companies = useCompanies();
   const tenants = companies.data ?? null;
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<{ key: string; app: string; lone: boolean; error: unknown } | null>(null);
+  const [refusal, setRefusal] = useState<{ key: string; app: string; scope: DisconnectScope; error: unknown } | null>(null);
   const [status, setStatus] = useState("");
   const heading = useRef<HTMLElement | null>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -101,17 +105,19 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
     // On `/account` a Disconnect voided by the tab's company closing is sent
     // once more, with the account session, rather than dropped
     // (release-reviewer B1); in a company the company's tree is gone with it.
-    mutationFn: (vars: { app: ConnectedApp; lone: boolean; key: string }) =>
+    // The row's company goes with the request (`null` for a row that names
+    // none — the app everywhere).
+    mutationFn: (vars: { app: ConnectedApp; scope: DisconnectScope; key: string }) =>
       account
-        ? resendOnceIfVoided(() => taskaApi.revokeConnectedApp(vars.app.appId))
-        : taskaApi.revokeConnectedApp(vars.app.appId),
-    // Optimistic: every row of the app leaves at once — the request ends them all.
-    onMutate: async ({ app }) => {
+        ? resendOnceIfVoided(() => taskaApi.revokeConnectedApp(vars.app.appId, vars.app.tenantId))
+        : taskaApi.revokeConnectedApp(vars.app.appId, vars.app.tenantId),
+    // Optimistic: what the request ends leaves at once — the company's row, or every row of the app.
+    onMutate: async ({ app, scope }) => {
       await client.cancelQueries({ queryKey: key });
       const items = client.getQueryData<ConnectedApps>(key)?.items ?? [];
-      const removed = items.flatMap((item, index) => (item.appId === app.appId ? [{ item, index }] : []));
+      const removed = items.flatMap((item, index) => (disconnectEnds(scope, app, item) ? [{ item, index }] : []));
       client.setQueryData<ConnectedApps>(key, (current) =>
-        current ? { ...current, items: current.items.filter((item) => item.appId !== app.appId) } : current,
+        current ? { ...current, items: current.items.filter((item) => !disconnectEnds(scope, app, item)) } : current,
       );
       return { removed };
     },
@@ -120,27 +126,27 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
     // by identity: today's gateway can send two rows of one app that are alike
     // (no company on either), and both left (release-reviewer N3). Rows of the
     // app already there came with a read since, which is the server's word.
-    onError: (error, { app, lone, key: rowKey }, context) => {
+    onError: (error, { app, scope, key: rowKey }, context) => {
       client.setQueryData<ConnectedApps>(key, (current) => {
-        if (!current || current.items.some((item) => item.appId === app.appId)) return current;
+        if (!current || current.items.some((item) => disconnectEnds(scope, app, item))) return current;
         const items = [...current.items];
         for (const { item, index } of context?.removed ?? []) {
           items.splice(Math.max(0, Math.min(index, items.length)), 0, item);
         }
         return { ...current, items };
       });
-      setRefusal({ key: rowKey, app: app.name, lone, error });
-      setStatus(disconnectRefusedStatus(app.name, lone));
+      setRefusal({ key: rowKey, app: app.name, scope, error });
+      setStatus(disconnectRefusedStatus(app.name, scope));
       void client.invalidateQueries({ queryKey: key });
     },
-    onSuccess: async (_answer, { app, lone }) => {
+    onSuccess: async (_answer, { app, scope }) => {
       // A read that started while the DELETE was out answers from before it:
-      // discard it and take the app out again (TAS-414's reconciliation).
+      // discard it and take the rows out again (TAS-414's reconciliation).
       await client.cancelQueries({ queryKey: key });
       client.setQueryData<ConnectedApps>(key, (current) =>
-        current ? { ...current, items: current.items.filter((item) => item.appId !== app.appId) } : current,
+        current ? { ...current, items: current.items.filter((item) => !disconnectEnds(scope, app, item)) } : current,
       );
-      setStatus(disconnectedStatus(app.name, lone));
+      setStatus(disconnectedStatus(app.name, scope));
     },
   });
 
@@ -155,13 +161,13 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
     setConfirming(null);
     pendingFocus.current = rowKey;
   };
-  const accept = (app: ConnectedApp, index: number, lone: boolean) => {
+  const accept = (app: ConnectedApp, index: number, scope: DisconnectScope) => {
     if (revoke.isPending) return;
     // The first row left after the pressed one, else the last before it, else the heading.
-    const after = apps.findIndex((item, at) => at > index && item.appId !== app.appId);
+    const after = apps.findIndex((item, at) => at > index && !disconnectEnds(scope, app, item));
     let before = -1;
     for (let at = index - 1; at >= 0; at -= 1) {
-      if (apps[at].appId !== app.appId) {
+      if (!disconnectEnds(scope, app, apps[at])) {
         before = at;
         break;
       }
@@ -170,7 +176,7 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
     pendingFocus.current = next >= 0 ? keys[next] : "heading";
     setConfirming(null);
     setRefusal(null);
-    revoke.mutate({ app, lone, key: keys[index] });
+    revoke.mutate({ app, scope, key: keys[index] });
   };
 
   return (
@@ -231,8 +237,8 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
             const rowKey = keys[index];
             const id = `${prefix}-${index}`;
             const ofApp = apps.filter((item) => item.appId === app.appId);
-            const lone = isLoneUnboundApp(ofApp);
             const company: RowCompany = rowCompany(app.tenantId, tenants);
+            const scope = disconnectScope(app, ofApp, company);
             const connected = displayDate(app.connectedAt);
             const lastUsed = displayDate(app.lastUsedAt);
             const expires = displayDate(app.expiresAt);
@@ -260,9 +266,10 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
                 </div>
                 <button
                   aria-controls={open ? id : undefined}
-                  aria-describedby={lone ? undefined : `${id}-company`}
+                  // The company line only where the name says «every company»: a company's own Disconnect names it.
+                  aria-describedby={scope.kind === "every" ? `${id}-company` : undefined}
                   aria-expanded={open}
-                  aria-label={disconnectLabel(app.name, lone)}
+                  aria-label={disconnectLabel(app.name, scope)}
                   className="token-revoke"
                   onClick={() => {
                     setRefusal(null);
@@ -281,6 +288,7 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
                     <p className="member-confirm-sentence" id={`${id}-sentence`}>
                       {disconnectQuestion(
                         app.name,
+                        scope,
                         ofApp.map((item) => rowCompany(item.tenantId, tenants)),
                       )}
                     </p>
@@ -292,7 +300,7 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
                         aria-describedby={`${id}-sentence`}
                         aria-disabled={revoke.isPending || undefined}
                         className="secondary-button compact-button member-confirm-accept"
-                        onClick={() => accept(app, index, lone)}
+                        onClick={() => accept(app, index, scope)}
                         type="button"
                       >
                         Disconnect app
@@ -302,7 +310,7 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
                 ) : null}
                 {refusal?.key === rowKey ? (
                   <ErrorNote requestId={apiErrorFacts(refusal.error).requestId} serverWords={apiErrorFacts(refusal.error).message}>
-                    {disconnectRefusalText(refusal.app, refusal.lone)}
+                    {disconnectRefusalText(refusal.app, refusal.scope)}
                   </ErrorNote>
                 ) : null}
               </li>

@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import { RequestId } from "./RequestId";
 
@@ -52,13 +53,15 @@ export function ApiNotice({
    */
   words?: boolean;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   // An answer of a company session the tab has left (TAS-500) is nobody's
   // failure to report: the shell says what happened (DESIGN.md §4.35).
   if (isWorkspaceClosed(error)) return null;
   const { requestId } = apiErrorFacts(error);
   // The server's words — or, for a write refused because the project was
   // archived meanwhile, ours in their place (DESIGN.md §5.7).
-  const message = words ? refusalWords(error) : null;
+  const message = words ? refusalWords(error, refusalCompany) : null;
 
   return (
     <div className="api-notice">

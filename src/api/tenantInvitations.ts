@@ -23,8 +23,8 @@ export const INVITATION_TOKEN_MAX = 512;
 export const JOIN_PASSWORD_MIN = 12;
 export const JOIN_PASSWORD_MAX = 128;
 
-/** `AcceptInvitationRequest.displayName`'s maximum, in code points after trimming. */
-export const JOIN_DISPLAY_NAME_MAX = 120;
+/** `AcceptInvitationRequest.displayName`'s maximum, in code points after trimming — 128 since develop `51aeb232` (TAS-556; it was 120). */
+export const JOIN_DISPLAY_NAME_MAX = 128;
 
 /**
  * `InvitationPreview` as this build reads it. `requiresAccount` is the one

@@ -1523,6 +1523,9 @@ describe("the company's name, owner and pause (TAS-504, api-contract-guard §1)"
       // TAS-512: the announced terms, absent here.
       scheduledPlanVersionId: null,
       scheduledEffectiveAt: null,
+      // TAS-556: the terms in force and the announced ones, absent here.
+      currentTerms: null,
+      announcedTerms: null,
     });
     expect(transport.getSubscription.mock.calls[0].slice(0, 2)).toEqual(["t1-access", NORTHWIND]);
     transport.getSubscription.mockResolvedValueOnce({ tenantId: NORTHWIND, planVersionId: "plan-free", version: "1", renewalCancelled: false, autopayState: "PAUSED_BY_BANK" });
@@ -1574,7 +1577,7 @@ describe("the company's name, owner and pause (TAS-504, api-contract-guard §1)"
 describe("an app's connection approved for one company (TAS-544, api-contract-guard ruling 1)", () => {
   const ORIGIN = "https://oauth.example";
   const STATE = "Kx7~state";
-  const input = { clientId: "https://claude.ai/oauth/client", scopes: ["read", "write"] as const, authorizationRequestId: STATE };
+  const input = { authorizationRequestId: STATE };
   const KEY = "8c3e2a10-5b4d-4f6e-9a7b-1c2d3e4f5a6b";
 
   async function inNorthwind() {
@@ -1588,7 +1591,7 @@ describe("an app's connection approved for one company (TAS-544, api-contract-gu
 
   afterEach(() => vi.unstubAllEnvs());
 
-  it("sends the body in the blueprint's order with approved true, the key, and the company session; the checked answer back", async () => {
+  it("sends exactly the contract's two fields in its order (develop 51aeb232, TAS-556), the key, and the company session; the checked answer back", async () => {
     const { client, transport } = await inNorthwind();
     await expect(client.approveTenantOAuthGrant(NORTHWIND, input, KEY)).resolves.toEqual({
       grantId: GRANT,
@@ -1599,7 +1602,7 @@ describe("an app's connection approved for one company (TAS-544, api-contract-gu
     expect(bearer).toBe("t1-access");
     expect(key).toBe(KEY);
     expect(JSON.stringify(body)).toBe(
-      `{"clientId":"https://claude.ai/oauth/client","tenantId":"${NORTHWIND}","scopes":["read","write"],"authorizationRequestId":"${STATE}","approved":true}`,
+      `{"tenantId":"${NORTHWIND}","authorizationRequestId":"${STATE}"}`,
     );
   });
 

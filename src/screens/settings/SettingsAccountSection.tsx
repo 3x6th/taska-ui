@@ -153,30 +153,56 @@ export function SettingsAccountSection() {
               />
             ) : null}
           </li>
-          <li className="settings-row">
-            <div className="settings-row-text">
-              <h2 className="settings-row-title">Password</h2>
-              <p className="settings-row-description">Changing it needs your current password.</p>
-            </div>
-            {open !== "password" ? (
-              <button
+          {user?.passwordSet === false ? (
+            // No password yet (§4.42 «Пароля нет», TAS-556): the change needs
+            // the current one, so there is no form — the recovery link sets
+            // the first password. `null` or absent reads as a password set.
+            <li className="settings-row">
+              <div className="settings-row-text">
+                <h2 className="settings-row-title">Password</h2>
+                <p className="settings-row-description">
+                  This account has no password yet. You can set one with a link sent to {user.email}.
+                </p>
+              </div>
+              <Link
                 aria-disabled={busy || undefined}
                 className="secondary-button compact-button settings-account-trigger"
-                onClick={() => openForm("password")}
-                ref={passwordTrigger}
-                type="button"
+                onClick={(event) => {
+                  // A write of the other form in flight: this trigger refuses too (§4.1).
+                  if (busy) event.preventDefault();
+                }}
+                state={{ email: user.email } satisfies ForgotPasswordState}
+                to={FORGOT_PASSWORD_ROUTE}
               >
-                Change password
-              </button>
-            ) : (
-              <PasswordChangeForm
-                email={user?.email ?? null}
-                onCancel={() => closeForm("password", false)}
-                onDone={() => finished("password", PASSWORD_CHANGED_TEXT)}
-                onPending={setBusy}
-              />
-            )}
-          </li>
+                Set a password
+              </Link>
+            </li>
+          ) : (
+            <li className="settings-row">
+              <div className="settings-row-text">
+                <h2 className="settings-row-title">Password</h2>
+                <p className="settings-row-description">Changing it needs your current password.</p>
+              </div>
+              {open !== "password" ? (
+                <button
+                  aria-disabled={busy || undefined}
+                  className="secondary-button compact-button settings-account-trigger"
+                  onClick={() => openForm("password")}
+                  ref={passwordTrigger}
+                  type="button"
+                >
+                  Change password
+                </button>
+              ) : (
+                <PasswordChangeForm
+                  email={user?.email ?? null}
+                  onCancel={() => closeForm("password", false)}
+                  onDone={() => finished("password", PASSWORD_CHANGED_TEXT)}
+                  onPending={setBusy}
+                />
+              )}
+            </li>
+          )}
         </ul>
         {/* Mounted with the section and never re-mounted, so a success is a
             change to announce; keyed inside, so the same line twice is said

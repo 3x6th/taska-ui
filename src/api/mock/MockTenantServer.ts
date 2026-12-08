@@ -27,6 +27,7 @@ import {
 } from "../tenantInvitations";
 import type { B2bTransport, TenantOAuthConsentBody, TenantPersonalTokenBody } from "../webSession";
 import { sha256Hex } from "./digest";
+import type { MockNotificationChannel } from "./MockNotificationPreferences";
 import {
   MOCK_ACCOUNT_IDS,
   MOCK_DELETED_ACCOUNT_ID,
@@ -45,7 +46,7 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v15`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v16`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -96,7 +97,11 @@ import {
  * train 2026-12-01), whose seed adds Soylent Corp, its two paid renewals, its
  * declined full refund and its two disputes, and whose state adds each settled
  * invoice's payment fact, the paid periods they granted and the disputes — a
- * v14 record lacks them. (Before the train TAS-544's own branch
+ * v14 record lacks them; v16 is TAS-556's, whose seed gives Umbrella an
+ * announced change of its plan's terms (Team v2, from its paid-through) and
+ * whose stored approvals of apps' connections drop the access level — the
+ * approval now names only the company and the request, so a v15 approval's
+ * body digest would never match a replay. (Before the train TAS-544's own branch
  * wrote the same shape under its own v7, TAS-513's its own under its own v6,
  * TAS-515's its own under its own v7, TAS-514's its own under its own
  * v8, and TAS-516's its own under its own v9 — other keys, never read here.) Each
@@ -112,7 +117,7 @@ import {
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v15";
+export const MOCK_SERVER_KEY = "taska.mockServer.v16";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -330,7 +335,15 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v15";
  *   `INVALID_STATE`;
  * - `refuseNext`, `delayMs` and `loseAnswer` take `approveTenantOAuthGrant` —
  *   a lost approval is made and then answered like a dropped connection, once;
- *   the same key replays the same grant.
+ *   the same key replays the same grant;
+ * - `consentAccountMismatch` (TAS-556): `true` — every approval is 403
+ *   `ACCOUNT_MISMATCH`, the request another account's, and nothing is stored.
+ *
+ * The trusted profile's notification settings (TAS-556):
+ *
+ * - `notificationChannelsOff`: `["IN_APP", "EMAIL", "TELEGRAM"]`, any of them
+ *   — each named channel is answered `…Available: false`, Taska having turned
+ *   it off for now; the saved switch is kept.
  *
  * The company's invoices and their hosted checkout (TAS-513,
  * api-contract-guard §5 and its addendum) — **all payment state is here**,
@@ -557,6 +570,8 @@ export interface MockTenantHooks {
   acceptSkips?: Record<string, string>;
   platformFlags?: { PERSONAL_API_TOKENS?: boolean; FREE_PERSONAL_API_TOKENS?: boolean; MCP?: boolean; FREE_MCP?: boolean };
   consentClaimWindowMs?: number;
+  consentAccountMismatch?: boolean;
+  notificationChannelsOff?: string[];
   checkoutOff?: MockRefusalHook;
   settlementDelayMs?: number;
   checkoutTtlMs?: number;
@@ -910,6 +925,15 @@ interface StoredSubscription {
   renewalIssuedFor?: string;
   /** TAS-515: `AutopayMandate.version` — deliberately never the subscription's. Never on the wire. */
   mandateVersion?: number;
+  /**
+   * TAS-556 (TAS-483): a catalogue notice of new terms for the plan the
+   * company is on — `fromPlanVersionId` — moving it to `planVersionId` at
+   * `effectiveAt` (absent while the server has not set the date). On the wire
+   * as `announcedTerms` only while the company is still on `fromPlanVersionId`:
+   * a plan change makes it moot. Never written by an owner's choice, which is
+   * `scheduled*`.
+   */
+  announced?: { id: string; fromPlanVersionId: string; planVersionId: string; effectiveAt?: string };
 }
 
 /**
@@ -936,6 +960,8 @@ interface StoredTenant {
   restrictions: string[];
   createdAt: string;
   creationDeadline?: string;
+  /** TAS-556: the operation that created it (`TenantDto.creationOperationId`) — a company created here; the seed's have none. */
+  creationOperationId?: string;
   version: string;
   ownerVersion: string;
   /** TAS-504. Never on the wire. */
@@ -1357,8 +1383,8 @@ interface TokenReceipt {
  * An app's connection approved for one company (TAS-544, ruling 8) — never the
  * request's `state`, only its SHA-256 digest. One per account and request:
  * a second approval of the same request, for any company, is 409
- * `INVALID_STATE`. `bodyDigest` is the company, client, access and state
- * digest a replay of the same key must repeat.
+ * `INVALID_STATE`. `bodyDigest` is the company and the state digest a replay
+ * of the same key must repeat — the body's two fields since TAS-556.
  */
 interface StoredOAuthGrant {
   userId: string;
@@ -1367,12 +1393,11 @@ interface StoredOAuthGrant {
   bodyDigest: string;
   tenantId: string;
   grantId: string;
-  level: "read" | "read,write";
   claimExpiresAt: number;
 }
 
 interface ServerState {
-  v: 15;
+  v: 16;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -1482,6 +1507,7 @@ interface ServerState {
  * refunds) with the v14 bump, and TAS-516's three (the payment facts, the paid
  * periods and the disputes) with the v15 bump, so every v15 record this build
  * wrote carries them: they are required (release-reviewer N1, merge train).
+ * v16 (TAS-556) adds no store.
  */
 type AdditiveStore = "exports" | "exportReceipts";
 
@@ -1489,7 +1515,7 @@ type AdditiveStore = "exports" | "exportReceipts";
 type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, AdditiveStore>>;
 
 /**
- * Every store a v15 record must carry, by shape — all of them were in the
+ * Every store a v16 record must carry, by shape — all of them were in the
  * record since TAS-508's first v7 write, v8 (TAS-529) added none, v9
  * (TAS-503) added its own three with the bump, v10 (TAS-509) its own two
  * with the bump, v11 (TAS-544) its one with the bump, v12 (TAS-513) its
@@ -1498,7 +1524,7 @@ type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, 
  * subscription commands' receipts — with the bump, v14 (TAS-514) its two
  * — the bank receipts and the refunds — with the bump, and v15 (TAS-516) its
  * three — the payment facts, the paid periods and the disputes — with the
- * bump, so a record under the same key
+ * bump, v16 (TAS-556) none, so a record under the same key
  * that lacks one, or holds it in another shape, was written by another
  * branch's build (api-contract-guard, release-reviewer N1, merge train) and is
  * read as absent: reseeded. Keyed by the type, so a store added to `ServerState`
@@ -1544,9 +1570,9 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => type
 const hasShape = (value: unknown, shape: "array" | "record" | "number") =>
   shape === "array" ? Array.isArray(value) : shape === "record" ? isPlainRecord(value) : typeof value === "number" && Number.isFinite(value);
 
-/** A parsed record is this version's only when it is v15 and every required store is there in its shape. */
+/** A parsed record is this version's only when it is v16 and every required store is there in its shape. */
 function isStoredState(parsed: unknown): parsed is StoredState {
-  if (!isPlainRecord(parsed) || parsed.v !== 15) return false;
+  if (!isPlainRecord(parsed) || parsed.v !== 16) return false;
   return Object.entries(REQUIRED_STORES).every(([store, shape]) => hasShape(parsed[store], shape));
 }
 
@@ -2384,9 +2410,16 @@ function seedTenants(
       tenant(ids.globex, "Globex", priya, 2, "ACTIVE", [], free, freePlan),
       tenant(ids.initech, "Initech", sofia, 3, "ACTIVE", ["OWNER_PAUSE"], undefined, paid(32, "CONSENTED")),
       // Team v1 (retired), its renewal already issued (TAS-513) — so the calendar does not issue a second one (TAS-515).
+      // TAS-556: the catalogue has announced Team v2's terms for it, from its paid-through.
       tenant(ids.umbrella, "Umbrella", tom, 4, "ACTIVE", [], seatLimitOf(MOCK_PLAN_IDS.teamRetired), {
         ...umbrellaPaid,
         renewalIssuedFor: umbrellaPaid.paidThrough,
+        announced: {
+          id: "6c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e56",
+          fromPlanVersionId: MOCK_PLAN_IDS.teamRetired,
+          planVersionId: MOCK_PLAN_IDS.team,
+          effectiveAt: umbrellaPaid.paidThrough,
+        },
       }),
       // Blocked: no automatic payment is taken while it is (D145).
       tenant(ids.hooli, "Hooli", priya, 5, "ACTIVE", ["PLATFORM_BLOCK"], undefined, paid(38, "SUSPENDED")),
@@ -3122,6 +3155,19 @@ function seedIntegrations(seedAt: number): Pick<ServerState, "personalTokens" | 
 }
 
 /** The account routes this server answers from its shared state (TAS-509), not from the account's in-memory store. */
+/**
+ * The comment and work-log writes the trusted profile keys (TAS-556), each with
+ * the index of its `idempotencyKey` argument on `TaskaApi`.
+ */
+const SUBRESOURCE_WRITES: Readonly<Record<string, number>> = {
+  addComment: 3,
+  updateComment: 5,
+  deleteComment: 4,
+  addIssueWorklog: 3,
+  updateIssueWorklog: 4,
+  deleteIssueWorklog: 3,
+};
+
 const SHARED_ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set([
   "listAccessTokens",
   "revokeAccessToken",
@@ -3278,6 +3324,25 @@ const TENANT_SEEDS: Readonly<Record<string, MockTenantSeed>> = {
         createdAt: "2026-06-09T09:03:00Z",
         members: [[tom, "ADMIN"], [priya, "ADMIN"]],
         issues: [],
+      },
+    ],
+    // TAS-556: the owner's two notices — the catalogue's new terms for Team
+    // (Plan, §4.40) and the renewal that is due (Billing, §4.52). English, as
+    // every mock sample is; develop's billing-service words them in Russian.
+    notices: [
+      {
+        type: "PLAN_TERMS_NOTICE",
+        title: "Your plan's terms are changing soon",
+        body: "Open the company's plan settings.",
+        recipientId: tom,
+        createdAt: "2026-11-30T09:00:00Z",
+      },
+      {
+        type: "BILLING_NOTICE",
+        title: "Your plan needs renewing",
+        body: "Open the company's billing settings.",
+        recipientId: tom,
+        createdAt: "2026-12-01T09:00:00Z",
       },
     ],
   },
@@ -3439,6 +3504,8 @@ export class MockTenantServer {
    * are — a reload forgets both.
    */
   private readonly issueReceipts = new Map<string, { hash: string; answer: unknown }>();
+  /** TAS-556: the comment and work-log writes' receipts, by `{company}:{account}:{operation}:{key}` — this page's memory. */
+  private readonly subresourceReceipts = new Map<string, { hash: string; answer: unknown }>();
   /** TAS-509: the creates' secret receipts — this page's memory, never the shared state (`TokenReceipt`). */
   private readonly tokenReceipts = new Map<string, TokenReceipt>();
 
@@ -3451,6 +3518,8 @@ export class MockTenantServer {
     // Nina is today's seed's BLOCKED account; here she is the account without
     // a company, so she has to be able to sign in.
     this.accountStore.overrideAccountStatus(MOCK_ACCOUNT_IDS.nina, "ACTIVE");
+    // TAS-556: the companies build's stores answer as the trusted profile does.
+    this.accountStore.useNativeProfile(null);
     // TAS-508: the companies build's own people, and the accounts already
     // deleted in this browser — a sign-up, which asks the account store
     // directly, must find a deleted address free from the first operation on.
@@ -3545,7 +3614,7 @@ export class MockTenantServer {
     await this.delay(operation, 0);
     const deleted = this.deletedAccountIds();
     const { grant, members, cleared } = this.read((state) => {
-      const granted = this.authorize(state, bearer, kind);
+      const granted = this.authorize(state, bearer, kind, operation);
       const tenantId = granted.tenantId;
       // The company's directory is its active members (TENANT_DIRECTORY, backend TAS-321).
       const active =
@@ -3567,10 +3636,17 @@ export class MockTenantServer {
     const store = kind === "account" || grant.tenantId === null ? this.accountStore : this.tenantStore(grant.tenantId);
     if (grant.tenantId !== null && store !== this.accountStore) this.applyMemberChanges(grant.tenantId, cleared);
     if (!store.restoreSession(grant.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+    store.notificationPreferences.channelsOff = new Set(
+      (this.hooks().notificationChannelsOff ?? []).filter(
+        (channel): channel is MockNotificationChannel => channel === "IN_APP" || channel === "EMAIL" || channel === "TELEGRAM",
+      ),
+    );
     if (store !== this.accountStore) store.scopeDirectory(members);
     store.markDeletedAccounts(deleted);
     if (grant.tenantId === null || store === this.accountStore) return run(store);
     if (operation === "createIssue") return this.createIssueOnce(grant.tenantId, grant.userId, args, store, run);
+    const subresource = Object.hasOwn(SUBRESOURCE_WRITES, operation) ? SUBRESOURCE_WRITES[operation] : undefined;
+    if (subresource !== undefined) return this.subresourceWriteOnce(grant.tenantId, grant.userId, operation, subresource, args, run, store);
     const counted = this.meetQuota(grant.tenantId, operation, args, store);
     const answer = await run(store);
     counted?.();
@@ -3585,7 +3661,9 @@ export class MockTenantServer {
    * `allocate`; then the key's receipt — the same key with the same body
    * answers the issue it made and counts nothing, with another body 409
    * `IDEMPOTENCY_CONFLICT`; then the lifetime counter at or over a finite
-   * `TASK_LIFETIME` is 422 `QUOTA_EXCEEDED` with no reasons. A stored issue
+   * `TASK_LIFETIME` is the gateway's legacy envelope since TAS-556 — 400
+   * `FAILED_PRECONDITION` "QUOTA_EXCEEDED", `details` `{code: QUOTA_EXCEEDED,
+   * quotaKind, quotaLimit, quotaUsed}`, no reasons. A stored issue
    * moves the counter up and keeps its receipt; a refusal keeps none, so a
    * refused body may be sent again with the same key. Receipts live in this
    * page's memory, as its stores' issues do. `loseAnswer` drops the answer
@@ -3613,8 +3691,15 @@ export class MockTenantServer {
     this.read((state) => {
       const planVersionId = state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
       const limit = planLimitOf(planVersionId, "TASK_LIFETIME");
-      if (limit !== null && BigInt(this.lifetimeCount(state, tenantId, projectId)) >= BigInt(limit)) {
-        throw problem(422, "QUOTA_EXCEEDED", "The project has reached its plan's issue limit");
+      const used = this.lifetimeCount(state, tenantId, projectId);
+      // The gateway's legacy envelope (TAS-556): 400 `FAILED_PRECONDITION`, the code in `details`.
+      if (limit !== null && BigInt(used) >= BigInt(limit)) {
+        throw new MockProblemError(400, "FAILED_PRECONDITION", "QUOTA_EXCEEDED", [], null, [], {
+          code: "QUOTA_EXCEEDED",
+          quotaKind: "TASK_LIFETIME",
+          quotaLimit: String(limit),
+          quotaUsed: String(used),
+        });
       }
     });
     const answer = await run(store);
@@ -3623,6 +3708,49 @@ export class MockTenantServer {
     });
     if (key !== null) this.issueReceipts.set(key, { hash, answer });
     if (this.takeLostAnswer("createIssue")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /**
+   * A comment or work-log write in the trusted profile (TAS-556, develop
+   * `51aeb232`: the gateway's `IssueSubresourceScope`, then issue-service's
+   * `TenantIssueSubresourceApi` and its store), after the session's check:
+   *
+   * 1. the key — none is 400 `BAD_REQUEST` "IDEMPOTENCY_KEY_REQUIRED", a blank
+   *    one or one over 200 characters "INVALID_IDEMPOTENCY_KEY";
+   * 2. the key's receipt, by company, account, operation and key — the same
+   *    request answers what it answered first, another body is 409
+   *    `ALREADY_EXISTS` "IDEMPOTENCY_KEY_REUSED";
+   * 3. the store's write — where the comment's `If-Match` is checked (409
+   *    `ABORTED` "VERSION_CONFLICT") and a work date past today + 1 refused
+   *    `INVALID_WORK_DATE` (`MockTaskaStore.useNativeProfile`).
+   *
+   * A refusal keeps no receipt, so a refused request may be sent again with
+   * the same key. Receipts live in this page's memory, as its stores' content
+   * does. Today's build's mock ignores the key and `If-Match`, as the classic
+   * profile does.
+   */
+  private async subresourceWriteOnce<T>(
+    tenantId: string,
+    userId: string,
+    operation: string,
+    keyAt: number,
+    args: readonly unknown[],
+    run: (store: MockTaskaStore) => Promise<T>,
+    store: MockTaskaStore,
+  ): Promise<T> {
+    const key = args[keyAt];
+    if (typeof key !== "string") throw problem(400, "BAD_REQUEST", "IDEMPOTENCY_KEY_REQUIRED");
+    if (key.trim() === "" || key.length > 200) throw problem(400, "BAD_REQUEST", "INVALID_IDEMPOTENCY_KEY");
+    const receiptKey = `${tenantId}:${userId}:${operation}:${key}`;
+    const hash = JSON.stringify(args.filter((_, index) => index !== keyAt));
+    const receipt = this.subresourceReceipts.get(receiptKey);
+    if (receipt !== undefined) {
+      if (receipt.hash !== hash) throw problem(409, "ALREADY_EXISTS", "IDEMPOTENCY_KEY_REUSED");
+      return structuredClone(receipt.answer) as T;
+    }
+    const answer = await run(store);
+    this.subresourceReceipts.set(receiptKey, { hash, answer: structuredClone(answer) });
     return answer;
   }
 
@@ -3920,6 +4048,7 @@ export class MockTenantServer {
         state: "PENDING",
         updatedAt: createdAt,
       };
+      tenant.creationOperationId = operation.id;
       state.tenants.push(tenant);
       state.memberships.push({
         id: uuid(),
@@ -4994,27 +5123,35 @@ export class MockTenantServer {
    * silent the mock's own (docs/ai/API-DIVERGENCE.md «TAS-544»):
    *
    * 1. a bearer and a live session (401), then a `refuseNext` hook;
-   * 2. the body's shape and the key — `clientId` 1–2048, `tenantId` and the
-   *    key lowercase canonical UUIDs, `scopes` one or two unique of `read` /
-   *    `write` with `read` among them, `authorizationRequestId` 1–256,
-   *    `approved` `true`, nothing else — 400 `VALIDATION_FAILED`;
+   * 2. the body's shape and the key — exactly `tenantId` and
+   *    `authorizationRequestId` (the gateway's `TenantOAuthConsentRequestDto`
+   *    at develop `51aeb232`, `additionalProperties: false`, TAS-556): `tenantId`
+   *    and the key lowercase canonical UUIDs, `authorizationRequestId` 1–256,
+   *    any other key — the old `clientId`, `scopes`, `approved` among them —
+   *    400 `VALIDATION_FAILED`;
    * 3. the credential: the account session is 403 `SESSION_REQUIRED`, another
    *    company's session 403 `TENANT_MISMATCH`;
    * 4. the platform's flags: `MCP` off, or a FREE company without `FREE_MCP`,
    *    is 403 `CAPABILITY_DISABLED` with `details.disabledFlags` naming them,
    *    comma-joined — never `reasons`;
    * 5. the caller ACTIVE in the company — 403 `MEMBERSHIP_INACTIVE`;
-   * 6. the key's replay, by account: another body 409 `IDEMPOTENCY_CONFLICT`,
+   * 6. the `consentAccountMismatch` hook: the request belongs to another
+   *    account — 403 `ACCOUNT_MISMATCH` (auth-service `OAuthIntrospectionClient`
+   *    at `51aeb232`), and **nothing is stored**: the server does not spend the
+   *    request, so the same state can be approved once the hook is off;
+   * 7. the key's replay, by account: another body 409 `IDEMPOTENCY_CONFLICT`,
    *    past the claim window 409 `INVALID_STATE`, else the same grant;
-   * 7. an approval of the same request by the account, for any company — 409
+   * 8. an approval of the same request by the account, for any company — 409
    *    `INVALID_STATE`;
-   * 8. a new grant, waiting `consentClaimWindowMs` for the claim.
+   * 9. a new grant, waiting `consentClaimWindowMs` for the claim.
    *
-   * **Any well-formed state counts as pending, and the client and the account
-   * as matching** — only oauth-server could judge them (the gap recorded for
-   * TAS-543). The state is stored only as its SHA-256 digest; the answer's
-   * `redirectPath` encodes it as Java's `URLEncoder` does (`~` → `%7E`). No
-   * connected-app row is created: only the consent page's claim makes one.
+   * **Any well-formed state counts as pending, and the account as matching
+   * unless the hook says otherwise** — only oauth-server could judge them; the
+   * client and the scopes are the server's, read from the request it holds, so
+   * nothing here names them. The state is stored only as its SHA-256 digest;
+   * the answer's `redirectPath` encodes it as Java's `URLEncoder` does (`~` →
+   * `%7E`). No connected-app row is created: only the consent page's claim
+   * makes one.
    */
   private async approveTenantOAuthGrant(
     bearer: string | null,
@@ -5023,7 +5160,7 @@ export class MockTenantServer {
   ): Promise<{ body: unknown; requestId: string | null }> {
     await this.delay("approveTenantOAuthGrant");
     const wire = (typeof body === "object" && body !== null ? body : {}) as unknown as Record<string, unknown>;
-    const { clientId, tenantId, scopes, authorizationRequestId, approved } = wire;
+    const { tenantId, authorizationRequestId } = wire;
     // Before the state is read: only its digest is ever kept.
     const stateDigest = typeof authorizationRequestId === "string" ? sha256Hex(authorizationRequestId) : "";
     const answer = this.write((state) => {
@@ -5032,22 +5169,12 @@ export class MockTenantServer {
       const refusal = this.takeRefusal("approveTenantOAuthGrant");
       if (refusal) throw refusal;
       const shaped =
-        Object.keys(wire).every((field) => ["clientId", "tenantId", "scopes", "authorizationRequestId", "approved"].includes(field)) &&
-        typeof clientId === "string" &&
-        clientId.length >= 1 &&
-        clientId.length <= 2048 &&
+        Object.keys(wire).every((field) => field === "tenantId" || field === "authorizationRequestId") &&
         typeof tenantId === "string" &&
         CANONICAL_KEY.test(tenantId) &&
-        Array.isArray(scopes) &&
-        scopes.length >= 1 &&
-        scopes.length <= 2 &&
-        new Set(scopes).size === scopes.length &&
-        scopes.every((scope) => scope === "read" || scope === "write") &&
-        scopes.includes("read") &&
         typeof authorizationRequestId === "string" &&
         authorizationRequestId.length >= 1 &&
-        authorizationRequestId.length <= 256 &&
-        approved === true;
+        authorizationRequestId.length <= 256;
       if (!shaped || !CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Invalid request");
       if (session.kind === "WEB_GLOBAL") throw problem(403, "SESSION_REQUIRED", "A company session is required");
       if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
@@ -5066,9 +5193,14 @@ export class MockTenantServer {
       if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
         throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
       }
+      // Another account's request: refused, and not spent (TAS-556).
+      if (this.hooks().consentAccountMismatch === true) {
+        throw new MockProblemError(403, "ACCOUNT_MISMATCH", "The authorization request belongs to another account", [], null, [], {
+          code: "ACCOUNT_MISMATCH",
+        });
+      }
       const now = this.now();
-      const level = scopes.includes("write") ? "read,write" : "read";
-      const bodyDigest = JSON.stringify({ tenantId, clientId, level, stateDigest });
+      const bodyDigest = JSON.stringify({ tenantId, stateDigest });
       const replay = state.oauthGrants.find((grant) => grant.userId === session.userId && grant.key === key);
       if (replay) {
         if (replay.bodyDigest !== bodyDigest) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
@@ -5086,7 +5218,6 @@ export class MockTenantServer {
         bodyDigest,
         tenantId,
         grantId: uuid(),
-        level,
         claimExpiresAt: now + (typeof window === "number" && Number.isFinite(window) && window >= 0 ? window : CONSENT_CLAIM_WINDOW_MS),
       };
       // Long past their window, nobody can replay or claim them.
@@ -5111,9 +5242,13 @@ export class MockTenantServer {
    * - `listConnectedApps` — one row per app and company, `connectedAt` then
    *   `appId` newest first, a row with no company before the app's others
    *   (`ConnectedAppStore`, `tenant_id NULLS FIRST`); OAuth always on here;
-   * - `revokeConnectedApp` — **every** connection of the app, in every company
-   *   (the gateway's `DELETE` carries no company, B2); an id that is not a UUID
-   *   is the gateway's 400, as today's mock answers it.
+   * - `revokeConnectedApp` — with a company, only that (app, company)
+   *   connection; without one, **every** connection of the app, in every
+   *   company (develop `51aeb232`, `ConnectedAppsController` binds `tenantId`
+   *   since TAS-556); an app id that is not a UUID is the gateway's 400, as
+   *   today's mock answers it, and so is a company id that is not one —
+   *   `INVALID_ARGUMENT` "Invalid tenantId" there, the legacy envelope of a
+   *   route outside the companies paths. 204 when nothing matched.
    */
   private accountIntegration(operation: string, userId: string, args: readonly unknown[]): unknown {
     if (operation === "listAccessTokens") {
@@ -5155,8 +5290,20 @@ export class MockTenantServer {
       .map((part, index) => part.padStart([8, 4, 4, 4, 12][index], "0"))
       .join("-")
       .toLowerCase();
+    const company = args[1] === undefined || args[1] === null ? null : args[1];
+    if (company !== null && (typeof company !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(company))) {
+      throw Object.assign(new Error("Invalid tenantId"), { code: "INVALID_ARGUMENT", details: null });
+    }
+    const tenantId = company === null ? null : company.toLowerCase();
     this.write((state) => {
-      state.connections = state.connections.filter((item) => !(item.userId === userId && item.appId.toLowerCase() === canonical));
+      state.connections = state.connections.filter(
+        (item) =>
+          !(
+            item.userId === userId &&
+            item.appId.toLowerCase() === canonical &&
+            (tenantId === null || (item.tenantId !== null && item.tenantId.toLowerCase() === tenantId))
+          ),
+      );
     });
     return undefined;
   }
@@ -6833,10 +6980,16 @@ export class MockTenantServer {
     if (typeof key !== "string" || key.trim() === "") throw problem(400, "VALIDATION_FAILED", "Idempotency-Key is required");
   }
 
+  /**
+   * The new password's bounds: 8 to 128 characters since develop `51aeb232`
+   * (`validation.password`, TAS-556; it was 12). The classes the gateway asks
+   * for by default — an uppercase letter, a digit, a symbol — and its 72-byte
+   * cap are not checked here.
+   */
   private checkNewPassword(value: unknown, violations: FieldViolation[]): void {
     const length = typeof value === "string" ? codePoints(value) : 0;
-    if (length < 12 || length > 128) {
-      violations.push({ field: "newPassword", code: "INVALID", message: "The new password must be 12 to 128 characters." });
+    if (length < 8 || length > 128) {
+      violations.push({ field: "newPassword", code: "INVALID", message: "The new password must be 8 to 128 characters." });
     }
   }
 
@@ -7220,7 +7373,12 @@ export class MockTenantServer {
    * `reasons`; a read of one awaiting its first payment is 403
    * `CAPABILITY_DISABLED` with them.
    */
-  private authorize(state: ServerState, bearer: string | null, kind: MockRouteKind): { userId: string; tenantId: string | null } {
+  private authorize(
+    state: ServerState,
+    bearer: string | null,
+    kind: MockRouteKind,
+    operation = "",
+  ): { userId: string; tenantId: string | null } {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
     const session = this.sessionOf(state, bearer);
     if (session.kind === "WEB_GLOBAL") {
@@ -7239,7 +7397,7 @@ export class MockTenantServer {
       throw problem(409, "INVALID_STATE", "The company is still being set up");
     }
     if (kind === "tenant-write" && tenant.restrictions.length > 0) {
-      throw problem(403, "READ_ONLY", "The company is read-only", tenant.restrictions);
+      throw this.contentWriteRefusal(state, tenant, operation);
     }
     // Before its first payment, never — whatever the global flag (TAS-501, B5:
     // the blueprint's CONTENT_READ denies PENDING_FIRST_PAYMENT outright).
@@ -7253,6 +7411,53 @@ export class MockTenantServer {
       throw problem(403, "CAPABILITY_DISABLED", "Project content is not available", orderedRestrictions(tenant.restrictions));
     }
     return { userId: session.userId, tenantId };
+  }
+
+  /**
+   * A write to the company's content refused under a restriction, in the
+   * gateway's **legacy envelope** — the old data routes are outside
+   * `RestErrorContract.COMPANY_PATHS`, so their refusals are not Problems
+   * (develop `51aeb232`, TAS-556 B3):
+   *
+   * - an issue create while the company is only over its quota and one of its
+   *   projects' lifetime counters is past a finite `TASK_LIFETIME`: 400
+   *   `FAILED_PRECONDITION` "TENANT_READ_ONLY_OVER_QUOTA" with `details`
+   *   `{code: READ_ONLY, reason: OVER_QUOTA, quotaKind, quotaLimit, quotaUsed}`
+   *   (issue-service `LifetimeTaskQuota`);
+   * - every other: 403 `PERMISSION_DENIED` "READ_ONLY" with `details`
+   *   `{code: READ_ONLY, reason}` — the **first** restriction only, in §4.39's
+   *   order (`TenantDecisionFacts.requireAllowed` takes `getRestrictions(0)`).
+   *
+   * `reasons` is that one `details.reason`, as `GatewayErrorHandler` fills it.
+   * The company routes keep their `Problem`s with every restriction.
+   */
+  private contentWriteRefusal(state: ServerState, tenant: StoredTenant, operation: string): MockProblemError {
+    const restrictions = orderedRestrictions(tenant.restrictions);
+    if (operation === "createIssue" && restrictions.length === 1 && restrictions[0] === "OVER_QUOTA") {
+      const limit = planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
+      const used = Object.values(state.taskLifetime)
+        .filter((entry) => entry.tenantId === tenant.id)
+        .reduce((max, entry) => (entry.count > max ? entry.count : max), 0);
+      if (limit !== null && BigInt(used) > BigInt(limit)) {
+        return new MockProblemError(400, "FAILED_PRECONDITION", "TENANT_READ_ONLY_OVER_QUOTA", ["OVER_QUOTA"], null, [], {
+          code: "READ_ONLY",
+          reason: "OVER_QUOTA",
+          quotaKind: "TASK_LIFETIME",
+          quotaLimit: String(limit),
+          quotaUsed: String(used),
+        });
+      }
+    }
+    const first = restrictions[0];
+    return new MockProblemError(
+      403,
+      "PERMISSION_DENIED",
+      "READ_ONLY",
+      first === undefined ? [] : [first],
+      null,
+      [],
+      first === undefined ? { code: "READ_ONLY" } : { code: "READ_ONLY", reason: first },
+    );
   }
 
   /**
@@ -7312,8 +7517,24 @@ export class MockTenantServer {
    * force, the renewal calendar or the mandate version: none is on the wire.
    */
   private wireSubscription(tenant: StoredTenant): unknown {
-    const { planVersionId, version, paidThrough, anchorDay, renewalCancelled, autopayState, scheduledPlanVersionId, scheduledEffectiveAt } =
-      tenant.subscription;
+    const {
+      planVersionId,
+      version,
+      paidThrough,
+      anchorDay,
+      renewalCancelled,
+      autopayState,
+      scheduledPlanVersionId,
+      scheduledEffectiveAt,
+      announced,
+    } = tenant.subscription;
+    // TAS-556: the plan version in full, as develop's `SubscriptionStore.view`
+    // joins it from the catalogue whenever the version is there.
+    const current = MOCK_PLANS.find((plan) => plan.id === planVersionId);
+    const notice =
+      announced !== undefined && announced.fromPlanVersionId === planVersionId
+        ? MOCK_PLANS.find((plan) => plan.id === announced.planVersionId)
+        : undefined;
     return {
       tenantId: tenant.id,
       planVersionId,
@@ -7324,6 +7545,21 @@ export class MockTenantServer {
       ...(scheduledPlanVersionId === undefined ? {} : { scheduledPlanVersionId }),
       ...(scheduledEffectiveAt === undefined ? {} : { scheduledEffectiveAt }),
       autopayState,
+      ...(current === undefined ? {} : { currentTerms: structuredClone(current) }),
+      // `PlanTermsNoticeDto`: a catalogue notice, never the owner's choice; the
+      // fields this build does not read are sent as develop sends them.
+      ...(notice === undefined || announced === undefined
+        ? {}
+        : {
+            announcedTerms: {
+              source: "CATALOG_NOTICE",
+              id: announced.id,
+              plan: structuredClone(notice),
+              state: "NOTICE_CREATED",
+              warningSeconds: 30 * 24 * 60 * 60,
+              ...(announced.effectiveAt === undefined ? {} : { effectiveAt: announced.effectiveAt }),
+            },
+          }),
     };
   }
 
@@ -7522,6 +7758,7 @@ export class MockTenantServer {
       // which the constructor gave the account store, are here already, and
       // the seed's member rows below can name everyone they list.
       store.shareAccountProfiles(this.accountStore);
+      store.useNativeProfile(tenantId);
       store.applyTenantSeed(TENANT_SEEDS[tenantId] ?? EMPTY_SEED);
       // The accounts invitations created (TAS-503), confirmed addresses (TAS-527)
       // and deleted accounts (TAS-508/529). Since TAS-507 these write the shared
@@ -7590,7 +7827,7 @@ export class MockTenantServer {
     }
     const seedAt = this.now();
     return {
-      v: 15,
+      v: 16,
       ...seedTenants(seedAt),
       activity: seedActivity(seedAt, (userId) => this.accountStore.accountProfile(userId)),
       ...seedIntegrations(seedAt),

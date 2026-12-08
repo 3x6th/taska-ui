@@ -1103,15 +1103,15 @@ export interface CreateTenantAccessTokenInput {
 }
 
 /**
- * `OAuthConsentRequest` as a caller hands it to `approveTenantOAuthGrant`
- * (TAS-544): the captured request's `client_id` byte for byte, its scopes
- * mapped (`approvalScopes`: `["read"]` or `["read","write"]`), and its `state`
- * as `authorizationRequestId`. `tenantId` is the call's own argument and
- * `approved` is always `true` — neither is the caller's to set.
+ * What a caller hands `approveTenantOAuthGrant` (TAS-544, TAS-556): the
+ * captured request's `state` as `authorizationRequestId`, and nothing else.
+ * `tenantId` is the call's own argument. The client and the scopes are not
+ * sent: at develop `51aeb232` the gateway's `TenantOAuthConsentRequestDto` is
+ * `{tenantId, authorizationRequestId}` with `additionalProperties: false`,
+ * and the server reads both from the authorization request it holds — the
+ * screen still shows them, from the captured request, for the reader only.
  */
 export interface TenantOAuthConsentInput {
-  clientId: string;
-  scopes: readonly ["read"] | readonly ["read", "write"];
   authorizationRequestId: string;
 }
 
@@ -1472,9 +1472,15 @@ export interface TaskaApi {
    * lifetime against the policy, then the cap on active tokens (400
    * `FAILED_PRECONDITION`, `ACTIVE_TOKEN_LIMIT`). `revokeAccessToken` is 204
    * for any id — unknown, another account's, already revoked.
+   *
+   * `revokeConnectedApp(appId, tenantId)`: `DELETE
+   * /users/me/connected-apps/{appId}`, with `?tenantId=` when `tenantId` is
+   * not `null` — since develop `51aeb232` the gateway binds it and revokes only
+   * that (app, company) connection; `null` revokes the app in every company.
+   * 204 whether anything matched; a company id that is not a UUID is 400.
    */
   listConnectedApps(): Promise<ConnectedApps>;
-  revokeConnectedApp(appId: string): Promise<void>;
+  revokeConnectedApp(appId: string, tenantId: string | null): Promise<void>;
   listAccessTokens(): Promise<AccessTokenList>;
   createAccessToken(input: CreateAccessTokenInput): Promise<IssuedAccessToken>;
   revokeAccessToken(tokenId: string): Promise<void>;
@@ -1509,17 +1515,17 @@ export interface TaskaApi {
 
   /**
    * An app's OAuth connection approved for one company (TAS-544, DESIGN.md
-   * §4.51): `POST /auth/tenant-oauth-consents` (approveTenantOAuthGrant) on the
-   * B2B blueprint at develop `d2d9a55d`, `x-policy` WEB_TENANT — not on the
-   * gateway yet (docs/ai/API-DIVERGENCE.md «TAS-544»). Sent with the tab's
+   * §4.51): `POST /auth/tenant-oauth-consents` (approveTenantOAuthGrant), in
+   * the gateway contract at develop `51aeb232` (TAS-543, TAS-556), WEB_TENANT;
+   * the stand runs the classic profile, so it is not exercised there. Sent with the tab's
    * company session of `tenantId` only, after `enterCompany(tenantId)`: a tab
    * not holding that company is refused without a request
    * (`WorkspaceClosedError`). Today's build, and a build without a valid
    * `VITE_TASKA_OAUTH_ORIGIN` — whose answer could not be checked or followed
    * — refuse it without a request (`TenancyUnavailableError`).
    *
-   * The body is `{clientId, tenantId, scopes, authorizationRequestId,
-   * approved: true}` in that order; `idempotencyKey` is the caller's, one per
+   * The body is `{tenantId, authorizationRequestId}` in that order and
+   * nothing else (TAS-556, B1); `idempotencyKey` is the caller's, one per
    * request and company and the same on every retry — the session layer's
    * automatic 401 renewal included, which sends the same bytes. The 201 is
    * checked once, in the session layer, for both implementations
@@ -1530,7 +1536,9 @@ export interface TaskaApi {
    * `WorkspaceClosedError` and `onWorkspaceClosed` says which); every other
    * refusal — `SESSION_REQUIRED`, `SCOPE_DENIED`, `CAPABILITY_DISABLED` with
    * `details.disabledFlags`, `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, 409
-   * `INVALID_STATE`, 429, 503 — rejects this call only.
+   * `INVALID_STATE`, 403 `ACCOUNT_MISMATCH` (the request belongs to another
+   * account; the server does not spend it — TAS-556), 429, 503 — rejects this
+   * call only.
    */
   approveTenantOAuthGrant(
     tenantId: string,
@@ -3092,19 +3100,30 @@ export interface TaskaApi {
    * descending (`sortWorklogs` in src/lib/worklog.ts is that order), with
    * `totalCount` and `hasMore`. Each list row names its author (`author`, a
    * nullable summary); the add and edit answers leave the key out.
+   *
+   * **The three writes take an `idempotencyKey`** (TAS-556, develop
+   * `51aeb232`): one per intent (`intentKey`), the same on a retry after an
+   * answer that never came and on the 401 re-send — the trusted profile
+   * refuses a write without one (400 `IDEMPOTENCY_KEY_REQUIRED`), replays the
+   * first answer for the same key and body and refuses another body 409
+   * `ALREADY_EXISTS`; the classic profile ignores it. No `If-Match`: the work
+   * log's answer carries no version. In the trusted profile a date past the
+   * server's limit is 400 `INVALID_ARGUMENT` with `details.code`
+   * `INVALID_WORK_DATE`; the classic one words it in the message only.
    */
   listIssueWorklogs(projectId: string, issueId: string, params?: ListWorklogsParams): Promise<IssueWorklogPage>;
   /** `POST …/worklogs`, answered `201` with the entry. */
-  addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput): Promise<IssueWorklog>;
+  addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput, idempotencyKey: string): Promise<IssueWorklog>;
   /** `PUT …/worklogs/{worklogId}`, a partial update — see `UpdateIssueWorklogInput`. */
   updateIssueWorklog(
     projectId: string,
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    idempotencyKey: string,
   ): Promise<IssueWorklog>;
   /** `DELETE …/worklogs/{worklogId}`, answered `204`. */
-  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string): Promise<void>;
+  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, idempotencyKey: string): Promise<void>;
 
   /**
    * The four workflow routes of backend PR #208 (TAS-381), merged into develop
@@ -3393,9 +3412,36 @@ export interface TaskaApi {
   ): Promise<ProjectWorkflowEntry>;
 
   listComments(projectId: string, issueId: string, params?: ListCommentsParams): Promise<Page<IssueComment>>;
-  addComment(projectId: string, issueId: string, body: string): Promise<IssueComment>;
-  updateComment(projectId: string, issueId: string, commentId: string, body: string): Promise<IssueComment>;
-  deleteComment(projectId: string, issueId: string, commentId: string): Promise<void>;
+  /**
+   * The three comment writes (TAS-556, develop `51aeb232`) take an
+   * `idempotencyKey`: one per intent (`intentKey`) — a new text is a new
+   * intent — the same on a retry after an answer that never came and on the
+   * 401 re-send. The trusted profile refuses a write without one (400
+   * `IDEMPOTENCY_KEY_REQUIRED`), replays the first answer for the same key and
+   * body, and refuses another body 409 `ALREADY_EXISTS`; the classic profile
+   * ignores it.
+   *
+   * `expectedVersion` on an update or a delete is the comment's `version` as
+   * the reader saw it, sent as `If-Match: "N"` only when it is an integer ≥ 1
+   * (`null` or anything else sends none). The trusted profile refuses a
+   * mismatch 409 `ABORTED` "VERSION_CONFLICT"; the classic one ignores it.
+   */
+  addComment(projectId: string, issueId: string, body: string, idempotencyKey: string): Promise<IssueComment>;
+  updateComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    body: string,
+    expectedVersion: number | null,
+    idempotencyKey: string,
+  ): Promise<IssueComment>;
+  deleteComment(
+    projectId: string,
+    issueId: string,
+    commentId: string,
+    expectedVersion: number | null,
+    idempotencyKey: string,
+  ): Promise<void>;
 
   /** `unreadCount` is the reader's total, whatever `params` narrowed the page to. */
   listNotifications(params?: ListNotificationsParams): Promise<NotificationPage>;

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MalformedAnswerError } from "../../api/accountCredentials";
@@ -21,6 +21,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     meFails: false,
     meHeld: null as Promise<void> | null,
     email: "anna@example.com",
+    passwordSet: undefined as boolean | undefined,
     starts: [] as Array<{ newEmail: string; currentPassword: string | null; key: string }>,
     confirms: [] as Array<{ challengeId: string; code: string; key: string }>,
     changes: [] as Array<{ currentPassword: string; newPassword: string; key: string }>,
@@ -35,7 +36,13 @@ const { fakeApi, state } = vi.hoisted(() => {
       state.calls.push("getCurrentUser");
       if (state.meHeld) await state.meHeld;
       if (state.meFails) throw Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE", requestId: "rid-me" });
-      return { id: "anna", email: state.email, displayName: "Anna", status: "ACTIVE" };
+      return {
+        id: "anna",
+        email: state.email,
+        displayName: "Anna",
+        status: "ACTIVE",
+        ...(state.passwordSet === undefined ? {} : { passwordSet: state.passwordSet }),
+      };
     },
     requestAccountEmailChange: (newEmail: string, currentPassword: string | null, key: string) => {
       state.calls.push("requestAccountEmailChange");
@@ -109,6 +116,7 @@ beforeEach(() => {
   state.meFails = false;
   state.meHeld = null;
   state.email = "anna@example.com";
+  state.passwordSet = undefined;
   state.starts = [];
   state.confirms = [];
   state.changes = [];
@@ -150,6 +158,42 @@ describe("Settings › Account at rest", () => {
     expect(screen.queryByRole("button", { name: "Change email" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(screen.getByLabelText("Current password")).toHaveFocus();
+  });
+});
+
+describe("an account with no password yet (§4.42 «Пароля нет», TAS-556)", () => {
+  it("says so in the row, with no Change password: Set a password goes to /forgot-password with the address", async () => {
+    state.passwordSet = false;
+    open();
+    expect(
+      await within(passwordRow()).findByText("This account has no password yet. You can set one with a link sent to anna@example.com."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change password" })).not.toBeInTheDocument();
+    expect(within(passwordRow()).queryByText("Changing it needs your current password.")).not.toBeInTheDocument();
+    fireEvent.click(within(passwordRow()).getByRole("link", { name: "Set a password" }));
+    expect(screen.getByTestId("forgot")).toHaveTextContent('{"email":"anna@example.com"}');
+  });
+
+  it("true, or the flag absent, keeps the change", async () => {
+    for (const passwordSet of [true, undefined]) {
+      state.passwordSet = passwordSet;
+      open();
+      expect(await within(emailRow()).findByText("anna@example.com")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Change password" })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Set a password" })).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("refuses while a write of the email form is out", async () => {
+    state.passwordSet = false;
+    state.answers.push(() => new Promise(() => {}));
+    open();
+    await toCodeStep().catch(() => null);
+    const link = await within(passwordRow()).findByRole("link", { name: "Set a password" });
+    expect(link).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(link);
+    expect(screen.queryByTestId("forgot")).toBeNull();
   });
 });
 
@@ -310,7 +354,7 @@ describe("the password change", () => {
     const username = document.querySelector('input[autocomplete="username"]') as HTMLInputElement;
     expect(username).toHaveValue("anna@example.com");
     expect(username.hidden).toBe(true);
-    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 12 characters.");
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol.");
     expect(screen.getAllByRole("button", { name: "Show password" })).toHaveLength(2);
   });
 
@@ -333,7 +377,7 @@ describe("the password change", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Current password: The current password is not correct.New password: Too short.");
     expect(screen.getByLabelText("Current password")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 12 characters. New password: Too short.");
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. New password: Too short.");
   });
 
   it("two violations of one field: two lines, one id — on the first that names it (N5)", async () => {
@@ -358,7 +402,7 @@ describe("the password change", () => {
     expect(lines[0].id).not.toBe("");
     expect(lines[1].id).toBe("");
     expect(document.querySelectorAll(`[id="${lines[0].id}"]`)).toHaveLength(1);
-    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 12 characters. New password: Too short.");
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription("At least 8 characters, with an uppercase letter, a digit and a symbol. New password: Too short.");
   });
 
   it("the 204: fields cleared, form closed, «Password changed.», focus on its trigger", async () => {

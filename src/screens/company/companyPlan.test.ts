@@ -23,6 +23,7 @@ const row = (restrictions: string[]): Tenant => ({
   createdAt: null,
   creationDeadline: null,
   version: "3",
+  creationOperationId: null,
 });
 
 function clients(listed: string[] = []) {

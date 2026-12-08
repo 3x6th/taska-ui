@@ -3,8 +3,8 @@ import { refusalCode } from "./errors";
 /**
  * A company's members, its invitations and its seats (TAS-502) — the
  * blueprint's `Membership`, `Invitation` and `QuotaSnapshot`
- * (`docs/contract/b2b/b2b-openapi.yaml` at develop `a0499412`), none of which
- * the stand serves: every route answers the static-resource 404
+ * (`docs/contract/b2b/b2b-openapi.yaml` at develop `51aeb232`). The stand runs
+ * the classic profile and does not serve them for real
  * (docs/ai/API-DIVERGENCE.md «TAS-502»). Reached only in the B2B build.
  *
  * Every enum is read as a known value or the server's own string (TAS-173):
@@ -42,10 +42,13 @@ export const isKnownProjectGrantRole = (value: unknown): value is KnownProjectGr
 
 /**
  * One person in a company, as `GET /tenants/{t}/members` lists them. The
- * profile fields are on the row (no per-person read, B7) and **empty on
- * develop** until TAS-321 (ask A19): `null` here, and the screen draws its
- * unnamed-person fallback. `avatarPath` is a storage path with no route to
- * load it by, so nothing loads it — initials are drawn (art-director N2).
+ * profile fields are on the row (no per-person read, B7): since backend
+ * TAS-321 (PR #339, in develop `51aeb232`) the gateway fills `displayName`
+ * and `email` from the person's profile, and answers the whole page 503 when
+ * a profile cannot be read — so a missing one here is a server that left it
+ * out, `null`, and the screen draws its unnamed-person fallback. `avatarPath`
+ * there carries the avatar's presigned `downloadUrl` rather than a storage
+ * path; this build does not load it — initials are drawn (art-director N2).
  */
 export interface Membership {
   id: string | null;

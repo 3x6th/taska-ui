@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, signIn } from "./companiesFixtures";
+import { B2B, COMPANY, MOCK_SERVER_KEY, setHooks, signIn } from "./companiesFixtures";
 
 /*
  * Choosing one company for an app's connection (TAS-544, DESIGN.md §4.51)
@@ -85,8 +85,37 @@ test("choose, refused on a free plan, choose another, Continue to the consent pa
   await expect(row(page, "Initech")).toBeChecked();
   await expect(row(page, "Globex")).toBeDisabled();
   await expectNoStateHeld(page, said);
+  // Back on Taska's origin, its storage: the approval's body is the contract's two fields (develop 51aeb232,
+  // TAS-556) — the companies mock refuses any other 400 — and only the company and the state's digest are
+  // kept: no client, no scopes, no access level.
+  const grants = await page.evaluate((key) => (JSON.parse(window.localStorage.getItem(key) ?? "{}").oauthGrants ?? []) as Array<Record<string, unknown>>, MOCK_SERVER_KEY);
+  expect(grants).toHaveLength(1);
+  expect(Object.keys(grants[0]).sort()).toEqual(["bodyDigest", "claimExpiresAt", "grantId", "key", "stateDigest", "tenantId", "userId"]);
+  expect(grants[0].tenantId).toBe(COMPANY.initech);
+  expect(JSON.parse(String(grants[0].bodyDigest))).toEqual({ tenantId: COMPANY.initech, stateDigest: grants[0].stateDigest });
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(handedOff);
+});
+
+test("another account's request: its sentence, nothing locked, and Continue once it clears goes on with a new key (TAS-556)", async ({ page }) => {
+  await stubConsent(page);
+  await signedIn(page);
+  await page.goto(ENTRY);
+  await setHooks(page, { consentAccountMismatch: true });
+  await row(page, "Initech").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+  );
+  await expect(row(page, "Initech")).toBeEnabled();
+  await expect(row(page, "Globex")).toBeEnabled();
+  await expect(page).toHaveURL(`${B2B}/connect`);
+  const held = await page.evaluate(() => JSON.parse(window.sessionStorage.getItem("taska.connectRequest") ?? "null") as { keys: Record<string, string>; lockedTenantId: string | null } | null);
+  expect(held).toMatchObject({ keys: {}, lockedTenantId: null });
+
+  await setHooks(page, null);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${OAUTH}/consent\\?state=`));
 });
 
 test("Cancel sends nothing, goes to the consent page with tenant_choice=cancelled and leaves no request behind", async ({ page }) => {

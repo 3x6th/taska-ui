@@ -44,6 +44,7 @@ import {
   nextIssueTypeSortOrder,
   withIssueTypeOrder,
 } from "../lib/issueTypes";
+import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import { projectContextKey } from "../lib/projectContext";
 import {
@@ -926,8 +927,10 @@ function NoticeSlot({ notice, register }: { notice: Notice | null; register: Reg
 
 /** The slot's second line: the server's words — §5.7's for an archive — unless left off, and the request id. */
 function NoteDetail({ error, serverWords }: { error: unknown; serverWords: boolean }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const { requestId } = apiErrorFacts(error);
-  const message = error && serverWords ? refusalWords(error) : null;
+  const message = error && serverWords ? refusalWords(error, refusalCompany) : null;
   if (!message && !requestId) return null;
   return (
     <p className="member-note-detail">
@@ -1103,6 +1106,8 @@ function DeleteTypeStrip({
   onCancel: () => void;
   onSend: (move?: { input: DeleteProjectIssueTypeInput; target: string }) => void;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const [target, setTarget] = useState("");
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const typeOptions = registry
@@ -1130,7 +1135,7 @@ function DeleteTypeStrip({
     isCommandPending(refusal) ? (
       <PendingNote error={refusal} label={answerLabel} />
     ) : (
-      <ErrorNote live="alert" requestId={apiErrorFacts(refusal).requestId} serverWords={refusalWords(refusal)}>
+      <ErrorNote live="alert" requestId={apiErrorFacts(refusal).requestId} serverWords={refusalWords(refusal, refusalCompany)}>
         {isIssueTypeTargetInvalid(refusal)
           ? `${refusedTarget || "That type"} is no longer one of this project’s types. Choose another.`
           : `${name} was not deleted.`}
@@ -1353,6 +1358,8 @@ function IssueTypeForm({
     changes: UpdateProjectIssueTypeInput,
   ) => void;
 }) {
+  // §4.35's phrase names the tab's company when a restriction refused a write (TAS-556).
+  const refusalCompany = useAddressedCompanyName();
   const ids = useId();
   const editing = mode.kind === "edit" ? mode.entry : null;
   const workflowChoice = useWorkflowChoice(projectId, registry, mode.kind === "create");
@@ -1605,7 +1612,7 @@ function IssueTypeForm({
             {isWorkflowNotInProject(error) ? workflowGoneSentence(sentWorkflowName) : WORKFLOW_REQUIRED_SENTENCE}
           </ErrorNote>
         ) : (
-          <ErrorNote live="alert" requestId={apiErrorFacts(error).requestId} serverWords={refusalWords(error)}>
+          <ErrorNote live="alert" requestId={apiErrorFacts(error).requestId} serverWords={refusalWords(error, refusalCompany)}>
             {refused}
           </ErrorNote>
         )

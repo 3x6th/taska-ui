@@ -322,7 +322,8 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(statusLine()).toHaveTextContent("Queued."));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    // Focus moves in the effect after the whole answer is drawn: waited for, as under a loaded run it lands a frame later.
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveFocus());
   });
 
   it("a first read refused 429 with a Retry-After past a timer's reach: «could not be loaded», and no loop of reads", async () => {

@@ -4519,7 +4519,8 @@ describe("RestTaskaApi attachments", () => {
       contentType: "text/plain",
       sizeBytes: 12,
     });
-    expect(ticket).toEqual({ uploadUrl: "https://store.example/obj?sig=1", objectKey: "obj" });
+    // No lifetime in the answer: `null`, never a guess (TAS-556, §4.54).
+    expect(ticket).toEqual({ uploadUrl: "https://store.example/obj?sig=1", objectKey: "obj", expiresInSeconds: null });
   });
 
   it("refuses a bad file before any request, with the code and status the gateway would answer", async () => {
@@ -5091,6 +5092,7 @@ describe("RestTaskaApi notifications", () => {
       createdAt: "2026-09-27T10:15:00Z",
       readAt: null,
       sourceEventId: "a3d1e8f0-6c2b-4f97-8e45-1b0c9d7a2f36",
+      tenantId: null,
     });
   });
 
@@ -5602,7 +5604,7 @@ describe("RestTaskaApi worklogs", () => {
     expect(Object.hasOwn(items[3], "author")).toBe(false);
 
     stubFetch(entry, 201);
-    const added = await new RestTaskaApi().addIssueWorklog(PROJECT, ISSUE, { spentMinutes: 90, workDate: "2026-10-09" });
+    const added = await new RestTaskaApi().addIssueWorklog(PROJECT, ISSUE, { spentMinutes: 90, workDate: "2026-10-09" }, "k5605");
     expect(Object.hasOwn(added, "author")).toBe(false);
   });
 
@@ -5627,7 +5629,7 @@ describe("RestTaskaApi worklogs", () => {
   it("adds with the three fields, leaving out a comment it was not given", async () => {
     const fetchStub = stubFetch(entry, 201);
 
-    await new RestTaskaApi().addIssueWorklog(PROJECT, ISSUE, { spentMinutes: 90, workDate: "2026-10-09" });
+    await new RestTaskaApi().addIssueWorklog(PROJECT, ISSUE, { spentMinutes: 90, workDate: "2026-10-09" }, "k5630");
 
     expect(fetchStub.mock.calls[0][0]).toBe(base);
     expect(fetchStub.mock.calls[0][1]?.method).toBe("POST");
@@ -5637,7 +5639,7 @@ describe("RestTaskaApi worklogs", () => {
   it("updates with only the fields it was given, an empty comment included", async () => {
     const fetchStub = stubFetch({ ...entry, comment: null });
 
-    await new RestTaskaApi().updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { comment: "" });
+    await new RestTaskaApi().updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { comment: "" }, "k5640");
 
     expect(fetchStub.mock.calls[0][0]).toBe(`${base}/${WORKLOG}`);
     expect(fetchStub.mock.calls[0][1]?.method).toBe("PUT");
@@ -5647,7 +5649,7 @@ describe("RestTaskaApi worklogs", () => {
   it("deletes, answering nothing for a 204", async () => {
     const fetchStub = stubFetch(undefined, 204);
 
-    await expect(new RestTaskaApi().deleteIssueWorklog(PROJECT, ISSUE, WORKLOG)).resolves.toBeUndefined();
+    await expect(new RestTaskaApi().deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, "k5650")).resolves.toBeUndefined();
 
     expect(fetchStub.mock.calls[0][0]).toBe(`${base}/${WORKLOG}`);
     expect(fetchStub.mock.calls[0][1]?.method).toBe("DELETE");

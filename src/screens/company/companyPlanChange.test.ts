@@ -73,6 +73,8 @@ const subscription = (overrides: Partial<Subscription> = {}): Subscription => ({
   renewalCancelled: false,
   scheduledPlanVersionId: null,
   scheduledEffectiveAt: null,
+  currentTerms: null,
+  announcedTerms: null,
   ...overrides,
 });
 const entitlement = { tenantId: "t", version: "3", planVersionId: "team", limits: [] };

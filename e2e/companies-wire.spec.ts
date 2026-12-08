@@ -338,7 +338,8 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
   await expect(bankValue(page, "Reference").locator(".company-bank-value")).toHaveText("TASKA-TSK-2026-01009");
   await expect(bank(page).locator(".company-bank-note")).toContainText(
-    /If it arrives after [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d, it’s refunded and Taska issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d\./,
+    // The creation deadline is 30 days out, so from December on it carries the next year (`formatDue`).
+    /If it arrives after [A-Z][a-z]{2} \d{1,2}, \d\d:\d\d, it’s refunded and Taska issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\./,
   );
   await expect(page.getByRole("button", { name: "Download PDF of invoice TSK-2026-01009" })).toBeVisible();
 

@@ -36,3 +36,35 @@ const newKey = () =>
 export function keyFor(previous: SentIntent | null, signature: string): string {
   return previous !== null && previous.open && previous.signature === signature ? previous.key : newKey();
 }
+
+/**
+ * Whether an answer left its intent's key open: `isIndefinite`, except an
+ * error with a `code` and no HTTP status — the mocks' refusals carry no status
+ * and are answers all the same (New issue's `createLeftOpen`, TAS-528).
+ */
+export function answerLeftOpen(error: unknown): boolean {
+  const { status, code } = apiErrorFacts(error);
+  return isIndefinite(error) && !(status === null && code !== null);
+}
+
+/**
+ * Sends one intent under its `Idempotency-Key` (TAS-556, DESIGN.md §4.54): the
+ * key `keyFor` gives the signature, counted open while the answer is out; a
+ * success closes it, and so does any answer that says something about the
+ * request, so the next press is a new intent with a new key — only an answer
+ * that never came or said nothing (`answerLeftOpen`) leaves it for the same
+ * intent pressed again. A 401's re-send inside the transport repeats the same
+ * request, key included. `sent` is the intent's own ref, one per kind of write.
+ */
+export async function sendIntent<T>(sent: { current: SentIntent | null }, signature: string, send: (key: string) => Promise<T>): Promise<T> {
+  const key = keyFor(sent.current, signature);
+  sent.current = { signature, key, open: true };
+  try {
+    const result = await send(key);
+    sent.current = null;
+    return result;
+  } catch (error) {
+    sent.current = { signature, key, open: answerLeftOpen(error) };
+    throw error;
+  }
+}
