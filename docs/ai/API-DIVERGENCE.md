@@ -1031,6 +1031,8 @@ Same rule as above: "Closed by" is settled, the rest is live.
 
 > **At develop `51aeb232` (TAS-556):** writes carry `Idempotency-Key`; no `If-Match` (no REST version, BA1); `INVALID_WORK_DATE` is shown in the date field («TAS-556»).
 
+> **At develop `55021b13` (TAS-562):** rows carry `version` (when above 0) and the page `maxFutureDays`; edit and delete send `If-Match` for a version ≥ 1, and a 409 `VERSION_CONFLICT` keeps the editor open and re-reads the list (BA1 closed, «TAS-556», DESIGN §4.56 S9). The no-future-dates rule stays (§4.56 S10).
+
 - **TAS-417 (2026-10-26):** rows carry `author` (backend TAS-421), so the member join is gone; the list is paged (100 per page, «Show more»), its order and `id` tie-break are in the contract. The time total is the live entry «The work log total is a client sum» above.
 
 - **Endpoint:** `GET|POST /api/v1/projects/{projectId}/issues/{issueId}/worklogs`,
@@ -2200,73 +2202,90 @@ Everything below is the entry as it stood, in the past tense.
   (503 with `taska.rpc.context.enabled` off), and both accept only a WEB_GLOBAL or WEB_TENANT actor (a PAT is 403).
   **UI:** behind `VITE_TASKA_TENANTS`, as before; the classic build sends none of them, and the new resend refuses
   without a request in both implementations.
-- **What the UI says where the contract leaves it to the client — each removable by its ask in
-  [TAS-560](https://jira.ozero.dev/browse/TAS-560):**
-  - **B1 — an early and an exhausted resend are the same answer:** 429 `RATE_LIMITED`, `Retry-After: 60`
-    (`EmailChangeStore.java:565-567`). The client keeps no count of its resends; after any 429 the hint offers waiting
-    and «start over» (DESIGN §4.55 R1). A missing or invalid `retryAfterSeconds` means «ready now», not an invented 60 s.
-  - **B2 — one violation, no reason, English «Invalid value»:** every `VALIDATION_FAILED` with a field becomes one
-    `{field, INVALID_VALUE, "Invalid value"}` (`GatewayErrorHandler.java:114-121`). The account forms key their own
-    sentence on `violations[].field` alone (§4.55 R3); an unknown field takes the form's general sentence and the id.
-  - **B3 — re-authentication without a password is a 400 on a field the reader does not have:** a passwordless account
-    whose provider sign-in is older than 300 s gets a violation on `currentPassword` (`EmailChangeStore.java:133-138`).
-    When `passwordSet === false` at the press, the UI reads it as «sign in again» (§4.55 R5); no timer, because the
-    client sees neither the session's kind nor its age.
-  - **B4 — the TELEGRAM mask is a Russian literal** «Telegram (привязан)» (`AccountDeletionChannelsRpc.java:51`), in
-    `channels[]` and in the 201. It is never printed: «We’ll send a code to your Telegram.» (§4.55 R10).
-  - **B5 — `policyReady` is always true and every 503 on the deletion commands looks alike:** a 503 on Delete account
-    is drawn «may or may not have been deleted», the same key and body next press; the `POLICY_NOT_CONFIGURED` branches
-    stay but no route emits that code. A deadline is 504 now (A160).
-  - **B6 — «already being deleted» is a code only in the read** (`reason: ACCOUNT_DELETING`); the commands answer 409
-    `INVALID_STATE`, as for an unbound Telegram. The UI keeps the top note, neutral words, and re-reads.
-  - **B7 — `CANCEL_CREATION` for a PROVISIONING company** links to the company's projects page (§4.37's card), where the
-    cancel answers 409 `INVALID_STATE` for anything but a paid company awaiting payment or auto-closed
-    (`TenantCreationLifecycle.java:163-174`).
-  - **B8 — the contract document:** in the blueprint (`b2b-openapi.yaml`) the deletion routes reference a missing
-    `#/components/responses/ErrorResponse` (27 times; `openapi.yml` defines it); `EMAIL_IN_USE` and `OPERATOR_REQUIRED` are not in `CapabilityDenialCode` (the client adds both to
-    `B2B_ERROR_CODES`); the email routes promise a 504 the gateway does not send; a delete replayed with another bearer
-    is a 404 the description does not mention.
+- **At develop `55021b13` (TAS-562, 2026-12-09):** TAS-560 is Done (backend PR #371). It answered B1, B3, B4, B6, B7 and B8, which
+  leave this list; B2, B5 and B9 are answered in part and rewritten below. The reading is api-contract-guard's
+  pre-build pass of 2026-12-09 in the backend code at that commit; the UI's answers are DESIGN §4.56. Nothing below
+  was measured: the stand is classic.
+- **What the UI says where the contract leaves it to the client:**
+  - **Resend (B1, answered):** an early resend is 429 `RATE_LIMITED` with the remaining wait rounded up in
+    `Retry-After` and `details.retryAfterSeconds`; after three resends it is 429 with `details.reason RESEND_LIMIT` and
+    no `Retry-After` (`EmailChangeStore.java:615-627`); every 201 carries `resendsRemaining` (0–3). The UI draws
+    waiting, waiting after an early 429, ready, exhausted and empty (§4.56 S1); a 201 with `resendsRemaining: 0` is
+    exhausted once its wait ends; there is no 60 s fallback. The count itself is not shown.
+  - **B2 — violation reasons, the UI's own words:** a violation now carries `REQUIRED`, `FORMAT`, `MISMATCH` or
+    `REAUTH_REQUIRED` with the gateway's English message (`GatewayErrorHandler.java:131-140`). The account forms keep
+    their own sentences keyed on field and code (§4.56 S2); an unknown pair takes the form's general sentence and the
+    id. `REAUTH_REQUIRED` on `currentPassword` means the sign-in changed while the request ran
+    (`EmailChangeStore.java:441, 443`) and has its own sentence. The company forms still print the gateway's English
+    words (BACKLOG).
+  - **Re-authentication (B3, answered):** a passwordless account past its window gets 403
+    `REAUTHENTICATION_REQUIRED` (`EmailChangeStore.java:415-428, 450`); the UI says §4.55 R5's sentence and the id,
+    whatever `passwordSet` says, and marks no field (§4.56 S3).
+  - **B5 — readiness is per channel, and the read lists channels the command refuses:** `policyReady` is true when any
+    channel is ready; with none, the read also says `allowed: false`, `reason: POLICY_NOT_CONFIGURED`
+    (`AccountDeletionStore.java:252-264`). `channels` lists every bound channel (`:212-241`), and a channel that is not
+    ready answers 503 `POLICY_NOT_CONFIGURED` with `details.outcome NOT_APPLIED` (`:371-372, 745-757`). The UI says which
+    channel could not send, re-reads and moves the selection to the next channel (§4.56 S6). Every deletion 503 carries
+    `details.outcome`: `NOT_APPLIED` is a definite refusal, `UNKNOWN` is «may or may not», and without it the code
+    decides. Ask: list only ready channels (TAS-563, NEW-2).
+  - **409 `ACCOUNT_DELETING` (B6, answered):** on Delete it means the deletion was accepted — the UI goes to
+    `/account-deleted` with no operation; on Send code it is a note and a re-read (§4.56 S5). Company writes involving
+    an account being deleted answer the same code (`AccountAdmission.java:28-30`); their own sentence waits until the
+    screen is next touched (BACKLOG).
+  - **B4, B7, B8 (answered):** Telegram has no `maskedDestination` (§4.56 S8); a PROVISIONING company gets no
+    resolutions (§4.56 S7); the blueprint's deletion routes and the error-code lists are fixed, except that
+    `ErrorCodeDto` and `CapabilityDenialCode` still differ (TAS-563, NEW-5).
   - **The delete retry re-sends the original bearer:** the replay receipt is keyed on the bearer's digest and checked
     before the session, so a retry after an unknown answer sends exactly the token of that send, pinned in memory with
     its challenge and code, with no rotation; a 401 on it is «couldn't confirm». The server's proof binds bearer,
-    challenge and code, so after a landed press another bearer **or another code** gets the same 404 as «no such
-    challenge». While an unknown outcome is open on a challenge, any 404 on it — pinned or not, any code — is
+    challenge and code. While an unknown outcome is open on a challenge, any 404 on it — pinned or not, any code — is
     «couldn't confirm», never the dead-code block; and a code that is not eight digits is refused by the client with no
     request, because the server's form 400 comes before the challenge and would close the unknown outcome (DESIGN §4.55,
     api-contract-guard H1, release-reviewer H1a/H1b).
-  - **B9 — a delete on a challenge that already has an operation answers 404** to any other bearer or code
-    (`AccountDeletionStore.java:567-585, 655-665`); the client cannot tell «your earlier press deleted the account» from
-    «no such challenge». Ask: 409 `ACCOUNT_DELETING` (TAS-560, comment 16200). Removes the 404 rule above.
-- **Mock answers** (`MockTenantServer.ts`; the record moves to `taska.mockServer.v17`, so earlier local mock state is
-  reset):
-  - Start and resend answer `retryAfterSeconds = max(0, ⌊sentAt + 60 s − now⌋)`. Resend after three revisions or within
-    60 s → 429 `RATE_LIMITED`, `Retry-After: 60`, `details.retryAfterSeconds "60"`; a new code is distinct from every
-    earlier one and kills the old; `expiresAt` and the attempt count do not change. The start's per-IP and per-account
-    rate buckets are not modelled.
+  - **B9 — answered in part:** after an accepted deletion, the same bearer with another code, or another live session
+    of the account, gets 409 `ACCOUNT_DELETING` (`AccountDeletionStore.java:610-628`) — the UI reads it as «deleted»
+    (above). A bearer the server cannot verify (a revoked one included), or a press after 24 h, still gets 404, by
+    design; so the 404 rule above stays, for those cases only. Not re-asked.
+- **Mock answers** (`MockTenantServer.ts`; the record stays `taska.mockServer.v17`, the state shape is unchanged):
+  - Start and resend answer `retryAfterSeconds` rounded up and `resendsRemaining = 3 − revision`. A resend within the
+    wait → 429 `RATE_LIMITED` with the remaining wait rounded up as `Retry-After` and in `details.retryAfterSeconds`; a
+    fourth → 429 `details.reason RESEND_LIMIT` with no wait. A new code is distinct from every earlier one and kills the
+    old; `expiresAt` and the attempt count do not change. The start's per-IP and per-account rate buckets are not
+    modelled.
   - A taken address — the caller's own included — is 409 `EMAIL_IN_USE` on start and on confirm. `newEmail` is trimmed,
     lowercased and checked against the server's pattern, at most 320 characters.
-  - Every 400 carries one violation `{field, INVALID_VALUE, "Invalid value"}`, the code as the title; the first failing
-    field wins in the order newEmail, currentPassword, code. Command-phase refusals are stored under their key and
-    replayed without spending an attempt; the address format and the first password check are not stored.
+  - A 400 carries one violation with the gateway's code and English message: `MISMATCH` for a wrong password or code,
+    `FORMAT`, `REQUIRED`; the first failing field wins in the order newEmail, currentPassword, code. Command-phase
+    refusals are stored under their key and replayed without spending an attempt; the address format and the first
+    password check are not stored.
   - The mock has no provider sign-in: under the `passwordUnset` hook an account with no password stands for a SOCIAL
-    session, whose 300 s window runs on the lifecycle clock (`clockOffsetMs` ages it); a company session reads its
-    parent's sign-in.
+    session, whose 300 s window runs on the lifecycle clock (`clockOffsetMs` ages it); past it the email change is 403
+    `REAUTHENTICATION_REQUIRED`. A company session reads its parent's sign-in.
   - `OPERATOR_REQUIRED` is modelled for GLOBAL_ADMIN before the password check, but the mock's GLOBAL_ADMIN sign-in always
     ends in MFA, so the screen reaches it only through `refuseNext`.
-  - Deletion: `accountDeletionChannels` adds TELEGRAM with the server's literal mask, its code in the stand-in inbox with
+  - Deletion: `accountDeletionChannels` adds TELEGRAM with no mask, its code in the stand-in inbox with
     `channel: "TELEGRAM"`; EMAIL is masked `a***@domain`. Owned rows exclude OWNER_CANCELLED and DELETED; resolutions by
-    lifecycle (DELETING → WAIT_FOR_DELETION; PROVISIONING, AWAITING_PAYMENT, AUTO_CLOSED → CANCEL_CREATION; else TRANSFER
-    and DELETE); samples in id order. `accountDeletionPolicyReady: false` → `policyReady: false` and 503
-    `DEPENDENCY_UNAVAILABLE` on both commands (the server hard-codes true); `accountDeletionAllowed: false` →
-    `reason: ACCOUNT_DELETING`, zero counts, 409 `INVALID_STATE` on both; `accountDeletionReason` overrides the reason. A
-    second challenge within 60 s → 429, `Retry-After: 60`. Blockers are 409 before the challenge and code; a wrong code
-    is a violation on `code`. The replay is keyed on (bearer digest, challengeId, code) and checked before the session;
-    another bearer → 404. The 202 is `{id, type: DELETE_ACCOUNT, state: RUNNING, createdAt, updatedAt}`.
-- **Turning the flag on** needs TAS-537 (the trusted stand). Probe: resend before 60 s, after 60 s and a fourth time; a
-  taken address on start and on confirm; a passwordless account within and past 5 minutes of a provider sign-in; the
-  deletion read for an owner, a last admin, a plain member and a Telegram-bound account; a lost delete answer replayed
-  with the same bearer, then with another code, then with a malformed code.
-- **Removal:** each bullet above with its TAS-560 item; the entry goes with the flag.
+    lifecycle (PROVISIONING → none; DELETING → WAIT_FOR_DELETION; AWAITING_PAYMENT or AUTO_CLOSED → CANCEL_CREATION only
+    for a paid company with no first payment, else none; else TRANSFER and DELETE); samples in id order.
+    `accountDeletionPolicyReady: false` → `policyReady: false`, `allowed: false`, `reason: POLICY_NOT_CONFIGURED`, and
+    503 `POLICY_NOT_CONFIGURED` with `outcome: NOT_APPLIED` on both commands; a hook makes one channel not ready; every
+    deletion 503 carries `outcome`. `accountDeletionAllowed: false` → `reason: ACCOUNT_DELETING`, zero counts, 409
+    `ACCOUNT_DELETING` on both commands; `accountDeletionReason` overrides the reason. A second challenge within 60 s →
+    429, `Retry-After: 60`. Blockers are 409 before the challenge and code; a wrong code is a `MISMATCH` violation on
+    `code`. The replay is keyed on (bearer digest, challengeId, code) and checked before the session; the same bearer
+    with another code, or another live session of the account, after an accepted deletion → 409 `ACCOUNT_DELETING`; an
+    unknown or revoked bearer → 404. The 202 is `{id, type: DELETE_ACCOUNT, state: RUNNING, createdAt, updatedAt}`.
+- **Turning the flag on** needs TAS-537 (the trusted stand). Probe (api-contract-guard, 2026-12-09):
+  - Email change: a resend at 20 s → 429 `Retry-After: 40` (and in details); three resends → 201 with
+    `resendsRemaining` 3, 2, 1, 0; a fourth → 429 `RESEND_LIMIT`, no `Retry-After`, `reasons` empty; a passwordless
+    account within 5 minutes of a provider sign-in → 201, after → 403 `REAUTHENTICATION_REQUIRED`; a wrong password →
+    `MISMATCH`; a whitespace password → `REQUIRED`; a taken address → 409 `EMAIL_IN_USE`.
+  - Deletion: a PROVISIONING owner → `resolutions: []`; Telegram has no mask; SMTP unset → `policyReady: false`,
+    `reason: POLICY_NOT_CONFIGURED`; Send code on a channel that is not ready → 503 `POLICY_NOT_CONFIGURED`,
+    `outcome: NOT_APPLIED`; a lost delete replayed with the same bearer and code → the same 202; the same bearer with
+    another code → 409 `ACCOUNT_DELETING`; Send code during a deletion → 409 `ACCOUNT_DELETING`.
+- **Removal:** each bullet above with its TAS-563 item, or never where the answer is by design; the entry goes with the
+  flag.
 
 ### TAS-556: the gateway at develop `51aeb232` — six company routes outside `openapi.yml`, write conditions on comments and work log, tenant refusals in the old envelope
 
@@ -2288,22 +2307,34 @@ Everything below is the entry as it stood, in the past tense.
   mock behind the flag. **Removal:** the six paths published (comment 16117 on TAS-536, BA2).
 - **Comments and work log (TAS-362):** every add, edit and delete carries `Idempotency-Key` — required in trusted mode
   (`IssueSubresourceScope.java:25-27`, 400 `IDEMPOTENCY_KEY_REQUIRED`), ignored by classic; one key per intent, the 401
-  re-send keeps it. Comment edit and delete carry `If-Match: "<version>"` when the read version is ≥ 1; a native
-  mismatch is 409 `ABORTED` «VERSION_CONFLICT» with no `details.code`, a reused key with another body 409
-  `ALREADY_EXISTS` (BA3: no machine codes on these). The work log has no `If-Match`: `IssueWorklogResponseDto` has no
-  `version` — the proto carries it and `IssueWorklogMapper` drops it (BA1). The work date may be at most «today +
-  maxFutureDays», the value only on the server, the refusal `INVALID_WORK_DATE` not named in the yml (BA5); the client
-  keeps its stricter no-future-dates rule and shows the server's refusal in the date field (DESIGN §4.54).
-- **Tenant refusals on the old data routes:** issue create at the lifetime limit → 400 `FAILED_PRECONDITION` with
-  `details.code QUOTA_EXCEEDED`; over the limit → 400 `FAILED_PRECONDITION`, `details{code:READ_ONLY,
-  reason:OVER_QUOTA}`, `reasons:[OVER_QUOTA]`; every other content write under a restriction → 403
-  `PERMISSION_DENIED`, `details.code READ_ONLY` — while `upload-url` answers 422 Problem. **UI:** `refusalCode` reads
-  `code`, then `details.code`, then `details.reason`, and every refused write says §4.35's reason phrase; the mock's
-  issue create answers the gateway's shape. **Removal:** one shape (BA4).
+  re-send keeps it. Comment edit and delete carry `If-Match: "<version>"` when the read version is ≥ 1. **At develop
+  `55021b13` (TAS-558, TAS-562):** the work log does too — each row has `version` when it is above 0
+  (`IssueWorklogMapper.java:39-41`), and the client sends the header only for an integer ≥ 1, so classic rows with no
+  version send none. A mismatch is 409 `ABORTED` with `details.code VERSION_CONFLICT`, a reused key with another body
+  409 `ALREADY_EXISTS` with `details.code IDEMPOTENCY_KEY_REUSED`, a duplicate link 409 with `ISSUE_LINK_EXISTS` (BA1,
+  BA3 closed). The work-log page carries `maxFutureDays` and the refusal `INVALID_WORK_DATE` is named (BA5 closed); the
+  client keeps its stricter no-future-dates rule and shows the server's refusal in the date field (DESIGN §4.54,
+  §4.56 S10). Not-found and author refusals carry `details.code` (`RESOURCE_NOT_FOUND`, `RESOURCE_AUTHOR_REQUIRED`)
+  with a Russian `message` (`TenantIssueSubresourceStore.java:218-223, 457-462`); the UI never prints that message and
+  says its own sentences (§4.56 S9). Asks: English messages (TAS-563, NEW-3); the server's last allowed work date
+  (NEW-4).
+- **Tenant refusals on the old data routes:** **at develop `55021b13` (TAS-558)** issue create at the lifetime limit →
+  422 Problem `QUOTA_EXCEEDED` (with `quotaKind` in details); over the limit → 403 Problem `READ_ONLY`,
+  `reasons: [OVER_QUOTA]` (trusted mode only). Every other content write under a restriction is unchanged: 403
+  `PERMISSION_DENIED`, `details.code READ_ONLY`; `upload-url` answers 422 Problem. **UI:** `refusalCode` reads `code`,
+  then `details.code`, then `details.reason`, and every refused write says §4.35's reason phrase; the companies mock's
+  issue create answers the Problem shapes (TAS-562). BA4 is closed for issue create.
 - **Approve with a company (TAS-543):** the body is exactly `{tenantId, authorizationRequestId}` (`additionalProperties:
-  false`; the old five-field body was a 400); 403 `ACCOUNT_MISMATCH` is named only in the operation's description, not
-  in the ErrorCode enum (BA7) — the client reads it from `code` without adding it to the B2B codes.
-- **Asks (2026-12-08):** BA2 — comment 16117 on TAS-536; BA1, BA3–BA7 — TAS-558 (filed by TAS-556).
+  false`; the old five-field body was a 400); 403 `ACCOUNT_MISMATCH` is in `ErrorCodeDto` at develop `55021b13`
+  (BA7 closed; `CapabilityDenialCode` still lacks it, TAS-563 NEW-5) — the client reads it from `code` and lists it in
+  `B2B_ERROR_CODES` (TAS-562).
+- **Asks (2026-12-08):** BA2 — comment 16117 on TAS-536, open; BA1, BA3–BA7 — TAS-558 (filed by TAS-556), Done at
+  develop `55021b13` (PR #370). What is left is in TAS-563 (NEW-1…NEW-5, filed by TAS-562).
+- **Turning the flag on** needs TAS-537. Probe (api-contract-guard, 2026-12-09): the work-log list carries
+  `maxFutureDays` and a `version` per row; a stale `If-Match` on a work-log edit or delete → 409 `VERSION_CONFLICT`; a
+  date past the limit → `INVALID_WORK_DATE`; a comment deleted twice → 404 `RESOURCE_NOT_FOUND` (note the message's
+  language); someone else's comment → 403 `RESOURCE_AUTHOR_REQUIRED`; a duplicate link → 409 `ISSUE_LINK_EXISTS`;
+  issue create at the limit → 422 Problem `QUOTA_EXCEEDED`, over it → 403 Problem `READ_ONLY` `[OVER_QUOTA]`.
 
 ### TAS-537: seven company routes are in the gateway contract (develop `a0499412`) and unreachable on the stand
 
@@ -2661,6 +2692,8 @@ Everything below is the entry as it stood, in the past tense.
 
 > **At develop `270ac16d` (TAS-559, 2026-12-08):** the email change is in `openapi.yml` (TAS-479) with a resend route, and its mock and screen follow «TAS-559». Superseded below for the email change: «no resend (A104)» (there is one); the address in use as 409 `INVALID_STATE` (now `EMAIL_IN_USE`, A100); the `MISMATCH` code and its sentence (one `INVALID_VALUE` violation, the UI's own words, §4.55 R3); «accepted without `currentPassword` unless a password is set» (only within 5 minutes of a provider sign-in, §4.55 R5); «refusals never stored» (command-phase refusals are, 24 h); «not delivered: own sentences (A98, A100)» (delivered, §4.55 R2–R3); a missing `retryAfterSeconds` → 60 s (now «ready now»). Recovery and the password change keep their routes; their 400s now print the shared field sentences of §4.55 R3, not the server's words (the gateway sends «Invalid value»).
 
+> **At develop `55021b13` (TAS-562):** violations carry codes again — `MISMATCH` for a wrong password or code, `REQUIRED`, `FORMAT`, `REAUTH_REQUIRED` — with English messages; the UI's sentences are keyed on field and code (§4.56 S2). A passwordless account past its window is 403 `REAUTHENTICATION_REQUIRED`, not a 400 (§4.56 S3). A missing `retryAfterSeconds` on a 201 is still «ready now»; an exhausted resend is 429 `RESEND_LIMIT` (§4.56 S1). See «TAS-559».
+
 > **At develop `51aeb232` (TAS-556):** recovery request and completion are in the yml (TAS-327). The new password is 8–128 characters, by default with an uppercase letter, a digit and a symbol, ≤ 72 UTF-8 bytes (A102 answered: the hint said 12). `passwordSet` (native only, `null` otherwise) is read: `false` draws «no password yet», and the recovery link sets the first one (`PasswordRecoveryStore.java:403-406` upserts).
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, unchanged at `43d6c89d`; none in `openapi.yml`):
@@ -2726,6 +2759,8 @@ Everything below is the entry as it stood, in the past tense.
 ### TAS-508: account deletion ships ahead of the gateway, on the B2B blueprint
 
 > **At develop `270ac16d` (TAS-559, 2026-12-08):** the three routes are in `openapi.yml` (TAS-461), and the mock and screen follow «TAS-559». Superseded below: «Email only (A152)» (the read returns `channels`, the body is `{channel}`); «names are a join of two reads» (the read names its rows, one read per screen); «any lifecycle but DELETED blocks (A156)» (OWNER_CANCELLED does not either, and each row carries `resolutions`); «`policyReady: false` → 503 `POLICY_NOT_CONFIGURED`» (no route emits it); «a same-key replay is 401 `TOKEN_REVOKED` (A154)» (the receipt is keyed on the bearer and checked first); «A160 503» (a deadline is 504); the 202 `deleteAccount`/`PENDING` (now `DELETE_ACCOUNT`/`RUNNING`, never `FAILED`); the `MISMATCH` code (one `INVALID_VALUE` violation). A158 stays (TAS-482).
+
+> **At develop `55021b13` (TAS-562):** corrections to the note above — a wrong code is a `MISMATCH` violation again; `policyReady` is real (any channel ready) and a channel that is not ready answers 503 `POLICY_NOT_CONFIGURED` with `details.outcome NOT_APPLIED`; the commands answer 409 `ACCOUNT_DELETING` during a deletion; Telegram has no mask; PROVISIONING has no resolutions. See «TAS-559» and DESIGN §4.56 S5–S8.
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; the three routes and their schemas are
   byte-identical at `a0499412` and at `d2d9a55d`, whose only change nearby is an optional `Problem.details` map this build does
@@ -3676,6 +3711,8 @@ Everything below is the entry as it stood, in the past tense.
 
 > **At develop `51aeb232` (TAS-556): K3, K5, K6 closed.** Connected-app rows are one per (app, company) with `tenantId`; `DELETE /users/me/connected-apps/{appId}?tenantId=` revokes in that company, without it in every company — the client sends the row's `tenantId`. Left: no way to revoke only a company-less row (BA6).
 
+> **At develop `55021b13` (TAS-562): BA6 closed.** `DELETE /users/me/connected-apps/{appId}/without-tenant` ends only the app's company-less row (`revokeConnectedAppWithoutTenant`; a company-less row always uses it). New: a company row can be revoked only from that company's session (`openapi.yml:612`, `RpcMessageClaims.java:187-189`) — from `/account` or another company it is 403. The UI offers Disconnect only where the server will do it: company-less rows anywhere, company rows only in that company's Settings, none on `/account`, with a line saying where to go (DESIGN §4.56 S11). Ask: any session of the owner ends its own connection (TAS-563, NEW-1). Probe on TAS-537: without-tenant → 204 and only the company-less row leaves; `?tenantId=B` from A's session → 403, from the account session → 403, from B's session → 204; on classic, no token, after a deploy past `55021b13`, without-tenant → 401 not 404.
+
 - **Endpoints, at the pass's pin develop `a0499412`** (`docs/contract/b2b/b2b-openapi.yaml` — the operation and its
   schemas are identical at develop `758f8fc6` and `a0499412`; TAS-537 re-pins the copy to `a0499412`; not in that
   pin's `openapi.yml` — the repository's snapshot has since moved to `d2d9a55d` in TAS-548, where the route is
@@ -3803,7 +3840,7 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-544: choosing one company for an app's OAuth connection ships ahead of the gateway and of the consent page's hand-off
 
-> **At develop `51aeb232` (TAS-556):** the route is in the yml and the body is exactly `{tenantId, authorizationRequestId}` (the five-field body was a 400 — fixed); answer `{grantId, tenantId, redirectPath}`; 403 `ACCOUNT_MISMATCH` (does not consume the request, BA7) and 409 `INVALID_STATE`. oauth-server's consent page knows `tenant_choice=cancelled` (TAS-543). Not measured: the stand is classic.
+> **At develop `51aeb232` (TAS-556):** the route is in the yml and the body is exactly `{tenantId, authorizationRequestId}` (the five-field body was a 400 — fixed); answer `{grantId, tenantId, redirectPath}`; 403 `ACCOUNT_MISMATCH` (does not consume the request, BA7 — closed at `55021b13`: the code is in `ErrorCodeDto`) and 409 `INVALID_STATE`. oauth-server's consent page knows `tenant_choice=cancelled` (TAS-543). Not measured: the stand is classic.
 
 - **Endpoint, at the pass's pin develop `d2d9a55d`** (read in develop's `docs/b2b/contracts/b2b-openapi.yaml`; the
   repository's vendored copy is pinned at `758f8fc6` and TAS-537 owns re-pinning it): `POST

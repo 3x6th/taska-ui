@@ -5492,7 +5492,8 @@ the stand is classic.
 
 - **Tenant refusals reach the board as 403 `PERMISSION_DENIED`**: `watcherFailureText` (`BoardScreen.tsx` ~4884) and
   `IssueKeyScreen.tsx` ~148 key on 403, and `rereadContextAfterRefusal` adds one project-context read. The reason phrase
-  now wins where words are shown; the extra read is harmless. Revisit when BA4 gives one shape.
+  now wins where words are shown; the extra read is harmless. Revisit when BA4 gives one shape. *At `55021b13`
+  (TAS-562): BA4 answered for issue create only (422 / 403 Problem); every other content write still answers 403.*
 - **The mock's `TASK_LIFETIME` check is per project**; the gateway's over-limit `READ_ONLY` branch uses the company-wide
   maximum of `lifetime_created` (`LifetimeTaskQuota.java` ~116-130).
 - **`AVATAR_UPLOAD` off is policy only** (TAS-366): the UI still offers the upload and says the refusal at confirm
@@ -5504,15 +5505,19 @@ the stand is classic.
 
 From api-contract-guard's post-build pass (APPROVE WITH NOTES, no blockers; B1–B3 closed):
 
-- **A comment or work-log refusal in trusted mode shows a raw machine code** (N1): `RESOURCE_NOT_FOUND` /
+- ~~**A comment or work-log refusal in trusted mode shows a raw machine code** (N1): `RESOURCE_NOT_FOUND` /
   `RESOURCE_AUTHOR_REQUIRED` arrive as the legacy envelope's `message` with no `details.code`
   (`TenantIssueSubresourceStore.java:214-219, :228, :450-452`), and `BoardScreen.tsx` ~6377 and
   `IssueWorklogSection.tsx` ~196 print it; a second comment delete (404) leaves the stale row. Client fix when the flag
   nears: 404 on a comment or work-log delete is gone + re-read (as `linkAlreadyGone`), 404 on an edit its own sentence.
-  Backend ask BA8, comment 16123 on TAS-558.
+  Backend ask BA8, comment 16123 on TAS-558.~~ Closed in TAS-562: at `55021b13` the refusals carry `details.code`; a 404 on a delete drops the
+  row and re-reads, a 404 on an edit and `RESOURCE_AUTHOR_REQUIRED` have their own sentences (DESIGN §4.56 S9). The
+  Russian `message` is never printed; English messages are asked in TAS-563 (NEW-3).
 - **`linkAlreadyThere` and `commentChangedElsewhere` match any 409** (N3, `BoardScreen.tsx` ~5107, ~6246): trusted mode
   can also answer a link create 409 `ABORTED` and a comment write 409 `ALREADY_EXISTS` (key reuse). Neither is reachable
-  today; match on the code alone when this is next touched.
+  today; match on the code alone when this is next touched. *At `55021b13` (TAS-562) these 409s carry `details.code`
+  (`VERSION_CONFLICT`, `ISSUE_LINK_EXISTS`, `IDEMPOTENCY_KEY_REUSED`): match on it, with the status as classic's
+  fallback (`BoardScreen.tsx` ~5107-5116, ~6246-6249).*
 
 From art-director's verdict (BLOCK on B1–B3, fixed in this story; these were non-blocking):
 
@@ -5546,7 +5551,8 @@ From art-director's re-verdict (APPROVE; not caused by the fix):
 From frontend-builder's build report:
 
 - **The backend's notice titles are Russian** (billing, plan terms, password changed); the product language is English.
-  A backend ask, with BA1–BA7 when TAS-558 is next read.
+  A backend ask, with BA1–BA7 when TAS-558 is next read. *Filed in TAS-563 (NEW-3, with the subresource refusals),
+  TAS-562.*
 - **Members' `avatarPath` is not drawn** in the companies member list.
 - **The companies mock still refuses createProject and attachment quotas as Problem 422**, not the trusted profile's
   400 legacy envelope (the task quota moved).
@@ -5570,10 +5576,12 @@ From art-director's pre-build ruling (non-blocking):
 
 - **«Forgot your current password?» 44 px target overlaps the row targets by 2.5–3.5 px at ≤ 820** (N1): give it the same
   `margin-bottom: 4px` as «Send a new code» (§4.55 R1).
-- **«Invalid value» printed verbatim in other forms** (N2): since `270ac16d` every company route's `VALIDATION_FAILED` with
-  a field carries one violation `{field, INVALID_VALUE, "Invalid value"}`, so the admin, project and TAS-502/509/527 forms
-  that print `violations[].message` show «Invalid value» against the gateway. Own words per field, as §4.55 R3 does for
-  the account forms; B2 in TAS-560 removes the need.
+- **The gateway's English violation words printed in other forms** (N2, reworded at `55021b13` by TAS-562): every
+  company route's `VALIDATION_FAILED` violation now carries a code — `REQUIRED` «This field is required», `FORMAT`
+  «Invalid format», `MISMATCH` «The value does not match», `REAUTH_REQUIRED` «Sign in again to continue», else
+  `INVALID_VALUE` «Invalid value» (`GatewayErrorHandler.java:131-140`) — and the admin, project and TAS-502/509/527
+  forms that print `violations[].message` show those words. Own sentences per field and code, as §4.56 S2 does for the
+  account forms.
 - **No countdown before a new deletion code** (N4): `AccountDeletionChallenge` has no `retryAfterSeconds`, and a second
   challenge within 60 s is 429. Ask with TAS-560 when it is next read.
 
@@ -5581,8 +5589,9 @@ From api-contract-guard's pre-build pass (non-blocking):
 
 - **«Server words» beside a generic sentence show a raw code** (4.2): on the Problem path the top-level `message` is the
   code string, so «A new code was not sent.» + words reads `RATE_LIMITED`. Key on `violations[].field` and the code only.
-- **Company writes refuse 409 `INVALID_STATE` while an involved account is being deleted**, and `LAST_ADMIN` excludes
-  admins under deletion (§6). No client change; the generic refusal is honest.
+- **Company writes refuse while an involved account is being deleted**, and `LAST_ADMIN` excludes admins under deletion
+  (§6). At `55021b13` (TAS-562) the code is 409 `ACCOUNT_DELETING` (`AccountAdmission.java:28-30`), now in
+  `B2B_ERROR_CODES`; the generic refusal shows it with the id. Own sentence when a company write screen is next touched.
 
 From api-contract-guard's post-build pass (APPROVE WITH NOTES):
 
@@ -5598,7 +5607,8 @@ From frontend-builder's build report:
   release-reviewer H1a/H1b): any 404 on the challenge while the outcome is unknown is «couldn't confirm», and a code that is
   not eight digits is refused with no request. Keeping the pin per challenge could not have worked — the server's proof
   binds the code too.
-- **CANCEL_CREATION for a PROVISIONING company may end in a 409** on the `/projects` card (guard 3.9, B7 in TAS-560).
+- ~~**CANCEL_CREATION for a PROVISIONING company may end in a 409** on the `/projects` card (guard 3.9, B7 in TAS-560).~~
+  Closed at `55021b13` (TAS-562): a PROVISIONING company has no resolutions (DESIGN §4.56 S7).
 - **`page.clock` does not drive the companies mock**, which captures `Date.now` when it is created: a time-gated server
   step in e2e needs `clockOffsetMs` moved with the page clock (the R1 spec does both).
 - **The mock stands a passwordless account in for a SOCIAL session** (`passwordUnset` hook) and reaches
@@ -5608,8 +5618,9 @@ From frontend-builder's build report:
 From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story; non-blocking):
 
 - **The 404-after-unknown rule lives in memory only** (builder, fix round): after a reload the lost press is forgotten, and
-  a 404 on another code reads as a dead code again. Accepted: nothing of a deletion survives a reload; B9 (409
-  `ACCOUNT_DELETING`, TAS-560) removes the rule.
+  a 404 on another code reads as a dead code again. Accepted: nothing of a deletion survives a reload. *At `55021b13`
+  (TAS-562) B9 is answered in part: the same bearer with another code, or another live session, gets 409
+  `ACCOUNT_DELETING`; an unverifiable bearer or a press after 24 h still gets 404 by design, so the rule stays for those.*
 
 - **The lost-resend note opens «The server could not be reached…»** but now also shows, with an id, after a 408 or 5xx
   when the gateway did answer (release-reviewer re-verdict L1). A neutral lead — «Taska couldn’t confirm a new code was
