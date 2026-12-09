@@ -2,11 +2,32 @@
 
 interface ImportMetaEnv {
   /**
-   * The product's base path, as Pages serves it (`/` by default). Read in the
-   * browser only by Taska Admin's entry, for its links into the product
-   * (TAS-526, src/admin/basePaths.ts); the builds read it at config time.
+   * The product's base path, as Pages serves it (`/` by default). The builds
+   * read it at config time; in the browser Taska Admin's entry reads it for its
+   * links into the product, and the product for the console's address under
+   * it, where its old `/admin` forwards (TAS-526, src/lib/basePaths.ts).
    */
   readonly VITE_BASE_PATH?: string;
+  /**
+   * Taska Admin's base path, for a host that serves the console somewhere
+   * other than `admin/` under `VITE_BASE_PATH`; unset or empty, it is that.
+   * Its build reads it at config time, the product in the browser for the
+   * forward from `/admin` (TAS-526, src/lib/basePaths.ts). Pages leaves it unset.
+   */
+  readonly VITE_ADMIN_BASE_PATH?: string;
+  /**
+   * The origin Taska Admin is served on when it is not the page's own —
+   * `http://localhost:5174` when `npm run dev:admin` runs alongside
+   * `npm run dev`; the e2e suite sets it to that server's. Unset, it is the
+   * page's own: the product's dev server serves the console's
+   * `admin/index.html` at `/admin/` itself, and Pages has the console beside
+   * the product. An origin only, nothing after it; anything else counts as
+   * unset, and the path is always `VITE_ADMIN_BASE_PATH`'s, so the console's
+   * dev server — which reads the same environment — never takes it for a base.
+   * Read only by the product, for the forward from `/admin` and the Members
+   * dialog's way to Users (TAS-526, src/lib/taskaAdmin.ts).
+   */
+  readonly VITE_TASKA_ADMIN_ORIGIN?: string;
   /**
    * The Taska MCP server's address, for the connect snippets in Settings →
    * Access tokens (TAS-412). Build-time and public — it is printed on the page.

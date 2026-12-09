@@ -8306,8 +8306,10 @@ export class MockTaskaStore {
    * than one page.
    *
    * The inbox is not per user here: whoever is signed in reads the one seeded
-   * list, which is what lets a GLOBAL_ADMIN reach it on `/admin` without a seed
-   * of his own.
+   * list, which is what lets Mark, the seed's GLOBAL_ADMIN, open it from
+   * `/settings` without a seed of his own (e2e/notifications.spec.ts). It was
+   * `/admin` until the console left the product for Taska Admin (TAS-526),
+   * which has no inbox.
    */
   /**
    * The owner's inbox row for a token created or revoked (backend TAS-402,
@@ -8387,7 +8389,7 @@ export class MockTaskaStore {
    * keyed by one (read at backend develop `398285cde074`); the console's other
    * branch — a key the gateway's `UUID` path parameter cannot take, whose rows
    * are not linked — has no real table to stand on, and is pinned against a
-   * made-up one in src/screens/LegacyAdminScreen.test.tsx instead.
+   * made-up one in src/admin/AdminConsole.test.tsx instead.
    */
   adminCatalog(): AdminCatalog {
     return {

@@ -58,10 +58,12 @@ export default defineConfig([
   // domain, styles — but not its screens, and not `api/client`, the product's
   // own client on the product's session: the console builds its own
   // (`src/admin/adminApi.ts`). The product, for its part, does not reach into
-  // the console. Matched on the specifier, relative ones included, so a
-  // `../screens/…` is caught as surely as a deeper path; and walked by
-  // `src/admin/importBoundary.test.ts` from the entry, which also sees what a
-  // shared module pulls in on the console's behalf.
+  // the console, with no exception since the bridge — the product's own
+  // `/admin` — left in TAS-526's second PR. Matched on the specifier, relative
+  // ones included, so a `../screens/…` is caught as surely as a deeper path;
+  // and walked by `src/admin/importBoundary.test.ts` from both entries, which
+  // also sees what a shared module pulls in on either app's behalf, and the
+  // dynamic `import()` this rule does not look at.
   {
     files: ["src/admin/**/*.{ts,tsx}"],
     rules: {
@@ -84,14 +86,7 @@ export default defineConfig([
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: [
-      "src/admin/**",
-      // The transition bridge: the product's legacy `/admin` renders the
-      // console's section routes, under its own shell. Both go in TAS-526's
-      // second PR, with the product's «Administration» entry.
-      "src/screens/App.tsx",
-      "src/screens/LegacyAdminScreen.tsx",
-    ],
+    ignores: ["src/admin/**"],
     rules: {
       "no-restricted-imports": [
         "error",

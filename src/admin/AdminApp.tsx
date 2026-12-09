@@ -36,9 +36,9 @@ type Session = "none" | "stored" | "opened";
  * protects it.
  *
  * `api` is the app's own (`createAdminApi`); the sections get it through
- * `AdminHostContext`, as the product's legacy `/admin` hands them its own.
+ * `AdminHostContext`, so a test hands them a fake the same way.
  * `productUrl` is the product's base, where «Taska» in the bar and «Go to
- * Taska» on the refusal lead (`productBase`, src/admin/basePaths.ts).
+ * Taska» on the refusal lead (`productBase`, src/lib/basePaths.ts).
  */
 export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?: string }) {
   const { theme, toggleTheme } = useTheme();
@@ -47,7 +47,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
   // Synchronous, so a reload with a session never shows the form for a frame.
   const [session, setSession] = useState<Session>(() => (api.hasSession() ? "stored" : "none"));
   const [expired, setExpired] = useState(false);
-  const host = useMemo<AdminHost>(() => ({ api, root: "" }), [api]);
+  const host = useMemo<AdminHost>(() => ({ api }), [api]);
   const me = useMemo(() => meQueryOptions(api), [api]);
 
   // A session the server rejected and could not refresh: everything read under
@@ -200,7 +200,7 @@ function AdminGate({
   return (
     <Routes>
       <Route element={<AdminShell {...cardProps} focusHeadingOnArrival={afterCard} productUrl={productUrl} user={user} />}>
-        <Route element={<AdminSections />}>{adminSectionRoutes("")}</Route>
+        <Route element={<AdminSections />}>{adminSectionRoutes()}</Route>
         <Route path="*" element={<AdminNotFound />} />
       </Route>
     </Routes>

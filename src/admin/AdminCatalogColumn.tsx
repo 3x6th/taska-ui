@@ -2,7 +2,6 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { NavLink } from "react-router-dom";
 import type { AdminService } from "../domain/types";
-import { useAdminRoot } from "./adminHost";
 
 /**
  * The catalog column of the Data section (DESIGN.md §5.8): a search field over
@@ -13,7 +12,6 @@ import { useAdminRoot } from "./adminHost";
  * give three or four dozen, which is a list with a search over it, not a row.
  */
 export function AdminCatalogColumn({ services }: { services: AdminService[] }) {
-  const root = useAdminRoot();
   const [query, setQuery] = useState("");
 
   const matches = useMemo(() => {
@@ -60,7 +58,7 @@ export function AdminCatalogColumn({ services }: { services: AdminService[] }) {
                       so it has to be copyable and middle-clickable. No query
                       string on purpose — page, sort and filter belonged to the
                       table being left. */}
-                  <NavLink className="admin-catalog-item" to={`${root}/data/${service.name}/${table.name}`}>
+                  <NavLink className="admin-catalog-item" to={`/data/${service.name}/${table.name}`}>
                     {table.name}
                   </NavLink>
                 </li>

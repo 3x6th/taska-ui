@@ -5,6 +5,7 @@ import { isKnownTenantLifecycle, readAllTenants, type Tenant } from "../api/tena
 import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "./accountDeletion";
 import { CONNECT_ROUTE } from "./connectRequest";
 import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "./recoveryLink";
+import { LEGACY_ADMIN_ROUTE } from "./taskaAdmin";
 
 /*
  * The companies build's address and list rules (TAS-500, DESIGN.md §4.33,
@@ -60,9 +61,10 @@ export const isContinuedShell = (state: unknown): boolean =>
  * public, with no company to be in, and reached from Settings inside one —
  * since TAS-508 the account's deletion page and the page after it, since
  * TAS-503 a company invitation's `/join` (§4.44), since TAS-509 the
- * tokens and apps of every company, `/account` (§4.45), and since TAS-544
+ * tokens and apps of every company, `/account` (§4.45), since TAS-544
  * `/connect` (§4.51): choosing one company for an app's connection — the step
- * itself enters the company.
+ * itself enters the company — and since TAS-526 `/admin`, the console's old
+ * address, which only forwards to Taska Admin (§5.8).
  */
 export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/login",
@@ -76,6 +78,7 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   JOIN_COMPANY_ROUTE,
   ACCOUNT_ROUTE,
   CONNECT_ROUTE,
+  LEGACY_ADMIN_ROUTE,
 ];
 
 /** Where a company's address opens when nothing more specific was asked for. */
@@ -121,9 +124,9 @@ export function isOutsideCompanies(path: string): boolean {
 /**
  * The path an address without a company would open inside one (§5.1:
  * «Адрес без префикса — замена на тот же путь в компании вкладки»), or `null`
- * for one that is not an in-company page: the outside routes, `/admin`
- * (absent in the companies build, §4.16) and anything unknown answer for
- * themselves.
+ * for one that is not an in-company page: the outside routes — `/admin`
+ * among them, which forwards to Taska Admin (TAS-526) — and anything unknown
+ * answer for themselves.
  */
 export function inCompanyRest(path: string): string | null {
   const pathname = pathnameOf(path);

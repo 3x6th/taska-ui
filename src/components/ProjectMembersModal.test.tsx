@@ -424,18 +424,48 @@ describe("ProjectMembersModal", () => {
     expect(state.searches).toEqual([]);
   });
 
-  it("words an empty answer by who is reading: a global admin is sent to Administration › Users", async () => {
-    renderPanel({ globalRole: "GLOBAL_ADMIN" });
-    await within(dialog()).findByText("Mark Lee");
+  it("words an empty answer by who is reading: a global admin is sent to Taska Admin › Users", async () => {
+    // Taska Admin's address as Pages has it: beside the product, on its origin (TAS-526).
+    vi.stubEnv("VITE_BASE_PATH", "/");
+    vi.stubEnv("VITE_ADMIN_BASE_PATH", "");
+    vi.stubEnv("VITE_TASKA_ADMIN_ORIGIN", "");
+    try {
+      renderPanel({ globalRole: "GLOBAL_ADMIN" });
+      await within(dialog()).findByText("Mark Lee");
 
-    fireEvent.change(searchField(), { target: { value: "zoe" } });
+      fireEvent.change(searchField(), { target: { value: "zoe" } });
 
-    expect(await within(dialog()).findByText("No one matches “zoe”.")).toBeVisible();
-    expect(within(dialog()).getByRole("link", { name: "Administration › Users" })).toHaveAttribute("href", "/admin/users");
-    expect(searchField()).toHaveAttribute("aria-expanded", "false");
+      const sentence = await within(dialog()).findByText(/^People need a Taska account first/);
+      expect(sentence).toHaveTextContent("People need a Taska account first. Invite them from Taska Admin › Users.");
+      expect(within(dialog()).getByText("No one matches “zoe”.")).toBeVisible();
+      // A plain link out of the app, to the console's own Users, where the
+      // console asks for its own sign-in.
+      expect(within(sentence).getByRole("link", { name: "Taska Admin › Users" })).toHaveAttribute("href", "/admin/#/users");
+      expect(searchField()).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
-  it("in the companies build sends a company admin to Company › Members, never to Administration (TAS-522, §4.22)", async () => {
+  it("puts Taska Admin's Users on VITE_TASKA_ADMIN_ORIGIN when the console has an origin of its own", async () => {
+    vi.stubEnv("VITE_BASE_PATH", "/");
+    vi.stubEnv("VITE_ADMIN_BASE_PATH", "");
+    vi.stubEnv("VITE_TASKA_ADMIN_ORIGIN", "http://localhost:5174");
+    try {
+      renderPanel({ globalRole: "GLOBAL_ADMIN" });
+      await within(dialog()).findByText("Mark Lee");
+      fireEvent.change(searchField(), { target: { value: "zoe" } });
+
+      expect(await within(dialog()).findByRole("link", { name: "Taska Admin › Users" })).toHaveAttribute(
+        "href",
+        "http://localhost:5174/admin/#/users",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("in the companies build sends a company admin to Company › Members, never to Taska Admin (TAS-522, §4.22)", async () => {
     // Anna owns Northwind: the list of companies says so, and nothing else is asked.
     state.tenants = [
       { id: "n", name: "Northwind", ownerId: ANNA, lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" },
@@ -466,7 +496,7 @@ describe("ProjectMembersModal", () => {
     const way = await within(dialog()).findByText(/^Only members of Northwind can be added/);
     expect(way).toHaveTextContent("Only members of Northwind can be added. Invite people from Company › Members.");
     expect(within(way).getByRole("link", { name: "Company › Members" })).toHaveAttribute("href", "/company/members");
-    expect(within(dialog()).queryByRole("link", { name: "Administration › Users" })).toBeNull();
+    expect(within(dialog()).queryByRole("link", { name: "Taska Admin › Users" })).toBeNull();
   });
 
   it("words an empty answer for everybody else, and for a reader whose global role is not stated", async () => {
@@ -575,13 +605,13 @@ describe("ProjectMembersModal", () => {
     expect(pressAt(120)).toBe(true);
   });
 
-  it("lets the way to Administration › Users take a press inside the box", async () => {
+  it("lets the way to Taska Admin › Users take a press inside the box", async () => {
     renderPanel({ globalRole: "GLOBAL_ADMIN" });
     await within(dialog()).findByText("Mark Lee");
     fireEvent.change(searchField(), { target: { value: "zoe" } });
     await within(dialog()).findByText("No one matches “zoe”.");
 
-    expect(fireEvent.mouseDown(within(dialog()).getByRole("link", { name: "Administration › Users" }))).toBe(true);
+    expect(fireEvent.mouseDown(within(dialog()).getByRole("link", { name: "Taska Admin › Users" }))).toBe(true);
     expect(fireEvent.mouseDown(within(dialog()).getByText("No one matches “zoe”."))).toBe(false);
   });
 

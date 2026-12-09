@@ -36,7 +36,8 @@ function useArrivalFocus() {
  * server never stated, which is not one either (docs/ai/API-DIVERGENCE.md).
  * TAS-526: Taska Admin is an app of its own at its own address, so it says
  * plainly that this account cannot use it rather than pretending the page does
- * not exist (the product's §4.18 answer, which its `/admin` still gives). No
+ * not exist (the product's §4.18 answer, which its own `/admin` gave until it
+ * became a forward to this app in TAS-526's second PR). No
  * section is drawn behind it and no admin route is asked; the server would
  * refuse them anyway (`/readonly/*` and `/admin/*` are `GLOBAL_ADMIN`-only).
  */

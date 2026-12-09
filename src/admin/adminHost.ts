@@ -3,22 +3,18 @@ import type { TaskaApi } from "../api/TaskaApi";
 
 /**
  * What the admin console's sections take from the app that hosts them
- * (TAS-526): the client they ask, and where their addresses start.
+ * (TAS-526): the client they ask. Taska Admin (`src/admin/main.tsx`) builds
+ * its own `TaskaApi` on its own session keys and hands it over here.
  *
- * Two hosts during the transition. Taska Admin (`src/admin/main.tsx`) builds
- * its own `TaskaApi` on its own session keys and routes from `""` — its
- * addresses are `#/data`, `#/users`. The product's legacy shell
- * (`src/screens/LegacyAdminScreen.tsx`) hands over the product's `taskaApi` and
- * `/admin`, and renders the same sections at the addresses they always had;
- * it goes in TAS-526's second PR.
+ * The sections' addresses are Taska Admin's own — `/data`, `/users` under its
+ * hash — since the product's `/admin`, the second host that prefixed them,
+ * became a forward to this app in TAS-526's second PR.
  *
- * A context rather than a module global, so neither host can change the other's
- * client, and a test hands a section its fake by rendering it inside one.
+ * A context rather than a module global, so a test hands a section its fake by
+ * rendering it inside one, and nothing outside the app can swap the client.
  */
 export interface AdminHost {
   api: TaskaApi;
-  /** Prepended to every section address: `""` in Taska Admin, `"/admin"` in the product. */
-  root: string;
 }
 
 export const AdminHostContext = createContext<AdminHost | null>(null);
@@ -32,9 +28,4 @@ export function useAdminHost(): AdminHost {
 /** The client of the app hosting the section. */
 export function useAdminApi(): TaskaApi {
   return useAdminHost().api;
-}
-
-/** Where the hosting app's section addresses start: `""` or `"/admin"`. */
-export function useAdminRoot(): string {
-  return useAdminHost().root;
 }

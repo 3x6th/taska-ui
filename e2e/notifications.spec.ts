@@ -185,13 +185,14 @@ test("a notification opens its issue from /projects, where no project is open", 
   await expect(page.getByRole("heading", { name: /not found/i })).toHaveCount(0);
 });
 
-test("a notification opens its issue from /admin, which is not even a project screen", async ({ page }) => {
-  // Mark is the seed's only GLOBAL_ADMIN, and a member of TAS — so the issue
-  // this opens is one he may read, and a refusal here would be about the
-  // notification rather than about the account.
+test("a notification opens its issue from /settings, which is not even a project screen", async ({ page }) => {
+  // Mark is a member of TAS — so the issue this opens is one he may read, and
+  // a refusal here would be about the notification rather than about the
+  // account. Settings is the shared bar's other screen without a project since
+  // the console left the product for Taska Admin (TAS-526).
   await signIn(page, "mark@example.com");
-  await page.goto("/admin/data");
-  await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
+  await page.goto("/settings/profile");
+  await expect(page.getByRole("heading", { level: 1, name: /My profile$/ })).toBeVisible();
 
   await openBell(page);
   // The comment row this time, so a kind that is about the issue without being

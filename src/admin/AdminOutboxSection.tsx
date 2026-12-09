@@ -17,7 +17,7 @@ import {
   writeEventsViewState,
 } from "./eventsUrlState";
 import { everyColumnIsSensitive, sensitiveColumnsOf, statedColumns } from "./masking";
-import { useAdminApi, useAdminRoot } from "./adminHost";
+import { useAdminApi } from "./adminHost";
 
 const PAGE_SIZE = 20;
 
@@ -42,7 +42,6 @@ const PAGE_SIZE = 20;
  */
 export function AdminOutboxSection() {
   const api = useAdminApi();
-  const root = useAdminRoot();
   const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const catalogQuery = useQuery({
@@ -160,7 +159,7 @@ export function AdminOutboxSection() {
   // along: a link shared with a filter on it has to arrive filtered.
   if (!service) {
     const query = searchParams.toString();
-    return <Navigate replace to={`${root}/events/outbox/${services[0]}${query ? `?${query}` : ""}`} />;
+    return <Navigate replace to={`/events/outbox/${services[0]}${query ? `?${query}` : ""}`} />;
   }
 
   // The card replaces the journal in the section body; the view tabs above stay
@@ -174,9 +173,9 @@ export function AdminOutboxSection() {
       <AdminRowCard
         back={
           readsBackToProblems(searchParams)
-            ? { to: `${root}/events`, label: "Problems" }
+            ? { to: "/events", label: "Problems" }
             : {
-                to: `${root}/events/outbox/${service}${journalQuery ? `?${journalQuery}` : ""}`,
+                to: `/events/outbox/${service}${journalQuery ? `?${journalQuery}` : ""}`,
                 label: `${service}.${OUTBOX_TABLE}`,
               }
         }
@@ -199,7 +198,7 @@ export function AdminOutboxSection() {
   // during a switch `placeholderData` still holds the previous one's pagination.
   if (rows && !switchingService && rows.pagination.totalPages >= 1 && view.page > rows.pagination.totalPages) {
     const query = writeEventsViewState({ ...view, page: rows.pagination.totalPages }).toString();
-    const path = `${root}/events/outbox/${service}`;
+    const path = `/events/outbox/${service}`;
     return <Navigate replace to={query ? `${path}?${query}` : path} />;
   }
 
@@ -229,7 +228,7 @@ export function AdminOutboxSection() {
     const key = row[shownTable.primaryKey];
     if (typeof key !== "string" || key === "") return null;
     const query = writeEventsViewState(view).toString();
-    const path = `${root}/events/outbox/${rows.meta.service}/${encodeURIComponent(key)}`;
+    const path = `/events/outbox/${rows.meta.service}/${encodeURIComponent(key)}`;
     return query ? `${path}?${query}` : path;
   };
 
@@ -243,7 +242,7 @@ export function AdminOutboxSection() {
             holding is still the question they are asking (§5.8). */}
         <nav aria-label="Outbox service" className="admin-seg">
           {services.map((name) => (
-            <NavLink className="admin-seg-link" key={name} to={`${root}/events/outbox/${name}${switchQuery}`}>
+            <NavLink className="admin-seg-link" key={name} to={`/events/outbox/${name}${switchQuery}`}>
               {name}
             </NavLink>
           ))}

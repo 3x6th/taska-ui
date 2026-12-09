@@ -46,16 +46,13 @@ test("finds issues in every project from the top bar and opens one with the keyb
   await expect(page.locator(".issue-panel")).toBeVisible();
 });
 
-test("opens a result with the pointer, from the administration area as well", async ({ page }) => {
-  // Mark is the seed's only GLOBAL_ADMIN, so this is also the check that the
-  // field is on the shared bar rather than on one screen.
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("mark@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
+test("opens a result with the pointer, from Settings as well", async ({ page }) => {
+  // Another screen than the one signing in lands on, so this is also the check
+  // that the field is on the shared bar rather than on one screen. Settings
+  // since the administration area left the product for Taska Admin (TAS-526).
+  await signIn(page);
 
-  await page.goto("/admin/data");
+  await page.goto("/settings/profile");
   const field = searchField(page);
   await expect(field).toBeVisible();
 

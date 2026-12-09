@@ -3191,7 +3191,7 @@ describe("MockTaskaApi", () => {
       // Read at backend develop `398285cde074`: every table the catalog lists
       // has a uuid key, so every row the console shows is addressable. §5.8's
       // other branch — a key the gateway cannot take, not linked — is pinned
-      // in src/screens/LegacyAdminScreen.test.tsx on a made-up table rather
+      // in src/admin/AdminConsole.test.tsx on a made-up table rather
       // than seeded here as though the stand had one.
       expect(keyTypes.length).toBeGreaterThan(0);
       expect(keyTypes.every((type) => type === "uuid")).toBe(true);

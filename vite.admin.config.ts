@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
-import { adminBase } from "./src/admin/basePaths";
+import { adminBase } from "./src/lib/basePaths";
 import { apiProxy, assertApiMode, worktreeWatchIgnore } from "./vite.config";
 
 /*
@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, repoRoot, "");
   assertApiMode(env.VITE_TASKA_API_MODE);
   // Under the product's base, where `dist/admin/` lands on Pages — or
-  // `VITE_ADMIN_BASE_PATH` when set (src/admin/basePaths.ts).
+  // `VITE_ADMIN_BASE_PATH` when set (src/lib/basePaths.ts).
   const base = adminBase(env);
 
   return {

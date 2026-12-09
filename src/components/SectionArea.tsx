@@ -13,10 +13,11 @@ export interface AreaSection {
 /**
  * An area with sections rather than a screen (DESIGN.md §5.8): the rail on the
  * left, the section's heading, and the section's own body under it. Written
- * once for `/admin` and `/settings` (TAS-380, art-director's ruling 3) — the
- * rail, its exit and the heading are one recipe, and two copies of it are how
- * the second area's rail would come to drift from the first's. The B2B
- * build's `/company` (TAS-522, §5.10) is the third.
+ * once for the admin console and `/settings` (TAS-380, art-director's ruling
+ * 3) — the rail, its exit and the heading are one recipe, and two copies of it
+ * are how the second area's rail would come to drift from the first's. The B2B
+ * build's `/company` (TAS-522, §5.10) is the third; the console is Taska
+ * Admin's since TAS-526, which draws the same recipe in an app of its own.
  *
  * It stays inside the app shell (§5.1): the caller draws the top bar above it.
  */
@@ -65,9 +66,9 @@ export function SectionArea({
   // decides only whether the heading's ring is drawn, never whether the
   // heading takes focus (the effects below). Anywhere in the page, not only
   // inside the area, because a section change can start outside it — the top
-  // bar's profile menu leads to «Settings» and «Administration» from any
-  // section — and a press there that the area never saw would leave the last
-  // one it did see, or none, to decide.
+  // bar's profile menu leads to «Settings» from any section — and a press
+  // there that the area never saw would leave the last one it did see, or
+  // none, to decide.
   const lastInputWasPointer = useRef(false);
 
   useEffect(() => {

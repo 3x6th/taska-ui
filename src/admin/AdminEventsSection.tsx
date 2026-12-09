@@ -1,5 +1,4 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { useAdminRoot } from "./adminHost";
 
 /**
  * The Events section (DESIGN.md §5.8) — transactional outbox diagnostics: what
@@ -17,17 +16,16 @@ import { useAdminRoot } from "./adminHost";
  * here.
  */
 export function AdminEventsSection() {
-  const root = useAdminRoot();
   return (
     <div className="admin-events">
       {/* A nav, because these are two addresses. `end` on the first: without it
           the summary's link would match every journal address below it and both
           segments would claim to be current. */}
       <nav aria-label="Events views" className="admin-seg admin-events-views">
-        <NavLink className="admin-seg-link" end to={`${root}/events`}>
+        <NavLink className="admin-seg-link" end to="/events">
           Problems
         </NavLink>
-        <NavLink className="admin-seg-link" to={`${root}/events/outbox`}>
+        <NavLink className="admin-seg-link" to="/events/outbox">
           Outbox
         </NavLink>
       </nav>

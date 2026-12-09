@@ -32,7 +32,9 @@ npm run typecheck
 npm run build
 ```
 
-`npm run build` builds the product into `dist/` and then Taska Admin into `dist/admin/`, which Pages serves at `admin/` under the product's base: `/admin/` beside a product at `/`, `/taska-ui/admin/` beside one built with `VITE_BASE_PATH=/taska-ui/`. The console's links back to the product use `VITE_BASE_PATH` too. `VITE_ADMIN_BASE_PATH` overrides the console's base for a host that serves `dist/admin/` somewhere else (`src/admin/basePaths.ts`).
+`npm run build` builds the product into `dist/` and then Taska Admin into `dist/admin/`, which Pages serves at `admin/` under the product's base: `/admin/` beside a product at `/`, `/taska-ui/admin/` beside one built with `VITE_BASE_PATH=/taska-ui/`. The console's links back to the product use `VITE_BASE_PATH` too. `VITE_ADMIN_BASE_PATH` overrides the console's base for a host that serves `dist/admin/` somewhere else (`src/lib/basePaths.ts`).
+
+The product has no console of its own: its old `/admin` addresses forward to Taska Admin's matching hash route, query kept (`/#/admin/data/auth/users?filter=x` → `/admin/#/data/auth/users?filter=x`). On Pages the two are same-origin and nothing is set. In dev, plain `npm run dev` serves Taska Admin at `/admin/` itself, so the forward works with nothing set (under the product's Vite config, without the admin config's pins). When you run `npm run dev:admin` alongside, set `VITE_TASKA_ADMIN_ORIGIN=http://localhost:5174` (commented out in `.env.example`) so the old address and the Members dialog's «Taska Admin › Users» go to that server; it is an origin only, and Pages leaves it unset.
 
 ## API Mode
 

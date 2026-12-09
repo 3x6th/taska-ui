@@ -12,18 +12,20 @@ import { UserProfileMenu } from "./UserProfileMenu";
 /**
  * The app shell's top bar (DESIGN.md §5.1): logo, the global issue search, the
  * notifications bell, a slot for the screen's own controls, and the profile
- * menu. Lived inside `ProjectsScreen` until a second screen — `/admin` — needed
- * the same header; moved here unchanged so both use one bar rather than two
- * that drift apart.
+ * menu. Lived inside `ProjectsScreen` until a second screen needed the same
+ * header; moved here unchanged so every screen that has it — `/projects`,
+ * `/settings` and, in the companies build, `/company` — uses one bar rather
+ * than copies that drift apart. (The second was the console's `/admin`, which
+ * left for Taska Admin and its own bar in TAS-526.)
  * The board keeps its own header, and its own search box with it: that one
  * filters the issues already on the board, instantly and without a request,
  * where this one asks the server about every project. Two questions, two
  * fields — merging them would cost the board its instant answer.
  *
  * The logo is the way back to the project list, which is the convention every
- * reader arrives with: the console's own "Back to projects" sits at the foot of
- * a rail the reader has to look down to find, and nothing at the top of the
- * page went anywhere. It stays a plain `<div>` on the login screen, where there
+ * reader arrives with: an area's own "Back to projects" sits at the foot of a
+ * rail the reader has to look down to find, and nothing at the top of the page
+ * went anywhere. It stays a plain `<div>` on the login screen, where there
  * is no session to go back to and the route would only bounce to `/login`.
  *
  * The bell arrived here in TAS-185, and the reason is the contract rather than

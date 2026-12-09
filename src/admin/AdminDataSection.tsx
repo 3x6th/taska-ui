@@ -11,7 +11,7 @@ import { defaultSelection, findTable, isAddressableKey } from "./columns";
 import { everyColumnIsSensitive, sensitiveColumnsOf, statedColumns } from "./masking";
 import type { AdminViewState } from "./urlState";
 import { readViewState, writeViewState } from "./urlState";
-import { useAdminApi, useAdminRoot } from "./adminHost";
+import { useAdminApi } from "./adminHost";
 
 const PAGE_SIZE = 20;
 
@@ -28,7 +28,6 @@ const PAGE_SIZE = 20;
  */
 export function AdminDataSection() {
   const api = useAdminApi();
-  const root = useAdminRoot();
   const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const catalogQuery = useQuery({
@@ -152,7 +151,7 @@ export function AdminDataSection() {
     return <p className="admin-note">This gateway lists no tables to read.</p>;
   }
   if (!selection && fallback) {
-    return <Navigate replace to={`${root}/data/${fallback.service}/${fallback.table}`} />;
+    return <Navigate replace to={`/data/${fallback.service}/${fallback.table}`} />;
   }
 
   // The card replaces the table in the section body and nothing else moves:
@@ -165,7 +164,7 @@ export function AdminDataSection() {
         <AdminCatalogColumn services={services} />
         <AdminRowCard
           back={{
-            to: `${root}/data/${current.service}/${current.table}${searchParams.toString() ? `?${searchParams}` : ""}`,
+            to: `/data/${current.service}/${current.table}${searchParams.toString() ? `?${searchParams}` : ""}`,
             label: `${current.service}.${current.table}`,
           }}
           catalogTable={selectedTable}
@@ -202,13 +201,13 @@ export function AdminDataSection() {
   //
   // Only while the rows on screen belong to the table being asked about. During
   // a switch `placeholderData` still holds the *previous* table's pagination,
-  // and comparing against it sent `${root}/data/admin/admin_audit_log?page=2` —
+  // and comparing against it sent `/data/admin/admin_audit_log?page=2` —
   // a page that exists — back to the single-page table the reader was leaving,
   // named from the wrong `meta`. A pasted link silently discarded, which is the
   // one thing the URL state exists to prevent.
   if (rows && !switchingTable && rows.pagination.totalPages >= 1 && view.page > rows.pagination.totalPages) {
     const query = writeViewState({ ...view, page: rows.pagination.totalPages }).toString();
-    const path = `${root}/data/${current!.service}/${current!.table}`;
+    const path = `/data/${current!.service}/${current!.table}`;
     return <Navigate replace to={query ? `${path}?${query}` : path} />;
   }
   const columns = rows?.meta.columns ?? [];
@@ -238,7 +237,7 @@ export function AdminDataSection() {
     const key = row[shownTable.primaryKey];
     if (typeof key !== "string" || key === "") return null;
     const query = writeViewState(view).toString();
-    const path = `${root}/data/${rows.meta.service}/${rows.meta.table}/${encodeURIComponent(key)}`;
+    const path = `/data/${rows.meta.service}/${rows.meta.table}/${encodeURIComponent(key)}`;
     return query ? `${path}?${query}` : path;
   };
 

@@ -100,7 +100,7 @@ describe("the Settings area", () => {
       "Appearance",
       "Back to projects",
     ]);
-    // The app shell's own bar, with the theme toggle, as on /admin.
+    // The app shell's own bar, with the theme toggle in the screen's slot.
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
     expect(await screen.findByText("tom@example.com")).toBeVisible();
   });

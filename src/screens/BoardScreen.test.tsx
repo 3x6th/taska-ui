@@ -2734,7 +2734,7 @@ describe("the board's filters", () => {
  * these stay here rather than moving with it: they are about the bell as it is
  * mounted, and this file already has the fake `TaskaApi` and the router it
  * needs. The shared bar mounts the same component, so a regression here is a
- * regression on `/projects` and `/admin` too.
+ * regression on `/projects` and `/settings` too.
  */
 describe("the notifications popover", () => {
   beforeEach(() => {

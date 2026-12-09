@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type MouseEvent } from "react";
-import { ArrowLeftRight, LogOut, Settings, Settings2, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, LogOut, Settings, Settings2 } from "lucide-react";
 import { COMPANIES_ROUTE } from "../lib/companies";
 import { COMPANY_ZONE, inCompanyZone } from "../screens/company/sections";
 import { useCompanyMarker, useCompanyName } from "../hooks/useCompanies";
@@ -30,21 +30,15 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
   const popoverId = useId();
   const location = useLocation();
   const meta = useMeta();
-  // The entry exists only for an account the server called GLOBAL_ADMIN. A
-  // gateway that states no role counts as not an admin, which is lossy in the
-  // safe direction (docs/ai/API-DIVERGENCE.md).
-  const isGlobalAdmin = user?.globalRole === "GLOBAL_ADMIN";
   // The companies build (TAS-500, §4.16): the tab's company first in the list,
-  // «Taska role» for the account's role beside it, «Switch company» on top of
-  // the actions, and no Administration for anyone (TAS-510).
+  // «Taska role» for the account's role beside it, and «Switch company» on top
+  // of the actions. No build has an «Administration» row since TAS-526: the
+  // console is Taska Admin, an app with its own address and sign-in.
   const address = useCompanyAddress();
   const companies = address !== null;
   const companyName = useCompanyName(address?.companyId ?? null);
   // TAS-512 (§4.34): the company's state, after its name — the only place it is seen below 768.
   const marker = useCompanyMarker(address?.companyId ?? null);
-  // Read off the address rather than `getTenancy()`: only the companies build
-  // has one, and so this component asks nothing of an API it does not need.
-  const adminConsole = !companies;
 
   // Escape and a press outside, from the hook the notifications popover and the
   // global search dropdown share (§4.16, §7). This used to be the only copy in
@@ -54,16 +48,16 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
   useDismissOnOutside(open, rootRef, () => setOpen(false), triggerRef);
 
   /**
-   * A plain click on one of the two link rows closes the popover. A modified
-   * click opens the page in a new tab and leaves this one as it is, so the
-   * menu it was opened from stays open.
+   * A plain click on the Settings row closes the popover. A modified click
+   * opens the page in a new tab and leaves this one as it is, so the menu it
+   * was opened from stays open.
    *
    * Closing the popover unmounts the item that had focus, so it goes back to
    * the trigger (§7). What this actually covers is the case where no route
    * change follows — opening the menu while already on that page and choosing
    * it again. On a real navigation the route swap unmounts this trigger a tick
    * later and focus ends up on <body> anyway; that is true of every in-app
-   * link, not of these rows, and is recorded in docs/ai/BACKLOG.md rather than
+   * link, not of this row, and is recorded in docs/ai/BACKLOG.md rather than
    * patched here.
    */
   const followLink = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -77,7 +71,7 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
    * the narrow screen that has no switcher: a modified click is `followLink`'s
    * — a new tab, this menu left open. A plain one closes the menu in the frame
    * of the click and leaves focus to the zone, whose heading takes it from the
-   * link's state; the trigger does not, unlike the rows above.
+   * link's state; the trigger does not, unlike Settings.
    */
   const followManage = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -204,8 +198,8 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
             ) : null}
             {/* Every reader, and even when the profile did not load: Appearance
                 needs no profile, and My profile says for itself that it could
-                not read one. A link, as Administration is: it navigates, so it
-                has to be middle-clickable and copyable. */}
+                not read one. A link: it navigates, so it has to be
+                middle-clickable and copyable. */}
             <Link
               aria-current={insideArea(location.pathname, "/settings") ? "page" : undefined}
               className="user-profile-link"
@@ -215,25 +209,6 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
               <Settings aria-hidden="true" size={15} />
               Settings
             </Link>
-            {isGlobalAdmin && adminConsole ? (
-              // Absent — not disabled, not hidden — for everyone else; hiding it
-              // is not the permission control, the server is
-              // (`/api/v1/readonly/*` is GLOBAL_ADMIN-only and enumerates
-              // 401/403).
-              <Link
-                // Opened from /admin itself, the entry leads nowhere new, and
-                // saying so is one attribute. Any section counts: /admin is an
-                // area that redirects into /admin/data (§5.8), so an exact
-                // match would be true for a single tick and never again.
-                aria-current={insideArea(location.pathname, "/admin") ? "page" : undefined}
-                className="user-profile-link"
-                onClick={followLink}
-                to="/admin"
-              >
-                <ShieldCheck aria-hidden="true" size={15} />
-                Administration
-              </Link>
-            ) : null}
             <button className="user-profile-logout" disabled={loggingOut} onClick={onLogout} type="button">
               <LogOut aria-hidden="true" size={15} />
               {loggingOut ? "Logging out…" : "Log out"}

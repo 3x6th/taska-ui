@@ -5,15 +5,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { TaskaApi } from "../api/TaskaApi";
 import type { AdminRowQuery, AdminRowsQuery, User } from "../domain/types";
-import { App } from "./App";
+import { AdminApp } from "./AdminApp";
 
 /**
- * `/admin` decides what to render from an asynchronous answer, which is the
- * whole risk: a user who is not a GLOBAL_ADMIN must get the not-found screen
- * (DESIGN.md §4.18), and nobody — admin included — may see it flash while
- * `GET /users/me` is still in flight. Both need a `me` that can be held open on
- * demand, so this runs the real routes against a fake `TaskaApi` rather than
- * rendering the screen in isolation.
+ * The console's sections — Data, Events, Users, Audit — and their rail, run
+ * through Taska Admin's own host (TAS-526): `AdminApp` on a fake `TaskaApi`,
+ * with a session already in hand, so every case meets the console exactly as
+ * an admin's reload does. Until TAS-526's second PR these ran through the
+ * product's `/admin`; the sections are the same, and their addresses are the
+ * console's own — `/data/auth/users`, after Taska Admin's `#`.
+ *
+ * The gate decides from an asynchronous answer, and nobody — admin included —
+ * may see its refusal flash while `GET /users/me` is in flight, so `me` can be
+ * held open on demand. What the gate answers a non-admin, a role not stated
+ * and a failed read is `AdminApp.test.tsx`'s.
  *
  * Since TAS-159 the area is a shell with sections and the selection lives in
  * the URL, so the routes are not an implementation detail of these tests — they
@@ -25,7 +30,6 @@ const SECRET = "$2b$10$never-render-me";
 const {
   fakeApi,
   setCurrentUser,
-  failMe,
   holdMe,
   releaseMe,
   holdRows,
@@ -53,7 +57,6 @@ const {
   const SECRET_VALUE = "$2b$10$never-render-me";
   const state: {
     user?: User;
-    failure?: Error;
     gate?: Promise<void>;
     release?: () => void;
     rowsGate?: Promise<void>;
@@ -243,18 +246,14 @@ const {
   const api = {
     hasSession: () => true,
     onSessionExpired: () => () => {},
-    onAccountChanged: () => () => {},
     // `GET /meta` (TAS-173), answered with no dictionaries: every reader then
     // uses the build's own words and sets, which is what these tests are about.
     getMeta: async () => ({ issueTypes: null, priorities: null, linkTypes: null, notificationTypes: null, userStatuses: null }),
     getCurrentUser: async () => {
       if (state.gate) await state.gate;
-      if (state.failure) throw state.failure;
       if (!state.user) throw new Error("the test did not say who is signed in");
       return state.user;
     },
-    listProjects: async () => [],
-    listNotifications: async () => ({ items: [], pageSize: 20, offset: 0, unreadCount: 0 }),
     getAdminCatalog: async () => {
       if (state.catalogGate) await state.catalogGate;
       if (state.catalogFailure) throw state.catalogFailure;
@@ -383,7 +382,6 @@ const {
     fakeApi: api as unknown as TaskaApi,
     setCurrentUser: (user: User) => {
       state.user = user;
-      state.failure = undefined;
     },
     holdRows: () => {
       state.rowsGate = new Promise<void>((resolve) => {
@@ -517,13 +515,6 @@ const {
     },
     /** What the last rows request actually asked the server for. */
     lastRowsQuery: () => state.rowsQuery,
-    // `GET /users/me` failing with something that is not a 401: a 5xx, a
-    // network drop, a CORS refusal — none of which end the session, so the
-    // screen is left deciding with no role in hand.
-    failMe: () => {
-      state.user = undefined;
-      state.failure = new Error("the profile request failed");
-    },
     // Keeps `me` pending until `releaseMe()`, which is the only way to observe
     // what the screen renders before it settles.
     holdMe: () => {
@@ -538,8 +529,6 @@ const {
     },
   };
 });
-
-vi.mock("../api/client", () => ({ taskaApi: fakeApi }));
 
 const anna: User = {
   id: "3f1f5a2e-0000-4000-8000-000000000001",
@@ -574,14 +563,14 @@ function Jump() {
   );
 }
 
-function renderAdmin(at = "/admin") {
+function renderAdmin(at = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      {/* As src/main.tsx sets it (TAS-396): navigations commit in the frame
-          they are made, so a data-driven redirect cannot undo a click. */}
+      {/* As src/admin/main.tsx sets it (TAS-396): navigations commit in the
+          frame they are made, so a data-driven redirect cannot undo a click. */}
       <MemoryRouter initialEntries={[at]} useTransitions={false}>
-        <App />
+        <AdminApp api={fakeApi} />
         <LocationProbe />
         <Jump />
       </MemoryRouter>
@@ -603,7 +592,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const admin: User = { ...anna, globalRole: "GLOBAL_ADMIN" };
 
-describe("/admin", () => {
+/** Taska Admin's answer to an account that is not a platform administrator (§5.8 R3 (b)). */
+const REFUSAL = "This account can’t open Taska Admin";
+
+describe("Taska Admin's console", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -620,23 +612,23 @@ describe("/admin", () => {
     setCurrentUser(admin);
     renderAdmin();
 
-    // The heading is the section's, because /admin is an area rather than a
-    // screen (§5.8) — and a bare /admin resolves into a real address.
+    // The heading is the section's, because the console is an area rather than
+    // a screen (§5.8) — and its bare root resolves into a real address.
     expect(await screen.findByRole("heading", { level: 1, name: /Administration.*Data/ })).toBeVisible();
     // The substitution of the catalog's first table is visible in the address
     // rather than silent, which is why it can only be asserted once the catalog
     // has answered.
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
-    expect(currentLocation()).toBe("/admin/data/auth/users");
-    // The same app shell as the project list, profile menu included.
-    expect(screen.getByLabelText("Open profile for Anna Ivanova")).toBeVisible();
-    // The way out lives in the rail now, not under the content.
+    expect(currentLocation()).toBe("/data/auth/users");
+    // Taska Admin's own bar, with the way to the product in it — and no exit
+    // in the rail, which has no projects to go back to (§5.8 R4, R5).
+    expect(screen.getByRole("link", { name: "Taska" })).toHaveAttribute("href", "/");
     const rail = screen.getByRole("navigation", { name: "Administration" });
-    expect(within(rail).getByRole("link", { name: "Back to projects" })).toHaveAttribute("href", "/projects");
+    expect(within(rail).queryByRole("link", { name: "Back to projects" })).toBeNull();
   });
 
   /**
-   * The rail race (TAS-396): `/admin` goes to `/admin/data`, and from there into
+   * The rail race (TAS-396): `/` goes to `/data`, and from there into
    * the catalog's first table once the catalog answers, with `<Navigate
    * replace>`. A rail click made while the catalog is still on its way must
    * not be undone by that second redirect when it lands.
@@ -646,7 +638,7 @@ describe("/admin", () => {
     const answer = await fakeApi.getAdminCatalog();
     holdCatalog();
     const queryClient = renderAdmin();
-    await waitFor(() => expect(currentLocation()).toBe("/admin/data"));
+    await waitFor(() => expect(currentLocation()).toBe("/data"));
     const users = within(screen.getByRole("navigation", { name: "Administration" })).getByRole("link", { name: "Users" });
 
     // The click and the catalog's answer in one flush, which is the window: the
@@ -664,13 +656,13 @@ describe("/admin", () => {
       notifyManager.setScheduler(defaultScheduler);
     }
 
-    expect(currentLocation()).toBe("/admin/users");
+    expect(currentLocation()).toBe("/users");
     await act(async () => {
       releaseCatalog();
       await settle();
     });
     expect(await screen.findByRole("heading", { level: 1, name: /Administration.*Users/ })).toBeVisible();
-    expect(currentLocation()).toBe("/admin/users");
+    expect(currentLocation()).toBe("/users");
   });
 
   it("draws every section, including the ones with no endpoints yet", async () => {
@@ -683,44 +675,20 @@ describe("/admin", () => {
     }
   });
 
-  it("answers a plain user exactly as an unknown URL does", async () => {
+  // What Taska Admin answers a plain user, an unstated role and a failed read
+  // — its refusal and «Couldn't check» cards, and no admin route asked — is
+  // AdminApp.test.tsx's. Deep inside the area the answer is the same card, and
+  // nothing of the section reaches the page.
+  it("refuses a plain user deep inside the area, and draws nothing of it", async () => {
     setCurrentUser({ ...anna, globalRole: "USER" });
-    renderAdmin();
+    renderAdmin("/data/auth/users");
 
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
-    // Nothing of the area leaks: not its rail, not its sections.
+    expect(await screen.findByRole("heading", { name: REFUSAL })).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "Administration" })).not.toBeInTheDocument();
-  });
-
-  it("answers a plain user the same way deep inside the area", async () => {
-    setCurrentUser({ ...anna, globalRole: "USER" });
-    renderAdmin("/admin/data/auth/users");
-
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
     expect(document.body.textContent).not.toContain(SECRET);
   });
 
-  it("treats an account with no stated role as not an admin", async () => {
-    setCurrentUser(anna);
-    renderAdmin();
-
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
-  });
-
-  // A failed `me` reaches the screen as no data, exactly like a plain user, and
-  // is answered the same way on purpose: the screen never learned that this
-  // account is an admin, and an error state here would confirm the area exists
-  // to someone who may not be allowed to know (§4.18). The server stays the
-  // authority either way.
-  it("answers a profile that failed to load as not an admin", async () => {
-    failMe();
-    renderAdmin();
-
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
-    expect(screen.queryByRole("navigation", { name: "Administration" })).not.toBeInTheDocument();
-  });
-
-  it("shows nothing at all until the profile answers, rather than flashing not found", async () => {
+  it("shows nothing at all until the profile answers, rather than flashing a refusal", async () => {
     setCurrentUser(admin);
     holdMe();
     renderAdmin();
@@ -732,8 +700,10 @@ describe("/admin", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: REFUSAL })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /Administration.*Data/ })).not.toBeInTheDocument();
+    // The plane and a status, and nothing else (§5.8 R3 (a)).
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
 
     await act(async () => {
       releaseMe();
@@ -742,7 +712,7 @@ describe("/admin", () => {
     expect(await screen.findByRole("heading", { name: /Administration.*Data/ })).toBeVisible();
   });
 
-  it("does not flash not found on the way to answering a plain user", async () => {
+  it("does not flash the console on the way to refusing a plain user", async () => {
     setCurrentUser({ ...anna, globalRole: "USER" });
     holdMe();
     renderAdmin();
@@ -750,21 +720,23 @@ describe("/admin", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.queryByRole("heading", { name: "Page not found" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: REFUSAL })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Administration" })).not.toBeInTheDocument();
 
     await act(async () => {
       releaseMe();
     });
 
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: REFUSAL })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Administration" })).not.toBeInTheDocument();
   });
 
   // An address inside the area that is not a section is still an unknown
-  // address, and gets the same answer as any other one — not an admin shell
+  // address, and gets Taska Admin's own answer (§5.8 R6) — not the area's rail
   // wrapped around an empty body.
-  it("answers an unknown section as an unknown URL", async () => {
+  it("answers an unknown section with its own not-found, without the rail", async () => {
     setCurrentUser(admin);
-    renderAdmin("/admin/nothing-here");
+    renderAdmin("/nothing-here");
 
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
     expect(screen.queryByRole("navigation", { name: "Administration" })).not.toBeInTheDocument();
@@ -776,7 +748,7 @@ describe("/admin", () => {
  * the shape of the area is itself information, and the key of the story that
  * will fill a section is useful to exactly the person reading this screen.
  */
-describe("/admin sections under construction", () => {
+describe("the console's sections under construction", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -793,7 +765,7 @@ describe("/admin sections under construction", () => {
   // backend PR #197's route and says for itself when a gateway does not serve
   // it, so the placeholder has to be gone rather than unreachable.
   it("no longer stands in for Audit", async () => {
-    renderAdmin("/admin/audit");
+    renderAdmin("/audit");
 
     expect(await screen.findByRole("heading", { level: 1, name: /Administration.*Audit/ })).toBeVisible();
     expect(screen.queryByRole("heading", { name: /under construction/ })).not.toBeInTheDocument();
@@ -806,7 +778,7 @@ describe("/admin sections under construction", () => {
   // because `sections.ts` states no stories for it and the route table builds
   // the placeholder routes from exactly that field.
   it("no longer stands in for Users", async () => {
-    renderAdmin("/admin/users");
+    renderAdmin("/users");
 
     expect(await screen.findByRole("heading", { level: 1, name: /Administration.*Users/ })).toBeVisible();
     expect(screen.queryByRole("heading", { name: /under construction/ })).not.toBeInTheDocument();
@@ -818,13 +790,13 @@ describe("/admin sections under construction", () => {
   // rather than merely unreachable: `sections.ts` states no stories for it, and
   // the route table builds the placeholder routes from exactly that field.
   it("no longer stands in for Events", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     expect(await screen.findByRole("heading", { level: 1, name: /Administration.*Events/ })).toBeVisible();
     expect(screen.queryByRole("heading", { name: /under construction/ })).not.toBeInTheDocument();
     const views = screen.getByRole("navigation", { name: "Events views" });
     expect(within(views).getByRole("link", { name: "Problems" })).toHaveAttribute("aria-current", "page");
-    expect(within(views).getByRole("link", { name: "Outbox" })).toHaveAttribute("href", "/admin/events/outbox");
+    expect(within(views).getByRole("link", { name: "Outbox" })).toHaveAttribute("href", "/events/outbox");
   });
 
   // The section body is replaced under a keyboard that stayed in the rail, and
@@ -835,7 +807,7 @@ describe("/admin sections under construction", () => {
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     const headingFocus = () => focus.mock.calls.filter((_, index) => (focus.mock.contexts[index] as Element).localName === "h1");
     try {
-      renderAdmin("/admin/data/auth/users");
+      renderAdmin("/data/auth/users");
       const rail = await screen.findByRole("navigation", { name: "Administration" });
 
       const audit = within(rail).getByRole("link", { name: "Audit" });
@@ -864,7 +836,7 @@ describe("/admin sections under construction", () => {
  * marked sensitive, in any state — including the moment between one table and
  * the next.
  */
-describe("/admin console", () => {
+describe("the Data section", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -935,7 +907,7 @@ describe("/admin console", () => {
   // `--fg` weight in the table and pale on the card — the same `null` in two
   // colours one click apart.
   it("marks an absent value in the table so it is drawn as the card draws it", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     const row = (await screen.findByRole("cell", { name: "u1" })).closest("tr")!;
     const cells = within(row).getAllByRole("cell");
 
@@ -948,16 +920,6 @@ describe("/admin console", () => {
     for (const withheld of within(row).getAllByText("hidden")) {
       expect(withheld.closest("td")).not.toHaveClass("admin-cell-null");
     }
-  });
-
-  // Not the only way out — the rail has "Back to projects" at its foot — but it
-  // is the one every reader tries first, and the top of the page had nothing
-  // clickable on it at all.
-  it("goes back to the projects from the logo", async () => {
-    renderAdmin();
-
-    const home = await screen.findByRole("link", { name: "Taska — all projects" });
-    expect(home).toHaveAttribute("href", "/projects");
   });
 
   // The mirror of the fail-closed test below. `sensitive` is optional in the
@@ -985,7 +947,7 @@ describe("/admin console", () => {
       ],
     };
     serveCatalog(allSecret);
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/marks every column/i);
   });
@@ -1041,9 +1003,9 @@ describe("/admin console", () => {
     renderAdmin();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be reached|would not serve/i);
-    // The area still frames itself and still offers the way out.
+    // The area still frames itself, and the bar still offers the way out.
     expect(screen.getByRole("heading", { level: 1, name: /Administration.*Data/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Back to projects" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Taska" })).toBeVisible();
   });
 });
 
@@ -1052,7 +1014,7 @@ describe("/admin console", () => {
  * restructure: an admin's link to a table has to open the same rows for the
  * next admin and survive a reload.
  */
-describe("/admin console selection in the URL", () => {
+describe("the Data section's selection in the URL", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -1066,7 +1028,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("opens the table, page and filter a copied link names", async () => {
-    renderAdmin("/admin/data/admin/legacy_codes?page=2&sort=id&order=desc&filter=action:contains:TABLE");
+    renderAdmin("/data/admin/legacy_codes?page=2&sort=id&order=desc&filter=action:contains:TABLE");
 
     expect(await screen.findByRole("heading", { name: "admin.legacy_codes" })).toBeVisible();
     // Not just on screen: the query the server was asked carries all of it.
@@ -1088,7 +1050,7 @@ describe("/admin console selection in the URL", () => {
   // order, and filtering on it turns the table into a match oracle for the
   // value the console just refused to print.
   it("refuses a sort the address asks for on a column the catalog hides", async () => {
-    renderAdmin("/admin/data/auth/users?sort=password_hash&order=desc");
+    renderAdmin("/data/auth/users?sort=password_hash&order=desc");
 
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
     expect(lastRowsQuery()?.sort).toBeUndefined();
@@ -1096,7 +1058,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("refuses a filter the address asks for on a column the catalog hides", async () => {
-    renderAdmin("/admin/data/auth/users?filter=password_hash:contains:mock3");
+    renderAdmin("/data/auth/users?filter=password_hash:contains:mock3");
 
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
     expect(lastRowsQuery()?.filters).toBeUndefined();
@@ -1111,13 +1073,13 @@ describe("/admin console selection in the URL", () => {
   // named from the wrong meta. A cold mount cannot catch it: the placeholder
   // has to be warm, so this test opens one table first.
   it("opens a deep link to another table's real page instead of bouncing back", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
 
     // The link the reader was sent carries a page that exists in the table it
     // names, and nothing about the table they happened to be on.
     fireEvent.change(screen.getByLabelText("jump target"), {
-      target: { value: "/admin/data/admin/legacy_codes?page=2" },
+      target: { value: "/data/admin/legacy_codes?page=2" },
     });
     fireEvent.click(screen.getByRole("button", { name: "jump" }));
 
@@ -1125,12 +1087,12 @@ describe("/admin console selection in the URL", () => {
     // The address is left exactly as it was pasted — page 2 exists in this
     // table — and the request went to that table's second page, not back to
     // the single-page table the reader was on.
-    expect(screen.getByTestId("location").textContent).toBe("/admin/data/admin/legacy_codes?page=2");
+    expect(screen.getByTestId("location").textContent).toBe("/data/admin/legacy_codes?page=2");
     expect(lastRowsQuery()).toMatchObject({ service: "admin", table: "legacy_codes", page: 2 });
   });
 
   it("says so when the rows fail after another table has already loaded", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
 
     // `placeholderData` keeps the loaded rows, so this is the state where the
@@ -1149,7 +1111,7 @@ describe("/admin console selection in the URL", () => {
   // <Navigate> on every render and a blank plane that never errors, so nothing
   // reports it.
   it("still draws the console when the server says the table has no pages", async () => {
-    renderAdmin("/admin/data/issue/empty_table");
+    renderAdmin("/data/issue/empty_table");
 
     expect(await screen.findByRole("heading", { name: "issue.empty_table" })).toBeVisible();
     expect(screen.getByRole("link", { name: "users" })).toBeVisible();
@@ -1159,7 +1121,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("lands on the last page when the address names one past the end", async () => {
-    renderAdmin("/admin/data/admin/legacy_codes?page=999");
+    renderAdmin("/data/admin/legacy_codes?page=999");
 
     expect(await screen.findByRole("heading", { name: "admin.legacy_codes" })).toBeVisible();
     // The rows are the last page's, and the pager is still there to move with —
@@ -1168,22 +1130,22 @@ describe("/admin console selection in the URL", () => {
     // answer (asked for page 999, served as page 2) already draws "a3", and the
     // redirect and its read land a commit or more later.
     expect(await screen.findByRole("cell", { name: "a3" })).toBeVisible();
-    await waitFor(() => expect(currentLocation()).toBe("/admin/data/admin/legacy_codes?page=2"));
+    await waitFor(() => expect(currentLocation()).toBe("/data/admin/legacy_codes?page=2"));
     await waitFor(() => expect(lastRowsQuery()?.page).toBe(2));
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
   });
 
   it("writes the chosen table into the address, without the previous table's query", async () => {
-    renderAdmin("/admin/data/auth/users?page=3&filter=email:contains:anna");
+    renderAdmin("/data/auth/users?page=3&filter=email:contains:anna");
     expect(await screen.findByRole("heading", { name: "auth.users" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("link", { name: "legacy_codes" }));
 
-    expect(currentLocation()).toBe("/admin/data/admin/legacy_codes");
+    expect(currentLocation()).toBe("/data/admin/legacy_codes");
   });
 
   it("writes an applied filter into the address", async () => {
-    renderAdmin("/admin/data/admin/legacy_codes");
+    renderAdmin("/data/admin/legacy_codes");
     expect(await screen.findByRole("cell", { name: "a1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1192,18 +1154,18 @@ describe("/admin console selection in the URL", () => {
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "TABLE_READ" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    expect(currentLocation()).toBe("/admin/data/admin/legacy_codes?filter=action%3Acontains%3ATABLE_READ");
+    expect(currentLocation()).toBe("/data/admin/legacy_codes?filter=action%3Acontains%3ATABLE_READ");
   });
 
   // Removing the filter unmounts the cross that was clicked; without the
   // hand-off the keyboard would be dropped on <body> (§7).
   it("keeps the keyboard on the filter control after the filter is removed", async () => {
-    renderAdmin("/admin/data/admin/legacy_codes?filter=action:contains:TABLE_READ");
+    renderAdmin("/data/admin/legacy_codes?filter=action:contains:TABLE_READ");
     const remove = await screen.findByRole("button", { name: "Remove filter on action" });
 
     fireEvent.click(remove);
 
-    expect(currentLocation()).toBe("/admin/data/admin/legacy_codes");
+    expect(currentLocation()).toBe("/data/admin/legacy_codes");
     expect(screen.getByRole("button", { name: "Filter" })).toHaveFocus();
   });
 
@@ -1211,7 +1173,7 @@ describe("/admin console selection in the URL", () => {
   // 400, so an operator offered on the wrong column is not a bad suggestion —
   // it is a request that cannot succeed, and the reader cannot tell why.
   it("offers the operators the column's type allows, and no others", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1244,7 +1206,7 @@ describe("/admin console selection in the URL", () => {
   // A dropdown holding one option is a control that cannot change anything, and
   // uuid, inet and boolean columns all have exactly one legal operator.
   it("states the match instead of offering a select when only one operator is legal", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1268,7 +1230,7 @@ describe("/admin console selection in the URL", () => {
   // A stranded operator leaves the select showing a blank — its option is gone
   // — and applies a filter the gateway refuses.
   it("resets an operator the newly chosen column cannot take", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1304,7 +1266,7 @@ describe("/admin console selection in the URL", () => {
   // passes at UTC and is three hours wrong in Moscow, which is exactly how it
   // shipped.
   it("sends the digits that were typed, as UTC and without milliseconds", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1326,7 +1288,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("shows the same digits on the chip and back in the picker", async () => {
-    renderAdmin("/admin/data/auth/users?filter=created_at:from:2026-09-10T08:00:00Z");
+    renderAdmin("/data/auth/users?filter=created_at:from:2026-09-10T08:00:00Z");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     // One filter, one spelling: the chip says what the wire says.
@@ -1347,7 +1309,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("keeps a text filter's plain field", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1372,7 +1334,7 @@ describe("/admin console selection in the URL", () => {
   // avoiding, and it is what makes the rejected-request screen reachable from
   // the ordinary form (§5.8).
   it("gives a numeric column a numeric field", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1390,7 +1352,7 @@ describe("/admin console selection in the URL", () => {
   });
 
   it("gives a boolean column a true/false choice rather than a text field", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1413,7 +1375,7 @@ describe("/admin console selection in the URL", () => {
   // empty value from the request — so the chip claimed a filter that had never
   // been sent, over a table nothing had narrowed.
   it("applies nothing and shows no chip when the value is left blank", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -1422,21 +1384,21 @@ describe("/admin console selection in the URL", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
-    expect(currentLocation()).toBe("/admin/data/auth/users");
+    expect(currentLocation()).toBe("/data/auth/users");
     expect(lastRowsQuery()?.filters).toBeUndefined();
     // And the empty-result copy does not blame a filter that was never applied.
     expect(screen.queryByText("No rows match this filter.")).toBeNull();
   });
 
   it("drops an applied filter when its value is cleared", async () => {
-    renderAdmin("/admin/data/auth/users?filter=email:contains:anna");
+    renderAdmin("/data/auth/users?filter=email:contains:anna");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: /email contains anna/ }));
     fireEvent.change(screen.getByLabelText("Value"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
 
-    expect(currentLocation()).toBe("/admin/data/auth/users");
+    expect(currentLocation()).toBe("/data/auth/users");
     expect(screen.queryByRole("button", { name: /Remove filter/ })).toBeNull();
   });
 });
@@ -1447,7 +1409,7 @@ describe("/admin console selection in the URL", () => {
  * UUID, so a table keyed by a code has no addressable rows at all and must not
  * offer a link that is certain to be refused.
  */
-describe("/admin console, opening one row", () => {
+describe("the Data section, opening one row", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -1462,14 +1424,14 @@ describe("/admin console, opening one row", () => {
   });
 
   it("links a row when the catalog says the key is a uuid", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
-    expect(screen.getByRole("link", { name: "Open row u1" })).toHaveAttribute("href", "/admin/data/auth/users/u1");
+    expect(screen.getByRole("link", { name: "Open row u1" })).toHaveAttribute("href", "/data/auth/users/u1");
   });
 
   it("does not link a row the gateway could not address", async () => {
-    renderAdmin("/admin/data/admin/legacy_codes");
+    renderAdmin("/data/admin/legacy_codes");
     expect(await screen.findByRole("cell", { name: "a1" })).toBeVisible();
 
     // Not styled-as-disabled, not a link that 400s: no link at all.
@@ -1477,12 +1439,12 @@ describe("/admin console, opening one row", () => {
   });
 
   it("carries the table's page and filter into the row address and back out again", async () => {
-    renderAdmin("/admin/data/auth/users?filter=email:contains:anna");
+    renderAdmin("/data/auth/users?filter=email:contains:anna");
     expect(await screen.findByRole("cell", { name: "u1" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("link", { name: "Open row u1" }));
 
-    expect(currentLocation()).toBe("/admin/data/auth/users/u1?filter=email%3Acontains%3Aanna");
+    expect(currentLocation()).toBe("/data/auth/users/u1?filter=email%3Acontains%3Aanna");
     // Back from a row read on page 7 of a filtered table has to be page 7 of
     // that filter, not the top of an unfiltered one.
     //
@@ -1493,11 +1455,11 @@ describe("/admin console, opening one row", () => {
     expect(back).toHaveTextContent("auth.users");
     expect(screen.queryByRole("link", { name: "auth.users" })).toBeNull();
     fireEvent.click(back);
-    expect(currentLocation()).toBe("/admin/data/auth/users?filter=email%3Acontains%3Aanna");
+    expect(currentLocation()).toBe("/data/auth/users?filter=email%3Acontains%3Aanna");
   });
 
   it("shows the row's fields, in full, with the section around it intact", async () => {
-    renderAdmin("/admin/data/auth/users/u1");
+    renderAdmin("/data/auth/users/u1");
 
     expect(await screen.findByRole("heading", { level: 2, name: "auth.users" })).toBeVisible();
     // Label and value as a pair, and the value is not shortened.
@@ -1516,7 +1478,7 @@ describe("/admin console, opening one row", () => {
   });
 
   it("never prints a sensitive column on the card either", async () => {
-    renderAdmin("/admin/data/auth/users/u1");
+    renderAdmin("/data/auth/users/u1");
 
     // The column is named — the card must not misrepresent the row's shape —
     // and only its value is withheld.
@@ -1529,22 +1491,22 @@ describe("/admin console, opening one row", () => {
   // table open while a row is read. Routing in-app anyway took them away, and
   // the link in the last cell is a real link that already does all of it.
   it("leaves a modified click to the browser instead of navigating in-app", async () => {
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
     const cell = await screen.findByRole("cell", { name: "anna@example.com" });
 
     for (const modifier of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) {
       fireEvent.click(cell, { [modifier]: true });
-      expect(currentLocation()).toBe("/admin/data/auth/users");
+      expect(currentLocation()).toBe("/data/auth/users");
     }
 
     // A plain click still opens the row: this is about the modifier, not about
     // taking the row's own click away.
     fireEvent.click(cell);
-    expect(currentLocation()).toBe("/admin/data/auth/users/u1");
+    expect(currentLocation()).toBe("/data/auth/users/u1");
   });
 
   it("says the row is missing rather than answering with the not-found screen", async () => {
-    renderAdmin("/admin/data/auth/users/nobody");
+    renderAdmin("/data/auth/users/nobody");
 
     // §4.18 is for an address that does not exist. This one does — the section,
     // the service and the table are all real — and only the row is absent.
@@ -1557,7 +1519,7 @@ describe("/admin console, opening one row", () => {
 
   it("tells a server fault on the row apart from a missing row", async () => {
     failRow(Object.assign(new Error("Internal error"), { status: 500, requestId: "c85c0694" }));
-    renderAdmin("/admin/data/auth/users/u1");
+    renderAdmin("/data/auth/users/u1");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/fault on the server/i);
@@ -1574,7 +1536,7 @@ describe("/admin console, opening one row", () => {
  * sensitive" is indistinguishable on screen from a genuinely harmless table —
  * so it must fail closed rather than guess.
  */
-describe("/admin console, when the catalog and the rows disagree", () => {
+describe("the Data section, when the catalog and the rows disagree", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -1595,9 +1557,9 @@ describe("/admin console, when the catalog and the rows disagree", () => {
     // The whole point: the secret is not on screen, and no table is either.
     expect(document.body.textContent).not.toContain(SECRET);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    // The area still frames itself and still offers the way out.
+    // The area still frames itself, and the bar still offers the way out.
     expect(screen.getByRole("heading", { level: 1, name: /Administration.*Data/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Back to projects" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Taska" })).toBeVisible();
   });
 });
 
@@ -1608,7 +1570,7 @@ describe("/admin console, when the catalog and the rows disagree", () => {
  * server fault "could not be reached" sends the one reader who can act looking
  * at their own network.
  */
-describe("/admin console error copy", () => {
+describe("the Data section's error copy", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -1672,7 +1634,7 @@ describe("/admin console error copy", () => {
         requestId: "8f21ab0c",
       }),
     );
-    renderAdmin("/admin/data/auth/users");
+    renderAdmin("/data/auth/users");
 
     const alert = await screen.findByRole("alert");
     expect(alert).not.toHaveTextContent(/could not be reached/i);
@@ -1689,7 +1651,7 @@ describe("/admin console error copy", () => {
   // parse with.
   it("says the same for the mock's own rejection, which carries no status", async () => {
     failRow(Object.assign(new Error("Row id AUD-1 is not a UUID"), { code: "INVALID_ARGUMENT" }));
-    renderAdmin("/admin/data/auth/users/AUD-1");
+    renderAdmin("/data/auth/users/AUD-1");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/would not accept this request/i);
@@ -1711,7 +1673,7 @@ describe("/admin console error copy", () => {
  * endpoint: a zero next to a non-zero, a `status` this build has never heard of,
  * and the deployed gateway's own way of saying it does not serve this yet.
  */
-describe("/admin/events problems", () => {
+describe("the Events section's problems", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -1723,7 +1685,7 @@ describe("/admin/events problems", () => {
   });
 
   it("draws the counts per service, with zero told apart from a count", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     const matrix = await screen.findByRole("table", { name: "Problem counts by service" });
     // The categories are columns and the services are rows, so a service is a
@@ -1745,14 +1707,14 @@ describe("/admin/events problems", () => {
   // matrix sorts by service key itself. A presentation sort, and pointedly not
   // one the events list gets: there the order *is* the endpoint's semantics.
   it("puts the matrix rows in a fixed order the response does not promise", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     const matrix = await screen.findByRole("table", { name: "Problem counts by service" });
     expect(within(matrix).getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual(["auth", "issue"]);
   });
 
   it("says the list was cut short, without calling it an error", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     expect(await screen.findByText(/Showing the oldest 2 events/)).toBeVisible();
     // A statement about this response, not a failure: an alert here would send
@@ -1761,7 +1723,7 @@ describe("/admin/events problems", () => {
   });
 
   it("renders a status it has never seen without a category and without falling over", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     const list = await screen.findByRole("table", { name: "Problematic events, oldest first" });
     // The raw value survives in its own column …
@@ -1777,7 +1739,7 @@ describe("/admin/events problems", () => {
   // column of its own would restate the category in more words. It rides on the
   // category cell instead (§5.8).
   it("carries the server's reason on the category cell, in title and in the accessible name", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     const list = await screen.findByRole("table", { name: "Problematic events, oldest first" });
     // The visible word is still the derived category; the sentence is only in
@@ -1805,7 +1767,7 @@ describe("/admin/events problems", () => {
    */
   it("treats a rejection from the summary as a rejection, with nothing carved out of it", async () => {
     failSummary(Object.assign(new Error("Unknown service: outbox"), { code: "INVALID_ARGUMENT", status: 400 }));
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/would not accept this request/i);
     expect(screen.queryByText(/does not serve the problems summary yet/)).not.toBeInTheDocument();
@@ -1834,7 +1796,7 @@ describe("admin events, retrying an event", () => {
   });
 
   const openDialog = async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
     const button = await screen.findByRole("button", { name: "Retry event e1" });
     fireEvent.click(button);
     return button;
@@ -1846,7 +1808,7 @@ describe("admin events, retrying an event", () => {
    * than no control (TAS-173, DESIGN.md §5.8).
    */
   it("offers a retry on the failed event and nothing on the one it cannot read", async () => {
-    renderAdmin("/admin/events");
+    renderAdmin("/events");
 
     expect(await screen.findByRole("button", { name: "Retry event e1" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry event e2" })).not.toBeInTheDocument();

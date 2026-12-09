@@ -303,7 +303,7 @@ test("says which event was retried, so a second identical-looking retry is annou
  * PR #195 (TAS-200) the summary says so per row — `retryable: false` — so the
  * section draws no Retry button for it instead of a button and a refusal. The
  * mock seeds one row in that gap on purpose. The refusal itself, for an event
- * that changed between the read and the press, is pinned in LegacyAdminScreen.test.
+ * that changed between the read and the press, is pinned in AdminConsole.test.tsx.
  */
 test("draws no Retry button on a stuck row the server says it would not retry yet", async ({ page }) => {
   await openEvents(page);

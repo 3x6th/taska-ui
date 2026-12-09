@@ -11,8 +11,7 @@ import { Database, Radio, ScrollText, Users, type LucideIcon } from "lucide-reac
  * never exist in the navigation without a route or the other way round.
  *
  * Paths are Taska Admin's (TAS-526), from its own root: `/data`, not
- * `/admin/data`. The product's legacy shell prefixes them with `/admin`
- * (`withRoot`) until TAS-526's second PR removes it.
+ * `/admin/data`.
  */
 export interface AdminSection {
   id: string;
@@ -66,14 +65,9 @@ export const adminSections: AdminSection[] = [
   { id: "audit", label: "Audit", path: "/audit", icon: ScrollText, stories: [], readOnly: true },
 ];
 
-/** The sections with every path under `root` — `"/admin"` for the product's legacy shell. */
-export function withRoot(root: string, sections: readonly AdminSection[] = adminSections): AdminSection[] {
-  return sections.map((section) => ({ ...section, path: `${root}${section.path}` }));
-}
-
 /**
- * The section a path belongs to, or `undefined` for the area's own root (and,
- * in Taska Admin, for an address that is no section at all).
+ * The section a path belongs to, or `undefined` for the area's own root and
+ * for an address that is no section at all.
  */
 export function sectionForPath(
   pathname: string,
