@@ -406,16 +406,17 @@ The entry as it stood:
 - **Observed 2026-08-18**, on backend `7fb303b53ba6`, with two real tokens:
   `GET /users/me` answers `"globalRole": "GLOBAL_ADMIN"` for `admin` and
   `"globalRole": "USER"` for `defaultUser`. The field is present, spelled as the
-  enum spells it, and both live values have now been seen — so the Administration
-  entry appears for one account and not the other from the wire's own answer
-  rather than from a default. `UNSPECIFIED` has still never arrived.
+  enum spells it, and both live values have now been seen — so what the role
+  decides — since TAS-526, Taska Admin's gate and the Members dialog's «Taska Admin › Users»
+  link — follows the wire's own answer rather than a default. `UNSPECIFIED` has still never arrived.
 - **Compensation:** `RestTaskaApi.getCurrentUser` normalises a missing field,
   `UNSPECIFIED`, and any unrecognised value to `undefined`, and the UI reads
   that as "no role stated". Confirmed against the gateway's own `AuthMapper`,
   where `UNSPECIFIED` is the sink for the proto zero value — so this is a
   faithful reading, not a guess.
 - **User-visible effect while the deployment lags:** the Role row is simply
-  absent, and — from TAS-152 — the Administration entry is absent with it. A
+  absent, and — from TAS-152 — the Members dialog names "a global admin" instead of linking Taska
+  Admin › Users, and Taska Admin refuses the account. A
   real `GLOBAL_ADMIN` on an older gateway sees the app exactly as a plain user
   does, with nothing anywhere saying why.
 - **The part that matters:** "the server said UNSPECIFIED" and "this gateway is
@@ -424,8 +425,8 @@ The entry as it stood:
   decides whether a menu entry exists. Hiding the entry is safe in the
   direction that counts: `/api/v1/readonly/*` is `GLOBAL_ADMIN`-only and
   enumerates `401`/`403`, so the server refuses regardless of what the menu
-  shows. The `/admin` screen must therefore still render a real 403 rather
-  than treat it as unreachable.
+  shows. Taska Admin's sections must therefore still render a real 403
+  rather than treat it as unreachable.
 - **What is still owed here:** nothing on the gateway's side — TAS-147 is Done
   at contract level and the runtime was observed on 2026-08-18. The normaliser
   in `RestTaskaApi.getCurrentUser` stays until `UNSPECIFIED` is either seen on
@@ -2476,8 +2477,8 @@ Everything below is the entry as it stood, in the past tense.
   - Refusals read from Problem (`code`, `requestId`, `reasons`) and from the legacy envelope's `details.reason`.
     Removal: ask A6 on TAS-316.
   - GLOBAL_ADMIN: either sign-in answer (200 `MfaChallenge`, 403 `MFA_REQUIRED`) ends in a "not in this version"
-    note; the admin console is not in the product's companies build — since TAS-526 it is Taska Admin, a classic
-    session whatever the flag (see «TAS-526»); platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
+    note. Since TAS-526 the product has no admin console in either build: the console is Taska Admin, a classic
+    session whatever the flag (see «TAS-526»), and the product's `/admin` only forwards there. Platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
     then the frontend in [TAS-521](https://jira.ozero.dev/browse/TAS-521).
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
@@ -2864,8 +2865,9 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-526: Taska Admin signs in on the classic session only
 
-- **Endpoints:** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and every `/api/v1/readonly/*` and
-  `/api/v1/admin/*` route the console calls (all in `openapi.yml` at `270ac16d`, unchanged at develop `4f9fec13`).
+- **Endpoints:** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `GET /api/v1/users/me`, and every
+  `/api/v1/readonly/*` and `/api/v1/admin/*` route the console calls (all in `openapi.yml` at the vendored `55021b13`;
+  none changed at develop `4f9fec13`, which adds only `/tenants/{tenantId}/invitations`).
 - **Contract:** the B2B blueprint (`docs/contract/b2b/contracts.md` §2–3) has the old `/auth/login` delegate to
   `/auth/web-sessions` or refuse, and gives a GLOBAL_ADMIN a session only after an emailed code (`ADMIN_EMAIL_MFA`).
 - **Observed** (api-contract-guard, develop `4f9fec13`, stand probed 2026-12-09 without a token — rid
@@ -2873,15 +2875,22 @@ Everything below is the entry as it stood, in the past tense.
   `/readonly` and `/admin` accept. `POST /auth/web-sessions` and the MFA routes exist only in backend PR #362 (TAS-328).
   Read in code, not probed: with `taska.rpc.context.enabled=true` a classic token gets 401 on every protected route; with
   #362 and `TASKA_B2B_SESSIONS_ENABLED=true`, a GLOBAL_ADMIN's classic login, refresh and validation get 403
-  `PERMISSION_DENIED`, `details.code` `MFA_REQUIRED`.
+  `PERMISSION_DENIED`, `details.code` `MFA_REQUIRED`. Probed by the owner on 2026-12-09 with a real GLOBAL_ADMIN signed
+  in to Taska Admin on the stand: 200 from `GET /users/me`, `GET /readonly/catalog`, a `GET /readonly/{service}/{table}`
+  read, `GET /readonly/auth/users`, `GET /readonly/outbox/problematic-summary` and `GET /readonly/audit-entries` (request
+  ids not kept). No `/admin/*` write was probed.
 - **The UI instead:** `src/admin/adminApi.ts` is a classic `RestTaskaApi` (`tenancy: false`) on `taska.admin.accessToken` /
   `taska.admin.refreshToken`, whatever `VITE_TASKA_TENANTS` says. It works exactly as long as the stand accepts a classic
   GLOBAL_ADMIN session, and synthesises nothing. After TAS-561 with #362 deployed, the sign-in form prints the 403 and its
   request id and stores nothing; without #362, sign-in answers 200 and the first read ends in «Your session expired».
-  **Compensation: none.** Not a regression: the product's companies build has no console at all (see «TAS-500»).
+  **Compensation: none.** Not a regression: since TAS-526's second PR the product has no console in either build (the
+  companies build never had one, see «TAS-500»). Its old `/admin[/…]` addresses only replace the page with the same route
+  in Taska Admin, query kept, outside the product's session guard and with no request (`src/screens/OpenTaskaAdminScreen.tsx`).
+  The product's one remaining way in is the Members dialog's «Taska Admin › Users» link, shown only when `GET /users/me`
+  states `GLOBAL_ADMIN`.
 - **Removal:** TAS-328 (PR #362) deployed, then the frontend half in [TAS-510](https://jira.ozero.dev/browse/TAS-510), built in
   Taska Admin: `POST /auth/web-sessions`, the emailed-code verify and resend, `/auth/web-sessions/refresh`. Order: TAS-561 must
-  not turn on trusted mode before #362's refusal is live.
+  not turn on trusted mode before #362's refusal is live. PR #362 still open on 2026-12-09.
 
 ### TAS-528: the project's issue counter ships ahead of the gateway; permanent project deletion waits for TAS-459
 
