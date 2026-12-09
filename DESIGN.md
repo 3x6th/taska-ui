@@ -4227,7 +4227,7 @@ center`, `/invite` прокручивается на 148. Заголовок и 
 ### 4.45 Токены и подключения вне компании (TAS-509)
 
 Решение art-director 2026-11-20, сведённое с api-contract-guard (B3, API-DIVERGENCE «TAS-509»). Только
-сборка B2B. **Зачем.** Отзыв токена и отключение приложения остаются доступны и без открытой компании:
+сборка B2B. **Зачем.** Отзыв токена и отключение приложения без компании остаются доступны и без открытой компании (строку компании сервер отзывает только из сессии этой компании — §4.56 S11, аск NEW-1 в TAS-563):
 потеря членства закрывает компанию (§4.35), Settings живут только под `/c/:companyId`, и читатель, у
 которого не осталось ни одной открытой компании, иначе не увидел бы и не отозвал бы токены и подключения
 потерянной (на сервере они живут до TAS-323). Оба списка и оба `DELETE` принимают сессию аккаунта.
@@ -4257,8 +4257,8 @@ B1). Settings внутри компании не повторяют: там де
 так перечисляют все токены и подключения.
 
 **Анатомия.** `h1.auth-title` «Tokens and apps» 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access
-tokens and connected apps in every company. You can revoke and disconnect them here; to create a token,
-open a company.» Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
+tokens and connected apps in every company. You can revoke tokens here. To create a token or to disconnect
+an app from a company, open the company.» (§4.56 S11(c), TAS-562) Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
 `h2` «Access tokens» — 14 под лидом, `h2` «Connected apps» — 22 под первой секцией; строки — 4 под своим
 `h2`. Счёт у `h2` — только когда список прочитан и не пуст. Строки — компоненты §5.9 без изменений, на `--surface`: имя, строка компании, мета, даты; Revoke и
 Disconnect 32 (44 при ≤820); полоса §4.22; `ErrorNote`; скрытый status секции; вопросы и отключение на
@@ -4404,13 +4404,13 @@ Revoke 56.8×44 у края колонки текста, кольцо §7 вну
 
 **Две позиции отказа.** Заметка наверху области содержимого (409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` / `INVALID_STATE` на любой команде, 202 `FAILED`, 503 `POLICY_NOT_CONFIGURED` при отправке кода) — `ErrorNote` с `tabIndex=-1`, фокус, не живая (её говорит фокус); строка детали — по отказу (§5.6): заголовок сервера и id у 409 `INVALID_STATE` и у 503 при отправке кода; только id у 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` и у 503 при удалении; у 202 `FAILED` — «{failureCode} · operation {id}» без id запроса; шаг кода уходит, проверка перечитывается под заметкой (скелетон только в области содержимого) и приходит в исход чтения; снова «можно» — нужен новый код. Отказ под рядом (всё прочее) — `ErrorNote` через 8 под рядом, `live="alert"`, перемонтируется на каждое нажатие; при отказе удаления `scrollIntoView({block:"nearest"})`, `scroll-margin-block:8px`.
 
-**Отказы отправки кода.** 400 — нарушения (§5.6); 429 — ожидание; неизвестный исход — нет статуса, 408 или 5xx, кроме 503 `POLICY_NOT_CONFIGURED` (шлюз отдаёт дедлайн команды удаления как 504, TAS-461; прежде — 503 `DEPENDENCY_UNAVAILABLE`, A160), — «The server could not be reached, so the code may or may not have been sent. Send it again to make sure.» со словами сервера и id, если ответ был, тот же ключ; 401 — путь команд аккаунта TAS-527; 503 `POLICY_NOT_CONFIGURED` — заметка наверху «The code was not sent.» над фразой «не готово», только Cancel; 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` — заметка наверху «No code was sent: something changed since Taska checked your companies.»; 409 `INVALID_STATE` — заметка наверху «The code was not sent.»; прочее (и `IDEMPOTENCY_CONFLICT`, затем новый ключ) — «The code was not sent.» + слова + id; 201 не того `purpose` или не сужается — «Taska's answer couldn't be read, so no code it may have sent can be used here. Send code again to get a new one.» без слов и id, шаг остаётся, следующее нажатие — новый ключ.
+**Отказы отправки кода.** 400 — нарушения (§5.6); 429 — ожидание; неизвестный исход — нет статуса, 408 или 5xx, кроме 503 `POLICY_NOT_CONFIGURED` (шлюз отдаёт дедлайн команды удаления как 504, TAS-461; прежде — 503 `DEPENDENCY_UNAVAILABLE`, A160), — «The server could not be reached, so the code may or may not have been sent. Send it again to make sure.» со словами сервера и id, если ответ был, тот же ключ; 401 — путь команд аккаунта TAS-527; 503 `POLICY_NOT_CONFIGURED` — §4.56 S6 (заметка с каналом и перечитывание); 409 `ACCOUNT_DELETING` — §4.56 S5; 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` — заметка наверху «No code was sent: something changed since Taska checked your companies.»; 409 `INVALID_STATE` — заметка наверху «The code was not sent.»; прочее (и `IDEMPOTENCY_CONFLICT`, затем новый ключ) — «The code was not sent.» + слова + id; 201 не того `purpose` или не сужается — «Taska's answer couldn't be read, so no code it may have sent can be used here. Send code again to get a new one.» без слов и id, шаг остаётся, следующее нажатие — новый ключ.
 
 **Шаг кода** (201) — последствия остаются, меняется только область действий: `p.settings-account-sent` по `codeSentText` (§4.42), поле Code по правилам §4.42 (38, `inputmode=numeric`, `one-time-code`, `tabular-nums`, пробелы и дефисы снимаются), подсказка «Didn't get it? Check your spam folder, or start over to send a new code.» (код в Telegram — §4.55 R11) **Подтверждение — чекбокс**, не набранное слово (код из почты уже осознанное действие; набранное имя blueprint просит только для удаления компании): `label` во всю ширину, `display:flex; gap:8; align-items:flex-start`, `min-height:28` (≤820 — 44, цель — вся строка), нативный чекбокс 14, `accent-color:var(--accent)` (роль «активное», §4.29), `margin:2px 0 0`; текст 12.5/400 `--fg`, lh 1.45: «I understand that my account will be deleted, I'll leave every company I belong to, and this can't be undone.» Снят при каждом входе в шаг, не запоминается; `confirmed: true` уходит только с отметкой. Ряд: «Delete account» — рецепт ответа §4.22 на secondary compact (`.member-confirm-accept`: текст `--fg`, рамка `color-mix(in oklab, var(--danger) 45%, transparent)`, hover — рамка `--danger` и заливка 10%), **никогда primary, заливка или текст `--danger`** · secondary «Start over» · secondary «Cancel». Нажатие (и Enter в Code): пустой код — ничего не уходит, фокус в Code, «Enter the code.» в слоте подсказки; затем без отметки — ничего не уходит, фокус на чекбокс, `aria-invalid`, строка 11.5 `--fg-2` «Tick this box to delete your account.» (`aria-describedby`); кнопка заранее не выключается. Start over — в «можно» без перечитывания, новый ключ, фокус на Send code.
 
 **В полёте удаления.** Code `readOnly`; чекбокс инертен (управляемый, его изменения и Space глушатся; не затемнён, в порядке Tab — прецедент §4.28); все три кнопки — рецепт «в полёте» с прежними подписями; `Esc` ничего; другие триггеры `aria-disabled`. После 202 панель остаётся в полёте до перехода, без промежуточного кадра (прецедент `/reset-password`).
 
-**Отказы удаления.** 400 на `code` — «That code isn’t right.» под рядом (§4.55 R3), Code помечено и выделено, если Enter был из Code; чекбокс остаётся отмеченным. 422 `CONFIRMATION_EXPIRED` / 404 — блок мёртвого кода (`tabIndex=-1`, фокус, не живой, id отказа сохраняется): «This code can't be used any more. Start over to get a new one.», ряд Start over · Cancel; Code и чекбокс уходят. 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` — заметка наверху «Your account was not deleted: something changed since Taska checked your companies.» 409 `INVALID_STATE` — заметка наверху «Taska didn't accept this request.» (может значить, что удаление уже идёт, A155, — никогда «not deleted»). 503 `POLICY_NOT_CONFIGURED` — «Your account was not deleted. Taska can't delete accounts yet.» + id вместо фразы «не готово», затем только Cancel. 429 — ожидание. Неизвестный исход — нет статуса, 408 или 5xx, кроме 503 `POLICY_NOT_CONFIGURED` (дедлайн может прийти после приёма команды, A160), — «The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.» со словами сервера и id, если ответ был; шаг кода остаётся, следующее нажатие — тот же ключ и тело (правка кода — новое намерение, новый ключ); никогда «not deleted» и никогда «didn't accept». 202 с `state: FAILED` — заметка наверху «Your account was not deleted.» со строкой «{failureCode} · operation {id}» (§4.38), без выхода, затем перечитывание. Прочее на первом нажатии (403, в том числе не веб-сессия; прочие 4xx; `IDEMPOTENCY_CONFLICT` — следующее нажатие с новым ключом; 422 `CONFIRMATION_REQUIRED` и прочие 422 — шаг остаётся; коды вне словаря) — «Your account was not deleted.» + слова + id под рядом. После неизвестного ответа определённы только 400, 404, 409, 422 и 503 `POLICY_NOT_CONFIGURED`; 403, 408, 429 и 5xx оставляют исход неизвестным (429 — только ожидание). 401 на чтении и на отправке кода — путь сессии §5.1 с `proof`, как TAS-527. 401 на первом нажатии удаления (до него не было неизвестного ответа, эпоха не сдвинулась) — отказ на аутентификации, путь команд аккаунта: отказ обновления — выход во всех вкладках с «Your session expired. Sign in to continue.»; 401 после удачного обновления или без ответа обновления — «Your account was not deleted.» + слова + id. После неизвестного ответа любой 401 — «не подтверждено», ниже.
+**Отказы удаления.** 400 на `code` — «That code isn’t right.» под рядом (§4.55 R3), Code помечено и выделено, если Enter был из Code; чекбокс остаётся отмеченным. 422 `CONFIRMATION_EXPIRED` / 404 — блок мёртвого кода (`tabIndex=-1`, фокус, не живой, id отказа сохраняется): «This code can't be used any more. Start over to get a new one.», ряд Start over · Cancel; Code и чекбокс уходят. 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` — заметка наверху «Your account was not deleted: something changed since Taska checked your companies.» 409 `INVALID_STATE` — заметка наверху «Taska didn't accept this request.» (может значить, что удаление уже идёт, A155, — никогда «not deleted»). 503 `POLICY_NOT_CONFIGURED` — §4.56 S6 («Your account was not deleted.» + id, затем перечитывание); 409 `ACCOUNT_DELETING` — удаление принято, §4.56 S5. 429 — ожидание. Неизвестный исход — нет статуса, 408 или 5xx, кроме 503 `POLICY_NOT_CONFIGURED` (дедлайн может прийти после приёма команды, A160), — «The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.» со словами сервера и id, если ответ был; шаг кода остаётся, следующее нажатие — тот же ключ и тело (правка кода — новое намерение, новый ключ); никогда «not deleted» и никогда «didn't accept». 202 с `state: FAILED` — заметка наверху «Your account was not deleted.» со строкой «{failureCode} · operation {id}» (§4.38), без выхода, затем перечитывание. Прочее на первом нажатии (403, в том числе не веб-сессия; прочие 4xx; `IDEMPOTENCY_CONFLICT` — следующее нажатие с новым ключом; 422 `CONFIRMATION_REQUIRED` и прочие 422 — шаг остаётся; коды вне словаря) — «Your account was not deleted.» + слова + id под рядом. После неизвестного ответа определённы только 400, 404, 409, 422 и 503 `POLICY_NOT_CONFIGURED`; 403, 408, 429 и 5xx оставляют исход неизвестным (429 — только ожидание). 401 на чтении и на отправке кода — путь сессии §5.1 с `proof`, как TAS-527. 401 на первом нажатии удаления (до него не было неизвестного ответа, эпоха не сдвинулась) — отказ на аутентификации, путь команд аккаунта: отказ обновления — выход во всех вкладках с «Your session expired. Sign in to continue.»; 401 после удачного обновления или без ответа обновления — «Your account was not deleted.» + слова + id. После неизвестного ответа любой 401 — «не подтверждено», ниже.
 
 **После 202** (`PENDING`, `RUNNING`, `SUCCEEDED`, `MANUAL_REVIEW`, состояние вне словаря и 202, который не сужается). Локальный выход — намеренный путь: ни «Your session expired», ни кадра `/login` в этой вкладке. Порядок: сначала замена адреса на `/account-deleted`, затем локальный выход из эффекта монтирования страницы (охрана внутри компании не видит вкладку без сессии); операция — в модульном хранилище в памяти (не в состоянии роутера: оно переживает перезагрузку), держится, пока страница на экране, и отпускается при уходе — «назад» на неё ведёт на `/login`. Пока удаление открыто или исход держится, `RequireSession` ничего не рисует вместо перехода на `/login`. Страница — публичный маршрут вне префикса, `AuthShellFrame` без табов: `h1.auth-title` «Your account is being deleted» (`tabIndex=-1`, фокус); `.auth-text` 13/400 `--fg` «You're signed out. Taska is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.»; при `MANUAL_REVIEW` после него — «Taska needs to check this deletion first, which can take a while.»; три строки данных (выше) 12.5/400 `--fg-2`, lh 1.55, gap 6; «Reference {operation.id}» — моно 11/400 `--fg-2`, `overflow-wrap:anywhere`, выделяется (у 202, который не сужается, строки нет и ничего вместо неё); ghost `.auth-ghost` «Back to sign in» → `/login`. Время не рисуется. Слова — «началось», никогда «удалён» (A153). Перезагрузка или прямой вход без операции в памяти — замена на `/login` без заметки. **«Назад» со страницы** ведёт туда, что было до страницы, на которой нажали удаление (из Settings — страница компании до Settings › Account; из второй двери — `/companies`); вкладка уже вышла: охрана сначала ничего не рисует, пока исход держится, а когда страница его отпускает, состояние удаления (подписка, `useSyncExternalStore`) перерисовывает охрану в замену на `/login` — форма входа без заметки, никогда пустая карточка или пустая страница. Истечение сессии, пришедшее, пока удаление в полёте, держится и, если отправка кончилась без исхода (202 `FAILED`, отказ, ничего не ушло), отдаётся обычному пути истечения — `/login` с «Your session expired. Sign in to continue.» Другие вкладки уходят на `/login` существующим каналом сессии с его заметкой «Your session expired. Sign in to continue.» — своей заметки об удалении нет (нужен сигнал с данными; BACKLOG).
 
@@ -4740,7 +4740,7 @@ TAS-531.
 **Ключи и версии.** Добавление, правка и удаление комментария и записи учёта времени несут `Idempotency-Key` — один
 на намерение (`intentKey`): повтор после ответа без статуса и повтор после 401 — тот же ключ и то же тело, правка
 текста — новый. Правка и удаление комментария несут `If-Match` с прочитанной версией комментария (только целое ≥ 1).
-У записи учёта времени версии на проводе нет — `If-Match` не уходит. Читателю это не видно.
+С develop `55021b13` у записи учёта времени есть `version`: правка и удаление несут `If-Match` так же (до TAS-562 версии на проводе не было), отказы — §4.56 S9. Читателю это не видно.
 
 **Комментарий изменён в другом месте** (409, `ABORTED`; не `isConflict`: тот ловит и архив, и ограничения
 компании). Правка: «Your edit to this comment was not saved: the comment was changed elsewhere after you opened
@@ -4750,8 +4750,8 @@ it. Your text is still in the box — save again to replace the latest version.�
 deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version.» Обе — там же и
 тем же рецептом, что прочие отказы комментария.
 
-**Дата записи учёта времени.** Отказ сервера `INVALID_WORK_DATE` (сервер разрешает до «сегодня + maxFutureDays»,
-значение только на сервере) — в слоте подсказки поля даты, `aria-invalid`, фокус в поле: «Taska didn’t accept
+**Дата записи учёта времени.** Отказ сервера `INVALID_WORK_DATE` (сервер разрешает до «сегодня + maxFutureDays»;
+с `55021b13` значение приходит в странице и `max` не двигает — §4.56 S10) — в слоте подсказки поля даты, `aria-invalid`, фокус в поле: «Taska didn’t accept
 this date. Choose an earlier day.»; общей заметки нет. Правило клиента (будущие даты нельзя) остаётся — оно
 строже.
 
@@ -4764,8 +4764,8 @@ this date. Choose an earlier day.»; общей заметки нет. Прав�
 «Choose the file again to retry.» без срока. Срок не выдумывается (classic даёт 900, native ≤ 300).
 
 **Отказ по ограничениям компании на любой записи** (§4.35). Гейтвей на старых маршрутах отвечает старым
-конвертом: создание задачи сверх лимита — 400 `FAILED_PRECONDITION` с `details.code` `QUOTA_EXCEEDED` (§4.40 —
-фраза формы) или `READ_ONLY` + `OVER_QUOTA`; прочие записи — 403 `PERMISSION_DENIED` с `details.code` `READ_ONLY`.
+конвертом: создание задачи сверх лимита — с `55021b13` Problem 422 `QUOTA_EXCEEDED` (§4.40 —
+фраза формы) или 403 `READ_ONLY` + `OVER_QUOTA` (прежде 400 `FAILED_PRECONDITION`); прочие записи — 403 `PERMISSION_DENIED` с `details.code` `READ_ONLY`.
 Клиент читает код из `code`, затем из `details.code`, затем из `details.reason`, и каждая запись, которая
 говорит отказ словами (правка, переход, комментарий, учёт времени, метки, связи, наблюдатели, вложения), говорит
 фразу причины §4.35 вместо слов сервера, если причина известна.
@@ -4783,7 +4783,7 @@ TAS-550): «Photo uploads are turned off for now, so your photo was not changed.
 
 **A. Смена почты (дополняет §4.42).**
 
-*Send a new code* (R1). Своя строка под подсказкой Code — тот же элемент, что «Forgot your current password?» шага 1:
+*Send a new code* (R1; состояния и подсказки — §4.56 S1, TAS-562). Своя строка под подсказкой Code — тот же элемент, что «Forgot your current password?» шага 1:
 `<button type="button">` «Send a new code», рецепт `.admin-note-link` (11.5/400 `--fg-2`, подчёркивание offset 2, hover
 `--accent`, кольцо §7) в коробке `.settings-account-forgot` (`inline-flex`, `min-height:28`, `width:fit-content`, сброс
 `background:none; border:0; padding:0; font:inherit`); ≤820 — `::before{inset:-8px -4px}` (44) и `margin-bottom:4px`, чтобы
@@ -4830,7 +4830,7 @@ New email — значение выделено; пароль остаётся, 
 over» · Cancel; Start over отсюда — шаг 1 с адресом, фокус в New email с выделенным значением (не в Current password), поле
 заранее не помечено.
 
-*Свои слова для нарушений* (R3). Шлюз кладёт в `violations[].message` всегда буквальное «Invalid value»; формы учётных
+*Свои слова для нарушений* (R3; таблица по полю и коду — §4.56 S2, TAS-562). До `55021b13` шлюз клал в `violations[].message` всегда буквальное «Invalid value»; формы учётных
 данных и удаления печатают своё по `violations[].field` (общая карта `accountText.ts`), а не слова сервера:
 
 | `field` | Фраза |
@@ -4850,7 +4850,7 @@ over» · Cancel; Start over отсюда — шаг 1 с адресом, фок
 описательный, §4.42). `ErrorNote` (`live="alert"`) под рядом: «Your email was not changed. As a Taska administrator, your
 email can be changed only by Taska’s operators.» + id, без слов; форма как была, ничего не помечено.
 
-*Аккаунт без пароля* (R5), `passwordSet === false`. Строка Email рисует «Change email», вторая строка «Set a password first…»
+*Аккаунт без пароля* (R5; триггер с `55021b13` — 403 `REAUTHENTICATION_REQUIRED`, §4.56 S3), `passwordSet === false`. Строка Email рисует «Change email», вторая строка «Set a password first…»
 снята (решение владельца TAS-555: свежий вход через провайдера, ≤5 минут). Шаг 1: первым в стопке `p` 12.5/400 `--fg-2`,
 lh 1.5 «Your account has no password, so you can change your email only within 5 minutes of signing in.»; New email (его
 `aria-describedby` включает этот абзац); ни Current password, ни ссылки Forgot; ряд «Send code» · Cancel; фокус при
@@ -4889,7 +4889,7 @@ you own.» (вместо «Transfer each one…»); строка 11.5 «Only a p
 | `resolutions` содержит | Вторая строка | Адрес |
 | --- | --- | --- |
 | `TRANSFER` | «Transfer ownership in Company › General.» | `/c/{id}/company/general` |
-| `CANCEL_CREATION` | «Cancel its creation — it hasn’t opened yet.» | `/c/{id}/projects` (карточка §4.37 с «Cancel creation»; для PROVISIONING сервер отмену отклонит — карточка скажет состояние, аск B7) |
+| `CANCEL_CREATION` | «Cancel its creation — it hasn’t opened yet.» | `/c/{id}/projects` (карточка §4.37 с «Cancel creation»; PROVISIONING сервер с `55021b13` его не предлагает — §4.56 S7) |
 | `WAIT_FOR_DELETION` | «It’s being deleted. Check again once it’s gone.» | нет |
 | `DELETE` | «It has to be deleted, and this version of Taska can’t delete companies yet.» | нет |
 | пусто или только незнакомые | второй строки нет | ссылка-имя на `/c/{id}/company/general` |
@@ -4905,8 +4905,7 @@ admin of each one in its Company › Members.»; ссылки прямо на `/
 *Канал кода* (R10). Два канала в `channels` — `fieldset.token-access`, легенда «Send the code to» 11.5/550 `--fg-2`; строки
 `.token-access-option`: нативное радио по рецепту §4.45 (13×13), `accent-color:var(--accent)` (роль «активное», §4.36 — действия панели остаются
 без акцента), заголовок «Email» / «Telegram» 12.5/600 `--fg`; у Email — маска описанием 11.5/400 `--fg-2`, `overflow-wrap:anywhere`; у
-Telegram описания нет: `maskedDestination` для TELEGRAM сервер отдаёт русским литералом «Telegram (привязан)» и он не
-печатается нигде — ни в выборе, ни в «We sent a code…» (там «We sent a code to your Telegram.»; guard 3.4, аск B4);
+Telegram описания нет: маски для TELEGRAM сервер не отдаёт (§4.56 S8) — ни в выборе, ни в «We sent a code…» (там «We sent a code to your Telegram.»);
 Email первым и выбран; ≤820 строки `min-height:44` (§4.40). Tab: группа — одна остановка (стрелки переключают) → Send code →
 Cancel; в полёте Send code радио `aria-disabled` без затемнения, обработчик отказывает щелчку и стрелкам (§4.51). Один
 канал — `p.deletion-lead` «We’ll send a code to {mask}.» / «We’ll send a code to your Telegram.» Ни одного — лид «Your
@@ -4919,20 +4918,175 @@ Send code (Telegram отвязан тем временем) — прежняя �
 code.»; `TELEGRAM` — «Didn’t get it? Start over to send a new code.» (в Telegram нет папки спама). Повтора у удаления нет;
 Start over и Send code раньше 60 с — прежняя строка 429 под рядом.
 
-*Дедлайн.* Команды удаления на дедлайне gRPC отвечают 504 (не 503 `DEPENDENCY_UNAVAILABLE`, A160) — по-прежнему «исход
+*Дедлайн.* (503 и `outcome` — §4.56 S6.) Команды удаления на дедлайне gRPC отвечают 504 (не 503 `DEPENDENCY_UNAVAILABLE`, A160) — по-прежнему «исход
 неизвестен»: любой 5xx, кроме 503 `POLICY_NOT_CONFIGURED`.
 
 *404 после неизвестного исхода* (api-contract-guard H1, release-reviewer H1a). Доказательство сервера связывает bearer, вызов
 и код, и на вызов, по которому уже идёт удаление, он отвечает 404 любому другому bearer или коду — тем же 404, что «вызова
 нет». Поэтому, пока на вызове C открыт неизвестный исход, любой 404 на C — с прежним кодом или другим, с закреплённым bearer
 или нет — это «couldn’t confirm» (§4.47), не блок мёртвого кода; проверка идёт раньше, чем «определённый отказ» снимает
-закрепление. Аск B9 (409 `ACCOUNT_DELETING`) уберёт правило.
+закрепление. Аск B9 отвечен частично (409 `ACCOUNT_DELETING`, §4.56 S5); правило остаётся.
 
 **Заменяет.** §4.42: «Своих фраз для неверного текущего пароля и занятого адреса нет (A98, A100)» → R2, R3; «Пароля нет» для
 строки Email → R5; подсказка шага 2 смены почты → R1. §4.47: «Код — только на почту (A152)», «Имена — из кэша списка
 компаний», «тело всегда `{channel: "EMAIL"}`», «We’ll send a code to {email}» из `["me"]` → R7, R10; «Transfer each one…» и
 «Only a paid company…» → R8; «Settings › General / Members» → R9; A160 «503» → 504. §5.6 «Нарушения сервера» — исключение R3.
 Константы — `src/screens/accountText.ts`.
+
+### 4.56 Ответы бэка develop `55021b13` (TAS-562)
+Решение art-director до сборки (S1–S11, `docs/ai/reviews/TAS-562/art-director-prebuild.md`), сведённое с pre-build
+api-contract-guard (BLK-1…BLK-8, N-1…N-3; `docs/ai/reviews/TAS-562/api-contract-guard-prebuild.md`, API-DIVERGENCE
+«TAS-559», «TAS-556»). Бэк ответил на аски TAS-558 и TAS-560: часть правил §4.54, §4.55, §4.45 и §5.9 стояла на
+посылках, которые больше не верны, — здесь то, что их заменяет. Всё, кроме S9 (комментарии и учёт времени, на classic
+инертно), — только сборка компаний. Новых токенов, движения и паттернов нет; рецепты — существующие.
+
+**S1. Send a new code (смена почты; заменяет таблицу §4.55 R1 и абзац «Повторы клиент не считает…»).** Подсказка —
+`p.auth-field-hint`, `aria-describedby` и Code, и кнопки; рецепт кнопки прежний.
+
+| Состояние | Когда | Подсказка | Send a new code |
+| --- | --- | --- | --- |
+| ожидание | 201 с целым ожиданием 1–60 и `resendsRemaining` не 0 | «You can send a new code in 0:42.» | `aria-disabled`, §4.1 «недоступна»; остаётся в Tab |
+| ожидание после раннего 429 | 429, у которого `details.reason` не `RESEND_LIMIT` | «Too many attempts. You can send a new code in 0:42.» (хвост «, or start over to get a new code» снят) | так же |
+| можно | ожидание вышло или не названо; повторы есть или счёт неизвестен | «Didn’t get it? Check your spam folder, or send a new code.» | доступна |
+| исчерпано | 429 с `details.reason` `RESEND_LIMIT`; **или** 201 с `resendsRemaining: 0` — сразу, его `retryAfterSeconds` не ждём | «No more new codes for this change. Start over to get a new one.» | `aria-disabled`, §4.1 «стойко недоступна»; в Tab; обработчик отказывает |
+| пустая отправка | — | «Enter the code.» | по состоянию |
+
+Счёт не показывается — только ноль, как «исчерпано». Скрытый постоянный `role="status"`: 201 с 0 — «We sent a new code to
+{mask}. It’s the last one for this change.» (без маски — «We sent a new code by email. It’s the last one for this change.»);
+429 `RESEND_LIMIT` — «No more new codes for this change. Start over to get a new one.», без `ErrorNote` и id. Фраза над Code
+после 201 — прежняя. Запасные 60 с (§4.31) — только для 429 без `RESEND_LIMIT` и без названного ожидания; `RESEND_LIMIT`
+проверяется первым и отсчёта не запускает. Фокус всегда остаётся на кнопке (поэтому «исчерпано» — `aria-disabled`, а не
+удалена). «Исчерпано» заканчивают Start over, блок мёртвого кода или занятого адреса, Cancel. `resendsRemaining` нет или вне
+0–3 — неизвестен.
+
+**S2. Слова нарушений — по полю и коду (заменяет таблицу §4.55 R3).** Пометка и порядок — R3 / §5.6; каждая клетка, кроме
+`REAUTH_REQUIRED`, помечает поле. «—» — берётся последняя колонка.
+
+| `field` | `MISMATCH` | `REQUIRED` | `FORMAT` | `INVALID_VALUE`, прочее, нет |
+| --- | --- | --- | --- | --- |
+| `newEmail` | — | «Enter the new email address.» | «Enter a valid email address.» | «Enter a valid email address.» |
+| `email` | — | «Enter your email.» | «Enter a valid email address.» | «Enter a valid email address.» |
+| `currentPassword` | «That password isn’t right.» | «Enter your current password.» | — | «That password isn’t right.» |
+| `newPassword` | — | «Enter a new password.» | «That password doesn’t meet the rule under New password.» | как `FORMAT` |
+| `code` | «That code isn’t right.» | «Enter the code.» | «That code isn’t right.» | «That code isn’t right.» |
+
+`REAUTH_REQUIRED` на любом поле, в любой форме: строка формы «Your sign-in changed while Taska was checking this. Sign out
+and sign in again, then try once more.» + id, без слов сервера; ничего не помечается (это про сессию, не про значение),
+пароль не очищается. Поле вне таблицы — правило R3: общая фраза формы + id.
+
+**S3. 403 `REAUTHENTICATION_REQUIRED` (заменяет триггер R5 «400 на `currentPassword`»).** Фраза R5 при любом `passwordSet`:
+«It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.» + id, без
+слов, ничего не помечено, форма как была, пароль не очищается; на start — под рядом, на повторе — в слоте отказа повтора,
+на подтверждении — под рядом; всегда `live="alert"`.
+
+**S4. Подтверждение смены почты без ответа, 408 или 5xx, включая 504 (N-1).** «The server could not be reached, so your
+email may or may not have changed. Press Change email again to make sure.» + id, если шлюз ответил, без слов. Шаг кода
+остаётся, Code хранит набранное и становится `readOnly` (без `cursor:progress`) до определённого ответа — прецедент диалога
+токена §5.9 (art-director NB1): иначе правка кода после приземлившегося 504 дала бы 404 и блок мёртвого кода при
+сменившемся адресе. Change email доступна, фокус где был; следующее нажатие — тот же ключ и тело (повтор ответит 204 —
+путь успеха).
+
+**S5. 409 `ACCOUNT_DELETING`.** На Delete account (первое нажатие или после потерянного ответа, любая дверь) — удаление
+принято: путь 202, который не сужается, — в полёте до перехода, затем `/account-deleted` без операции (h1 «Your account is
+being deleted», прежний auth-text, три строки о данных; ни «Reference …», ни строки MANUAL_REVIEW; фокус на h1;
+`lostDeletion` снимается). Новых слов нет. На Send code (и после Start over) — заметка наверху (§4.47: `tabIndex=-1`, фокус,
+не живая) «The code was not sent.» + id без слов; шаг кода уходит, под заметкой перечитываются предусловия — первый случай
+R6 «Your account is already being deleted.»; панель — только Cancel, страница — только «Back to companies». Заметка причину
+не повторяет. Правило «404 после неизвестного исхода» (§4.55) остаётся: B9 отвечен частично (другой код того же bearer и
+другая живая сессия аккаунта — 409), 404 непроверяемому bearer — по замыслу сервера.
+
+**S6. 503 `POLICY_NOT_CONFIGURED` для одного канала (`outcome` `NOT_APPLIED` или нет).** Send code — заметка наверху
+(фокус, не живая, id, без слов) с каналом нажатия: EMAIL — «The code was not sent: Taska can’t send codes by email yet.»;
+TELEGRAM — «The code was not sent: Taska can’t send codes to Telegram yet.» Затем одно перечитывание решает по R6: ничего не
+готово — `policyReady: false` и «не готово» §4.47 («Taska can’t delete accounts yet.»); иначе снова выбор канала. Отказавший
+канал остаётся в списке, пока его отдаёт сервер (аск NEW-2, TAS-563); выбор переходит на первый другой предложенный канал
+(новое намерение — новый ключ); если он единственный — лид одного канала, а заметка сверху объясняет повторный отказ;
+ничего не прячется и не выключается, клиент больше ничего не помнит. Tab: заметка → группа радио → Send code → Cancel.
+`notReady()` с обеих команд снят — решает чтение. 503 `POLICY_NOT_CONFIGURED` на Delete account — заметка наверху «Your
+account was not deleted.» + id, затем перечитывание (вместо «…Taska can’t delete accounts yet.»). `details.outcome` (N-2):
+`NOT_APPLIED` — определённый отказ; `UNKNOWN` — прежние фразы «may or may not»; нет поля — по коду, как раньше; прочий
+определённый 503 — «прочее» §4.47.
+
+**S7. R8 и PROVISIONING.** Сначала `resolutions` по таблице R8 (без изменений). Ни одного известного **и** `lifecycle ===
+"PROVISIONING"` — вторая строка «It’s still being set up. Check again once it’s ready.», без адреса, имя не подчёркнуто
+(рецепт `WAIT_FOR_DELETION`). Прочий `lifecycle` с пустыми или незнакомыми `resolutions` — прежний фолбэк (второй строки
+нет, имя ведёт в Company › General). Пометка R8 «для PROVISIONING сервер отмену отклонит» снята: сервер её больше не
+предлагает.
+
+**S8. R10 без литерала.** У Telegram нет описания, потому что сервер не отдаёт маску для TELEGRAM (develop `55021b13`);
+фразы называют канал: «We’ll send a code to your Telegram.», «We sent a code to your Telegram.» Маска TELEGRAM, если когда-то
+придёт, не печатается (нужно отдельное решение).
+
+**S9. Отказы комментариев и учёта времени** (classic и компании; на classic этих кодов нет — инертно). Совпадение — по
+`code`, затем `details.code`, никогда по словам; `message` сервера для этих кодов не печатается. Слот — постоянная вежливая
+область раздела (комментарии — `.error-note`, учёт времени — `.worklog-note`), id — под фразой вне области. Образец — фразы
+комментария §4.54.
+
+| | Правка | Удаление |
+| --- | --- | --- |
+| Комментарий 409 | §4.54 без изменений | §4.54 без изменений |
+| Комментарий 404 `RESOURCE_NOT_FOUND` | «Your edit was not saved: the comment was deleted elsewhere.» + id; список перечитан; строка и редактор уходят; фокус — h3 «Comments» | без фразы и id; строка уходит при перечитывании; фокус на h3 |
+| Комментарий 403 `RESOURCE_AUTHOR_REQUIRED` | «Your edit was not saved: only the comment’s author can change it.» + id; список перечитан; редактор открыт с текстом, только чтение: Save уходит, Cancel остаётся, `data-unsaved-text` сохранён (§5.7); фокус в редакторе, курсор в конце | «This comment was not deleted: only its author can delete it.» + id; список перечитан; фокус на h3 |
+| Учёт времени 409 `VERSION_CONFLICT` | «Your change to this work log entry was not saved: the entry was changed elsewhere after you opened it. Your change is still in the boxes — save again to replace the latest version.» + id; редактор снова открыт с набранным; список перечитан; следующее Save — с перечитанной `version`; фокус — Time spent, курсор в конце | «This work log entry was not deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version.» + id; строка возвращается; список перечитан; фокус на h3 «Work log» |
+| Учёт времени 404 | «Your change was not saved: the work log entry was deleted elsewhere.» + id; редактора нет; строка не возвращается; список перечитан; фокус — h3 | без фразы; строка остаётся ушедшей; список перечитан; фокус на h3 |
+| Учёт времени 403 автора | «Your change was not saved: only the entry’s author can change it.» + id; редактора нет; строка возвращается сохранённой; перечитываются контекст проекта и список (§5.7); фокус — Edit строки, если он ещё предложен после перечитывания, иначе h3 | «This work log entry was not deleted: only its author can delete it.» + id; строка возвращается; контекст и список перечитаны; фокус на h3 |
+
+404 неразвёрнутого маршрута (`isUndeployedRoute`) никогда не читается как «deleted elsewhere». `If-Match: "N"` на правке и
+удалении записи учёта времени — только для целой `version` ≥ 1; читателю не видно.
+
+**S10. Дата учёта времени (N-3).** Правило клиента — не позже местного «сегодня» (`max` поля даты); `maxFutureDays`
+страницы читается и `max` не двигает: запас сервера — не разрешение записывать работу, которой ещё не было.
+`INVALID_WORK_DATE` — по-прежнему в слоте поля (§4.54).
+
+**S11. Connected apps — сборка компаний (заменяет в §5.9 «Отключение» вопрос «every company» и его объём).**
+Кто получает Disconnect: строки без компании — везде; строки с компанией — только в Settings этой же компании (сравнение
+`row.tenantId` с id компании вкладки, без учёта регистра, по id, не по имени); на `/account` ни одна строка компании
+Disconnect не получает, даже если вкладка держит сессию компании (§4.45): какой сессией вкладка ходит, читатель не видит.
+Причина — сервер отзывает строку компании только из сессии этой компании (`openapi.yml`, аск NEW-1 в TAS-563).
+
+(a) Объёмы. `every` и его вопрос сняты.
+- `lone` (строка без компании, и ни одна строка приложения компанию не называет) — слова TAS-414; запрос
+  `DELETE /users/me/connected-apps/{appId}/without-tenant`; оптимистично уходят все строки приложения без компании.
+- `unbound` (строка без компании, а какая-то строка приложения называет компанию) — вопрос «Disconnect {App}’s connection
+  that names no company? Only that connection stops — its connections in companies stay.»; две и больше таких строк —
+  «Disconnect {App}’s connections that name no company? Only those stop — its connections in companies stay.»; доступное
+  имя «Disconnect {App}’s connection that names no company» (во множественном так же), без `aria-describedby`; status
+  «{App}’s connection that names no company was disconnected.» / «Could not confirm that {App}’s connection that names no
+  company was disconnected.» (мн.: «connections … were»); `ErrorNote` «The server could not confirm that {App}’s connection
+  that names no company was disconnected. Refresh the list to check.» + слова сервера + id, как сегодня; оптимистично уходят
+  только строки без компании. Запрос — тот же `…/without-tenant`.
+- `company` — слова прежние; предлагается только в Settings своей компании.
+- Личный раздел classic (`SettingsConnectedAppsSection`) не меняется: `DELETE` без `tenantId`, как TAS-414.
+
+(b) Строка, которую эта сессия закончить не может: последняя строка текстовой колонки рецептом `.token-meta` (11.5/400
+`--fg-2`, отступ 3, `overflow-wrap:anywhere`); колонка действия пуста; ссылка — строчная `.admin-note-link` без `::before`
+(прецедент «create an access token»).
+
+| Компания строки | Слова | Ссылка |
+| --- | --- | --- |
+| названа, в Settings другой компании | «To disconnect it, switch to {Company}.» | «switch to {Company}» |
+| названа, на `/account` | «To disconnect it, open {Company}.» | «open {Company}» |
+| компания, которую не открыть | «It can be disconnected only from inside its company, which you can’t open.» | нет |
+| имя не загрузилось | «It can be disconnected only from inside its company.» | нет |
+
+Ссылки — на `/c/{id}/settings/connected-apps` (переключает компанию вкладки, §5.1; закрытая компания — §4.35 / §4.37). Tab —
+строка за строкой; у строки одна остановка (Disconnect или ссылка), у строки без ссылки — ни одной. На `/account`: Revoke… →
+остановки строк → All companies → тема.
+
+(c) Лид `/account` (§4.45): «Your access tokens and connected apps in every company. You can revoke tokens here. To create a
+token or to disconnect an app from a company, open the company.»
+
+(d) Фокус после Disconnect — первая оставшаяся строка после нажатой, **у которой есть остановка** (Disconnect или ссылка);
+иначе последняя такая до неё; иначе лид в Settings или `h2` раздела на `/account`.
+
+**Заменяет.** §4.54: «У записи учёта времени версии на проводе нет — `If-Match` не уходит» → S9; «значение только на
+сервере» → S10; создание задачи сверх лимита — теперь Problem 422 `QUOTA_EXCEEDED` / 403 `READ_ONLY` (слова те же). §4.55:
+R1 таблица и «Повторы клиент не считает…» → S1; R3 таблица → S2; триггер R5 → S3; пометка R8 о PROVISIONING → S7; литерал
+R10 → S8; «503 … кроме `POLICY_NOT_CONFIGURED`» и `notReady` → S6; «Аск B9 уберёт правило» → S5. §4.47: 503
+`POLICY_NOT_CONFIGURED` на отправке кода и удалении → S6; 409 `INVALID_STATE` «может значить, что удаление уже идёт» → S5
+(`ACCOUNT_DELETING`). §4.45: лид и «Зачем» → S11(c). §5.9 «Отключение»: вопрос «every company», его доступное имя, status и
+`ErrorNote`, фокус → S11.
+
 
 ## 5. Patterns
 
@@ -6617,7 +6771,7 @@ instead.», где «create an access token» — ссылка роутера н
 «Access: …» / даты. Лид: «Each app you connect works only in the company you chose for it, with the access
 you gave it.»
 
-Отключение (TAS-556, develop `51aeb232`, K6 закрыт: гейтвей принимает компанию строки в `DELETE` как
+Отключение — **с develop `55021b13` (TAS-562) вопрос «every company» и его объём сняты, кто получает Disconnect и слова — §4.56 S11**; ниже — прежний текст для строк компании (TAS-556, develop `51aeb232`, K6 закрыт: гейтвей принимает компанию строки в `DELETE` как
 `?tenantId=`). Строка с `tenantId` отключается **только в своей компании**: запрос с её `tenantId`,
 остальные строки приложения остаются. Строка без компании может уйти только без `tenantId`, а такой
 запрос снимает приложение во всех компаниях (BA6, TAS-558) — поэтому её вопрос называет «every company».
