@@ -2,6 +2,12 @@
 
 interface ImportMetaEnv {
   /**
+   * The product's base path, as Pages serves it (`/` by default). Read in the
+   * browser only by Taska Admin's entry, for its links into the product
+   * (TAS-526, src/admin/basePaths.ts); the builds read it at config time.
+   */
+  readonly VITE_BASE_PATH?: string;
+  /**
    * The Taska MCP server's address, for the connect snippets in Settings →
    * Access tokens (TAS-412). Build-time and public — it is printed on the page.
    * Unset or empty: the page says the MCP server is not available yet.

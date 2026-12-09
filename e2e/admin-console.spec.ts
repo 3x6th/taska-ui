@@ -30,6 +30,9 @@ test("walks the catalog from a service down to a table's rows", async ({ page })
 test("a copied link opens the same table, page and filter", async ({ page }) => {
   await openConsole(page);
 
+  // Away first: under the hash router an address that differs only after `#`
+  // is a jump within the page, and the point is a fresh load of a pasted link.
+  await page.goto("about:blank");
   await page.goto(adminUrl("/data/auth/users?filter=email:contains:anna@"));
 
   await expect(page.getByRole("heading", { name: "auth.users" })).toBeVisible();

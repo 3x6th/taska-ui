@@ -29,10 +29,13 @@ const HASH_BASE = "/";
 // server and keeps proving the flag-off build the stand runs.
 const B2B_PORT = PORT + 2;
 // A fourth server three ports up, Taska Admin (TAS-526): its own dev server
-// (`vite.admin.config.ts`) at its own base, `/admin/`, routed by the hash. Only
-// the console's specs address it (`e2e/adminApp.ts`). It gets the first server's
-// environment and the companies flag on top, which the admin build pins off —
-// so every console spec also proves that the pin wins.
+// (`vite.admin.config.ts`) at its own base, `/admin/` under the first server's
+// `/`, routed by the hash. Only the console's specs address it
+// (`e2e/adminApp.ts`). It gets the first server's environment and the
+// companies flag on top. The console reads neither that flag nor the router
+// mode — it is classic by construction (`src/admin/adminApi.ts`) — and its
+// build pins both as a guard; the flag on here is where a shared module that
+// started reading it would show.
 const ADMIN_PORT = PORT + 3;
 
 // Every variable the suite depends on is pinned rather than inherited from the

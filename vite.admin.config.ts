@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { adminBase } from "./src/admin/basePaths";
 import { apiProxy, assertApiMode, worktreeWatchIgnore } from "./vite.config";
 
 /*
@@ -34,16 +35,14 @@ function adminPublicFiles(): Plugin {
   };
 }
 
-function withTrailingSlash(value: string) {
-  return value.endsWith("/") ? value : `${value}/`;
-}
-
 export default defineConfig(({ mode }) => {
   // The product's `.env` files and variables, read from the repository root
   // rather than from this build's root (`admin/`).
   const env = loadEnv(mode, repoRoot, "");
   assertApiMode(env.VITE_TASKA_API_MODE);
-  const base = withTrailingSlash(env.VITE_ADMIN_BASE_PATH || "/admin/");
+  // Under the product's base, where `dist/admin/` lands on Pages — or
+  // `VITE_ADMIN_BASE_PATH` when set (src/admin/basePaths.ts).
+  const base = adminBase(env);
 
   return {
     root: `${repoRoot}admin`,
@@ -59,11 +58,15 @@ export default defineConfig(({ mode }) => {
     // in dev (where a relative `../src` would be joined to the base and leave
     // it) and in the build alike.
     resolve: { alias: [{ find: /^\/src\//, replacement: `${repoRoot}src/` }] },
-    // Pinned whatever the environment says. The console is a platform tool,
-    // not a company's, so the companies build never applies to it; and a
-    // static host serves one `index.html` per directory, so only the hash
-    // reaches every console address. A `define` on `import.meta.env.*` wins
-    // over the env in both dev and build.
+    // A guard, not a switch. Nothing the console's entry reaches reads either
+    // flag today: it is classic by construction (its own client,
+    // `adminApi.ts`) and mounts the hash router itself (`main.tsx`). The
+    // defines are for a shared module that may one day read one of them —
+    // the companies build never applies to a platform tool, and only the hash
+    // reaches every address on a static host. A `define` on
+    // `import.meta.env.*` wins over the env in both dev and build; the e2e
+    // server runs with the companies flag on, which is where a module that
+    // started reading it would show.
     define: {
       "import.meta.env.VITE_TASKA_TENANTS": JSON.stringify("false"),
       "import.meta.env.VITE_ROUTER_MODE": JSON.stringify("hash"),
