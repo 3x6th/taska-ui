@@ -364,7 +364,7 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
   unchanged.
 - **`userWriteFailure` now serves two sections and is named for one**
   (`frontend-builder`, 2026-09-08, TAS-194). The outbox retry dialog imports it
-  from `src/screens/admin/users.ts` rather than copying it, which is right — its
+  from `src/admin/users.ts` rather than copying it, which is right — its
   ordering reasoning (`isConflict` before the 4xx arm, because
   `FAILED_PRECONDITION` arrives on a 400) is the exact subtlety the retry's most
   common refusal depends on, and two copies would be two chances to drift. But

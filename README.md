@@ -19,12 +19,20 @@ npm install
 npm run dev
 ```
 
+Taska Admin, the platform console (TAS-526), is a second app in the same repository with its own dev server, on port 5174 at `/admin/`:
+
+```bash
+npm run dev:admin
+```
+
 Build and typecheck:
 
 ```bash
 npm run typecheck
 npm run build
 ```
+
+`npm run build` builds the product into `dist/` and then Taska Admin into `dist/admin/`, which Pages serves at `/admin/`. `VITE_ADMIN_BASE_PATH` moves the console's base (default `/admin/`); it must match where `dist/admin/` is served.
 
 ## API Mode
 

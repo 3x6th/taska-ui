@@ -483,7 +483,7 @@ The entry as it stood:
   has read a payload since the deploy. Probe one `issue.outbox_events` row
   before closing this — as confirmation, not as an open question.
 - **The UI instead:** prints it verbatim, never repaired. The card's jsonb
-  rule (`src/screens/admin/columns.ts`) is parse-as-JSON → pretty-print,
+  rule (`src/admin/columns.ts`) is parse-as-JSON → pretty-print,
   anything else → verbatim, so the broken format stays *visible* by design —
   TAS-167's own instruction is to escalate, not to strip the java prefix
   client-side. The mock deliberately seeds one such payload
@@ -980,7 +980,7 @@ Same rule as above: "Closed by" is settled, the rest is live.
   #172 closed unmerged and was replaced by #197, which **merged as `398285c`
   (head `3eafb22`) and deployed on 2026-10-19**; in the snapshot since TAS-265
   (the `pr-172` extract is deleted). TAS-251 built the Audit section
-  (`src/screens/admin/AdminAuditSection.tsx`) on `listAuditEntries` against
+  (`src/admin/AdminAuditSection.tsx`) on `listAuditEntries` against
   the #172 extract; the live section rendered the 21 real entries the same
   evening without a change.
 - **Probed 2026-10-19:** with a `GLOBAL_ADMIN` token, 200 with an `id` on every
@@ -1114,7 +1114,7 @@ Same rule as above: "Closed by" is settled, the rest is live.
   from `details.retryAfterSeconds`, and only when that is 1–6 digits, so the details never say
   less than the header. `ApiError` carries no response header but the request id; the client
   reads `details.retryAfterSeconds` (a string) through `retryAfterSeconds()`
-  (`src/screens/admin/users.ts`) and says "Try again in a minute." when it does not parse.
+  (`src/admin/users.ts`) and says "Try again in a minute." when it does not parse.
   **Compensation: none.** The candidate ask is withdrawn; stating `details.retryAfterSeconds` on
   every 429 in the yml is part of [TAS-444](https://jira.ozero.dev/browse/TAS-444) (A1).
 - **Two sentences for a short query.** The edge refuses a raw query under 3
@@ -4997,7 +4997,7 @@ kept below as it stood.
   value, or that a property the catalog names may be **absent from the row
   object entirely**, which is what `HIDE` does. A reader with only the contract
   would conclude that every declared column is present on every row.
-- **Compensation:** `isWithheld` in `src/screens/admin/columns.ts` recovers the
+- **Compensation:** `isWithheld` in `src/admin/columns.ts` recovers the
   treatment from the value that arrived, because that is the only place the
   distinction survives: a missing key is `HIDE`, `"***"` is `MASK_FULL`, and
   anything else on a flagged column is a partial mask and is printed. The rule
@@ -5074,7 +5074,7 @@ kept below as it stood.
   `MASK_PARTIAL` is a value, and drawing a lock over `n****a@mail.ru` threw away
   the entire reason the backend was asked for a partial mask, so it is printed
   and the lock moves to the column header. `isWithheld` in
-  `src/screens/admin/columns.ts` is where the three are told apart.
+  `src/admin/columns.ts` is where the three are told apart.
 - **The defence in depth is now explicit, and it is the reason that function is
   not a one-liner.** A sensitive value is printed only if it carries evidence of
   having been masked — a `*`. A sensitive column that arrives in clear is
@@ -6414,7 +6414,7 @@ and come back `retryable: false`; that is now the server's own statement, not
 a gap the client infers across. A row inside that gap was not read on the
 stand, so its `false` is read in code, not probed. Nothing in `src` comes out:
 TAS-263 had already deleted the client's re-derivation,
-`canRetryOutboxEvent` (`src/screens/admin/events.ts`) reads the server's flag,
+`canRetryOutboxEvent` (`src/admin/events.ts`) reads the server's flag,
 and the mock still seeds a `PROCESSING` row inside the gap so the missing
 button stays reachable.
 
@@ -6469,7 +6469,7 @@ The entry as it stood:
   refused it, reading the service instead.
 - **The UI instead, since TAS-263:** offers Retry only on a row whose
   `retryable` is `true` and whose `serviceKey` is inside the path enum
-  (`canRetryOutboxEvent`, `src/screens/admin/events.ts`). The status is not
+  (`canRetryOutboxEvent`, `src/admin/events.ts`). The status is not
   consulted. The note on a `PROCESSING` row is gone, because the list no
   longer offers a row the server would refuse when it was read. A refusal now
   means the event changed since the read; the dialog says so, prints the
@@ -6734,7 +6734,7 @@ The entry itself, in the past tense:
   — backend PR #147 is open (it merged 2026-09-14 and deployed; TAS-224 removed
   the attachment caller, and `UserProfileMenu` and `EditProjectModal` are the
   callers left) — which is why TAS-190 moved the predicate out of
-  `src/screens/admin/users.ts` in the first place. Every other failure keeps the
+  `src/admin/users.ts` in the first place. Every other failure keeps the
   section's ordinary taxonomy.
 - **The response timestamp is `changedAt`, and this entry has now been wrong
   about it twice.** The first revision said the backend leaves the field unset,
@@ -6778,7 +6778,7 @@ The entry itself, in the past tense:
   plus the mock; the sentence is gone, the mock stays, and `RestTaskaApi` spoke
   the final shape before the deployment rather than after it.
 - **The uppercase status comparison is safe, and the contract is a trap about
-  it.** `actionFor` and `StatusPill` (`src/screens/admin/users.ts`) compare the
+  it.** `actionFor` and `StatusPill` (`src/admin/users.ts`) compare the
   raw table value against `ACTIVE` / `INVITED` / `BLOCKED` exactly, with no case
   folding. The vendored contract's own filter example writes the value
   lowercase — `?status.equals=active`, `docs/contract/openapi.yml:1733` — which
