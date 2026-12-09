@@ -1721,10 +1721,13 @@ export class WebSessionClient {
     } catch (error) {
       if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
       // While an unknown outcome is open on this challenge, a 404 on it is no
-      // dead code: the server answers one to any bearer or code but those of a
-      // press that already started the deletion (DESIGN §4.55 «404 после
-      // неизвестного исхода», api-contract-guard H1). Read before a 404 counts
-      // as definite and lets the bearer go.
+      // dead code: past the 24 hours, or to a bearer it cannot verify, the
+      // server answers a press that already started the deletion with a 404
+      // (DESIGN §4.55 «404 после неизвестного исхода», api-contract-guard H1;
+      // develop `55021b13` answers the same account with another code or
+      // another live session 409 `ACCOUNT_DELETING`, which is definite and is
+      // the deletion accepted, §4.56 S5). Read before a 404 counts as
+      // definite and lets the bearer go.
       if (
         apiErrorFacts(error).status === 404 &&
         lost !== null &&

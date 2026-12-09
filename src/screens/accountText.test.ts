@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import {
   CODE_NOT_RIGHT_TEXT,
+  OWNED_PROVISIONING_TEXT,
+  RESEND_EXHAUSTED_TEXT,
   RESEND_UNREADABLE_TEXT,
+  SIGN_IN_CHANGED_TEXT,
   VIOLATION_SENTENCES,
   answered,
   backLabel,
@@ -10,11 +13,14 @@ import {
   codeResentText,
   codeSentText,
   companiesCountText,
+  deletionChannelNotReadyText,
   deletionCodeTargetText,
   isDeadCode,
   isDeadLink,
   isEmailInUse,
   isOperatorRequired,
+  isReauthenticationRequired,
+  isResendLimit,
   isWholeCode,
   normalizeCode,
   ownedResolution,
@@ -24,6 +30,7 @@ import {
   tooManyWaitSeconds,
   violatedFields,
   violationLines,
+  violationSentence,
 } from "./accountText";
 
 /*
@@ -70,14 +77,48 @@ describe("the violations' lines (B6; DESIGN.md §4.55 R3)", () => {
     expect([...violatedFields(error, FIELDS)]).toEqual(["currentPassword"]);
   });
 
-  it("the map: one sentence per field, the sentence naming it — no «Label:» prefix", () => {
-    expect(VIOLATION_SENTENCES).toEqual({
-      newEmail: "Enter a valid email address.",
-      email: "Enter a valid email address.",
-      currentPassword: "That password isn’t right.",
-      newPassword: "That password doesn’t meet the rule under New password.",
-      code: "That code isn’t right.",
+  it("the map (§4.56 S2): one sentence per field and code, the sentence naming it — no «Label:» prefix; a code it lacks takes the field's last column", () => {
+    const table = Object.fromEntries(
+      ["newEmail", "email", "currentPassword", "newPassword", "code"].map((field) => [
+        field,
+        ["MISMATCH", "REQUIRED", "FORMAT", "INVALID_VALUE", "SOMETHING_NEW"].map((code) => violationSentence(field, code)),
+      ]),
+    );
+    expect(table).toEqual({
+      newEmail: ["Enter a valid email address.", "Enter the new email address.", "Enter a valid email address.", "Enter a valid email address.", "Enter a valid email address."],
+      email: ["Enter a valid email address.", "Enter your email.", "Enter a valid email address.", "Enter a valid email address.", "Enter a valid email address."],
+      currentPassword: ["That password isn’t right.", "Enter your current password.", "That password isn’t right.", "That password isn’t right.", "That password isn’t right."],
+      newPassword: [
+        "That password doesn’t meet the rule under New password.",
+        "Enter a new password.",
+        "That password doesn’t meet the rule under New password.",
+        "That password doesn’t meet the rule under New password.",
+        "That password doesn’t meet the rule under New password.",
+      ],
+      code: ["That code isn’t right.", "Enter the code.", "That code isn’t right.", "That code isn’t right.", "That code isn’t right."],
     });
+    expect(violationSentence("token", "REQUIRED")).toBeNull();
+    // Not an inherited name: only the table's own fields.
+    expect(violationSentence("toString", "REQUIRED")).toBeNull();
+  });
+
+  it("REAUTH_REQUIRED on any field is one line of the form's, unmarked, after the fields' and before the general one (§4.56 S2)", () => {
+    const error = problem(400, "VALIDATION_FAILED", [
+      { field: "body", code: "X", message: "m" },
+      { field: "currentPassword", code: "REAUTH_REQUIRED", message: "Sign in again to continue" },
+      { field: "newEmail", code: "REQUIRED", message: "This field is required" },
+    ]);
+    const fields = [
+      { name: "newEmail", label: "New email" },
+      { name: "currentPassword", label: "Current password" },
+    ];
+    expect(violationLines(error, fields)).toEqual([
+      { field: "newEmail", text: "Enter the new email address." },
+      { field: null, text: SIGN_IN_CHANGED_TEXT },
+      { field: null, text: null },
+    ]);
+    expect([...violatedFields(error, fields)]).toEqual(["newEmail"]);
+    expect(SIGN_IN_CHANGED_TEXT).toBe("Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.");
   });
 
   it("several: in the form's order, one line per field; any field outside the form or the map is one general line, unmarked, last", () => {
@@ -115,7 +156,7 @@ describe("the code step's sentence and the code as sent", () => {
       "We sent a code to a•••@example.com. It works until 13:10.",
     );
     // TELEGRAM's mask — the server's Russian literal — is never printed (TAS-559 guard 3.4).
-    expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: "Telegram (привязан)", expiresAt: null }, now)).toBe("We sent a code to your Telegram.");
+    expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: null, expiresAt: null }, now)).toBe("We sent a code to your Telegram.");
     expect(codeSentText({ delivery: "EMAIL", maskedDestination: null, expiresAt: null }, now)).toBe("We sent a code by email.");
     expect(codeSentText({ delivery: "TELEGRAM", maskedDestination: null, expiresAt: null }, now)).toBe("We sent a code to your Telegram.");
     expect(codeSentText({ delivery: "PIGEON", maskedDestination: null, expiresAt: null }, now)).toBe("We sent you a code.");
@@ -136,7 +177,7 @@ describe("the code step's sentence and the code as sent", () => {
     expect(isWholeCode(normalizeCode(" 1234-5678 "))).toBe(true);
     for (const typed of ["", "1234567", "123456789", "١٢٣٤٥٦٧٨", "1234567a", "12345678\n9"]) expect(isWholeCode(normalizeCode(typed)), typed).toBe(false);
     expect(CODE_NOT_RIGHT_TEXT).toBe("That code isn’t right.");
-    expect(VIOLATION_SENTENCES.code).toBe(CODE_NOT_RIGHT_TEXT);
+    expect(VIOLATION_SENTENCES.code.other).toBe(CODE_NOT_RIGHT_TEXT);
   });
 });
 
@@ -148,6 +189,25 @@ describe("the email change at 270ac16d (DESIGN.md §4.55 A)", () => {
     expect(codeResentText(challenge, now)).toBe("We sent a new code to n***@example.com. It works until 13:10.");
     expect(codeResentStatus(challenge)).toBe("We sent a new code to n***@example.com.");
     expect(codeResentText({ maskedDestination: null, expiresAt: null }, now)).toBe("We sent a new code by email.");
+    // §4.56 S1: the last one says so; a count above zero or unknown says nothing of it.
+    expect(codeResentStatus({ ...challenge, resendsRemaining: 0 })).toBe("We sent a new code to n***@example.com. It’s the last one for this change.");
+    expect(codeResentStatus({ maskedDestination: null, resendsRemaining: 0 })).toBe("We sent a new code by email. It’s the last one for this change.");
+    expect(codeResentStatus({ ...challenge, resendsRemaining: 1 })).toBe("We sent a new code to n***@example.com.");
+    expect(codeResentStatus({ ...challenge, resendsRemaining: null })).toBe("We sent a new code to n***@example.com.");
+  });
+
+  it("no more new codes: a 429 whose details.reason is RESEND_LIMIT, and nothing else (§4.56 S1)", () => {
+    expect(isResendLimit(Object.assign(problem(429, "RATE_LIMITED"), { details: { code: "RATE_LIMITED", reason: "RESEND_LIMIT" } }))).toBe(true);
+    expect(isResendLimit(Object.assign(problem(429, "RATE_LIMITED"), { details: { retryAfterSeconds: "30" } }))).toBe(false);
+    expect(isResendLimit(problem(429, "RATE_LIMITED"))).toBe(false);
+    expect(isResendLimit(Object.assign(problem(400, "VALIDATION_FAILED"), { details: { reason: "RESEND_LIMIT" } }))).toBe(false);
+    expect(RESEND_EXHAUSTED_TEXT).toBe("No more new codes for this change. Start over to get a new one.");
+  });
+
+  it("a sign-in too old is 403 REAUTHENTICATION_REQUIRED (§4.56 S3), not a violation", () => {
+    expect(isReauthenticationRequired(problem(403, "REAUTHENTICATION_REQUIRED"))).toBe(true);
+    expect(isReauthenticationRequired(problem(400, "REAUTHENTICATION_REQUIRED"))).toBe(false);
+    expect(isReauthenticationRequired(problem(403, "SCOPE_DENIED"))).toBe(false);
   });
 
   it("the wait after a 429: Retry-After, else details.retryAfterSeconds, else the minute", () => {
@@ -184,12 +244,22 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
     });
     expect(ownedResolution([])).toEqual({ text: null, to: "/company/general" });
     expect(ownedResolution(["SOMETHING_NEW"])).toEqual({ text: null, to: "/company/general" });
+    // §4.56 S7: nothing known while it is set up — its own line, no address; a known one still wins.
+    expect(ownedResolution([], "PROVISIONING")).toEqual({ text: OWNED_PROVISIONING_TEXT, to: null });
+    expect(ownedResolution(["SOMETHING_NEW"], "PROVISIONING")).toEqual({ text: "It’s still being set up. Check again once it’s ready.", to: null });
+    expect(ownedResolution(["WAIT_FOR_DELETION"], "PROVISIONING")).toEqual({ text: "It’s being deleted. Check again once it’s gone.", to: null });
+    expect(ownedResolution([], "ACTIVE")).toEqual({ text: null, to: "/company/general" });
+  });
+
+  it("a channel that can't carry a code yet is named in the note (§4.56 S6)", () => {
+    expect(deletionChannelNotReadyText("EMAIL")).toBe("The code was not sent: Taska can’t send codes by email yet.");
+    expect(deletionChannelNotReadyText("TELEGRAM")).toBe("The code was not sent: Taska can’t send codes to Telegram yet.");
   });
 
   it("where the code goes with one channel, never Telegram's mask; a count with nobody named", () => {
     expect(deletionCodeTargetText({ channel: "EMAIL", maskedDestination: "d***@example.com" })).toBe("We’ll send a code to d***@example.com.");
     expect(deletionCodeTargetText({ channel: "EMAIL", maskedDestination: null })).toBe("We’ll send a code to your email.");
-    expect(deletionCodeTargetText({ channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" })).toBe("We’ll send a code to your Telegram.");
+    expect(deletionCodeTargetText({ channel: "TELEGRAM", maskedDestination: null })).toBe("We’ll send a code to your Telegram.");
     expect(companiesCountText("1")).toBe("1 company");
     expect(companiesCountText("1000000000000000000")).toBe("1000000000000000000 companies");
   });

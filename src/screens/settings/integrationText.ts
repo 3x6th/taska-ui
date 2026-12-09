@@ -6,8 +6,9 @@ import type { ConnectedApp } from "../../domain/types";
  * The companies build's words for the reader's own integrations (TAS-509,
  * art-director's pre-build ruling and its addendum, which wins where they
  * differ; DESIGN.md §5.9 «Access tokens — сборка B2B» and «Connected apps —
- * сборка B2B», §4.45): which company a token or a connection works in, the
- * app-wide Disconnect's question, and the create's refusals. Pure, so the
+ * сборка B2B», §4.45; §4.56 S11): which company a token or a connection works
+ * in, where it can be disconnected and what Disconnect asks, and the create's
+ * refusals. Pure, so the
  * words are pinned by unit tests rather than by whichever screen draws them.
  */
 
@@ -49,33 +50,6 @@ export function companyLineText(company: RowCompany): string {
   }
 }
 
-/**
- * «A», «A and B», «A, B and C» — no serial comma, as «Claude, ChatGPT and
- * Cursor» is written; not `Intl.ListFormat('en')`, which puts one in.
- */
-export function joinItems(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-
-/**
- * The connections an app-wide Disconnect ends, as the question names them
- * (addendum ruling 2(a)): the named companies first, by name, in the server's
- * order; then those it cannot name — in a company the reader can't open, in
- * one whose name didn't load, and with no company — counted.
- */
-export function connectionItems(companies: readonly RowCompany[]): string[] {
-  const named = companies.flatMap((company) => (company.kind === "named" ? [company.name] : []));
-  const count = (kind: RowCompany["kind"]) => companies.filter((company) => company.kind === kind).length;
-  const counted = (k: number, one: string, many: string) => (k === 0 ? [] : [k === 1 ? one : `${k} ${many}`]);
-  return [
-    ...named,
-    ...counted(count("unopenable"), "one in a company you can’t open", "in companies you can’t open"),
-    ...counted(count("unloaded"), "one in a company whose name didn’t load", "in companies whose names didn’t load"),
-    ...counted(count("none"), "one that names no company", "that name no company"),
-  ];
-}
-
 /** One row's company inside a sentence: its name, or what stands for one. */
 function oneItem(company: RowCompany): string {
   switch (company.kind) {
@@ -91,78 +65,107 @@ function oneItem(company: RowCompany): string {
 }
 
 /**
- * Whether Disconnect on this app keeps TAS-414's words: one row, and it names
- * no company.
+ * What one Disconnect ends (TAS-556; DESIGN.md §4.56 S11, TAS-562). A row that
+ * names a company is disconnected there alone (`company`, its `item` the row's
+ * company as a sentence names it) — sent with `?tenantId=`, which only that
+ * company's own session may do. A row that names none goes by
+ * `…/without-tenant` (develop `55021b13`), which ends the app's connections
+ * that name no company and nothing else: TAS-414's words when no row of the
+ * app names a company (`lone`), else `unbound` — «its connections in
+ * companies stay» — `plural` when two or more rows of the app name none.
  */
-export function isLoneUnboundApp(rows: readonly ConnectedApp[]): boolean {
-  return rows.length === 1 && rows[0].tenantId === null;
-}
-
-/**
- * What one Disconnect ends (TAS-556). Since develop `51aeb232` the gateway's
- * `DELETE` takes the row's company (`?tenantId=`, K6 closed): a row that names
- * a company is disconnected there alone (`company`, its `item` the row's
- * company as a sentence names it). A row that names none can only be sent
- * without one, which disconnects the app in every company (BA6): TAS-414's
- * words when it is the app's only row (`lone`), else «every company».
- */
-export type DisconnectScope = { kind: "lone" } | { kind: "every" } | { kind: "company"; item: string };
+export type DisconnectScope = { kind: "lone" } | { kind: "unbound"; plural: boolean } | { kind: "company"; item: string };
 
 /** The scope of `row`'s Disconnect; `rows` are every row of its app, `company` the row's own. */
 export function disconnectScope(row: ConnectedApp, rows: readonly ConnectedApp[], company: RowCompany): DisconnectScope {
   if (row.tenantId !== null) return { kind: "company", item: oneItem(company) };
-  return isLoneUnboundApp(rows) ? { kind: "lone" } : { kind: "every" };
+  if (rows.every((item) => item.tenantId === null)) return { kind: "lone" };
+  return { kind: "unbound", plural: rows.filter((item) => item.tenantId === null).length > 1 };
 }
 
-/** Whether a row leaves with a Disconnect of `pressed` in `scope`: the pressed company's row alone, else every row of the app. */
+/** Whether a row leaves with a Disconnect of `pressed` in `scope`: the pressed company's row alone, else every row of the app that names no company. */
 export function disconnectEnds(scope: DisconnectScope, pressed: ConnectedApp, row: ConnectedApp): boolean {
-  return row.appId === pressed.appId && (scope.kind !== "company" || row.tenantId === pressed.tenantId);
-}
-
-/** « from {item}», « from every company», or nothing for the lone row. */
-function from(scope: DisconnectScope): string {
-  return scope.kind === "company" ? ` from ${scope.item}` : scope.kind === "every" ? " from every company" : "";
+  if (row.appId !== pressed.appId) return false;
+  return scope.kind === "company" ? row.tenantId === pressed.tenantId : row.tenantId === null;
 }
 
 /**
- * The question Disconnect asks (addendum ruling 2(a); TAS-556 for one
- * company). `companies` are every row of the app in the list, in the server's
- * order — what an «every company» Disconnect ends.
+ * Whether this page may offer Disconnect on `row` (§4.56 S11): a row that
+ * names no company everywhere; a company's row only in that company's own
+ * Settings — `tabCompanyId`, the tab's company, compared by id without case —
+ * since the server ends it only from that company's session; on `/account`
+ * none, whatever session the tab holds.
  */
-export function disconnectQuestion(app: string, scope: DisconnectScope, companies: readonly RowCompany[]): string {
+export function offersDisconnect(row: ConnectedApp, placement: "settings" | "account", tabCompanyId: string | null): boolean {
+  if (row.tenantId === null) return true;
+  return placement === "settings" && tabCompanyId !== null && row.tenantId.toLowerCase() === tabCompanyId.toLowerCase();
+}
+
+/**
+ * The row's last line where this page cannot end it (§4.56 S11(b)): where to
+ * go instead — `link` the words that link to the company's Connected apps,
+ * between `before` and `after` — or, with no company to open, why not.
+ */
+export interface DisconnectElsewhere {
+  before: string;
+  link: string | null;
+  after: string;
+}
+
+export function disconnectElsewhere(company: RowCompany, placement: "settings" | "account"): DisconnectElsewhere {
+  switch (company.kind) {
+    case "named":
+      return { before: "To disconnect it, ", link: `${placement === "account" ? "open" : "switch to"} ${company.name}`, after: "." };
+    case "unopenable":
+      return { before: "It can be disconnected only from inside its company, which you can’t open.", link: null, after: "" };
+    case "unloaded":
+    case "none":
+      return { before: "It can be disconnected only from inside its company.", link: null, after: "" };
+  }
+}
+
+/** «{App}’s connection that names no company» — or, plural, «connections that name». */
+const unboundRows = (app: string, plural: boolean) =>
+  plural ? `${app}’s connections that name no company` : `${app}’s connection that names no company`;
+
+/** The question Disconnect asks (addendum ruling 2(a); TAS-556 for one company; §4.56 S11 for `unbound`). */
+export function disconnectQuestion(app: string, scope: DisconnectScope): string {
   if (scope.kind === "lone") {
     return `Disconnect ${app}? Its access will stop and it will need your permission to connect again.`;
   }
   if (scope.kind === "company") {
     return `Disconnect ${app} from ${scope.item}? Its access there stops at once, and it will need your permission to connect again.`;
   }
-  // «every» is only ever two rows or more: one row is «lone» or «company».
-  const stop = companies.length === 2 ? "both of its connections" : `all ${companies.length} of its connections`;
-  return (
-    `Disconnect ${app} from every company? A connection that names no company can’t be disconnected on its own, so ${stop} ` +
-    `stop at once: ${joinItems(connectionItems(companies))}. ` +
-    "It will need your permission to connect again."
-  );
+  return scope.plural
+    ? `Disconnect ${unboundRows(app, true)}? Only those stop — its connections in companies stay.`
+    : `Disconnect ${unboundRows(app, false)}? Only that connection stops — its connections in companies stay.`;
 }
 
-/** Disconnect's accessible name (addendum 2(b)); the visible label stays «Disconnect». */
+/** Disconnect's accessible name (addendum 2(b), §4.56 S11); the visible label stays «Disconnect». */
 export function disconnectLabel(app: string, scope: DisconnectScope): string {
-  return `Disconnect ${app}${from(scope)}`;
+  if (scope.kind === "unbound") return `Disconnect ${unboundRows(app, scope.plural)}`;
+  return scope.kind === "company" ? `Disconnect ${app} from ${scope.item}` : `Disconnect ${app}`;
+}
+
+/** What was disconnected, as the status and the note say it. */
+function disconnected(app: string, scope: DisconnectScope): string {
+  if (scope.kind === "unbound") return `${unboundRows(app, scope.plural)} ${scope.plural ? "were" : "was"} disconnected`;
+  return scope.kind === "company" ? `${app} was disconnected from ${scope.item}` : `${app} was disconnected`;
 }
 
 /** The hidden status once the server answered (addendum 2(c)). */
 export function disconnectedStatus(app: string, scope: DisconnectScope): string {
-  return `${app} was disconnected${from(scope)}.`;
+  return `${disconnected(app, scope)}.`;
 }
 
 /** The hidden status of a refused Disconnect (addendum 2(c)). */
 export function disconnectRefusedStatus(app: string, scope: DisconnectScope): string {
-  return `Could not confirm that ${app} was disconnected${from(scope)}.`;
+  return `Could not confirm that ${disconnected(app, scope)}.`;
 }
 
 /** The note under the pressed row after a refusal (addendum 2(b)). */
 export function disconnectRefusalText(app: string, scope: DisconnectScope): string {
-  return `The server could not confirm that ${app} was disconnected${from(scope)}. Refresh the list to check.`;
+  return `The server could not confirm that ${disconnected(app, scope)}. Refresh the list to check.`;
 }
 
 /* ------------------------------------------------ creating a company's token */

@@ -5561,12 +5561,30 @@ describe("RestTaskaApi worklogs", () => {
 
     expect(fetchStub.mock.calls[0][0]).toBe(base);
     expect(worklogs).toEqual({
-      items: [{ ...entry, comment: null, updatedAt: null }],
+      items: [{ ...entry, comment: null, updatedAt: null, version: null }],
       page: 0,
       pageSize: 20,
       totalCount: 1,
       hasMore: false,
+      maxFutureDays: null,
     });
+  });
+
+  // develop 55021b13 (TAS-562 BLK-7, N-3): an entry's version when above 0, and the page's maxFutureDays.
+  it("keeps an entry's version only as a whole number of 1 or more, and the page's maxFutureDays only as a whole number of 0 or more", async () => {
+    const versions = [3, 1, 0, -1, 1.5, "2", null];
+    stubFetch({ items: versions.map((version, at) => ({ ...entry, id: `w-${at}`, version })), page: 0, pageSize: 20, maxFutureDays: 1 });
+    const page = await new RestTaskaApi().listIssueWorklogs(PROJECT, ISSUE);
+    expect(page.items.map((item) => item.version)).toEqual([3, 1, null, null, null, null, null]);
+    expect(page.maxFutureDays).toBe(1);
+    for (const maxFutureDays of [0, 7]) {
+      stubFetch({ items: [], page: 0, pageSize: 20, maxFutureDays });
+      expect((await new RestTaskaApi().listIssueWorklogs(PROJECT, ISSUE)).maxFutureDays).toBe(maxFutureDays);
+    }
+    for (const maxFutureDays of [-1, 1.5, "1", null]) {
+      stubFetch({ items: [], page: 0, pageSize: 20, maxFutureDays });
+      expect((await new RestTaskaApi().listIssueWorklogs(PROJECT, ISSUE)).maxFutureDays, String(maxFutureDays)).toBeNull();
+    }
   });
 
   // Backend TAS-421: the list pages, and states its count and whether more follow.
@@ -5639,7 +5657,7 @@ describe("RestTaskaApi worklogs", () => {
   it("updates with only the fields it was given, an empty comment included", async () => {
     const fetchStub = stubFetch({ ...entry, comment: null });
 
-    await new RestTaskaApi().updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { comment: "" }, "k5640");
+    await new RestTaskaApi().updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { comment: "" }, null, "k5640");
 
     expect(fetchStub.mock.calls[0][0]).toBe(`${base}/${WORKLOG}`);
     expect(fetchStub.mock.calls[0][1]?.method).toBe("PUT");
@@ -5649,7 +5667,7 @@ describe("RestTaskaApi worklogs", () => {
   it("deletes, answering nothing for a 204", async () => {
     const fetchStub = stubFetch(undefined, 204);
 
-    await expect(new RestTaskaApi().deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, "k5650")).resolves.toBeUndefined();
+    await expect(new RestTaskaApi().deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, null, "k5650")).resolves.toBeUndefined();
 
     expect(fetchStub.mock.calls[0][0]).toBe(`${base}/${WORKLOG}`);
     expect(fetchStub.mock.calls[0][1]?.method).toBe("DELETE");

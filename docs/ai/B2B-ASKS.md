@@ -40,6 +40,21 @@ change start answers a wrong current password as a violation on `currentPassword
 **A106**, **A109** — no code at `270ac16d` answers or contradicts them. The new asks B1–B9 are in
 [TAS-560](https://jira.ozero.dev/browse/TAS-560); `API-DIVERGENCE.md` «TAS-559» says what each costs the UI.
 
+**Update at develop `55021b13` (TAS-562, 2026-12-09).** Read in code by api-contract-guard's pre-build pass, not
+measured (the stand is classic). [TAS-558](https://jira.ozero.dev/browse/TAS-558) (BA1–BA8, PR #370) and
+[TAS-560](https://jira.ozero.dev/browse/TAS-560) (B1–B9, PR #371) are Done. **Answered:** **A155** — the deletion commands
+answer 409 `ACCOUNT_DELETING`; **BA1** (work-log `version`), **BA3** (`details.code` on conflicts and key reuse), **BA4**
+for issue create only (422 / 403 Problem), **BA5** (`maxFutureDays`, `INVALID_WORK_DATE`), **BA6** (the company-less
+revoke route), **BA7** (`ACCOUNT_MISMATCH` in `ErrorCodeDto`); **B1, B3, B4, B6, B7, B8**. **Partly:** **BA8** — the
+subresource refusals carry `details.code`, their `message` is still Russian; **B2** — violations carry codes, on the
+Problem routes only; **B5** — readiness is real but per channel, and the read lists channels the command refuses;
+**B9** — 409 `ACCOUNT_DELETING` for the same bearer with another code and for another session, 404 by design for an
+unverifiable bearer or after 24 h (not re-asked). **Open:** **A158** (TAS-482), **BA2** (comment 16117 on TAS-536),
+**N4** (no countdown before a new deletion code, BACKLOG «Left by TAS-559»). The new asks NEW-1…NEW-5 are in
+[TAS-563](https://jira.ozero.dev/browse/TAS-563): any session of the owner revokes its own app connection; only ready
+channels in the deletion read; English messages on subresource refusals and notice titles; the server's last allowed
+work date; one error-code list. `API-DIVERGENCE.md` «TAS-559», «TAS-556» and «TAS-509» say what each costs the UI.
+
 Verdicts:
 
 - **ANSWERED** — merged code or the contract settles the ask; the row says which way and whether only at gRPC level.

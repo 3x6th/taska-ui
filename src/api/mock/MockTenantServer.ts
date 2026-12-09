@@ -250,7 +250,8 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v17";
  *   field is left out, as before. TAS-559: with it, a sign-in of an account
  *   with no password set here stands for a provider's (`SOCIAL`) — the
  *   companies mock has no provider sign-in — and such an account may start an
- *   email change without a password within 300 s of it.
+ *   email change without a password within 300 s of it; after that, 403
+ *   `REAUTHENTICATION_REQUIRED` (TAS-562).
  *
  * Deleting the account (TAS-508, api-contract-guard §4, B5, N3):
  *
@@ -258,20 +259,29 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v17";
  *   `getAccountDeletionPrerequisites`, `createAccountDeletionChallenge` and
  *   `deleteAccount` — a lost deletion is applied (the account tombstoned, every
  *   session revoked) and then answered like a dropped connection, once;
- * - `accountDeletionPolicyReady` (default `true`): `false` answers the read
- *   `policyReady: false, allowed: false` and refuses both commands 503
- *   `DEPENDENCY_UNAVAILABLE` (TAS-559);
+ * - `accountDeletionPolicyReady` (default `true`): `false` is the policy not
+ *   configured — the read `policyReady: false` (`allowed: false`, `reason`
+ *   `POLICY_NOT_CONFIGURED` where it would have been allowed), and both
+ *   commands 503 `POLICY_NOT_CONFIGURED` with `details.outcome` `NOT_APPLIED`
+ *   (TAS-562, develop `55021b13`) — a confirmation whose bearer already made
+ *   the deletion 503 `DEPENDENCY_UNAVAILABLE`, `UNKNOWN`;
  * - `accountDeletionAllowed` (default `true`): `false` is an account whose
  *   deletion is under way — the read `allowed: false`, counts 0, `reason`
- *   `ACCOUNT_DELETING`, both commands 409 `INVALID_STATE` (TAS-559);
+ *   `ACCOUNT_DELETING`, both commands 409 `ACCOUNT_DELETING` (TAS-562);
  * - `accountDeletionReason` (TAS-559): with `accountDeletionAllowed: false`,
  *   the `reason` the read answers instead of `ACCOUNT_DELETING` — `""` or
- *   `INVALID_STATE` reach «not allowed with nothing to name»;
+ *   `INVALID_STATE` reach «not allowed with nothing to name» — and both
+ *   commands then 409 `INVALID_STATE`;
  * - `accountDeletionChannels` (TAS-559, default `["EMAIL"]`): the channels
  *   the read offers and the challenge accepts — `["EMAIL", "TELEGRAM"]` adds a
- *   linked Telegram, masked with the server's literal «Telegram (привязан)»,
- *   whose code lands in the stand-in inbox with `channel: "TELEGRAM"`; `[]`
- *   none;
+ *   linked Telegram, with no mask (develop `55021b13`), whose code lands in
+ *   the stand-in inbox with `channel: "TELEGRAM"`; `[]` none — a state the
+ *   server cannot reach (it always offers the verified address), kept for the
+ *   screens' «no channel», with `policyReady` as configured;
+ * - `accountDeletionChannelsNotReady` (TAS-562): the offered channels that
+ *   cannot carry a code yet — the read's `policyReady` is whether any offered
+ *   one can; Send code by one of them, and a confirmation of a code that went
+ *   by one, is 503 `POLICY_NOT_CONFIGURED`, `NOT_APPLIED`;
  * - `clockOffsetMs` also expires deletion codes (10 minutes) and runs out the
  *   60 s between two deletion challenges.
  *
@@ -591,6 +601,7 @@ export interface MockTenantHooks {
   accountDeletionAllowed?: boolean;
   accountDeletionReason?: string;
   accountDeletionChannels?: string[];
+  accountDeletionChannelsNotReady?: string[];
   exportEnabled?: boolean;
   exportStepMs?: number;
   exportTtlMs?: number;
@@ -1713,8 +1724,6 @@ const EMAIL_RESENDS = 3;
 const RESEND_WAIT_MS = 60_000;
 /** TAS-559: how recent a provider sign-in stands in for the password of an account with none (`reauth`). */
 const SOCIAL_REAUTH_MS = 300_000;
-/** TAS-559: what the server answers as a linked Telegram's mask (AccountDeletionChannelsRpc.java) — kept, never printed by the screens. */
-const TELEGRAM_MASK = "Telegram (привязан)";
 /** The email change's routes, whose refusals carry their code as the title (TAS-559 guard 4.2). */
 const EMAIL_CHANGE_OPERATIONS: ReadonlySet<string> = new Set([
   "requestAccountEmailChange",
@@ -1722,10 +1731,20 @@ const EMAIL_CHANGE_OPERATIONS: ReadonlySet<string> = new Set([
   "confirmAccountEmailChange",
 ]);
 
-/** `ownedTenants[].resolutions` by lifecycle (AccountDeletionPolicy at `270ac16d`, guard 3.8a). */
+/**
+ * `ownedTenants[].resolutions` by lifecycle (migration 0021 at develop
+ * `55021b13`, TAS-562 BLK-8): a `DELETING` company waits for its deletion; one
+ * still `PROVISIONING` has none; an `AWAITING_PAYMENT` or `AUTO_CLOSED` one has
+ * its creation cancelled only when it is a paid creation with no first payment
+ * yet (`creation_kind = 'PAID'`), else none; any other is transferred or
+ * deleted. Here every company in those two lifecycles is exactly that — a free
+ * creation goes `PROVISIONING`, and a first payment opens a paid one — so they
+ * all answer `CANCEL_CREATION`.
+ */
 function deletionResolutions(lifecycle: string): string[] {
   if (lifecycle === "DELETING") return ["WAIT_FOR_DELETION"];
-  if (lifecycle === "PROVISIONING" || lifecycle === "AWAITING_PAYMENT" || lifecycle === "AUTO_CLOSED") return ["CANCEL_CREATION"];
+  if (lifecycle === "PROVISIONING") return [];
+  if (lifecycle === "AWAITING_PAYMENT" || lifecycle === "AUTO_CLOSED") return ["CANCEL_CREATION"];
   return ["TRANSFER", "DELETE"];
 }
 
@@ -1853,9 +1872,37 @@ const accountRefusal = (status: number, code: string, retryAfterSeconds: number 
     retryAfterSeconds === null ? null : { retryAfterSeconds: String(retryAfterSeconds) },
   );
 
-/** The gateway's 400 on one field (guard 2.5d): exactly one violation, `INVALID_VALUE`, and always the literal «Invalid value». */
-const accountViolation = (field: string) =>
-  new MockProblemError(400, "VALIDATION_FAILED", "VALIDATION_FAILED", [], null, [{ field, code: "INVALID_VALUE", message: "Invalid value" }]);
+/**
+ * The gateway's words for a violation's code at develop `55021b13`
+ * (`GatewayErrorHandler`, TAS-562): the four it names, and `INVALID_VALUE` —
+ * «Invalid value» — for anything else.
+ */
+const VIOLATION_MESSAGES: Readonly<Record<string, string>> = {
+  REQUIRED: "This field is required",
+  FORMAT: "Invalid format",
+  MISMATCH: "The value does not match",
+  REAUTH_REQUIRED: "Sign in again to continue",
+};
+
+/**
+ * The gateway's 400 on one field (guard 2.5d; TAS-562 at develop `55021b13`):
+ * exactly one violation, its code `REQUIRED`, `FORMAT`, `MISMATCH` or
+ * `REAUTH_REQUIRED` with the gateway's English words for it, or
+ * `INVALID_VALUE` «Invalid value» for any other.
+ */
+const accountViolation = (field: string, violation = "INVALID_VALUE") => {
+  const code = Object.hasOwn(VIOLATION_MESSAGES, violation) ? violation : "INVALID_VALUE";
+  const message = code === "INVALID_VALUE" ? "Invalid value" : VIOLATION_MESSAGES[code];
+  return new MockProblemError(400, "VALIDATION_FAILED", "VALIDATION_FAILED", [], null, [{ field, code, message }]);
+};
+
+/** A deletion command's 503 (develop `55021b13`, `AccountDeletionStore`): `details.outcome` says whether anything was done. */
+const deletionUnavailable = (code: "POLICY_NOT_CONFIGURED" | "DEPENDENCY_UNAVAILABLE") =>
+  new MockProblemError(503, code, code, [], null, [], { code, outcome: code === "POLICY_NOT_CONFIGURED" ? "NOT_APPLIED" : "UNKNOWN" });
+
+/** The fourth resend of an email change (develop `55021b13`): 429 with `details.reason` `RESEND_LIMIT`, no wait, nothing in `reasons`. */
+const resendLimit = () =>
+  new MockProblemError(429, "RATE_LIMITED", "RATE_LIMITED", [], null, [], { code: "RATE_LIMITED", reason: "RESEND_LIMIT" });
 
 const toStoredRefusal = (error: MockProblemError): StoredRefusal => ({
   status: error.status,
@@ -3307,25 +3354,27 @@ function seedIntegrations(seedAt: number): Pick<ServerState, "personalTokens" | 
   };
 }
 
-/** The account routes this server answers from its shared state (TAS-509), not from the account's in-memory store. */
 /**
  * The comment and work-log writes the trusted profile keys (TAS-556), each with
- * the index of its `idempotencyKey` argument on `TaskaApi`.
+ * the index of its `idempotencyKey` argument on `TaskaApi` — the work log's
+ * writes one further on since TAS-562, behind their `expectedVersion`.
  */
 const SUBRESOURCE_WRITES: Readonly<Record<string, number>> = {
   addComment: 3,
   updateComment: 5,
   deleteComment: 4,
   addIssueWorklog: 3,
-  updateIssueWorklog: 4,
-  deleteIssueWorklog: 3,
+  updateIssueWorklog: 5,
+  deleteIssueWorklog: 4,
 };
 
+/** The account routes this server answers from its shared state (TAS-509), not from the account's in-memory store. */
 const SHARED_ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set([
   "listAccessTokens",
   "revokeAccessToken",
   "listConnectedApps",
   "revokeConnectedApp",
+  "revokeConnectedAppWithoutTenant",
 ]);
 
 /** `GET` and `PATCH /users/me`: both answer the account's profile, whose `passwordSet` the `passwordUnset` hook speaks for (TAS-556). */
@@ -3788,7 +3837,7 @@ export class MockTenantServer {
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
       if (this.latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
-      return this.accountIntegration(operation, grant.userId, args) as T;
+      return this.accountIntegration(operation, grant.userId, grant.tenantId, args) as T;
     }
     const store = kind === "account" || grant.tenantId === null ? this.accountStore : this.tenantStore(grant.tenantId);
     if (grant.tenantId !== null && store !== this.accountStore) this.applyMemberChanges(grant.tenantId, cleared);
@@ -3822,9 +3871,10 @@ export class MockTenantServer {
    * `allocate`; then the key's receipt — the same key with the same body
    * answers the issue it made and counts nothing, with another body 409
    * `IDEMPOTENCY_CONFLICT`; then the lifetime counter at or over a finite
-   * `TASK_LIFETIME` is the gateway's legacy envelope since TAS-556 — 400
-   * `FAILED_PRECONDITION` "QUOTA_EXCEEDED", `details` `{code: QUOTA_EXCEEDED,
-   * quotaKind, quotaLimit, quotaUsed}`, no reasons. A stored issue
+   * `TASK_LIFETIME` is a `Problem` since develop `55021b13` (TAS-562 BLK-8;
+   * a legacy 400 `FAILED_PRECONDITION` under TAS-556) — 422 `QUOTA_EXCEEDED`,
+   * `details` `{code: QUOTA_EXCEEDED, quotaKind, quotaLimit, quotaUsed}`, no
+   * reasons. A stored issue
    * moves the counter up and keeps its receipt; a refusal keeps none, so a
    * refused body may be sent again with the same key. Receipts live in this
    * page's memory, as its stores' issues do. `loseAnswer` drops the answer
@@ -3853,9 +3903,9 @@ export class MockTenantServer {
       const planVersionId = state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
       const limit = planLimitOf(planVersionId, "TASK_LIFETIME");
       const used = this.lifetimeCount(state, tenantId, projectId);
-      // The gateway's legacy envelope (TAS-556): 400 `FAILED_PRECONDITION`, the code in `details`.
+      // A `Problem` since develop `55021b13`: 422 `QUOTA_EXCEEDED`, the counter in `details`.
       if (limit !== null && BigInt(used) >= BigInt(limit)) {
-        throw new MockProblemError(400, "FAILED_PRECONDITION", "QUOTA_EXCEEDED", [], null, [], {
+        throw new MockProblemError(422, "QUOTA_EXCEEDED", "QUOTA_EXCEEDED", [], null, [], {
           code: "QUOTA_EXCEEDED",
           quotaKind: "TASK_LIFETIME",
           quotaLimit: String(limit),
@@ -3881,10 +3931,14 @@ export class MockTenantServer {
    *    one or one over 200 characters "INVALID_IDEMPOTENCY_KEY";
    * 2. the key's receipt, by company, account, operation and key — the same
    *    request answers what it answered first, another body is 409
-   *    `ALREADY_EXISTS` "IDEMPOTENCY_KEY_REUSED";
-   * 3. the store's write — where the comment's `If-Match` is checked (409
-   *    `ABORTED` "VERSION_CONFLICT") and a work date past today + 1 refused
-   *    `INVALID_WORK_DATE` (`MockTaskaStore.useNativeProfile`).
+   *    `ALREADY_EXISTS` "IDEMPOTENCY_KEY_REUSED" with `details.code`
+   *    `IDEMPOTENCY_KEY_REUSED` (develop `55021b13`);
+   * 3. the store's write — where the comment's and the work-log entry's
+   *    `If-Match` is checked (409 `ABORTED` "VERSION_CONFLICT", `details.code`
+   *    `VERSION_CONFLICT`), an entry gone or another's refused with
+   *    `details.code` `RESOURCE_NOT_FOUND` / `RESOURCE_AUTHOR_REQUIRED`, and a
+   *    work date past today + 1 refused `INVALID_WORK_DATE`
+   *    (`MockTaskaStore.useNativeProfile`).
    *
    * A refusal keeps no receipt, so a refused request may be sent again with
    * the same key. Receipts live in this page's memory, as its stores' content
@@ -3907,7 +3961,9 @@ export class MockTenantServer {
     const hash = JSON.stringify(args.filter((_, index) => index !== keyAt));
     const receipt = this.subresourceReceipts.get(receiptKey);
     if (receipt !== undefined) {
-      if (receipt.hash !== hash) throw problem(409, "ALREADY_EXISTS", "IDEMPOTENCY_KEY_REUSED");
+      if (receipt.hash !== hash) {
+        throw new MockProblemError(409, "ALREADY_EXISTS", "IDEMPOTENCY_KEY_REUSED", [], null, [], { code: "IDEMPOTENCY_KEY_REUSED" });
+      }
       return structuredClone(receipt.answer) as T;
     }
     const answer = await run(store);
@@ -5402,7 +5458,7 @@ export class MockTenantServer {
   }
 
   /**
-   * The account's own four routes over the shared state (TAS-509), after
+   * The account's own five routes over the shared state (TAS-509), after
    * `serve` checked the session — either web session, as today:
    *
    * - `listAccessTokens` — the reader's tokens that are not revoked, expired
@@ -5414,14 +5470,24 @@ export class MockTenantServer {
    *   `appId` newest first, a row with no company before the app's others
    *   (`ConnectedAppStore`, `tenant_id NULLS FIRST`); OAuth always on here;
    * - `revokeConnectedApp` — with a company, only that (app, company)
-   *   connection; without one, **every** connection of the app, in every
-   *   company (develop `51aeb232`, `ConnectedAppsController` binds `tenantId`
-   *   since TAS-556); an app id that is not a UUID is the gateway's 400, as
-   *   today's mock answers it, and so is a company id that is not one —
-   *   `INVALID_ARGUMENT` "Invalid tenantId" there, the legacy envelope of a
-   *   route outside the companies paths. 204 when nothing matched.
+   *   connection, and only from a session of that company: any other — an
+   *   account session, another company's — is 403 `PERMISSION_DENIED` in the
+   *   legacy envelope (develop `55021b13`, `RpcMessageClaims`; the contract's
+   *   «сессия той же компании»); without one, **every** connection of the app,
+   *   in every company (develop `51aeb232`, `ConnectedAppsController` binds
+   *   `tenantId` since TAS-556); an app id that is not a UUID is the gateway's
+   *   400, as today's mock answers it, and so is a company id that is not one
+   *   — `INVALID_ARGUMENT` "Invalid tenantId" there, the legacy envelope of a
+   *   route outside the companies paths. 204 when nothing matched;
+   * - `revokeConnectedAppWithoutTenant` (develop `55021b13`,
+   *   `DELETE /users/me/connected-apps/{appId}/without-tenant`) — only the
+   *   app's connections that name no company, from either web session; 204
+   *   when nothing matched.
+   *
+   * `sessionTenantId` is the calling session's company — `null` for an account
+   * session.
    */
-  private accountIntegration(operation: string, userId: string, args: readonly unknown[]): unknown {
+  private accountIntegration(operation: string, userId: string, sessionTenantId: string | null, args: readonly unknown[]): unknown {
     if (operation === "listAccessTokens") {
       return this.read((state): AccessTokenList => {
         const tokens = state.personalTokens
@@ -5461,11 +5527,24 @@ export class MockTenantServer {
       .map((part, index) => part.padStart([8, 4, 4, 4, 12][index], "0"))
       .join("-")
       .toLowerCase();
+    if (operation === "revokeConnectedAppWithoutTenant") {
+      this.write((state) => {
+        state.connections = state.connections.filter(
+          (item) => !(item.userId === userId && item.appId.toLowerCase() === canonical && item.tenantId === null),
+        );
+      });
+      return undefined;
+    }
     const company = args[1] === undefined || args[1] === null ? null : args[1];
     if (company !== null && (typeof company !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(company))) {
       throw Object.assign(new Error("Invalid tenantId"), { code: "INVALID_ARGUMENT", details: null });
     }
     const tenantId = company === null ? null : company.toLowerCase();
+    // Another company's connection, or any from an account session: the claim is not the caller's (`RpcMessageClaims`).
+    if (tenantId !== null && (sessionTenantId === null || sessionTenantId.toLowerCase() !== tenantId)) {
+      // No description: the gateway's message is the code itself.
+      throw new MockProblemError(403, "PERMISSION_DENIED", "PERMISSION_DENIED");
+    }
     this.write((state) => {
       state.connections = state.connections.filter(
         (item) =>
@@ -6819,22 +6898,28 @@ export class MockTenantServer {
    * body answers what it answered first, **a refusal of the command phase
    * included**, without spending an attempt; another body is 409
    * `IDEMPOTENCY_CONFLICT`. The start then re-authenticates (a pre-phase 400 on
-   * `currentPassword`, never stored) and enters the command phase, whose every
-   * answer is kept for 24 hours: a taken address — any account's, the caller's
-   * own included — is 409 `EMAIL_IN_USE`; a wrong code a 400 on `code`, the
-   * fifth and an expired one 422 `CONFIRMATION_EXPIRED`; an unknown, used or
-   * superseded challenge 404; an early or fourth resend 429 `RATE_LIMITED` with
-   * `Retry-After: 60`. Every 400 names exactly one field, with the gateway's
-   * `INVALID_VALUE` and its literal «Invalid value»; every refusal's title is
-   * its code, as the gateway's top-level message is. The start's rate buckets
-   * (5/min per IP, 10/h per account) are not modelled.
+   * `currentPassword`, or 403 `REAUTHENTICATION_REQUIRED`, never stored) and
+   * enters the command phase, whose every answer is kept for 24 hours: a taken
+   * address — any account's, the caller's own included — is 409
+   * `EMAIL_IN_USE`; a wrong code a 400 on `code` (`MISMATCH`), the fifth and
+   * an expired one 422 `CONFIRMATION_EXPIRED`; an unknown, used or superseded
+   * challenge 404; a fourth resend 429 `RATE_LIMITED` with `details.reason`
+   * `RESEND_LIMIT` and no wait, an early one 429 with the wait left, rounded
+   * up, as `Retry-After` and `details.retryAfterSeconds` (develop
+   * `55021b13`). Every 400 names exactly one field, with the gateway's code for
+   * it (`REQUIRED`, `FORMAT`, `MISMATCH`, else `INVALID_VALUE`) and its English
+   * words (`accountViolation`); every refusal's title is its code, as the
+   * gateway's top-level message is. The start's rate buckets (5/min per IP,
+   * 10/h per account) are not modelled, nor `REAUTH_REQUIRED` — the sign-in
+   * changing while the server checks.
    */
 
   /**
    * `POST /account/email-changes` — either web session. The new address is
    * trimmed and lowercased, then matched `[^\s@]+@[^\s@]+\.[^\s@]+` (a 400 on
-   * `newEmail`); the caller re-authenticated (`emailChangeReauthenticated`, a
-   * 400 on `currentPassword`); then the command phase: the address free, or
+   * `newEmail`, `REQUIRED` blank, else `FORMAT`); the caller re-authenticated
+   * (`emailChangeReauthenticate`: a 400 on `currentPassword`, or 403
+   * `REAUTHENTICATION_REQUIRED`); then the command phase: the address free, or
    * 409 `EMAIL_IN_USE`, kept. 201 `EmailChangeChallenge`, the code mailed to
    * the new address; a new start supersedes the account's open ones.
    */
@@ -6844,13 +6929,14 @@ export class MockTenantServer {
     const answer = this.read((state) => {
       const session = this.accountSession(state, bearer, operation);
       this.requireKey(key);
+      if (typeof body.newEmail !== "string" || body.newEmail.trim() === "") throw accountViolation("newEmail", "REQUIRED");
       const newEmail = normalizedEmail(body.newEmail);
-      if (newEmail === null) throw accountViolation("newEmail");
+      if (newEmail === null) throw accountViolation("newEmail", "FORMAT");
       this.refuseOperator(session.userId);
       return this.accountsWrite((accounts) => {
         const receipt = this.accountReceipt(accounts, operation, session.userId, key, { newEmail, currentPassword: body.currentPassword ?? null });
         if (receipt.replay !== undefined) return receipt.replay;
-        if (!this.emailChangeReauthenticated(state, accounts, session, body.currentPassword)) throw accountViolation("currentPassword");
+        this.emailChangeReauthenticate(state, accounts, session, body.currentPassword);
         return receipt.command(() => {
           if (this.accountStore.accountByEmail(newEmail) !== null) throw accountRefusal(409, "EMAIL_IN_USE");
           const at = this.lifecycleNow();
@@ -6884,11 +6970,12 @@ export class MockTenantServer {
    * `POST /account/email-changes/{challengeId}/resend` — either web session, no
    * body (TAS-559, guard 2.5f). The command phase: the account's own open
    * email change, else 404 (unknown, another's, a deletion's, used or
-   * superseded); expired or out of attempts 422; three resends already, or
-   * less than 60 s since the last code — 429 `RATE_LIMITED` with
-   * `Retry-After: 60`. 201: a new code, distinct from every earlier one of the
+   * superseded); expired or out of attempts 422; three resends already — 429
+   * `RATE_LIMITED`, `details.reason` `RESEND_LIMIT`, no wait — or less than
+   * 60 s since the last code — 429 with the wait left, rounded up (develop
+   * `55021b13`). 201: a new code, distinct from every earlier one of the
    * challenge, mailed to the pending address — the old one dead — with
-   * `expiresAt` and the attempts as they were.
+   * `expiresAt` and the attempts as they were, and one resend fewer left.
    */
   private async resendAccountEmailChange(bearer: string, challengeId: string, key: string): Promise<unknown> {
     const operation = "resendAccountEmailChange";
@@ -6903,9 +6990,9 @@ export class MockTenantServer {
         return receipt.command(() => {
           const challenge = this.openChallenge(accounts, challengeId, session.userId, "CHANGE_EMAIL");
           const at = this.lifecycleNow();
-          if ((challenge.revision ?? 0) >= EMAIL_RESENDS || at < (challenge.sentAt ?? 0) + RESEND_WAIT_MS) {
-            throw accountRefusal(429, "RATE_LIMITED", RESEND_WAIT_MS / 1000);
-          }
+          if ((challenge.revision ?? 0) >= EMAIL_RESENDS) throw resendLimit();
+          const wait = this.resendWaitSeconds(challenge);
+          if (wait > 0) throw accountRefusal(429, "RATE_LIMITED", wait);
           const earlier = challenge.codes ?? [challenge.code];
           let code = confirmationCode();
           while (earlier.includes(digest(code))) code = confirmationCode();
@@ -6937,7 +7024,8 @@ export class MockTenantServer {
       const session = this.accountSession(state, bearer, operation);
       this.requireKey(key);
       if (typeof body.challengeId !== "string" || !UUID_PATTERN.test(body.challengeId)) throw accountViolation("challengeId");
-      if (typeof body.code !== "string" || !/^[0-9]{8}$/.test(body.code)) throw accountViolation("code");
+      if (typeof body.code !== "string" || body.code.trim() === "") throw accountViolation("code", "REQUIRED");
+      if (!/^[0-9]{8}$/.test(body.code)) throw accountViolation("code", "FORMAT");
       this.refuseOperator(session.userId);
       this.accountsWrite((accounts) => {
         const receipt = this.accountReceipt(accounts, operation, session.userId, key, body);
@@ -6958,16 +7046,25 @@ export class MockTenantServer {
     if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
   }
 
-  /** `EmailChangeChallenge`: the view, and the wait before a resend — `max(0, ⌊sentAt + 60 s − now⌋)` in seconds (guard 2.5a). */
+  /** The wait before a resend, in seconds: `max(0, ⌈sentAt + 60 s − now⌉)` (develop `55021b13` rounds up). */
+  private resendWaitSeconds(challenge: AccountsState["challenges"][string]): number {
+    return Math.max(0, Math.ceil(((challenge.sentAt ?? 0) + RESEND_WAIT_MS - this.lifecycleNow()) / 1000));
+  }
+
+  /**
+   * `EmailChangeChallenge`: the view, the wait before a resend
+   * (`resendWaitSeconds`) and the resends left, `max(0, 3 − revision)`
+   * (develop `55021b13`).
+   */
   private emailChangeView(challengeId: string, challenge: AccountsState["challenges"][string]) {
-    const wait = Math.max(0, Math.floor(((challenge.sentAt ?? 0) + RESEND_WAIT_MS - this.lifecycleNow()) / 1000));
     return {
       challengeId,
       purpose: "CHANGE_EMAIL",
       expiresAt: new Date(challenge.expiresAt).toISOString(),
       delivery: "EMAIL",
       maskedDestination: accountMask(challenge.newEmail ?? ""),
-      retryAfterSeconds: wait,
+      retryAfterSeconds: this.resendWaitSeconds(challenge),
+      resendsRemaining: Math.max(0, EMAIL_RESENDS - (challenge.revision ?? 0)),
     };
   }
 
@@ -6977,24 +7074,28 @@ export class MockTenantServer {
   }
 
   /**
-   * The start's re-authentication (TAS-559 guard 2.6, `reauth`): an account
-   * with a password — every one but a `passwordUnset` account with none set
-   * here — needs `currentPassword`, 1–512 characters, and the one set here if
-   * there is one (otherwise any, as sign-in takes any); a provider sign-in does
-   * not excuse it. An account with no password needs none — what it sends is
-   * ignored — but a session opened by a provider (`SOCIAL`; a company session,
-   * its parent's) no more than 300 s ago on the lifecycle clock.
+   * The start's re-authentication (TAS-559 guard 2.6, `reauth`; TAS-562 at
+   * develop `55021b13`, `checkPassword`): an account with a password — every
+   * one but a `passwordUnset` account with none set here — needs
+   * `currentPassword`: absent or blank is a 400 `REQUIRED`, longer than 512
+   * characters `FORMAT`, not the one set here (if there is one; otherwise any,
+   * as sign-in takes any) `MISMATCH`; a provider sign-in does not excuse it.
+   * An account with no password needs none — what it sends is ignored — but a
+   * session opened by a provider (`SOCIAL`; a company session, its parent's)
+   * no more than 300 s ago on the lifecycle clock, else 403
+   * `REAUTHENTICATION_REQUIRED`.
    */
-  private emailChangeReauthenticated(state: ServerState, accounts: AccountsState, session: StoredSession, currentPassword: unknown): boolean {
+  private emailChangeReauthenticate(state: ServerState, accounts: AccountsState, session: StoredSession, currentPassword: unknown): void {
     if (this.hookedPasswordSet(session.userId) !== false) {
-      if (typeof currentPassword !== "string" || currentPassword.trim() === "" || codePoints(currentPassword) > 512) return false;
+      if (typeof currentPassword !== "string" || currentPassword.trim() === "") throw accountViolation("currentPassword", "REQUIRED");
+      if (codePoints(currentPassword) > 512) throw accountViolation("currentPassword", "FORMAT");
       const stored = accounts.passwords[session.userId];
-      return stored === undefined || stored === digest(currentPassword);
+      if (stored !== undefined && stored !== digest(currentPassword)) throw accountViolation("currentPassword", "MISMATCH");
+      return;
     }
     const opened = session.parentId === undefined ? session : state.sessions.find((item) => item.id === session.parentId);
-    if (opened?.assurance !== "SOCIAL" || opened.createdAt === undefined) return false;
-    const age = this.lifecycleNow() - opened.createdAt;
-    return age >= 0 && age <= SOCIAL_REAUTH_MS;
+    const age = opened?.assurance === "SOCIAL" && opened.createdAt !== undefined ? this.lifecycleNow() - opened.createdAt : null;
+    if (age === null || age < 0 || age > SOCIAL_REAUTH_MS) throw accountRefusal(403, "REAUTHENTICATION_REQUIRED");
   }
 
   /**
@@ -7019,7 +7120,7 @@ export class MockTenantServer {
     return challenge;
   }
 
-  /** The code: a wrong one is a 400 on `code` (`INVALID_VALUE`, «Invalid value»), the fifth wrong one closes the challenge 422. */
+  /** The code: a wrong one is a 400 on `code` (`MISMATCH`, develop `55021b13`), the fifth wrong one closes the challenge 422. */
   private checkCode(challenge: AccountsState["challenges"][string], code: string): void {
     if (challenge.code === digest(code)) return;
     challenge.attempts += 1;
@@ -7028,7 +7129,7 @@ export class MockTenantServer {
       challenge.closedAt = this.now();
       throw accountRefusal(422, "CONFIRMATION_EXPIRED");
     }
-    throw accountViolation("code");
+    throw accountViolation("code", "MISMATCH");
   }
 
   /* --------------------------------------------- deleting the account (TAS-508) */
@@ -7041,37 +7142,43 @@ export class MockTenantServer {
    * - who blocks: an owner of a company in any lifecycle but `OWNER_CANCELLED`
    *   and `DELETED`, and the only `ACTIVE` `TENANT_ADMIN` of such a company; the
    *   read names both — the owned ones with the ways out of each
-   *   (`resolutions`: a `DELETING` company waits for its deletion, one that has
-   *   not opened — `PROVISIONING`, `AWAITING_PAYMENT`, `AUTO_CLOSED` — has its
-   *   creation cancelled, any other is transferred or deleted) — sampled in id
+   *   (`resolutions`, migration 0021: `deletionResolutions`) — sampled in id
    *   order, and both commands check them again: the owner first, 409
    *   `OWNER_MEMBERSHIP_PROTECTED`, then 409 `LAST_ADMIN`;
-   * - the policy is provisioned unless the `accountDeletionPolicyReady` hook
-   *   says not: then the read says `policyReady: false` and both commands are
-   *   503 `DEPENDENCY_UNAVAILABLE` (the server sends `true` today, and no
-   *   command of the six answers `POLICY_NOT_CONFIGURED`);
+   * - the policy is configured unless the `accountDeletionPolicyReady` hook
+   *   says not, and a channel can carry a code unless
+   *   `accountDeletionChannelsNotReady` names it (develop `55021b13`): the
+   *   read's `policyReady` is both — configured, and some offered channel
+   *   ready — and where it would have been allowed it is not, `reason`
+   *   `POLICY_NOT_CONFIGURED`; both commands are 503 `POLICY_NOT_CONFIGURED`
+   *   with `details.outcome` `NOT_APPLIED` when the policy is not configured,
+   *   Send code by a channel that is not ready too, and a confirmation of a
+   *   code that went by one;
    * - `accountDeletionAllowed: false` is an account whose deletion is under way
    *   — `reason` `ACCOUNT_DELETING` (or the `accountDeletionReason` hook's),
-   *   both commands 409 `INVALID_STATE`;
+   *   both commands 409 `ACCOUNT_DELETING`;
    * - the channels: `accountDeletionChannels` (default `["EMAIL"]` — the server
    *   always offers the account's verified address; `TELEGRAM` is the mock's
    *   stand-in for a linked Telegram, `[]` for none). EMAIL's mask is
-   *   `a***@domain`; TELEGRAM's is the server's literal «Telegram (привязан)»;
-   *   a channel not offered is 409 `INVALID_STATE`; a second challenge within
-   *   60 s of the last is 429 `RATE_LIMITED` with `Retry-After: 60`; the same
-   *   key for another channel is 409 `IDEMPOTENCY_CONFLICT`;
-   * - the code: wrong — a 400 on `code` (`INVALID_VALUE`, «Invalid value»); the
-   *   fifth wrong and an expired one — 422 `CONFIRMATION_EXPIRED`; unknown,
-   *   used, superseded or another purpose's — 404 `RESOURCE_NOT_FOUND`;
-   * - the deletion, in order: the key; the body; a refusal kept for this key
-   *   (the same bearer and request — else 409 `IDEMPOTENCY_CONFLICT`) is
-   *   answered again; **an operation the challenge already made** is answered
-   *   again — its 202 — to the bearer, challenge and code that made it, with
-   *   any key, for 24 hours, and is 404 to any other bearer or code; only then
-   *   the session (401 and a `refuseNext` hook), the policy, the blockers, the
-   *   challenge and the code. So a retry after a lost answer finds its 202
-   *   although the deletion revoked every session — with the bearer it went
-   *   with;
+   *   `a***@domain`; TELEGRAM has none (develop `55021b13`); a channel not
+   *   offered is 409 `INVALID_STATE`; a second challenge within 60 s of the
+   *   last is 429 `RATE_LIMITED` with `Retry-After: 60`; the same key for
+   *   another channel is 409 `IDEMPOTENCY_CONFLICT`;
+   * - the code: absent or blank — a 400 on `code`, `REQUIRED`; not eight
+   *   digits — `FORMAT`; wrong — `MISMATCH` (the gateway's English words for
+   *   each); the fifth wrong and an expired one — 422 `CONFIRMATION_EXPIRED`;
+   *   unknown, used, superseded or another purpose's — 404 `RESOURCE_NOT_FOUND`;
+   * - the deletion, in order: the key; the body; the policy (503, above); a
+   *   refusal kept for this key (the same bearer and request — else 409
+   *   `IDEMPOTENCY_CONFLICT`) is answered again; **an operation the challenge
+   *   already made** is answered again — its 202 — to the bearer, challenge
+   *   and code that made it, with any key, for 24 hours; the same bearer with
+   *   another code is 409 `ACCOUNT_DELETING`, another live session of the
+   *   account too, and any other bearer 404 (develop `55021b13`,
+   *   `operationProof`); only then the session (401 and a `refuseNext` hook),
+   *   the blockers, the challenge's channel, the challenge and the code. So a
+   *   retry after a lost answer finds its 202 although the deletion revoked
+   *   every session — with the bearer it went with;
    * - the 202: `{id, type: "DELETE_ACCOUNT", state: "RUNNING", createdAt,
    *   updatedAt}`, and **at that moment** the account is tombstoned and every
    *   session of it revoked; no later state of the operation is anywhere to be
@@ -7094,10 +7201,13 @@ export class MockTenantServer {
     const answer = this.read((state) => {
       const session = this.accountSession(state, bearer, operation);
       const { owned, lastAdmin } = this.deletionBlockers(state, session.userId);
-      const policyReady = this.deletionPolicyReady();
+      const channels = this.deletionChannels(session.userId);
+      // Configured, and some offered channel can carry a code (develop `55021b13`); none offered at all keeps the configuration's word.
+      const policyReady = this.deletionPolicyReady() && (channels.length === 0 || channels.some((item) => this.deletionChannelReady(item.channel)));
       const hooks = this.hooks();
       const deleting = hooks.accountDeletionAllowed === false;
       const counted = !deleting;
+      const blocked = deleting || owned.length > 0 || lastAdmin.length > 0;
       const reason = deleting
         ? typeof hooks.accountDeletionReason === "string"
           ? hooks.accountDeletionReason
@@ -7106,11 +7216,13 @@ export class MockTenantServer {
           ? "OWNER_MEMBERSHIP_PROTECTED"
           : lastAdmin.length > 0
             ? "LAST_ADMIN"
-            : "";
+            : policyReady
+              ? ""
+              : "POLICY_NOT_CONFIGURED";
       const ownedSample = counted ? owned.slice(0, DELETION_SAMPLE) : [];
       const adminSample = counted ? lastAdmin.slice(0, DELETION_SAMPLE) : [];
       return {
-        allowed: policyReady && !deleting && owned.length === 0 && lastAdmin.length === 0,
+        allowed: policyReady && !blocked,
         ownedTenantIds: ownedSample.map((tenant) => tenant.id),
         lastAdminTenantIds: adminSample.map((tenant) => tenant.id),
         policyReady,
@@ -7118,7 +7230,7 @@ export class MockTenantServer {
         lastAdminTenantCount: String(counted ? lastAdmin.length : 0),
         hasMore: counted && (owned.length > DELETION_SAMPLE || lastAdmin.length > DELETION_SAMPLE),
         reason,
-        channels: this.deletionChannels(session.userId).map(({ channel, maskedDestination }) => ({ channel, maskedDestination })),
+        channels: channels.map(({ channel, maskedDestination }) => (maskedDestination === null ? { channel } : { channel, maskedDestination })),
         ownedTenants: ownedSample.map((tenant) => ({
           id: tenant.id,
           name: tenant.name,
@@ -7139,12 +7251,14 @@ export class MockTenantServer {
     const answer = this.read((state) => {
       const session = this.accountSession(state, bearer, operation);
       this.requireKey(key);
+      // The server's order (`AccountDeletionStore.start`): the policy, the body, the blockers, the channel offered, then ready.
+      if (!this.deletionPolicyReady()) throw deletionUnavailable("POLICY_NOT_CONFIGURED");
       const channel = typeof body === "object" && body !== null ? body.channel : undefined;
       if (channel !== "EMAIL" && channel !== "TELEGRAM") throw accountViolation("channel");
-      if (!this.deletionPolicyReady()) throw accountRefusal(503, "DEPENDENCY_UNAVAILABLE");
       this.refuseDeletion(state, session.userId);
       const selected = this.deletionChannels(session.userId).find((item) => item.channel === channel);
       if (selected === undefined) throw accountRefusal(409, "INVALID_STATE");
+      if (!this.deletionChannelReady(channel)) throw deletionUnavailable("POLICY_NOT_CONFIGURED");
       return this.accountsWrite((accounts) => {
         const receipt = this.accountReceipt(accounts, operation, session.userId, key, { channel });
         if (receipt.replay !== undefined) return receipt.replay;
@@ -7178,7 +7292,8 @@ export class MockTenantServer {
           purpose: "DELETE_ACCOUNT",
           expiresAt: new Date(expiresAt).toISOString(),
           delivery: channel,
-          maskedDestination: selected.maskedDestination,
+          // No mask for TELEGRAM (develop `55021b13`, `AccountDeletionController`).
+          ...(selected.maskedDestination === null ? {} : { maskedDestination: selected.maskedDestination }),
         });
       });
     });
@@ -7195,11 +7310,17 @@ export class MockTenantServer {
       this.requireKey(key);
       // The gateway's order (AccountDeletionController): `confirmed`, the code's form, then the challenge — one field each.
       if (body.confirmed !== true) throw accountViolation("confirmed");
-      if (typeof body.code !== "string" || !/^[0-9]{8}$/.test(body.code)) throw accountViolation("code");
+      if (typeof body.code !== "string" || body.code.trim() === "") throw accountViolation("code", "REQUIRED");
+      if (!/^[0-9]{8}$/.test(body.code)) throw accountViolation("code", "FORMAT");
       if (typeof body.challengeId !== "string" || !UUID_PATTERN.test(body.challengeId)) throw accountViolation("challengeId");
       const credential = digest(bearer);
       const request = digest(`${body.challengeId}\n${body.code}`);
       return this.accountsWrite((accounts) => {
+        const made = accounts.deletionOperations[body.challengeId];
+        // Not configured: nothing is done — unless this bearer already made the deletion, whose outcome the server can't say then.
+        if (!this.deletionPolicyReady()) {
+          throw deletionUnavailable(made !== undefined && made.credential === credential ? "DEPENDENCY_UNAVAILABLE" : "POLICY_NOT_CONFIGURED");
+        }
         // A refusal this key was answered with, for the same bearer and request (guard 3.8d).
         const attempt = accounts.deletionAttempts[key];
         if (attempt !== undefined) {
@@ -7207,9 +7328,17 @@ export class MockTenantServer {
           throw storedRefusal(attempt.refusal);
         }
         // The operation this challenge already made: its 202 again, to the bearer, challenge and code that made it — before the session.
-        const made = accounts.deletionOperations[body.challengeId];
         if (made !== undefined) {
-          if (made.credential !== credential || made.request !== request) throw accountRefusal(404, "RESOURCE_NOT_FOUND");
+          if (made.credential !== credential) {
+            // Another bearer (`operationProof`): a live session of the same account is the deletion under way; any other, unknown.
+            const owner = accounts.challenges[body.challengeId]?.userId;
+            const access = state.access[bearer];
+            const other = access === undefined || access.expiresAt <= this.now() ? undefined : state.sessions.find((item) => item.id === access.sessionId);
+            const same = other !== undefined && owner !== undefined && other.userId === owner && this.alive(state, other);
+            throw same ? accountRefusal(409, "ACCOUNT_DELETING") : accountRefusal(404, "RESOURCE_NOT_FOUND");
+          }
+          // The same bearer with another code: the deletion is under way.
+          if (made.request !== request) throw accountRefusal(409, "ACCOUNT_DELETING");
           const bound = accounts.deletionKeys[key];
           if (bound !== undefined && bound.operationId !== made.operationId) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT");
           accounts.deletionKeys[key] = { operationId: made.operationId, at: this.now() };
@@ -7217,8 +7346,12 @@ export class MockTenantServer {
         }
         const session = this.accountSession(state, bearer, operation);
         if (accounts.deletionKeys[key] !== undefined) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT");
-        if (!this.deletionPolicyReady()) throw accountRefusal(503, "DEPENDENCY_UNAVAILABLE");
         this.refuseDeletion(state, session.userId);
+        // The challenge's channel can no longer carry a code (`confirmationPolicy`): nothing done.
+        const pending = accounts.challenges[body.challengeId];
+        if (pending !== undefined && pending.userId === session.userId && pending.channel !== undefined && !this.deletionChannelReady(pending.channel)) {
+          throw deletionUnavailable("POLICY_NOT_CONFIGURED");
+        }
         try {
           const challenge = this.openChallenge(accounts, body.challengeId, session.userId, "DELETE_ACCOUNT");
           this.checkCode(challenge, body.code);
@@ -7266,13 +7399,18 @@ export class MockTenantServer {
   }
 
   /**
-   * Both commands' re-check (`allowed`): an owner first, then the last active
-   * admin — and an account whose deletion is under way (`ACCOUNT_DELETING`,
-   * answered as `INVALID_STATE`).
+   * Both commands' re-check (`allowed`): an account whose deletion is under
+   * way — 409 `ACCOUNT_DELETING` since develop `55021b13` — then an owner,
+   * then the last active admin.
    */
   private refuseDeletion(state: ServerState, userId: string): void {
     const { owned, lastAdmin } = this.deletionBlockers(state, userId);
-    if (this.hooks().accountDeletionAllowed === false) throw accountRefusal(409, "INVALID_STATE");
+    const hooks = this.hooks();
+    if (hooks.accountDeletionAllowed === false) {
+      // `AccountDeletionStore.allowed`: a deletion under way is its own 409; any other reason the read gives, INVALID_STATE.
+      const reason = typeof hooks.accountDeletionReason === "string" ? hooks.accountDeletionReason : "ACCOUNT_DELETING";
+      throw accountRefusal(409, reason === "ACCOUNT_DELETING" ? "ACCOUNT_DELETING" : "INVALID_STATE");
+    }
     if (owned.length > 0) throw accountRefusal(409, "OWNER_MEMBERSHIP_PROTECTED");
     if (lastAdmin.length > 0) throw accountRefusal(409, "LAST_ADMIN");
   }
@@ -7280,21 +7418,27 @@ export class MockTenantServer {
   /**
    * The channels a deletion code can go to (`accountDeletionChannels`,
    * default EMAIL only), EMAIL first: where the mail lands in the stand-in
-   * inbox, and the mask the server answers with.
+   * inbox, and the mask the server answers with — none for TELEGRAM (develop
+   * `55021b13`).
    */
-  private deletionChannels(userId: string): Array<{ channel: "EMAIL" | "TELEGRAM"; maskedDestination: string; to: string }> {
+  private deletionChannels(userId: string): Array<{ channel: "EMAIL" | "TELEGRAM"; maskedDestination: string | null; to: string }> {
     const hooked = this.hooks().accountDeletionChannels;
     const names = Array.isArray(hooked) ? hooked : ["EMAIL"];
     const email = this.accountStore.accountProfile(userId)?.email ?? "";
     return (["EMAIL", "TELEGRAM"] as const)
       .filter((channel) => names.includes(channel))
-      .map((channel) =>
-        channel === "EMAIL" ? { channel, maskedDestination: accountMask(email), to: email } : { channel, maskedDestination: TELEGRAM_MASK, to: email },
-      );
+      .map((channel) => ({ channel, maskedDestination: channel === "EMAIL" ? accountMask(email) : null, to: email }));
   }
 
+  /** The deletion policy is configured (`accountDeletionPolicyReady`, default yes). */
   private deletionPolicyReady(): boolean {
     return this.hooks().accountDeletionPolicyReady !== false;
+  }
+
+  /** A channel can carry a deletion code (`accountDeletionChannelsNotReady`, default every one can). */
+  private deletionChannelReady(channel: string): boolean {
+    const hooked = this.hooks().accountDeletionChannelsNotReady;
+    return !(Array.isArray(hooked) && hooked.includes(channel));
   }
 
   /**
@@ -7812,41 +7956,43 @@ export class MockTenantServer {
   }
 
   /**
-   * A write to the company's content refused under a restriction, in the
-   * gateway's **legacy envelope** — the old data routes are outside
-   * `RestErrorContract.COMPANY_PATHS`, so their refusals are not Problems
-   * (develop `51aeb232`, TAS-556 B3):
+   * A write to the company's content refused under a restriction — the
+   * **first** restriction only, in §4.39's order
+   * (`TenantDecisionFacts.requireAllowed` takes `getRestrictions(0)`), as
+   * `details.reason` and the one entry of `reasons`, as `GatewayErrorHandler`
+   * fills it:
    *
-   * - an issue create while the company is only over its quota and one of its
-   *   projects' lifetime counters is past a finite `TASK_LIFETIME`: 400
-   *   `FAILED_PRECONDITION` "TENANT_READ_ONLY_OVER_QUOTA" with `details`
-   *   `{code: READ_ONLY, reason: OVER_QUOTA, quotaKind, quotaLimit, quotaUsed}`
-   *   (issue-service `LifetimeTaskQuota`);
-   * - every other: 403 `PERMISSION_DENIED` "READ_ONLY" with `details`
-   *   `{code: READ_ONLY, reason}` — the **first** restriction only, in §4.39's
-   *   order (`TenantDecisionFacts.requireAllowed` takes `getRestrictions(0)`).
+   * - an issue create: a `Problem` since develop `55021b13`
+   *   (`RestErrorContract.isIssueCreationQuota`, TAS-562 BLK-8) — 403
+   *   `READ_ONLY` with `details` `{code: READ_ONLY, reason}`, and, while the
+   *   company is only over its quota and one of its projects' lifetime
+   *   counters is past a finite `TASK_LIFETIME`, `quotaKind`, `quotaLimit` and
+   *   `quotaUsed` beside them (issue-service `LifetimeTaskQuota`);
+   * - every other: the gateway's **legacy envelope** — the old data routes are
+   *   outside `RestErrorContract.COMPANY_PATHS` (develop `51aeb232`, TAS-556
+   *   B3) — 403 `PERMISSION_DENIED` "READ_ONLY" with `details`
+   *   `{code: READ_ONLY, reason}`.
    *
-   * `reasons` is that one `details.reason`, as `GatewayErrorHandler` fills it.
    * The company routes keep their `Problem`s with every restriction.
    */
   private contentWriteRefusal(state: ServerState, tenant: StoredTenant, operation: string): MockProblemError {
     const restrictions = orderedRestrictions(tenant.restrictions);
-    if (operation === "createIssue" && restrictions.length === 1 && restrictions[0] === "OVER_QUOTA") {
-      const limit = planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
-      const used = Object.values(state.taskLifetime)
-        .filter((entry) => entry.tenantId === tenant.id)
-        .reduce((max, entry) => (entry.count > max ? entry.count : max), 0);
-      if (limit !== null && BigInt(used) > BigInt(limit)) {
-        return new MockProblemError(400, "FAILED_PRECONDITION", "TENANT_READ_ONLY_OVER_QUOTA", ["OVER_QUOTA"], null, [], {
-          code: "READ_ONLY",
-          reason: "OVER_QUOTA",
-          quotaKind: "TASK_LIFETIME",
-          quotaLimit: String(limit),
-          quotaUsed: String(used),
-        });
-      }
-    }
     const first = restrictions[0];
+    if (operation === "createIssue") {
+      const details: Record<string, string> = first === undefined ? { code: "READ_ONLY" } : { code: "READ_ONLY", reason: first };
+      if (restrictions.length === 1 && first === "OVER_QUOTA") {
+        const limit = planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
+        const used = Object.values(state.taskLifetime)
+          .filter((entry) => entry.tenantId === tenant.id)
+          .reduce((max, entry) => (entry.count > max ? entry.count : max), 0);
+        if (limit !== null && BigInt(used) > BigInt(limit)) {
+          Object.assign(details, { quotaKind: "TASK_LIFETIME", quotaLimit: String(limit), quotaUsed: String(used) });
+        }
+      }
+      // The issue service's words stay the message, as before the Problem (`LifetimeTaskQuota`).
+      const title = details.quotaKind === undefined ? "READ_ONLY" : "TENANT_READ_ONLY_OVER_QUOTA";
+      return new MockProblemError(403, "READ_ONLY", title, first === undefined ? [] : [first], null, [], details);
+    }
     return new MockProblemError(
       403,
       "PERMISSION_DENIED",

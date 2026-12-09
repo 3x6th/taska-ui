@@ -74,17 +74,26 @@ export const CODE_HINT = "Didn’t get it? Check your spam folder, or start over
 /*
  * DESIGN.md §4.55 A (R1–R5): Send a new code, an address already taken, a
  * Taska administrator, and an account with no password. The copy is the
- * section's table, verbatim.
+ * section's table, verbatim — with §4.56 S1–S4 (TAS-562, develop `55021b13`)
+ * where the server's answers made it something else.
  */
 
 export const RESEND_LABEL = "Send a new code";
-/** R1, «можно»: no wait left — or none named. */
+/** S1, «можно»: no wait left — or none named; resends left, or their count unknown. */
 export const RESEND_READY_HINT = "Didn’t get it? Check your spam folder, or send a new code.";
-/** R1, «ожидание» — around the countdown: «You can send a new code in 0:42.» */
+/** S1, «ожидание» — around the countdown: «You can send a new code in 0:42.» */
 export const RESEND_WAIT_LEAD = "You can send a new code in";
-/** R1, «ожидание после 429» — around the countdown; the server cannot tell an early resend from the fourth (ask B1), so it offers both ways. */
+/**
+ * S1, «ожидание после раннего 429» — around the countdown. Since develop
+ * `55021b13` the server tells an early resend (a wait) from the fourth
+ * (`RESEND_LIMIT`, `isResendLimit`), so this one only waits.
+ */
 export const RESEND_TOO_MANY_LEAD = "Too many attempts. You can send a new code in";
-export const RESEND_TOO_MANY_TAIL = ", or start over to get a new code.";
+/**
+ * S1, «исчерпано»: a 429 `RESEND_LIMIT`, or a 201 with `resendsRemaining: 0`
+ * — the hint, and the status of the 429 (no note, no id).
+ */
+export const RESEND_EXHAUSTED_TEXT = "No more new codes for this change. Start over to get a new one.";
 export const CODE_MISSING_HINT = "Enter the code.";
 /** R1: a 201 that does not narrow, or names another challenge — no words, no id. */
 export const RESEND_UNREADABLE_TEXT =
@@ -103,13 +112,30 @@ export function codeResentText(challenge: { maskedDestination: string | null; ex
   return `${where} It works until ${formatLockDeadline(until, now).text}.`;
 }
 
-/** R1, a 201: the hidden status line. */
-export const codeResentStatus = (challenge: { maskedDestination: string | null }) =>
-  challenge.maskedDestination !== null ? `We sent a new code to ${challenge.maskedDestination}.` : "We sent a new code by email.";
+/**
+ * R1, a 201: the hidden status line — and S1, when it says no resend is left
+ * (`resendsRemaining: 0`), that this code is the last one.
+ */
+export const codeResentStatus = (challenge: { maskedDestination: string | null; resendsRemaining?: number | null }) => {
+  const sent = challenge.maskedDestination !== null ? `We sent a new code to ${challenge.maskedDestination}.` : "We sent a new code by email.";
+  return challenge.resendsRemaining === 0 ? `${sent} It’s the last one for this change.` : sent;
+};
 
 /**
- * R1: the seconds to count down after a 429 — the refusal's own wait
+ * S1: no more new codes for this change — a 429 whose `details.reason` is
+ * `RESEND_LIMIT` (develop `55021b13`, `EmailChangeStore`: after three resends,
+ * with no `Retry-After`). Read first: it never starts a countdown.
+ */
+export function isResendLimit(error: unknown): boolean {
+  if (!isTooMany(error)) return false;
+  const { details } = apiErrorFacts(error);
+  return details !== null && Object.hasOwn(details, "reason") && details.reason === "RESEND_LIMIT";
+}
+
+/**
+ * R1: the seconds to count down after an early 429 — the refusal's own wait
  * (`Retry-After`), else `details.retryAfterSeconds`, else the minute (§4.31).
+ * Never for a `RESEND_LIMIT` (`isResendLimit`), which has no wait at all.
  */
 export function tooManyWaitSeconds(error: unknown): number {
   const header = refusalRetryAfter(error);
@@ -128,12 +154,21 @@ export const OPERATOR_REQUIRED_TEXT =
   "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.";
 /** R5: the first paragraph of step 1 for an account with no password. */
 export const NO_PASSWORD_EMAIL_LEAD = "Your account has no password, so you can change your email only within 5 minutes of signing in.";
-/** R5: a 400 on `currentPassword` for an account with no password — its sign-in is too old. */
-export const NO_PASSWORD_REAUTH_TEXT =
+/**
+ * S3 (R5's sentence): 403 `REAUTHENTICATION_REQUIRED` on the start, a resend or
+ * the confirmation — whatever `passwordSet` says: the provider sign-in an
+ * account with no password stands on is too old.
+ */
+export const REAUTHENTICATION_TEXT =
   "It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.";
+/** S4: the confirmation got no answer, a 408 or any 5xx (the gateway's deadline is 504): the same key and body next. */
+export const EMAIL_CHANGE_LOST_TEXT =
+  "The server could not be reached, so your email may or may not have changed. Press Change email again to make sure.";
 
 export const isEmailInUse = (error: unknown) => apiErrorFacts(error).status === 409 && refusalCode(error) === "EMAIL_IN_USE";
 export const isOperatorRequired = (error: unknown) => apiErrorFacts(error).status === 403 && refusalCode(error) === "OPERATOR_REQUIRED";
+export const isReauthenticationRequired = (error: unknown) =>
+  apiErrorFacts(error).status === 403 && refusalCode(error) === "REAUTHENTICATION_REQUIRED";
 
 export const EMAIL_CHANGED_TEXT = "Email changed. Sign in with the new address from now on.";
 export const PASSWORD_CHANGED_TEXT = "Password changed.";
@@ -149,8 +184,8 @@ export function codeSentText(
   now = new Date(),
 ): string {
   const { delivery, maskedDestination } = challenge;
-  // TELEGRAM's mask is the server's Russian literal (TAS-559 guard 3.4, ask
-  // B4): never printed — the sentence names the channel alone.
+  // The server sends no mask for TELEGRAM (develop `55021b13`); one that ever
+  // came is not printed — the sentence names the channel alone (§4.56 S8).
   const where =
     delivery === "TELEGRAM"
       ? "We sent a code to your Telegram."
@@ -197,10 +232,11 @@ export const CODE_NOT_RIGHT_TEXT = "That code isn’t right.";
 export const answered = (error: unknown): boolean => wasAnswered(error);
 
 /**
- * Whether «Send a new code» may have sent one all the same (DESIGN.md §4.55
- * R1, release-reviewer N1): no status, a 408 or any 5xx — the gateway can
- * answer after the command ran. The note says «may or may not», and the next
- * press goes with the same key. An unreadable 201 was answered.
+ * Whether «Send a new code» — or, since TAS-562 (§4.56 S4), «Change email» —
+ * may have done it all the same (DESIGN.md §4.55 R1, release-reviewer N1): no
+ * status, a 408 or any 5xx — the gateway can answer after the command ran, and
+ * answers its deadline 504. The note says «may or may not», and the next press
+ * goes with the same key and body. An unreadable 201 was answered.
  */
 export function resendOutcomeUnknown(error: unknown): boolean {
   if (error instanceof MalformedAnswerError) return false;
@@ -246,39 +282,66 @@ export interface ViolationLine {
 }
 
 /**
- * The client's own sentence for a violation, by its `field` alone (DESIGN.md
- * §4.55 R3, TAS-559): the gateway's `violations[].message` is always the
- * literal «Invalid value», so the words are never the server's. The forms of
- * the account's credentials and its deletion share this map.
+ * The client's own sentences for a violation, by its `field` and its `code`
+ * (DESIGN.md §4.56 S2, TAS-562; it replaces §4.55 R3's by-field map): since
+ * develop `55021b13` the gateway names `REQUIRED`, `FORMAT`, `MISMATCH` and
+ * `REAUTH_REQUIRED` — with its own English words for each, which are still
+ * never printed — and `INVALID_VALUE` for anything else. A code a field has
+ * no sentence for falls to its `INVALID_VALUE` one (`other`). The forms of
+ * the account's credentials and its deletion share this table.
  */
-export const VIOLATION_SENTENCES: Readonly<Record<string, string>> = {
-  newEmail: "Enter a valid email address.",
-  email: "Enter a valid email address.",
-  currentPassword: "That password isn’t right.",
-  newPassword: "That password doesn’t meet the rule under New password.",
-  code: CODE_NOT_RIGHT_TEXT,
+export const VIOLATION_SENTENCES: Readonly<Record<string, Readonly<{ other: string } & Partial<Record<"MISMATCH" | "REQUIRED" | "FORMAT", string>>>>> = {
+  newEmail: { REQUIRED: "Enter the new email address.", FORMAT: "Enter a valid email address.", other: "Enter a valid email address." },
+  email: { REQUIRED: "Enter your email.", FORMAT: "Enter a valid email address.", other: "Enter a valid email address." },
+  currentPassword: { MISMATCH: "That password isn’t right.", REQUIRED: "Enter your current password.", other: "That password isn’t right." },
+  newPassword: {
+    REQUIRED: "Enter a new password.",
+    FORMAT: "That password doesn’t meet the rule under New password.",
+    other: "That password doesn’t meet the rule under New password.",
+  },
+  code: { MISMATCH: CODE_NOT_RIGHT_TEXT, REQUIRED: "Enter the code.", FORMAT: CODE_NOT_RIGHT_TEXT, other: CODE_NOT_RIGHT_TEXT },
 };
 
 /**
- * A 400's `Problem.violations` as the ErrorNote prints them (§4.55 R3, §5.6
- * with its exception): one line per field the form has and the map names, in
- * the form's field order, the client's own sentence — no «Label:» prefix, the
- * sentence names its field — and at most one line `{field: null, text: null}`
- * after them for every violation of a field outside the two, which the form
- * prints as its general sentence with no words. A line marks a field only
- * when the violation names it exactly. Empty for anything that is not a 400
- * with violations.
+ * S2: a violation `REAUTH_REQUIRED` on any field, in any form — the sign-in
+ * data changed while the server checked the request. A line of the form's
+ * own: it marks nothing (it is about the session, not a value), and nothing is
+ * cleared.
+ */
+export const SIGN_IN_CHANGED_TEXT = "Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.";
+
+/** The sentence for one violation of a field the table names: by its code, else the field's `other`. */
+export function violationSentence(field: string, code: string): string | null {
+  if (!Object.hasOwn(VIOLATION_SENTENCES, field)) return null;
+  const sentences = VIOLATION_SENTENCES[field];
+  return (code === "MISMATCH" || code === "REQUIRED" || code === "FORMAT" ? sentences[code] : undefined) ?? sentences.other;
+}
+
+/**
+ * A 400's `Problem.violations` as the ErrorNote prints them (§4.56 S2, §4.55
+ * R3, §5.6 with its exception): one line per field the form has and the table
+ * names, in the form's field order, the client's own sentence for the first of
+ * its violations by code — no «Label:» prefix, the sentence names its field;
+ * then at most one line `{field: null, text: SIGN_IN_CHANGED_TEXT}` for any
+ * `REAUTH_REQUIRED`, whatever field it names; then at most one line
+ * `{field: null, text: null}` for every other violation of a field outside the
+ * two, which the form prints as its general sentence with no words. A line
+ * marks a field only when the violation names it exactly. Empty for anything
+ * that is not a 400 with violations.
  */
 export function violationLines(error: unknown, fields: readonly FormField[]): ViolationLine[] {
   if (apiErrorFacts(error).status !== 400) return [];
   const violations = refusalViolations(error);
+  const valued = violations.filter((violation) => violation.code !== "REAUTH_REQUIRED");
   const lines: ViolationLine[] = [];
   for (const field of fields) {
-    const sentence = Object.hasOwn(VIOLATION_SENTENCES, field.name) ? VIOLATION_SENTENCES[field.name] : null;
-    if (sentence !== null && violations.some((violation) => violation.field === field.name)) lines.push({ field: field.name, text: sentence });
+    const first = valued.find((violation) => violation.field === field.name);
+    const sentence = first === undefined ? null : violationSentence(field.name, first.code);
+    if (sentence !== null) lines.push({ field: field.name, text: sentence });
   }
+  if (valued.length < violations.length) lines.push({ field: null, text: SIGN_IN_CHANGED_TEXT });
   const known = (name: string) => Object.hasOwn(VIOLATION_SENTENCES, name) && fields.some((field) => field.name === name);
-  if (violations.some((violation) => !known(violation.field))) lines.push({ field: null, text: null });
+  if (valued.some((violation) => !known(violation.field))) lines.push({ field: null, text: null });
   return lines;
 }
 
@@ -331,7 +394,9 @@ export const companiesCountText = (n: string) => (n === "1" ? "1 company" : `${n
 /**
  * §4.55 R8: an owned company's way out, by the first of its `resolutions` in
  * this order, with the place it is done — or none. An empty or unknown list
- * has no second line, and its name links to Company › General.
+ * has no second line, and its name links to Company › General — unless the
+ * company is still `PROVISIONING` (§4.56 S7: develop `55021b13` names no way
+ * out for one), which says so with no place to go.
  */
 export type OwnedResolution = { text: string | null; to: "/company/general" | "/projects" | null };
 const OWNED_RESOLUTIONS: ReadonlyArray<readonly [string, OwnedResolution]> = [
@@ -340,9 +405,12 @@ const OWNED_RESOLUTIONS: ReadonlyArray<readonly [string, OwnedResolution]> = [
   ["WAIT_FOR_DELETION", { text: "It’s being deleted. Check again once it’s gone.", to: null }],
   ["DELETE", { text: "It has to be deleted, and this version of Taska can’t delete companies yet.", to: null }],
 ];
-export function ownedResolution(resolutions: readonly string[]): OwnedResolution {
+/** §4.56 S7: an owned company still being set up, with no known way out. */
+export const OWNED_PROVISIONING_TEXT = "It’s still being set up. Check again once it’s ready.";
+export function ownedResolution(resolutions: readonly string[], lifecycle: string | null = null): OwnedResolution {
   const found = OWNED_RESOLUTIONS.find(([name]) => resolutions.includes(name));
-  return found === undefined ? { text: null, to: "/company/general" } : found[1];
+  if (found !== undefined) return found[1];
+  return lifecycle === "PROVISIONING" ? { text: OWNED_PROVISIONING_TEXT, to: null } : { text: null, to: "/company/general" };
 }
 
 /*
@@ -364,7 +432,8 @@ export const DELETION_DATA_LINES: readonly string[] = [
 
 /**
  * §4.55 R10 — where the code will go, with one channel offered: EMAIL's mask
- * from the read, or the channel alone; TELEGRAM's mask is never printed.
+ * from the read, or the channel alone; TELEGRAM has none (§4.56 S8), and one
+ * that ever came would not be printed.
  */
 export const deletionCodeTargetText = (channel: { channel: "EMAIL" | "TELEGRAM"; maskedDestination: string | null }) =>
   channel.channel === "TELEGRAM"
@@ -383,13 +452,22 @@ export const TELEGRAM_CODE_HINT = "Didn’t get it? Start over to send a new cod
 
 /* R7 — Send code's refusals. */
 export const DELETION_CODE_NOT_SENT_TEXT = "The code was not sent.";
-/** No answer, a 408 or a 5xx but the policy's 503 (build NB1): the same sentence, with the server's words and id when it answered. */
+/** No answer, a 408 or a 5xx that did not say it did nothing (build NB1, `isUnknownAnswer`): the same sentence, with the server’s words and id when it answered. */
 export const DELETION_CODE_LOST_TEXT = "The server could not be reached, so the code may or may not have been sent. Send it again to make sure.";
 /** R7 amended: a 201 whose purpose is not DELETE_ACCOUNT, or that does not narrow — no words, no id, a new key. */
 export const DELETION_CODE_UNREADABLE_TEXT =
   "Taska’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.";
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Send code. */
 export const DELETION_CODE_CHANGED_TEXT = "No code was sent: something changed since Taska checked your companies.";
+/**
+ * §4.56 S6: 503 `POLICY_NOT_CONFIGURED` on Send code — the channel pressed
+ * cannot carry a code yet (develop `55021b13`: one channel may be ready and
+ * another not); the note names it.
+ */
+export const deletionChannelNotReadyText = (channel: "EMAIL" | "TELEGRAM") =>
+  channel === "TELEGRAM"
+    ? "The code was not sent: Taska can’t send codes to Telegram yet."
+    : "The code was not sent: Taska can’t send codes by email yet.";
 
 /* R8 — the code step. */
 export const DELETION_ACKNOWLEDGEMENT =
@@ -400,10 +478,13 @@ export const DELETION_ACKNOWLEDGEMENT_MISSING = "Tick this box to delete your ac
 export const ACCOUNT_NOT_DELETED_TEXT = "Your account was not deleted.";
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Delete account. */
 export const ACCOUNT_CHANGED_TEXT = "Your account was not deleted: something changed since Taska checked your companies.";
-/** R10 amended: 409 `INVALID_STATE` on Delete account (it may mean a deletion already under way, A155) — the top note. */
+/**
+ * R10 amended: 409 `INVALID_STATE` on Delete account — the top note. A
+ * deletion already under way is 409 `ACCOUNT_DELETING` since develop
+ * `55021b13` (§4.56 S5), which is the deletion accepted, not this.
+ */
 export const DELETION_NOT_ACCEPTED_TEXT = "Taska didn’t accept this request.";
-export const ACCOUNT_NOT_DELETED_NOT_READY_TEXT = "Your account was not deleted. Taska can’t delete accounts yet.";
-/** An unknown outcome (build NB1, B4): no answer, a 408 or 5xx but the policy's 503, or after one anything not definite — with the server's words and id when it answered. Never «not deleted». */
+/** An unknown outcome (build NB1, B4): no answer, a 408 or a 5xx that did not say it did nothing, or after one anything not definite — with the server's words and id when it answered. Never «not deleted». */
 export const ACCOUNT_DELETION_LOST_TEXT =
   "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
 /** R10: a 202 that says FAILED — the detail line (§4.38). */
@@ -433,7 +514,3 @@ export const isMembershipChange = (error: unknown) => {
 };
 
 export const isInvalidState = (error: unknown) => apiErrorFacts(error).status === 409 && refusalCode(error) === "INVALID_STATE";
-
-/** 503 `POLICY_NOT_CONFIGURED` on either command: the not-ready state. */
-export const isPolicyNotConfigured = (error: unknown) =>
-  apiErrorFacts(error).status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED";

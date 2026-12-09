@@ -547,12 +547,47 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     expect(state.calls.filter((call) => call === "read")).toHaveLength(4);
   });
 
-  it("503 POLICY_NOT_CONFIGURED: the not-ready state with the note above it", async () => {
-    queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED")));
+  it("503 POLICY_NOT_CONFIGURED (§4.56 S6): the note names the channel, and the read again decides — nothing ready is the not-ready state", async () => {
+    const notApplied = { details: { code: "POLICY_NOT_CONFIGURED", outcome: "NOT_APPLIED" } };
+    queue("read", resolve(prerequisites()), resolve(prerequisites({ allowed: false, policyReady: false, reason: "POLICY_NOT_CONFIGURED" })));
+    queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED", notApplied)));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
     expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
-    expect(screen.getByText("The code was not sent.", SHOWN).closest(".deletion-note")).toHaveFocus();
+    const note = screen.getByText("The code was not sent: Taska can’t send codes by email yet.", SHOWN).closest(".deletion-note");
+    expect(note).toHaveFocus();
+    expect(within(note as HTMLElement).getByText("rid-1")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("the server's words");
+    expect(buttonNames()).toEqual(["Cancel"]);
+  });
+
+  it("503 POLICY_NOT_CONFIGURED on one channel of two: the choice moves to the other, a new key, the refused one still offered (§4.56 S6)", async () => {
+    const both = prerequisites({ channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }, { channel: "TELEGRAM", maskedDestination: null }] });
+    queue("read", resolve(both), resolve(both));
+    queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED")), resolve({ challengeId: "d-1", expiresAt: null, delivery: "TELEGRAM" }));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    const note = await screen.findByText("The code was not sent: Taska can’t send codes by email yet.", SHOWN);
+    await waitFor(() => expect(state.calls.filter((call) => call === "read")).toHaveLength(2));
+    expect(note.closest(".deletion-note")).toHaveFocus();
+    expect(await screen.findByRole("radio", { name: "Telegram" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Email" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    expect(state.channels).toEqual(["EMAIL", "TELEGRAM"]);
+    expect(state.keys[1]).not.toBe(state.keys[0]);
+  });
+
+  it("409 ACCOUNT_DELETING on Send code (§4.56 S5): «The code was not sent.» with the id, and the read again says the deletion is under way", async () => {
+    queue("read", resolve(prerequisites()), resolve(prerequisites({ allowed: false, reason: "ACCOUNT_DELETING" })));
+    queue("send", reject(refusal(409, "ACCOUNT_DELETING")));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
+    expect(await screen.findByText("Your account is already being deleted.", SHOWN)).toBeInTheDocument();
+    const note = screen.getByText("The code was not sent.", SHOWN).closest(".deletion-note");
+    expect(note).toHaveFocus();
+    expect(within(note as HTMLElement).getByText("rid-1")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("the server's words");
     expect(buttonNames()).toEqual(["Cancel"]);
   });
 });
@@ -668,14 +703,29 @@ describe("the code step (R8, R9)", () => {
     expect(screen.queryByText(/not deleted/, SHOWN)).toBeNull();
   });
 
-  it("503 POLICY_NOT_CONFIGURED: «not deleted, can't delete accounts yet» and Cancel only", async () => {
-    queue("delete", reject(refusal(503, "POLICY_NOT_CONFIGURED")));
+  it("503 POLICY_NOT_CONFIGURED (§4.56 S6): «Your account was not deleted.» with the id, then the read again decides", async () => {
+    queue("delete", reject(refusal(503, "POLICY_NOT_CONFIGURED", { details: { code: "POLICY_NOT_CONFIGURED", outcome: "NOT_APPLIED" } })));
     open();
     await toCodeStep();
     await pressDelete();
-    expect(await screen.findByText("Your account was not deleted. Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
-    expect(screen.queryByText("Taska can’t delete accounts yet.", SHOWN)).toBeNull();
-    expect(buttonNames()).toEqual(["Cancel"]);
+    const note = (await screen.findByText("Your account was not deleted.", SHOWN)).closest(".deletion-note");
+    expect(note).toHaveFocus();
+    expect(within(note as HTMLElement).getByText("rid-1")).toBeInTheDocument();
+    await waitFor(() => expect(state.calls.filter((call) => call === "read")).toHaveLength(2));
+    expect(screen.queryByText(/can’t delete accounts yet/, SHOWN)).toBeNull();
+    expect(document.body.textContent).not.toContain("the server's words");
+  });
+
+  it("409 ACCOUNT_DELETING on Delete account (§4.56 S5) is the deletion accepted: held as started with no operation, in flight until the page changes", async () => {
+    queue("delete", reject(refusal(409, "ACCOUNT_DELETING")));
+    open();
+    await toCodeStep();
+    await pressDelete();
+    await waitFor(() => expect(heldDeletionOutcome()).toEqual({ kind: "started", operation: null }));
+    expect(screen.getByRole("button", { name: "Delete account" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/not deleted/, SHOWN)).toBeNull();
+    expect(accountDeletionLost()).toBe(false);
   });
 
   it("a 202 that says FAILED: «not deleted» with the failure and the operation, no outcome held, and a fresh read", async () => {
@@ -776,13 +826,25 @@ describe("the code step (R8, R9)", () => {
     });
   }
 
-  it("503 POLICY_NOT_CONFIGURED stays definite: «not deleted, can't delete accounts yet», nothing lost", async () => {
+  it("503 POLICY_NOT_CONFIGURED with no details.outcome stays definite: «not deleted», nothing lost (§4.56 S6, N-2)", async () => {
     queue("delete", reject(refusal(503, "POLICY_NOT_CONFIGURED")));
     open();
     await toCodeStep();
     await pressDelete();
-    expect(await screen.findByText("Your account was not deleted. Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("Your account was not deleted.", SHOWN)).toBeInTheDocument();
     expect(accountDeletionLost()).toBe(false);
+  });
+
+  it("a 503 whose details.outcome is UNKNOWN is «may or may not», whatever its code (N-2)", async () => {
+    queue(
+      "delete",
+      reject(refusal(503, "POLICY_NOT_CONFIGURED", { details: { code: "POLICY_NOT_CONFIGURED", outcome: "UNKNOWN" } })),
+    );
+    open();
+    await toCodeStep();
+    await pressDelete();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/your account may or may not have been deleted/);
+    expect(accountDeletionLost()).toBe(true);
   });
 
   it("a delete that never left (WorkspaceClosedError): no alert, no «may or may not», no «not deleted» (release-reviewer note 1)", async () => {

@@ -929,6 +929,16 @@ export const MOCK_PROJECT_TRIGGERS = {
    */
   issueTypesChangedMeanwhile: "[types changed meanwhile]",
   /**
+   * In a work-log entry's comment, on the trusted profile (a company's store):
+   * another session edits the entry — its version one up — just before the
+   * reader's next edit or delete of it, once per entry. That write, at the
+   * version the reader's list read, meets 409 `ABORTED` `VERSION_CONFLICT`
+   * (develop `55021b13`, DESIGN.md §4.56 S9), which this store otherwise
+   * cannot produce for a reader alone. Inert in today's store, which checks no
+   * version.
+   */
+  worklogChangedMeanwhile: "[entry changed meanwhile]",
+  /**
    * In a new project's description: the project is created with an **empty**
    * issue-type registry. The server answers for one — `mainWorkflowId: null`,
    * and New type's first type needs a `workflowId` (backend TAS-440) — but a
@@ -1936,9 +1946,10 @@ type StoredIssueWatcher = Omit<IssueWatcher, "displayName" | "avatarUrl" | "dele
 /**
  * A worklog as stored: the entry plus the soft-delete stamp the server's row
  * carries (`issue_worklogs.deleted_at`). Its author is an id and nothing more —
- * no read names them (backend PR #178).
+ * no read names them (backend PR #178). Its `version` starts at 1 and moves
+ * with every update (develop `55021b13`), in both profiles.
  */
-type StoredWorklog = IssueWorklog & { deletedAt: string | null };
+type StoredWorklog = Omit<IssueWorklog, "version"> & { version: number; deletedAt: string | null };
 
 /**
  * An issue as this store keeps it: everything but `timeSpentMinutes`, which
@@ -1953,6 +1964,14 @@ type StoredIssue = Omit<Issue, "timeSpentMinutes">;
  * today.
  */
 const WORKLOG_MAX_FUTURE_DAYS = 1;
+
+/**
+ * The trusted profile's words for an issue subresource gone or another's
+ * (develop `55021b13`, `TenantIssueSubresourceStore`) — Russian, as the server
+ * sends them; the screens never print them (DESIGN.md §4.56 S9).
+ */
+const SUBRESOURCE_MISSING_MESSAGE = "Запись не найдена или удалена";
+const SUBRESOURCE_AUTHOR_MESSAGE = "Для изменения записи нужны права автора";
 
 /** `day` (`yyyy-MM-dd`) moved by `days` on the UTC calendar — the server's day, not the reader's. */
 const utcAddDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -2340,6 +2359,8 @@ export class MockTaskaStore {
   private worklogs: StoredWorklog[] = [];
   /** Issues another member will change just before the reader's next transition (`MOCK_PROJECT_TRIGGERS.changedMeanwhile`). */
   private readonly changingMeanwhile = new Set<string>();
+  /** Work-log entries another session will edit just before the reader's next write of them (`MOCK_PROJECT_TRIGGERS.worklogChangedMeanwhile`). */
+  private readonly worklogsChangingMeanwhile = new Set<string>();
   /**
    * The stand-in bucket: object key to what was PUT under it. Separate from
    * `attachments` on purpose — an object with no row is precisely the orphan a
@@ -6810,7 +6831,8 @@ export class MockTaskaStore {
             (link.sourceIssueId === target.id && link.targetIssueId === issue.id),
         );
     if (existing) {
-      if (this.nativeProfile) throw new MockApiError("ALREADY_EXISTS", "ISSUE_LINK_EXISTS");
+      // The trusted profile names it in `details.code` too (develop `55021b13`).
+      if (this.nativeProfile) throw new MockApiError("ALREADY_EXISTS", "ISSUE_LINK_EXISTS", { code: "ISSUE_LINK_EXISTS" });
       throw new MockApiError("ALREADY_EXISTS", `${issue.issueKey} is already linked to ${target.issueKey}`);
     }
 
@@ -8090,6 +8112,7 @@ export class MockTaskaStore {
       pageSize,
       totalCount: all.length,
       hasMore: page * pageSize + items.length < all.length,
+      maxFutureDays: WORKLOG_MAX_FUTURE_DAYS,
     };
   }
 
@@ -8127,6 +8150,7 @@ export class MockTaskaStore {
       now(),
     );
     this.pushHistory(issue.id, "WORKLOG_ADDED", this.currentUserId, this.worklogPayload(worklog));
+    this.markWorklogChangingMeanwhile(worklog);
     return this.worklogView(worklog);
   }
 
@@ -8139,9 +8163,16 @@ export class MockTaskaStore {
    *
    * The issue's version goes up whatever changed; its remaining estimate moves
    * by the difference only when `spentMinutes` was sent
-   * (`Issue.updateWorklogMinutes`).
+   * (`Issue.updateWorklogMinutes`). The entry's own version goes up too; the
+   * trusted profile checks `expectedVersion` first (`refuseStaleWorklog`).
    */
-  updateIssueWorklog(projectId: string, issueId: string, worklogId: string, input: UpdateIssueWorklogInput): IssueWorklog {
+  updateIssueWorklog(
+    projectId: string,
+    issueId: string,
+    worklogId: string,
+    input: UpdateIssueWorklogInput,
+    expectedVersion: number | null = null,
+  ): IssueWorklog {
     const spentMinutes = input.spentMinutes ?? null;
     const workDate = input.workDate ?? null;
     const comment = input.comment ?? null;
@@ -8159,7 +8190,9 @@ export class MockTaskaStore {
     const issue = this.findIssue(projectId, issueId);
     const worklog = this.worklogOfIssue(issue, worklogId);
     this.refuseArchivedWrite(projectId);
-    this.requireWorklogRole(projectId, worklog.authorUserId === this.currentUserId ? ["ADMIN", "MEMBER"] : ["ADMIN"]);
+    this.requireWorklogWriter(projectId, worklog);
+    this.changeWorklogMeanwhile(worklog);
+    this.refuseStaleWorklog(worklog, expectedVersion);
 
     if (spentMinutes !== null && issue.remainingEstimateMinutes !== null) {
       issue.remainingEstimateMinutes = Math.max(0, issue.remainingEstimateMinutes + (worklog.spentMinutes - spentMinutes));
@@ -8170,27 +8203,30 @@ export class MockTaskaStore {
     // `Worklog.update`: the comment is trimmed and a blank one clears it to `null`.
     if (comment !== null) worklog.comment = comment.trim() || null;
     worklog.updatedAt = now();
+    worklog.version += 1;
     this.pushHistory(issue.id, "WORKLOG_UPDATED", this.currentUserId, this.worklogPayload(worklog));
     return this.worklogView(worklog);
   }
 
   /**
    * `DELETE …/worklogs/{worklogId}`: the worklog (404), that it is this
-   * issue's (404), the role as for an update, then a soft delete that gives the
-   * minutes back to the remaining estimate (`Issue.removeWorklogMinutes`) and
-   * moves the version.
+   * issue's (404), the role as for an update, the trusted profile's
+   * `expectedVersion`, then a soft delete that gives the minutes back to the
+   * remaining estimate (`Issue.removeWorklogMinutes`) and moves the version.
    */
-  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string): void {
+  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, expectedVersion: number | null = null): void {
     const worklog = this.worklogs.find((item) => item.id === worklogId && item.deletedAt === null);
-    if (!worklog) throw new MockApiError("NOT_FOUND", `Worklog with id: ${worklogId} not found`);
+    if (!worklog) throw this.worklogMissing(`Worklog with id: ${worklogId} not found`);
     const issue = this.issues.find(
       (item) => item.projectId === projectId && item.id === issueId && item.deletedAt === null,
     );
     if (!issue || worklog.issueId !== issue.id) {
-      throw new MockApiError("NOT_FOUND", "Issue doesnt belongs to worklog");
+      throw this.worklogMissing("Issue doesnt belongs to worklog");
     }
     this.refuseArchivedWrite(projectId);
-    this.requireWorklogRole(projectId, worklog.authorUserId === this.currentUserId ? ["ADMIN", "MEMBER"] : ["ADMIN"]);
+    this.requireWorklogWriter(projectId, worklog);
+    this.changeWorklogMeanwhile(worklog);
+    this.refuseStaleWorklog(worklog, expectedVersion);
 
     worklog.deletedAt = now();
     if (issue.remainingEstimateMinutes !== null) {
@@ -9861,24 +9897,82 @@ export class MockTaskaStore {
     return { ...comment, author: person?.deleted || person?.displayName ? person : null };
   }
 
-  // The gateway rejects edits and deletes from anyone but the comment author.
-  /** The trusted profile's `If-Match` on a comment (TAS-556): only a whole version ≥ 1 is a check, as on the wire. */
+  /**
+   * The trusted profile's `If-Match` on a comment (TAS-556): only a whole
+   * version ≥ 1 is a check, as on the wire; a stale one is 409 `ABORTED`
+   * "VERSION_CONFLICT" with `details.code` (develop `55021b13`).
+   */
   private refuseStaleComment(comment: StoredIssueComment, expectedVersion: number | null): void {
     if (!this.nativeProfile || expectedVersion === null || !Number.isInteger(expectedVersion) || expectedVersion < 1) return;
-    if (comment.version !== expectedVersion) throw new MockApiError("ABORTED", "VERSION_CONFLICT");
+    if (comment.version !== expectedVersion) throw new MockApiError("ABORTED", "VERSION_CONFLICT", { code: "VERSION_CONFLICT" });
   }
 
+  /**
+   * The gateway rejects edits and deletes from anyone but the comment author.
+   * The trusted profile names both refusals in `details.code`, with its
+   * Russian message (develop `55021b13`, `TenantIssueSubresourceStore`): 404
+   * `RESOURCE_NOT_FOUND`, 403 `RESOURCE_AUTHOR_REQUIRED`.
+   */
   private findOwnComment(projectId: string, issueId: string, commentId: string): StoredIssueComment {
     const issue = this.findIssue(projectId, issueId);
     this.refuseArchivedWrite(projectId);
     const comment = this.commentsByIssue[issue.id]?.find((item) => item.id === commentId);
     if (!comment) {
-      throw new MockApiError("NOT_FOUND", "Comment not found");
+      throw this.nativeProfile
+        ? new MockApiError("NOT_FOUND", SUBRESOURCE_MISSING_MESSAGE, { code: "RESOURCE_NOT_FOUND" })
+        : new MockApiError("NOT_FOUND", "Comment not found");
     }
     if (comment.authorUserId !== this.currentUserId) {
-      throw new MockApiError("PERMISSION_DENIED", "Only the author can modify this comment");
+      throw this.nativeProfile
+        ? new MockApiError("PERMISSION_DENIED", SUBRESOURCE_AUTHOR_MESSAGE, { code: "RESOURCE_AUTHOR_REQUIRED" })
+        : new MockApiError("PERMISSION_DENIED", "Only the author can modify this comment");
     }
     return comment;
+  }
+
+  /** A work-log entry not there: the classic sentence, or the trusted profile's `RESOURCE_NOT_FOUND` (develop `55021b13`). */
+  private worklogMissing(message: string): MockApiError {
+    return this.nativeProfile
+      ? new MockApiError("NOT_FOUND", SUBRESOURCE_MISSING_MESSAGE, { code: "RESOURCE_NOT_FOUND" })
+      : new MockApiError("NOT_FOUND", message);
+  }
+
+  /**
+   * Who may change or delete an entry: its author as `ADMIN` or `MEMBER`,
+   * anybody else's as `ADMIN` (`update-worklog-roles`, `manage-worklog-roles`).
+   * The trusted profile refuses somebody else's entry to a non-manager 403
+   * with `details.code` `RESOURCE_AUTHOR_REQUIRED` (develop `55021b13`).
+   */
+  private requireWorklogWriter(projectId: string, worklog: StoredWorklog): void {
+    if (worklog.authorUserId === this.currentUserId || !this.nativeProfile) {
+      this.requireWorklogRole(projectId, worklog.authorUserId === this.currentUserId ? ["ADMIN", "MEMBER"] : ["ADMIN"]);
+      return;
+    }
+    this.requireWorklogRole(projectId, ["ADMIN", "MEMBER"]);
+    if (this.getMembership(projectId).role !== "ADMIN") {
+      throw new MockApiError("PERMISSION_DENIED", SUBRESOURCE_AUTHOR_MESSAGE, { code: "RESOURCE_AUTHOR_REQUIRED" });
+    }
+  }
+
+  /** `MOCK_PROJECT_TRIGGERS.worklogChangedMeanwhile` in a new entry's comment, on the trusted profile only. */
+  private markWorklogChangingMeanwhile(worklog: StoredWorklog): void {
+    if (!this.nativeProfile) return;
+    if ((worklog.comment ?? "").toLowerCase().includes(MOCK_PROJECT_TRIGGERS.worklogChangedMeanwhile)) {
+      this.worklogsChangingMeanwhile.add(worklog.id);
+    }
+  }
+
+  /** `MOCK_PROJECT_TRIGGERS.worklogChangedMeanwhile`, carried out: another session's edit moves the entry's version and `updatedAt`. */
+  private changeWorklogMeanwhile(worklog: StoredWorklog): void {
+    if (!this.worklogsChangingMeanwhile.delete(worklog.id)) return;
+    worklog.version += 1;
+    worklog.updatedAt = now();
+  }
+
+  /** The trusted profile's `If-Match` on a work-log entry (develop `55021b13`): as on a comment. */
+  private refuseStaleWorklog(worklog: StoredWorklog, expectedVersion: number | null): void {
+    if (!this.nativeProfile || expectedVersion === null || !Number.isInteger(expectedVersion) || expectedVersion < 1) return;
+    if (worklog.version !== expectedVersion) throw new MockApiError("ABORTED", "VERSION_CONFLICT", { code: "VERSION_CONFLICT" });
   }
 
   /**
@@ -9923,8 +10017,8 @@ export class MockTaskaStore {
    */
   private worklogOfIssue(issue: StoredIssue, worklogId: string): StoredWorklog {
     const worklog = this.worklogs.find((item) => item.id === worklogId && item.deletedAt === null);
-    if (!worklog) throw new MockApiError("NOT_FOUND", `Worklog with id: ${worklogId} not found`);
-    if (worklog.issueId !== issue.id) throw new MockApiError("NOT_FOUND", "Issue doesnt belongs to worklog");
+    if (!worklog) throw this.worklogMissing(`Worklog with id: ${worklogId} not found`);
+    if (worklog.issueId !== issue.id) throw this.worklogMissing("Issue doesnt belongs to worklog");
     return worklog;
   }
 
@@ -9955,6 +10049,7 @@ export class MockTaskaStore {
       // `updated_at` is `NOT NULL DEFAULT now()` on the server's table, so a
       // fresh row carries the insert instant here too.
       updatedAt: createdAt,
+      version: 1,
       deletedAt: null,
     };
     this.worklogs.push(worklog);
@@ -9972,6 +10067,7 @@ export class MockTaskaStore {
       comment: worklog.comment,
       createdAt: worklog.createdAt,
       updatedAt: worklog.updatedAt,
+      version: worklog.version,
     };
   }
 
@@ -10217,6 +10313,18 @@ export class MockTaskaApi implements TaskaApi {
         (item) => !(item.appId.toLowerCase() === canonicalId && (company === null || item.tenantId?.toLowerCase() === company)),
       );
     }
+  }
+
+  /** `.../{appId}/without-tenant` (develop `55021b13`): only the app's connections that name no company — here, every row. */
+  async revokeConnectedAppWithoutTenant(appId: string): Promise<void> {
+    const userId = this.store.currentUser().id;
+    await wait(null);
+    if (!/^[0-9a-f]{1,8}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,4}-[0-9a-f]{1,12}$/i.test(appId)) {
+      throw new MockApiError("INVALID_ARGUMENT", "Invalid request parameters");
+    }
+    const canonicalId = appId.split("-").map((part, index) => part.padStart([8, 4, 4, 4, 12][index], "0")).join("-").toLowerCase();
+    const value = this.store.connectedApps.get(userId);
+    if (value) value.items = value.items.filter((item) => !(item.appId.toLowerCase() === canonicalId && item.tenantId === null));
   }
 
   async listAccessTokens(): Promise<AccessTokenList> {
@@ -10877,13 +10985,20 @@ export class MockTaskaApi implements TaskaApi {
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    expectedVersion: number | null,
     _idempotencyKey: string,
   ): Promise<IssueWorklog> {
-    return wait(this.store.updateIssueWorklog(projectId, issueId, worklogId, input));
+    return wait(this.store.updateIssueWorklog(projectId, issueId, worklogId, input, expectedVersion));
   }
 
-  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, _idempotencyKey: string): Promise<void> {
-    this.store.deleteIssueWorklog(projectId, issueId, worklogId);
+  async deleteIssueWorklog(
+    projectId: string,
+    issueId: string,
+    worklogId: string,
+    expectedVersion: number | null,
+    _idempotencyKey: string,
+  ): Promise<void> {
+    this.store.deleteIssueWorklog(projectId, issueId, worklogId, expectedVersion);
     await wait(null);
   }
 

@@ -989,21 +989,24 @@ type RestComment = Omit<IssueComment, "updatedAt" | "author" | "via"> & {
 /**
  * `IssueWorklogResponseDto` (backend PR #178); `comment` and `updatedAt` are
  * nullable and may be absent; `author` (TAS-421) is a nullable summary on the
- * list's rows and absent from a write's answer.
+ * list's rows and absent from a write's answer; `version` (develop
+ * `55021b13`) is there only when the server has one above 0.
  */
-type RestWorklog = Omit<IssueWorklog, "comment" | "updatedAt" | "author"> & {
+type RestWorklog = Omit<IssueWorklog, "comment" | "updatedAt" | "author" | "version"> & {
   comment?: string | null;
   updatedAt?: string | null;
   author?: unknown;
+  version?: unknown;
 };
 
-/** `ListIssueWorklogsResponseDto` (backend TAS-421), every field read as optional. */
+/** `ListIssueWorklogsResponseDto` (backend TAS-421; `maxFutureDays` since develop `55021b13`), every field read as optional. */
 interface RestWorklogsListResponse {
   items?: RestWorklog[];
   page?: unknown;
   pageSize?: unknown;
   totalCount?: unknown;
   hasMore?: unknown;
+  maxFutureDays?: unknown;
 }
 
 interface RestCommentsListResponse {
@@ -1446,7 +1449,8 @@ export class RestTaskaApi implements TaskaApi {
    * `DELETE /users/me/connected-apps/{appId}` carries `?tenantId=` when the
    * row named a company: since develop `51aeb232` the gateway binds it and
    * revokes only that (app, company) connection (K6 closed, TAS-556); without
-   * it, the app in every company.
+   * it, the app in every company. `.../{appId}/without-tenant` (develop
+   * `55021b13`, TAS-562) revokes only the app's connections that name none.
    */
   async listConnectedApps(): Promise<ConnectedApps> {
     return toConnectedApps(await this.request<unknown>("/users/me/connected-apps"));
@@ -1455,6 +1459,10 @@ export class RestTaskaApi implements TaskaApi {
   async revokeConnectedApp(appId: string, tenantId: string | null): Promise<void> {
     const query = tenantId === null ? "" : this.query(new URLSearchParams({ tenantId }));
     await this.request<void>(`/users/me/connected-apps/${this.segment(appId)}${query}`, { method: "DELETE" });
+  }
+
+  async revokeConnectedAppWithoutTenant(appId: string): Promise<void> {
+    await this.request<void>(`/users/me/connected-apps/${this.segment(appId)}/without-tenant`, { method: "DELETE" });
   }
 
   async listAccessTokens(): Promise<AccessTokenList> {
@@ -3228,9 +3236,10 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   /**
-   * One page of the work log (backend TAS-421). `totalCount` and `hasMore` are
-   * read only as the number and the boolean the contract states; anything
-   * else is `null`, which the section never reads as a complete list.
+   * One page of the work log (backend TAS-421). `totalCount`, `hasMore` and
+   * `maxFutureDays` (develop `55021b13`) are read only as the number and the
+   * boolean the contract states; anything else is `null`, which the section
+   * never reads as a complete list.
    */
   async listIssueWorklogs(projectId: string, issueId: string, params: ListWorklogsParams = {}): Promise<IssueWorklogPage> {
     const search = new URLSearchParams();
@@ -3246,15 +3255,17 @@ export class RestTaskaApi implements TaskaApi {
       pageSize: whole(response?.pageSize) ? response.pageSize : (params.pageSize ?? 0),
       totalCount: whole(response?.totalCount) ? response.totalCount : null,
       hasMore: typeof response?.hasMore === "boolean" ? response.hasMore : null,
+      maxFutureDays: whole(response?.maxFutureDays) ? response.maxFutureDays : null,
     };
   }
 
   /**
    * The three work-log writes carry the caller's `Idempotency-Key` (TAS-556,
    * develop `51aeb232`): one per intent, the same on a retry — required by the
-   * trusted profile, ignored by the classic one. **No `If-Match`**: the route
-   * accepts one, but the client has no version to send — `IssueWorklogResponseDto`
-   * has no `version` (the gateway's `IssueWorklogMapper` drops the proto's).
+   * trusted profile, ignored by the classic one. The update and the delete
+   * carry `If-Match: "N"` too, for the entry's `version` as the list carried
+   * it (develop `55021b13`, TAS-562) — only a whole number ≥ 1
+   * (`subresourceHeaders`); without one, no `If-Match` goes.
    */
   async addIssueWorklog(projectId: string, issueId: string, input: AddIssueWorklogInput, idempotencyKey: string): Promise<IssueWorklog> {
     const response = await this.request<RestWorklog>(this.worklogsPath(projectId, issueId), {
@@ -3272,16 +3283,17 @@ export class RestTaskaApi implements TaskaApi {
   /**
    * Sends exactly the fields it is given and nothing else: an absent field is
    * "unchanged" to the server, so filling one in would overwrite somebody
-   * else's edit — and nothing here can detect one: the route takes `If-Match`,
-   * but the work-log answer carries no version to put in it (see
-   * `addIssueWorklog`). An empty input is sent as it is and refused by the
-   * server with `400`; not sending one is the caller's job.
+   * else's edit — which the trusted profile's `If-Match` catches, when the
+   * entry carried a version (see `addIssueWorklog`). An empty input is sent as
+   * it is and refused by the server with `400`; not sending one is the
+   * caller's job.
    */
   async updateIssueWorklog(
     projectId: string,
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    expectedVersion: number | null,
     idempotencyKey: string,
   ): Promise<IssueWorklog> {
     const body: UpdateIssueWorklogInput = {};
@@ -3290,15 +3302,21 @@ export class RestTaskaApi implements TaskaApi {
     if (input.comment !== undefined) body.comment = input.comment;
     const response = await this.request<RestWorklog>(
       `${this.worklogsPath(projectId, issueId)}/${this.segment(worklogId)}`,
-      { method: "PUT", body, headers: { "Idempotency-Key": idempotencyKey } },
+      { method: "PUT", body, headers: subresourceHeaders(idempotencyKey, expectedVersion) },
     );
     return this.toWorklog(response);
   }
 
-  async deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, idempotencyKey: string): Promise<void> {
+  async deleteIssueWorklog(
+    projectId: string,
+    issueId: string,
+    worklogId: string,
+    expectedVersion: number | null,
+    idempotencyKey: string,
+  ): Promise<void> {
     await this.request<void>(`${this.worklogsPath(projectId, issueId)}/${this.segment(worklogId)}`, {
       method: "DELETE",
-      headers: { "Idempotency-Key": idempotencyKey },
+      headers: subresourceHeaders(idempotencyKey, expectedVersion),
     });
   }
 
@@ -4500,6 +4518,10 @@ export class RestTaskaApi implements TaskaApi {
       comment: worklog.comment ?? null,
       createdAt: worklog.createdAt,
       updatedAt: worklog.updatedAt ?? null,
+      version:
+        typeof worklog.version === "number" && Number.isInteger(worklog.version) && worklog.version >= 1 && worklog.version <= 2_147_483_647
+          ? worklog.version
+          : null,
       ...(Object.hasOwn(worklog, "author") ? { author: toNullableUserSummary(worklog.author, worklog.authorUserId) } : {}),
     };
   }
@@ -4749,9 +4771,9 @@ function refusalOf(response: Response, data: unknown): ApiError {
 
 /**
  * `Idempotency-Key`, and `If-Match: "N"` only for a version that is an integer
- * ≥ 1 within the gateway's int — the comment update and delete (TAS-556).
- * Anything else sends no `If-Match`: the gateway would refuse it 400
- * `INVALID_VERSION` rather than skip the check.
+ * ≥ 1 within the gateway's int — the comment update and delete (TAS-556), and
+ * the work-log entry's (TAS-562). Anything else sends no `If-Match`: the
+ * gateway would refuse it 400 `INVALID_VERSION` rather than skip the check.
  */
 function subresourceHeaders(idempotencyKey: string, expectedVersion: number | null): Record<string, string> {
   return {

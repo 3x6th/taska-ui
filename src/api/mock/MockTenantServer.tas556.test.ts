@@ -131,11 +131,11 @@ describe("work-log writes", () => {
     expect(refusalDetailsCode(refused)).toBe("INVALID_WORK_DATE");
     const logged = await api.addIssueWorklog(WEB, issue.id, { spentMinutes: 30, workDate: daysFromToday(0) }, sent);
     await expect(api.addIssueWorklog(WEB, issue.id, { spentMinutes: 30, workDate: daysFromToday(0) }, sent)).resolves.toMatchObject({ id: logged.id });
-    expect(wire(await caught(api.updateIssueWorklog(WEB, issue.id, logged.id, { spentMinutes: 45 }, undefined as unknown as string)))).toMatchObject({
+    expect(wire(await caught(api.updateIssueWorklog(WEB, issue.id, logged.id, { spentMinutes: 45 }, null, undefined as unknown as string)))).toMatchObject({
       status: 400,
       message: "IDEMPOTENCY_KEY_REQUIRED",
     });
-    await expect(api.deleteIssueWorklog(WEB, issue.id, logged.id, key())).resolves.toBeUndefined();
+    await expect(api.deleteIssueWorklog(WEB, issue.id, logged.id, null, key())).resolves.toBeUndefined();
   });
 });
 

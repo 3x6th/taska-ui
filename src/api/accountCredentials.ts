@@ -45,14 +45,20 @@ export interface ConfirmationChallengeView {
 }
 
 /**
- * The email change's challenge (TAS-527; TAS-559 at develop `270ac16d`): the
- * view, and the wait before «Send a new code» may be pressed —
- * `retryAfterSeconds`, a whole number 0–60 as the contract bounds it, or
- * `null` for anything else. `null` is **no wait** (DESIGN.md §4.55, the
- * orchestrator's ruling on guard 2.4): the client does not invent one; an
- * early press is the server's to refuse with its 429.
+ * The email change's challenge (TAS-527; TAS-559 at develop `270ac16d`;
+ * TAS-562 at `55021b13`): the view, the wait before «Send a new code» may be
+ * pressed, and how many more times it may be.
+ *
+ * - `retryAfterSeconds` — a whole number 0–60 as the contract bounds it, or
+ *   `null` for anything else. `null` is **no wait** (DESIGN.md §4.55, the
+ *   orchestrator's ruling on guard 2.4): the client does not invent one; an
+ *   early press is the server's to refuse with its 429.
+ * - `resendsRemaining` — the new codes the server will still send for this
+ *   change, a whole number 0–3 (three resends a challenge,
+ *   `EmailChangeStore`), or `null` — unknown — for anything else. `0` is
+ *   «exhausted» at once (DESIGN.md §4.56 S1); an unknown count never is.
  */
-export type EmailChangeChallenge = ConfirmationChallengeView & { retryAfterSeconds: number | null };
+export type EmailChangeChallenge = ConfirmationChallengeView & { retryAfterSeconds: number | null; resendsRemaining: number | null };
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
@@ -88,10 +94,11 @@ export function toDeliveryAcknowledgement(wire: unknown): DeliveryAcknowledgemen
 export function toEmailChangeChallenge(wire: unknown): EmailChangeChallenge | null {
   const view = toConfirmationChallenge(wire, "CHANGE_EMAIL");
   if (view === null) return null;
-  const wait = (wire as Record<string, unknown>).retryAfterSeconds;
+  const { retryAfterSeconds: wait, resendsRemaining: left } = wire as Record<string, unknown>;
   return {
     ...view,
     retryAfterSeconds: typeof wait === "number" && Number.isInteger(wait) && wait >= 0 && wait <= 60 ? wait : null,
+    resendsRemaining: typeof left === "number" && Number.isInteger(left) && left >= 0 && left <= 3 ? left : null,
   };
 }
 

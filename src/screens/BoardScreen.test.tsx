@@ -5559,6 +5559,92 @@ describe("a comment changed elsewhere (§4.54, TAS-556)", () => {
     expect(deletedComments()).toEqual([]);
     expect(panel.getByRole("heading", { name: /^Comments/ })).toHaveFocus();
   });
+
+  /* DESIGN.md §4.56 S9 (TAS-562): the trusted profile's 404 and 403, read by details.code, in the client's own words. */
+  const trusted = (status: number, code: string, detailsCode: string) =>
+    Object.assign(new Error(status === 404 ? "Запись не найдена или удалена" : "Для изменения записи нужны права автора"), {
+      status,
+      code,
+      requestId: "req-562",
+      details: { code: detailsCode },
+    });
+
+  it("an edit of a comment deleted elsewhere: its own sentence and id, the editor and the row gone with the re-read, focus on the heading", async () => {
+    api.updateComment = vi.fn(async () => {
+      seedComments([]);
+      throw trusted(404, "NOT_FOUND", "RESOURCE_NOT_FOUND");
+    });
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    fireEvent.click(await row.findByRole("button", { name: "Edit" }));
+    const editor = panel.getByRole("button", { name: "Save" }).closest(".comment-item") as HTMLElement;
+    fireEvent.change(within(editor).getByRole("textbox"), { target: { value: "My edit." } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+
+    expect(await panel.findByText("Your edit was not saved: the comment was deleted elsewhere.")).toBeVisible();
+    expect(panel.getByText("req-562")).toBeInTheDocument();
+    await waitFor(() => expect(panel.queryByText(anna.body)).toBeNull());
+    expect(panel.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(panel.getByRole("heading", { name: /^Comments/ })).toHaveFocus();
+    expect(document.body.textContent).not.toContain("Запись");
+  });
+
+  it("an edit refused as somebody else's: its own sentence, the editor kept read-only with the text and no Save, the caret at its end", async () => {
+    api.updateComment = vi.fn(async () => {
+      throw trusted(403, "PERMISSION_DENIED", "RESOURCE_AUTHOR_REQUIRED");
+    });
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    fireEvent.click(await row.findByRole("button", { name: "Edit" }));
+    const editor = panel.getByRole("button", { name: "Save" }).closest(".comment-item") as HTMLElement;
+    const box = within(editor).getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "My edit, kept." } });
+    box.setSelectionRange(0, 0);
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+
+    expect(await panel.findByText("Your edit was not saved: only the comment’s author can change it.")).toBeVisible();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box).toHaveAttribute("readonly");
+    expect(box.value).toBe("My edit, kept.");
+    expect(box.selectionStart).toBe(box.value.length);
+    expect(box).toHaveAttribute("data-unsaved-text", "true");
+    expect(within(editor).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(within(editor).getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(document.body.textContent).not.toContain("Для изменения");
+    // Cancel leaves a row that offers neither Edit nor Delete again.
+    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    const left = (await panel.findByText(anna.body)).closest(".comment-item") as HTMLElement;
+    expect(within(left).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(left).queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  it("a delete of a comment already deleted elsewhere says nothing: the row goes with the re-read, focus on the heading", async () => {
+    failCommentDelete(trusted(404, "NOT_FOUND", "RESOURCE_NOT_FOUND"));
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    const reads = sectionReads().comments;
+    seedComments([]);
+    fireEvent.click(await row.findByRole("button", { name: "Delete" }));
+    fireEvent.click(row.getByRole("button", { name: "Delete comment" }));
+    await waitFor(() => expect(sectionReads().comments).toBeGreaterThan(reads));
+    await waitFor(() => expect(panel.queryByText(anna.body)).toBeNull());
+    const region = document.querySelector(".comments [aria-live='polite']") as HTMLElement;
+    expect(region).toBeEmptyDOMElement();
+    expect(panel.getByRole("heading", { name: /^Comments/ })).toHaveFocus();
+  });
+
+  it("a delete refused as somebody else's: its own sentence and id, the row stays, focus on the heading", async () => {
+    failCommentDelete(trusted(403, "PERMISSION_DENIED", "RESOURCE_AUTHOR_REQUIRED"));
+    renderBoard(ISSUE_PATH);
+    const { panel, row } = await openRow();
+    fireEvent.click(await row.findByRole("button", { name: "Delete" }));
+    fireEvent.click(row.getByRole("button", { name: "Delete comment" }));
+    expect(await panel.findByText("This comment was not deleted: only its author can delete it.")).toBeVisible();
+    expect(panel.getByText("req-562")).toBeInTheDocument();
+    expect(panel.getByText(anna.body)).toBeVisible();
+    expect(panel.getByRole("heading", { name: /^Comments/ })).toHaveFocus();
+    expect(document.body.textContent).not.toContain("Для изменения");
+  });
 });
 
 /**

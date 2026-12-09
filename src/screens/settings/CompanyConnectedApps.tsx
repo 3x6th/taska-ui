@@ -3,14 +3,18 @@ import { useEffect, useId, useRef, useState } from "react";
 import { taskaApi } from "../../api/client";
 import { apiErrorFacts, isWorkspaceClosed } from "../../api/errors";
 import { ApiNotice } from "../../components/ApiNotice";
+import { AddressLink } from "../../components/CompanyRouter";
 import { ErrorNote } from "../../components/ErrorNote";
 import type { ConnectedApp, ConnectedApps } from "../../domain/types";
 import { useCompanies } from "../../hooks/useCompanies";
 import { useMutation } from "../../hooks/useMutation";
+import { companyRoute } from "../../lib/companies";
+import { useCompanyAddress } from "../../lib/companyAddress";
 import { formatDayWithYearIfOther } from "../../lib/format";
 import { focusNonControl } from "../../lib/inputModality";
 import {
   companyLineText,
+  disconnectElsewhere,
   disconnectEnds,
   disconnectLabel,
   disconnectQuestion,
@@ -18,6 +22,7 @@ import {
   disconnectRefusedStatus,
   disconnectScope,
   disconnectedStatus,
+  offersDisconnect,
   rowCompany,
   type DisconnectScope,
   type RowCompany,
@@ -60,12 +65,14 @@ export function ConnectedAppsLoading() {
 /**
  * Connected apps in the companies build (TAS-509; DESIGN.md §5.9 «Connected
  * apps — сборка B2B», art-director's addendum ruling 2, api-contract-guard
- * ruling 4 and B2): one row per app and company, each saying its company.
- * Disconnect ends **the pressed row's company** since develop `51aeb232`
- * (TAS-556, K6 closed: `?tenantId=`) — the question names it and only that row
- * leaves; a row that names no company can only be sent without one, which
- * ends the app in every company (BA6), so its question says so and every row
- * of the app leaves at once. A refusal brings back what left.
+ * ruling 4 and B2; §4.56 S11): one row per app and company, each saying its
+ * company. A company's row is disconnected with `?tenantId=` (TAS-556), which
+ * the server takes only from that company's own session (develop `55021b13`,
+ * a foreign company → 403 `PERMISSION_DENIED`) — so it gets Disconnect only in
+ * that company's Settings, and elsewhere a last line that says where to go
+ * (`disconnectElsewhere`). A row that names no company goes by
+ * `…/without-tenant`, which ends the app's company-less connections and
+ * nothing else, everywhere. A refusal brings back what left.
  *
  * Two placements: Settings › Connected apps under a company, with its lead and
  * the Connect an AI app block; and `/account` (§4.45), outside every company,
@@ -86,11 +93,13 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
   });
   const companies = useCompanies();
   const tenants = companies.data ?? null;
+  const tabCompanyId = useCompanyAddress()?.companyId ?? null;
   const [confirming, setConfirming] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ key: string; app: string; scope: DisconnectScope; error: unknown } | null>(null);
   const [status, setStatus] = useState("");
   const heading = useRef<HTMLElement | null>(null);
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  // Each row's one stop (§4.56 S11): its Disconnect, else its link to the company.
+  const buttons = useRef(new Map<string, HTMLElement>());
   const pendingFocus = useRef<string | null>(null);
   const prefix = useId();
   useEffect(() => {
@@ -105,13 +114,16 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
     // On `/account` a Disconnect voided by the tab's company closing is sent
     // once more, with the account session, rather than dropped
     // (release-reviewer B1); in a company the company's tree is gone with it.
-    // The row's company goes with the request (`null` for a row that names
-    // none — the app everywhere).
-    mutationFn: (vars: { app: ConnectedApp; scope: DisconnectScope; key: string }) =>
-      account
-        ? resendOnceIfVoided(() => taskaApi.revokeConnectedApp(vars.app.appId, vars.app.tenantId))
-        : taskaApi.revokeConnectedApp(vars.app.appId, vars.app.tenantId),
-    // Optimistic: what the request ends leaves at once — the company's row, or every row of the app.
+    // A company's row goes with its company (`?tenantId=`); a row that names
+    // none by `…/without-tenant`, which leaves the app's company rows alone.
+    mutationFn: (vars: { app: ConnectedApp; scope: DisconnectScope; key: string }) => {
+      const send = () =>
+        vars.app.tenantId === null
+          ? taskaApi.revokeConnectedAppWithoutTenant(vars.app.appId)
+          : taskaApi.revokeConnectedApp(vars.app.appId, vars.app.tenantId);
+      return account ? resendOnceIfVoided(send) : send();
+    },
+    // Optimistic: what the request ends leaves at once — the company's row, or the app's rows that name no company.
     onMutate: async ({ app, scope }) => {
       await client.cancelQueries({ queryKey: key });
       const items = client.getQueryData<ConnectedApps>(key)?.items ?? [];
@@ -157,17 +169,23 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
   const count = read?.available && apps.length > 0 ? apps.length : null;
   const headingId = `${prefix}-heading`;
 
+  const offered = (item: ConnectedApp) => offersDisconnect(item, placement, tabCompanyId);
+  // A row's stop: Disconnect, or the link to its company — a named one.
+  const hasStop = (item: ConnectedApp) => offered(item) || rowCompany(item.tenantId, tenants).kind === "named";
+
   const close = (rowKey: string) => {
     setConfirming(null);
     pendingFocus.current = rowKey;
   };
   const accept = (app: ConnectedApp, index: number, scope: DisconnectScope) => {
     if (revoke.isPending) return;
-    // The first row left after the pressed one, else the last before it, else the heading.
-    const after = apps.findIndex((item, at) => at > index && !disconnectEnds(scope, app, item));
+    // The first row left after the pressed one that has a stop, else the last
+    // such before it, else the heading (§4.56 S11(d)).
+    const stays = (item: ConnectedApp) => !disconnectEnds(scope, app, item) && hasStop(item);
+    const after = apps.findIndex((item, at) => at > index && stays(item));
     let before = -1;
     for (let at = index - 1; at >= 0; at -= 1) {
-      if (!disconnectEnds(scope, app, apps[at])) {
+      if (stays(apps[at])) {
         before = at;
         break;
       }
@@ -242,7 +260,13 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
             const connected = displayDate(app.connectedAt);
             const lastUsed = displayDate(app.lastUsedAt);
             const expires = displayDate(app.expiresAt);
-            const open = confirming === rowKey;
+            const offer = offered(app);
+            const open = offer && confirming === rowKey;
+            const elsewhere = offer ? null : disconnectElsewhere(company, placement);
+            const remember = (node: HTMLElement | null) => {
+              if (node) buttons.current.set(rowKey, node);
+              else buttons.current.delete(rowKey);
+            };
             return (
               <li
                 className="token-row"
@@ -263,34 +287,40 @@ export function CompanyConnectedApps({ userId, placement }: { userId: string; pl
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
+                  {/* §4.56 S11(b): where a row this page can't end is ended — the
+                      company's own Connected apps, which switches the tab's company. */}
+                  {elsewhere ? (
+                    <p className="token-meta">
+                      {elsewhere.before}
+                      {elsewhere.link !== null && app.tenantId !== null ? (
+                        <AddressLink className="admin-note-link" path={companyRoute(app.tenantId, "/settings/connected-apps")} ref={remember}>
+                          {elsewhere.link}
+                        </AddressLink>
+                      ) : null}
+                      {elsewhere.after}
+                    </p>
+                  ) : null}
                 </div>
-                <button
-                  aria-controls={open ? id : undefined}
-                  // The company line only where the name says «every company»: a company's own Disconnect names it.
-                  aria-describedby={scope.kind === "every" ? `${id}-company` : undefined}
-                  aria-expanded={open}
-                  aria-label={disconnectLabel(app.name, scope)}
-                  className="token-revoke"
-                  onClick={() => {
-                    setRefusal(null);
-                    setConfirming(open ? null : rowKey);
-                  }}
-                  ref={(node) => {
-                    if (node) buttons.current.set(rowKey, node);
-                    else buttons.current.delete(rowKey);
-                  }}
-                  type="button"
-                >
-                  Disconnect
-                </button>
+                {offer ? (
+                  <button
+                    aria-controls={open ? id : undefined}
+                    aria-expanded={open}
+                    aria-label={disconnectLabel(app.name, scope)}
+                    className="token-revoke"
+                    onClick={() => {
+                      setRefusal(null);
+                      setConfirming(open ? null : rowKey);
+                    }}
+                    ref={remember}
+                    type="button"
+                  >
+                    Disconnect
+                  </button>
+                ) : null}
                 {open ? (
                   <div className="member-confirm token-confirm" id={id}>
                     <p className="member-confirm-sentence" id={`${id}-sentence`}>
-                      {disconnectQuestion(
-                        app.name,
-                        scope,
-                        ofApp.map((item) => rowCompany(item.tenantId, tenants)),
-                      )}
+                      {disconnectQuestion(app.name, scope)}
                     </p>
                     <div className="member-confirm-actions">
                       <button autoFocus className="secondary-button compact-button" onClick={() => close(rowKey)} type="button">

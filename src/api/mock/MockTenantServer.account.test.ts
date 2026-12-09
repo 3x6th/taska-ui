@@ -229,9 +229,12 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
       const error = await caught(api.requestAccountEmailChange(taken, "p", crypto.randomUUID()));
       expect(apiErrorFacts(error)).toMatchObject({ status: 409, code: "EMAIL_IN_USE", message: "EMAIL_IN_USE" });
     }
-    // One violation, the first field that fails, the gateway's literal words (guard 2.5d).
+    // One violation, the first field that fails, the gateway's literal words by code (guard 2.5d; develop 55021b13).
     const malformed = await caught(api.requestAccountEmailChange("nope", "", "key-2"));
-    expect(refusalViolations(malformed)).toEqual([{ field: "newEmail", code: "INVALID_VALUE", message: "Invalid value" }]);
+    expect(refusalViolations(malformed)).toEqual([{ field: "newEmail", code: "FORMAT", message: "Invalid format" }]);
+    expect(refusalViolations(await caught(api.requestAccountEmailChange("", "", "key-3")))).toEqual([
+      { field: "newEmail", code: "REQUIRED", message: "This field is required" },
+    ]);
     expect(apiErrorFacts(malformed).message).toBe("VALIDATION_FAILED");
     // The same key and body replay the same challenge; another body under it is 409.
     await expect(api.requestAccountEmailChange("anna.new@example.com", "p", "key-1")).resolves.toEqual(challenge);
@@ -276,7 +279,7 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     expect(violated(await caught(api.confirmAccountEmailChange(first.challengeId, "1234", "k")))).toEqual(["code"]);
     for (let attempt = 1; attempt < 5; attempt += 1) {
       const error = await caught(api.confirmAccountEmailChange(first.challengeId, wrong, crypto.randomUUID()));
-      expect(refusalViolations(error)).toEqual([{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }]);
+      expect(refusalViolations(error)).toEqual([{ field: "code", code: "MISMATCH", message: "The value does not match" }]);
     }
     const fifth = await caught(api.confirmAccountEmailChange(first.challengeId, wrong, crypto.randomUUID()));
     expect(apiErrorFacts(fifth)).toMatchObject({ status: 422, code: "CONFIRMATION_EXPIRED" });
@@ -386,7 +389,9 @@ describe("Send a new code (resendAccountEmailChange, TAS-559 guard 2.5f)", () =>
     hooks(local, { clockOffsetMs: 61_000 });
     expect(refusalCode(await caught(api.resendAccountEmailChange(challenge.challengeId, "r-1")))).toBe("RATE_LIMITED");
     const resent = await api.resendAccountEmailChange(challenge.challengeId, "r-2");
-    expect(resent).toEqual({ ...challenge, maskedDestination: "a***@example.com", retryAfterSeconds: 60 });
+    // Each 201 says how many new codes are left (develop 55021b13): three at the start, one fewer per resend.
+    expect(challenge.resendsRemaining).toBe(3);
+    expect(resent).toEqual({ ...challenge, maskedDestination: "a***@example.com", retryAfterSeconds: 60, resendsRemaining: 2 });
     const mails = mailbox(local).filter((entry) => entry.kind === "EMAIL_CHANGE_CODE");
     expect(mails).toHaveLength(2);
     expect(mails[1]).toMatchObject({ to: "anna.new@example.com", challengeId: challenge.challengeId });
@@ -398,17 +403,23 @@ describe("Send a new code (resendAccountEmailChange, TAS-559 guard 2.5f)", () =>
     await expect(api.confirmAccountEmailChange(challenge.challengeId, mails[1].code ?? "", "c-2")).resolves.toBeUndefined();
   });
 
-  it("three resends, then 429 whatever the wait; an unknown or superseded challenge 404; an expired one 422", async () => {
+  it("three resends, then 429 RESEND_LIMIT whatever the wait and with none; an unknown or superseded challenge 404; an expired one 422", async () => {
     const { local, api, challenge } = await started();
+    const left: (number | null)[] = [];
     for (let resend = 1; resend <= 3; resend += 1) {
       hooks(local, { clockOffsetMs: resend * 61_000 });
-      await api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID());
+      left.push((await api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID())).resendsRemaining);
     }
+    expect(left).toEqual([2, 1, 0]);
     hooks(local, { clockOffsetMs: 4 * 61_000 });
-    expect(apiErrorFacts(await caught(api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID())))).toMatchObject({
+    const exhausted = await caught(api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID()));
+    // The gateway drops RESEND_LIMIT from `reasons` and keeps it in details, with no wait (§4.56 S1).
+    expect(apiErrorFacts(exhausted)).toMatchObject({
       status: 429,
       code: "RATE_LIMITED",
+      details: { code: "RATE_LIMITED", reason: "RESEND_LIMIT" },
     });
+    expect((exhausted as { retryAfterSeconds: number | null }).retryAfterSeconds).toBeNull();
     expect(refusalCode(await caught(api.resendAccountEmailChange(crypto.randomUUID(), crypto.randomUUID())))).toBe("RESOURCE_NOT_FOUND");
     const next = await api.requestAccountEmailChange("anna.next@example.com", "p", "key-2");
     expect(refusalCode(await caught(api.resendAccountEmailChange(challenge.challengeId, crypto.randomUUID())))).toBe("RESOURCE_NOT_FOUND");
@@ -440,14 +451,15 @@ describe("an account with no password (TAS-559 guard 2.6, DESIGN.md §4.55 R5)",
     await expect(api.requestAccountEmailChange("anna.other@example.com", "whatever", "key-2")).resolves.toMatchObject({ delivery: "EMAIL" });
   });
 
-  it("past 300 s on the lifecycle clock the start is a violation on currentPassword, not kept for its key", async () => {
+  it("past 300 s on the lifecycle clock the start is 403 REAUTHENTICATION_REQUIRED (develop 55021b13), not kept for its key", async () => {
     const { local, open } = browser();
     hooks(local, { passwordUnset: true });
     const api = open();
     await signedIn(api);
     hooks(local, { passwordUnset: true, clockOffsetMs: 301_000 });
     const stale = await caught(api.requestAccountEmailChange("anna.new@example.com", null, "key-1"));
-    expect(refusalViolations(stale)).toEqual([{ field: "currentPassword", code: "INVALID_VALUE", message: "Invalid value" }]);
+    expect(apiErrorFacts(stale)).toMatchObject({ status: 403, code: "REAUTHENTICATION_REQUIRED" });
+    expect(refusalViolations(stale)).toEqual([]);
     // Signed in again, the same key is a new start.
     const again = open();
     await signedIn(again);
@@ -458,11 +470,19 @@ describe("an account with no password (TAS-559 guard 2.6, DESIGN.md §4.55 R5)",
     const { local, open } = browser();
     const api = open();
     await signedIn(api);
-    expect(violated(await caught(api.requestAccountEmailChange("anna.new@example.com", null, "key-1")))).toEqual(["currentPassword"]);
+    expect(refusalViolations(await caught(api.requestAccountEmailChange("anna.new@example.com", null, "key-1")))).toEqual([
+      { field: "currentPassword", code: "REQUIRED", message: "This field is required" },
+    ]);
+    expect(refusalViolations(await caught(api.requestAccountEmailChange("anna.new@example.com", "x".repeat(513), "key-1b")))).toEqual([
+      { field: "currentPassword", code: "FORMAT", message: "Invalid format" },
+    ]);
     hooks(local, { passwordUnset: true });
     await api.changeAccountPassword("anything", PASSWORD, "key-2");
     const fresh = open();
     await signedIn(fresh, "anna@example.com", PASSWORD);
     expect(violated(await caught(fresh.requestAccountEmailChange("anna.new@example.com", null, "key-3")))).toEqual(["currentPassword"]);
+    expect(refusalViolations(await caught(fresh.requestAccountEmailChange("anna.new@example.com", "not it", "key-4")))).toEqual([
+      { field: "currentPassword", code: "MISMATCH", message: "The value does not match" },
+    ]);
   });
 });

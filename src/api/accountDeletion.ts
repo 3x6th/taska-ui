@@ -23,10 +23,10 @@ export type DeletionChannelName = "EMAIL" | "TELEGRAM";
 
 /**
  * One `channels[]` entry as read (guard 3.1): its channel, kept as sent, and
- * its mask, or `null` for one the answer did not carry. TELEGRAM's mask is the
- * server's Russian literal «Telegram (привязан)» (guard 3.4, ask B4): it is
- * kept here as it came and **never printed** — the screens say «your
- * Telegram».
+ * its mask, or `null` for one the answer did not carry. Since develop
+ * `55021b13` the server sends no mask for TELEGRAM (`AccountDeletionStore`
+ * clears it); one that ever came would be kept here as it came and **never
+ * printed** — the screens say «your Telegram» (DESIGN.md §4.56 S8).
  */
 export interface DeletionChannel {
   channel: string;
@@ -236,7 +236,7 @@ export type AccountDeletionOperation = TenantOperation;
  * `AccountDeletionChallengeDto` (201) as the code step draws it — its own type,
  * not the email change's (guard 2.2): it has no `retryAfterSeconds`, and there
  * is no resend of it. `maskedDestination` of a TELEGRAM challenge is never
- * printed (guard 3.4).
+ * printed (DESIGN.md §4.56 S8).
  */
 export type AccountDeletionChallenge = ConfirmationChallengeView;
 
@@ -287,20 +287,56 @@ export class DeletionUnconfirmedError extends Error {
 }
 
 /**
+ * What a 5xx of a deletion command says about its own outcome (develop
+ * `55021b13`, `GatewayErrorHandler`; DESIGN.md §4.56 S6, guard N-2): every
+ * 503 and 504 of these routes carries `details.outcome` — `NOT_APPLIED`
+ * (nothing was done: definite), `UNKNOWN` (it may have been). Absent — a
+ * gateway before `55021b13`, or a 5xx it does not stamp — the code decides,
+ * as before: 503 `POLICY_NOT_CONFIGURED` is definite, anything else unknown.
+ */
+function serverOutcome(error: unknown): "definite" | "unknown" {
+  const { details } = apiErrorFacts(error);
+  const outcome = details !== null && Object.hasOwn(details, "outcome") ? details.outcome : null;
+  if (outcome === "NOT_APPLIED") return "definite";
+  if (outcome === "UNKNOWN") return "unknown";
+  return apiErrorFacts(error).status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED" ? "definite" : "unknown";
+}
+
+/**
  * Whether a refusal of `deleteAccount` is definite enough to be drawn as one
  * after an earlier press of the same deletion got an unknown answer (B4): a
- * 400, 404, 409 or 422, or a 503 `POLICY_NOT_CONFIGURED`. Anything else — a
- * 403, 429, 408, 5xx — says nothing about whether the earlier one landed.
- * A 404 on the challenge of that earlier press never gets here: the session
- * layer answers it `DeletionUnconfirmedError` first (DESIGN.md §4.55 «404
- * после неизвестного исхода» — the server gives every bearer and code but the
- * deletion's own a 404).
+ * 400, 404, 409 or 422, or a 5xx that says nothing was done (`serverOutcome`:
+ * `details.outcome` `NOT_APPLIED`, or with none a 503 `POLICY_NOT_CONFIGURED`).
+ * Anything else — a 403, 429, 408, another 5xx — says nothing about whether
+ * the earlier one landed. A 404 on the challenge of that earlier press never
+ * gets here: the session layer answers it `DeletionUnconfirmedError` first
+ * (DESIGN.md §4.55 «404 после неизвестного исхода»: the server gives a 404 to
+ * a bearer it cannot verify and after 24 hours — by design, B9 answered in part).
  */
 export function isDefiniteDeletionRefusal(error: unknown): boolean {
   const { status } = apiErrorFacts(error);
   if (status === 400 || status === 404 || status === 409 || status === 422) return true;
-  return status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED";
+  return status !== null && status >= 500 && serverOutcome(error) === "definite";
 }
+
+/**
+ * 409 `ACCOUNT_DELETING` (develop `55021b13`, `AccountDeletionStore`;
+ * DESIGN.md §4.56 S5): a deletion of this account is already under way. On
+ * Delete account that is the deletion accepted — an earlier press of it, the
+ * same bearer with another code, or another live session of the account; on
+ * Send code, no code was sent because there is nothing left to confirm.
+ */
+export const isAccountDeleting = (error: unknown): boolean =>
+  apiErrorFacts(error).status === 409 && refusalCode(error) === "ACCOUNT_DELETING";
+
+/**
+ * 503 `POLICY_NOT_CONFIGURED` that did nothing (DESIGN.md §4.56 S6): the
+ * policy is not set up, or — since develop `55021b13` — the channel asked for
+ * cannot carry a code yet. `details.outcome` `NOT_APPLIED` or none; one that
+ * says `UNKNOWN` is not this.
+ */
+export const isPolicyNotConfigured = (error: unknown): boolean =>
+  apiErrorFacts(error).status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED" && serverOutcome(error) === "definite";
 
 /**
  * An answer to either command that leaves its outcome unknown
@@ -309,19 +345,21 @@ export function isDefiniteDeletionRefusal(error: unknown): boolean {
  * the gateway answers a command's gRPC deadline 504 (TAS-461; before it, 503
  * `DEPENDENCY_UNAVAILABLE`, A160), and a timed-out dependency 503
  * `DEPENDENCY_UNAVAILABLE`, either of which may come after the command was
- * accepted. **Except 503 `POLICY_NOT_CONFIGURED`**,
- * which the blueprint answers before anything is done (contracts README §10):
- * that one is definite. A client error of its own is never one —
- * `WorkspaceClosedError` (nothing left), `DeletionUnconfirmedError`, an
- * answer this build could not read (`MalformedAnswerError`). The press is
- * retried with the same key and body; the screen says «may or may not».
+ * accepted. **Except a 5xx that says nothing was done** (`serverOutcome`):
+ * `details.outcome` `NOT_APPLIED` since develop `55021b13`, or with no
+ * outcome a 503 `POLICY_NOT_CONFIGURED`, which the server answers before
+ * anything is done — those are definite; and `UNKNOWN` is unknown whatever
+ * the code. A client error of its own is never one — `WorkspaceClosedError`
+ * (nothing left), `DeletionUnconfirmedError`, an answer this build could not
+ * read (`MalformedAnswerError`). The press is retried with the same key and
+ * body; the screen says «may or may not».
  */
 export function isUnknownAnswer(error: unknown): boolean {
   if (error instanceof MalformedAnswerError || error instanceof DeletionUnconfirmedError || isWorkspaceClosed(error)) return false;
   const { status } = apiErrorFacts(error);
   if (status === null || status === 408) return true;
   if (status < 500) return false;
-  return !(status === 503 && refusalCode(error) === "POLICY_NOT_CONFIGURED");
+  return serverOutcome(error) === "unknown";
 }
 
 /**

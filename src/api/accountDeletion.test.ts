@@ -5,7 +5,9 @@ import {
   deleteAccountBody,
   deletionChallengeBody,
   deletionVerdict,
+  isAccountDeleting,
   isDefiniteDeletionRefusal,
+  isPolicyNotConfigured,
   isUnknownAnswer,
   leavesDeletionUnknown,
   toDeletionPrerequisites,
@@ -223,11 +225,21 @@ describe("the email change's challenge (TAS-559 guard 2.2, 2.4)", () => {
       delivery: "EMAIL",
       maskedDestination: "n***@example.com",
       retryAfterSeconds: 42,
+      resendsRemaining: null,
     });
     expect(toEmailChangeChallenge(challenge(0))?.retryAfterSeconds).toBe(0);
     expect(toEmailChangeChallenge(challenge(60))?.retryAfterSeconds).toBe(60);
     for (const wait of [undefined, null, "42", 4.5, -1, 61]) {
       expect(toEmailChangeChallenge(challenge(wait))?.retryAfterSeconds, String(wait)).toBeNull();
+    }
+  });
+
+  it("keeps the resends left as a whole 0–3 (develop 55021b13, DESIGN.md §4.56 S1), and anything else as none", () => {
+    for (const left of [0, 1, 2, 3]) {
+      expect(toEmailChangeChallenge({ ...challenge(30), resendsRemaining: left })?.resendsRemaining).toBe(left);
+    }
+    for (const left of [undefined, null, "2", 1.5, -1, 4]) {
+      expect(toEmailChangeChallenge({ ...challenge(30), resendsRemaining: left })?.resendsRemaining, String(left)).toBeNull();
     }
   });
 });
@@ -246,6 +258,34 @@ describe("the refusals", () => {
     expect(apiErrorFacts(error)).toEqual({ message: null, requestId: null, status: null, code: null, details: null });
     expect(isWorkspaceClosed(error)).toBe(false);
     expect(wasAnswered(error)).toBe(false);
+  });
+
+  it("a 5xx is definite or unknown by the server's details.outcome (develop 55021b13, §4.56 S6); without it, by the code", () => {
+    const outcome = (status: number, code: string, value: string) =>
+      Object.assign(new Error(code), { status, code, requestId: "rid", details: { code, outcome: value } });
+    expect(isDefiniteDeletionRefusal(outcome(503, "DEPENDENCY_UNAVAILABLE", "NOT_APPLIED"))).toBe(true);
+    expect(isUnknownAnswer(outcome(503, "DEPENDENCY_UNAVAILABLE", "NOT_APPLIED"))).toBe(false);
+    expect(isDefiniteDeletionRefusal(outcome(503, "POLICY_NOT_CONFIGURED", "UNKNOWN"))).toBe(false);
+    expect(isUnknownAnswer(outcome(503, "POLICY_NOT_CONFIGURED", "UNKNOWN"))).toBe(true);
+    expect(isUnknownAnswer(outcome(504, "INTERNAL", "UNKNOWN"))).toBe(true);
+    // An outcome the build does not know is read as if absent.
+    expect(isDefiniteDeletionRefusal(outcome(503, "POLICY_NOT_CONFIGURED", "MAYBE"))).toBe(true);
+    expect(isUnknownAnswer(outcome(503, "DEPENDENCY_UNAVAILABLE", "MAYBE"))).toBe(true);
+  });
+
+  it("names ACCOUNT_DELETING (409) and a definite POLICY_NOT_CONFIGURED (503) by code, then details.code", () => {
+    expect(isAccountDeleting(refusal(409, "ACCOUNT_DELETING"))).toBe(true);
+    expect(isAccountDeleting(Object.assign(new Error("x"), { status: 409, code: "ABORTED", details: { code: "ACCOUNT_DELETING" } }))).toBe(true);
+    expect(isAccountDeleting(refusal(409, "INVALID_STATE"))).toBe(false);
+    expect(isAccountDeleting(refusal(400, "ACCOUNT_DELETING"))).toBe(false);
+    expect(isPolicyNotConfigured(refusal(503, "POLICY_NOT_CONFIGURED"))).toBe(true);
+    expect(
+      isPolicyNotConfigured(
+        Object.assign(new Error("x"), { status: 503, code: "POLICY_NOT_CONFIGURED", details: { code: "POLICY_NOT_CONFIGURED", outcome: "UNKNOWN" } }),
+      ),
+    ).toBe(false);
+    expect(isPolicyNotConfigured(refusal(503, "DEPENDENCY_UNAVAILABLE"))).toBe(false);
+    expect(isPolicyNotConfigured(refusal(409, "POLICY_NOT_CONFIGURED"))).toBe(false);
   });
 
   it("after a lost press only 400, 404, 409, 422 and 503 POLICY_NOT_CONFIGURED are definite (B4)", () => {

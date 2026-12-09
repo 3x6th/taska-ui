@@ -13,6 +13,11 @@ import { COMPANY, PROJECT, companyPath, inCompany, setHooks } from "./companiesF
  *
  * Northwind's Taska Platform carries the same seed as today's mock: TAS-102 no
  * comment, TAS-101 three work-log entries, Anna's 45m among them.
+ *
+ * Since develop `55021b13` (TAS-562, DESIGN.md §4.56 S9) a work-log entry's
+ * edit and delete carry its version too; the mock's «[entry changed
+ * meanwhile]» trigger has another session edit the entry first, so the
+ * reader's write meets 409 `VERSION_CONFLICT` and the client's own sentence.
  */
 
 const WRITES = ["addComment", "updateComment", "deleteComment", "addIssueWorklog", "updateIssueWorklog", "deleteIssueWorklog"];
@@ -86,4 +91,40 @@ test("a work-log entry logged, edited and deleted in a company: each write sent 
   await expect(section.locator(".worklog-total")).toHaveText("4h 30m logged");
   await expect(section.locator(".error-note")).toHaveCount(0);
   expect(await calls(page)).toMatchObject({ addIssueWorklog: 1, updateIssueWorklog: 1, deleteIssueWorklog: 1 });
+});
+
+test("a work-log entry changed elsewhere (§4.56 S9): the edit is kept in the boxes with the client's sentence, and Save again replaces the latest version", async ({
+  page,
+}) => {
+  const panel = await openIssue(page, "TAS-101");
+  const section = panel.locator(".issue-worklogs");
+  const rows = section.locator(".worklog-row");
+  await expect(rows).toHaveCount(3);
+
+  const form = section.getByRole("form", { name: "Log work" });
+  await form.getByLabel("Time spent").fill("1.5h");
+  await form.getByLabel("Comment").fill("Pairing [entry changed meanwhile]");
+  await form.getByRole("button", { name: "Log work" }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(section.locator(".worklog-total")).toHaveText("5h 45m logged");
+
+  const mine = rows.filter({ hasText: "Pairing" });
+  await mine.getByRole("button", { name: /^Edit 1h 30m logged/ }).click();
+  const editor = section.getByRole("form", { name: /^Edit 1h 30m logged/ });
+  await editor.getByLabel("Time spent").fill("2h");
+  await editor.getByRole("button", { name: "Save" }).click();
+
+  await expect(section.getByText(
+    "Your change to this work log entry was not saved: the entry was changed elsewhere after you opened it. Your change is still in the boxes — save again to replace the latest version.",
+  )).toBeVisible();
+  const duration = section.getByRole("form", { name: /^Edit / }).getByLabel("Time spent");
+  await expect(duration).toHaveValue("2h");
+  await expect(duration).toBeFocused();
+  await expect(panel.getByText("VERSION_CONFLICT")).toHaveCount(0);
+
+  // The list's re-read brought the latest version: the same Save goes through, once.
+  await section.getByRole("form", { name: /^Edit / }).getByRole("button", { name: "Save" }).click();
+  await expect(section.locator(".worklog-total")).toHaveText("6h 15m logged");
+  await expect(section.getByRole("form", { name: /^Edit / })).toHaveCount(0);
+  expect(await calls(page)).toMatchObject({ addIssueWorklog: 1, updateIssueWorklog: 2 });
 });

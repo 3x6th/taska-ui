@@ -255,8 +255,8 @@ describe("the session check in front of every data call (B7)", () => {
         priority: "LOW",
       }, crypto.randomUUID()),
     );
-    // The old data routes answer in the gateway's legacy envelope (TAS-556): the code in details, the first restriction as reasons.
-    expect(apiErrorFacts(refused)).toMatchObject({ status: 403, code: "PERMISSION_DENIED", message: "READ_ONLY", requestId: expect.any(String) });
+    // An issue create is a Problem since develop 55021b13 (`RestErrorContract.isIssueCreationQuota`): 403 READ_ONLY, the first restriction as reasons.
+    expect(apiErrorFacts(refused)).toMatchObject({ status: 403, code: "READ_ONLY", message: "READ_ONLY", requestId: expect.any(String) });
     expect(refusalCode(refused)).toBe("READ_ONLY");
     expect(refusalReasons(refused)).toEqual(["OWNER_PAUSE"]);
     expect(closed).toEqual([]);

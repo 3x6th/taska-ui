@@ -169,12 +169,12 @@ describe("the quota snapshot (§5)", () => {
 });
 
 describe("the task limit (§5, B5)", () => {
-  it("Northwind's WEB at 50 refuses a new issue in the legacy envelope — 400 FAILED_PRECONDITION, QUOTA_EXCEEDED in details, no reasons (TAS-556) — editing, moving and commenting go on", async () => {
+  it("Northwind's WEB at 50 refuses a new issue with a Problem — 422 QUOTA_EXCEEDED, the counter in details, no reasons (develop 55021b13) — editing, moving and commenting go on", async () => {
     const { api } = await inCompany("anna@example.com", NW);
     const refused = await caught(api.createIssue(MOCK_PROJECT_IDS.web, issue, key()));
-    expect(facts(refused)).toEqual({ status: 400, code: "QUOTA_EXCEEDED", reasons: [] });
+    expect(facts(refused)).toEqual({ status: 422, code: "QUOTA_EXCEEDED", reasons: [] });
     expect(apiErrorFacts(refused)).toMatchObject({
-      code: "FAILED_PRECONDITION",
+      code: "QUOTA_EXCEEDED",
       details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME", quotaLimit: "50", quotaUsed: "50" },
     });
     const page = await api.listIssues(MOCK_PROJECT_IDS.web);
@@ -294,13 +294,13 @@ describe("the lifecycle clock and the hooks (§5)", () => {
     expect(Number((await api.getEntitlement(LN)).version)).toBeGreaterThan(1);
     expect(await quotaRow(api, LN, "SEAT")).toMatchObject({ limit: "5" });
     // Readable, and every NORMAL write READ_ONLY with its reason — a new issue past the lifetime
-    // limit in the issue service's own envelope, 400 TENANT_READ_ONLY_OVER_QUOTA (TAS-556).
+    // limit a Problem since develop 55021b13: 403 READ_ONLY with the counter, the issue service's words kept.
     const page = await api.listIssues(MOCK_TENANT_PROJECT_IDS.longNameProject);
     expect(page.items.length).toBeGreaterThan(0);
     const refused = await caught(api.createIssue(MOCK_TENANT_PROJECT_IDS.longNameProject, issue, key()));
-    expect(facts(refused)).toEqual({ status: 400, code: "READ_ONLY", reasons: ["OVER_QUOTA"] });
+    expect(facts(refused)).toEqual({ status: 403, code: "READ_ONLY", reasons: ["OVER_QUOTA"] });
     expect(apiErrorFacts(refused)).toMatchObject({
-      code: "FAILED_PRECONDITION",
+      code: "READ_ONLY",
       message: "TENANT_READ_ONLY_OVER_QUOTA",
       details: { code: "READ_ONLY", reason: "OVER_QUOTA", quotaKind: "TASK_LIFETIME", quotaLimit: "50", quotaUsed: "64" },
     });

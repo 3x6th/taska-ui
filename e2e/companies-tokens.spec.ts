@@ -7,7 +7,9 @@ import { ANNA, B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signI
  * tab's company and named in another tab (AC1), a FREE company's refusal with
  * Revoke still there (AC2), the lost answer's replay, the value gone with the
  * dialog (AC4), Disconnect of one company's connection (TAS-556, K6 closed at
- * develop `51aeb232`), and `/account` from the picker.
+ * develop `51aeb232`) — only from that company's own session since develop
+ * `55021b13` (DESIGN.md §4.56 S11), another company's row linking there — and
+ * `/account` from the picker.
  *
  * On the mock by default Northwind and Globex are FREE, so they refuse a new
  * token (`FREE_PERSONAL_API_TOKENS` off); Initech is paid — and paused, which
@@ -133,8 +135,8 @@ test("Disconnect on an app connected in two companies ends the pressed company's
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await expect(list.getByRole("listitem").filter({ hasText: "Company: Initech" })).toContainText("Claude");
   await expect(list.getByRole("listitem").filter({ hasText: "Company: Northwind" })).toHaveCount(0);
-  // No row after the pressed one: the last one before it.
-  await expect(list.getByRole("button", { name: "Disconnect Claude from Initech" })).toBeFocused();
+  // No row after the pressed one: the last one before it with a stop — Initech's row links there (§4.56 S11(d)).
+  await expect(list.getByRole("link", { name: "switch to Initech" })).toBeFocused();
   // The answer, not only the optimistic removal, before the reload.
   await expect(page.locator(".visually-hidden[role=status]").filter({ hasText: "Claude was disconnected" })).toHaveText(
     "Claude was disconnected from Northwind.",
@@ -143,7 +145,33 @@ test("Disconnect on an app connected in two companies ends the pressed company's
   await page.reload();
   const again = page.getByRole("list", { name: "Your connected apps" });
   await expect(again.getByRole("listitem")).toHaveCount(2);
-  await expect(again.getByRole("button", { name: "Disconnect Claude from Initech" })).toBeVisible();
+  await expect(again.getByRole("listitem").filter({ hasText: "Company: Initech" })).toContainText("To disconnect it, switch to Initech.");
+});
+
+test("another company's connection is disconnected from inside it: the row's link switches there, where its Disconnect is (§4.56 S11)", async ({ page }) => {
+  await signedIn(page);
+  await page.goto(companyPath(COMPANY.northwind, "/settings/connected-apps"));
+  const list = page.getByRole("list", { name: "Your connected apps" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  const initech = list.getByRole("listitem").filter({ hasText: "Company: Initech" });
+  await expect(initech.getByRole("button")).toHaveCount(0);
+  await expect(initech).toContainText("To disconnect it, switch to Initech.");
+  // The company-less row and the tab's own company's row keep theirs.
+  await expect(list.getByRole("button", { name: "Disconnect ChatGPT" })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Disconnect Claude from Northwind" })).toBeVisible();
+  await initech.getByRole("link", { name: "switch to Initech" }).click();
+  await expect(page).toHaveURL(companyPath(COMPANY.initech, "/settings/connected-apps"));
+  const there = page.getByRole("list", { name: "Your connected apps" });
+  await expect(there.getByRole("listitem").filter({ hasText: "Company: Northwind" })).toContainText("To disconnect it, switch to Northwind.");
+  await there.getByRole("button", { name: "Disconnect Claude from Initech" }).click();
+  await page.getByRole("button", { name: "Disconnect app" }).click();
+  await expect(page.locator(".visually-hidden[role=status]").filter({ hasText: "Claude was disconnected" })).toHaveText(
+    "Claude was disconnected from Initech.",
+  );
+  await page.reload();
+  const after = page.getByRole("list", { name: "Your connected apps" });
+  await expect(after.getByRole("listitem")).toHaveCount(2);
+  await expect(after.getByRole("listitem").filter({ hasText: "Company: Initech" })).toHaveCount(0);
 });
 
 test("/account from the picker: every token and app outside every company, revoke there, and back to the picker", async ({ page }) => {
@@ -159,6 +187,11 @@ test("/account from the picker: every token and app outside every company, revok
   await expect(page.getByRole("button", { name: "Create token" })).toHaveCount(0);
   const apps = page.getByRole("list", { name: /^Connected apps/ });
   await expect(apps.getByRole("listitem")).toHaveCount(3);
+  // A company's connection is not disconnected here: its row says which company to open (§4.56 S11).
+  await expect(page.getByText("To create a token or to disconnect an app from a company, open the company.", { exact: false })).toBeVisible();
+  await expect(apps.getByRole("button", { name: /^Disconnect Claude/ })).toHaveCount(0);
+  await expect(apps.getByRole("link", { name: "open Northwind" })).toBeVisible();
+  await expect(apps.getByRole("button", { name: "Disconnect ChatGPT" })).toBeVisible();
 
   const row = tokens.getByRole("listitem").filter({ hasText: "Globex weekly export" });
   await expect(row).toContainText("Company: Globex");
