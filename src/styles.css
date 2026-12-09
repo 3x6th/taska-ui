@@ -1851,10 +1851,11 @@ h1 {
   padding: 8px;
 }
 
-/* The two link rows, Settings (every reader) and Administration (GLOBAL_ADMIN
-   only) — one class for both, by art-director's ruling 6 on TAS-380. Same row
-   shape as Log out, but neutral at rest: each is a way to another page, not a
-   destructive action. */
+/* The menu's link rows — Settings (every reader) and, in the companies build,
+   Switch company and Manage company — one class for all of them, by
+   art-director's ruling 6 on TAS-380 (the switcher's rows wear it too). Same
+   row shape as Log out, but neutral at rest: each is a way to another page,
+   not a destructive action. */
 .user-profile-link {
   display: flex;
   align-items: center;
@@ -11807,6 +11808,14 @@ button.attachment-open:hover:not(:disabled) {
 /* The way out under "No one matches", read straight after it. */
 .member-search.is-open .member-search-way {
   padding-top: 0;
+}
+
+/* «Taska Admin › Users», kept whole (§4.22, §4.31's inline `.admin-note-link`):
+   free to wrap, it broke inside itself between 384 and 458 — the app's name
+   over two lines, the ring in two pieces. Whole, it fits the results box from
+   320 up; pinned in e2e/members.spec.ts. */
+.member-search-way .admin-note-link {
+  white-space: nowrap;
 }
 
 /* A failed search is the dialog's refusal recipe (`.member-note.is-error`):

@@ -143,6 +143,36 @@ test("a search that finds nobody tells a global admin where to invite them, and 
   await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
 });
 
+// The way out is kept whole (§4.22, §4.31's inline `.admin-note-link`): free to
+// wrap, «Taska Admin › Users» broke inside itself between 384 and 458 —
+// the app's name split over two lines and the focus ring drawn in two pieces
+// (art-director, TAS-526 PR 2). Whole, it never leaves the results box either.
+test("the way to Taska Admin › Users stays one piece inside the results at phone widths", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile", "phone widths, set below; one project is enough");
+  const dialog = await openMembers(page, "mark@example.com", "Mobile");
+  await search(dialog).fill("zoe");
+  await expect(dialog.getByRole("link", { name: "Taska Admin › Users" })).toBeVisible();
+
+  for (const width of [320, 384, 390, 393, 412, 414, 430, 458]) {
+    await page.setViewportSize({ width, height: 844 });
+    // After the fonts, measured in one pass: a swapped face between two reads
+    // moves the line break.
+    const measured = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const box = document.querySelector(".member-search.is-open")!.getBoundingClientRect();
+      const link = [...document.querySelectorAll<HTMLAnchorElement>(".member-search-way a")].find(
+        (anchor) => anchor.textContent === "Taska Admin › Users",
+      )!;
+      const pieces = [...link.getClientRects()].map(({ left, right }) => ({ left, right }));
+      return { box: { left: box.left, right: box.right }, pieces };
+    });
+
+    expect(measured.pieces, `${width}: the link in one piece`).toHaveLength(1);
+    expect(measured.pieces[0].left, `${width}: inside the results`).toBeGreaterThanOrEqual(measured.box.left - 0.5);
+    expect(measured.pieces[0].right, `${width}: inside the results`).toBeLessThanOrEqual(measured.box.right + 0.5);
+  }
+});
+
 test("a project admin who is not a global admin is told a global admin can invite", async ({ page }) => {
   const dialog = await openMembers(page);
   await search(dialog).fill("zoe");
