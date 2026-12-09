@@ -17,14 +17,15 @@ interface ImportMetaEnv {
   readonly VITE_ADMIN_BASE_PATH?: string;
   /**
    * The origin Taska Admin is served on when it is not the page's own —
-   * `http://localhost:5174` beside `npm run dev`, Taska Admin's dev server on a
-   * port of its own; the e2e suite sets it to that server's. An origin only,
-   * nothing after it; anything else counts as unset, and the path is always
-   * `VITE_ADMIN_BASE_PATH`'s, so the console's dev server — which reads the same
-   * environment — never takes it for a base. Read only by the product, for the
-   * forward from `/admin` and the Members dialog's way to Users (TAS-526,
-   * src/lib/taskaAdmin.ts). Pages leaves it unset: the console is beside the
-   * product on the same origin.
+   * `http://localhost:5174` when `npm run dev:admin` runs alongside
+   * `npm run dev`; the e2e suite sets it to that server's. Unset, it is the
+   * page's own: the product's dev server serves the console's
+   * `admin/index.html` at `/admin/` itself, and Pages has the console beside
+   * the product. An origin only, nothing after it; anything else counts as
+   * unset, and the path is always `VITE_ADMIN_BASE_PATH`'s, so the console's
+   * dev server — which reads the same environment — never takes it for a base.
+   * Read only by the product, for the forward from `/admin` and the Members
+   * dialog's way to Users (TAS-526, src/lib/taskaAdmin.ts).
    */
   readonly VITE_TASKA_ADMIN_ORIGIN?: string;
   /**

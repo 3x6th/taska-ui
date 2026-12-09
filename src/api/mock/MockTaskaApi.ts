@@ -8306,8 +8306,10 @@ export class MockTaskaStore {
    * than one page.
    *
    * The inbox is not per user here: whoever is signed in reads the one seeded
-   * list, which is what lets a GLOBAL_ADMIN reach it on `/admin` without a seed
-   * of his own.
+   * list, which is what lets Mark, the seed's GLOBAL_ADMIN, open it from
+   * `/settings` without a seed of his own (e2e/notifications.spec.ts). It was
+   * `/admin` until the console left the product for Taska Admin (TAS-526),
+   * which has no inbox.
    */
   /**
    * The owner's inbox row for a token created or revoked (backend TAS-402,
