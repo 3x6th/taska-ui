@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { matchQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { apiErrorFacts, isUndeployedRoute, isWorkspaceClosed, namesRefusal, refusalDetailsCode } from "../api/errors";
@@ -68,14 +68,15 @@ interface WorklogEditing {
   attempted: boolean;
   dateRefused?: boolean;
   /**
-   * The version a 409 `VERSION_CONFLICT` refused (§4.56 S9): Save waits —
-   * `aria-disabled`, `data-busy` — while the list's re-read is out, so the
-   * next Save goes with the version that re-read brought. The wait ends when
-   * the read is idle: it brought the entry at another version, or it failed —
-   * then the next Save goes with the version the list still holds, the one
-   * refused, and meets the 409 again.
+   * A 409 `VERSION_CONFLICT` refused this editor's Save (§4.56 S9): Save waits
+   * — `aria-disabled`, `data-busy` — until the list's read settles, the one the
+   * refusal starts or one already out, so a press cannot go out with the
+   * version just refused while a newer one may be on its way. Any answer ends
+   * the wait, whatever version it brings, and so does a failure; the next Save
+   * goes with the version the list then holds, and if that is still the
+   * refused one it meets the 409 again.
    */
-  refusedVersion?: number;
+  awaitingReread?: boolean;
 }
 
 /** The server refused the entry's day (§4.54): said in the date box's slot, not as a notice. */
@@ -290,6 +291,25 @@ export function IssueWorklogSection({
     void queryClient.invalidateQueries({ queryKey: read.queryKey });
   };
 
+  /**
+   * §4.56 S9: a Save waiting after a conflict is released by the next read of
+   * the list that settles — the one the refusal starts (or, while another
+   * worklog write is in flight, the one that write's settling starts), or one
+   * already out — with an answer, whatever version it brings, or a failure.
+   * A write's own cache update is no read (`manual`), and a read another
+   * write cancels has not settled: it reverts through `setState`.
+   */
+  useEffect(() => {
+    const listKey = issueWorklogsKey(projectId, issueId);
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || !matchQuery({ queryKey: listKey, exact: true }, event.query)) return;
+      const { action } = event;
+      if ((action.type === "success" && !action.manual) || action.type === "error") {
+        setEditing((current) => (current?.awaitingReread ? { ...current, awaitingReread: false } : current));
+      }
+    });
+  }, [queryClient, projectId, issueId]);
+
   const optimisticCount = useRef(0);
   const addWorklog = useMutation({
     mutationKey: worklogMutationKey(issueId),
@@ -373,13 +393,8 @@ export function IssueWorklogSection({
       // Back into the editor with what the reader typed: the change is their
       // work, and a refusal is no reason to make them type it again.
       if (refusal === "conflict") {
-        // §4.56 S9: changed elsewhere — the next Save goes with the version the list's re-read brings.
-        setEditing({
-          id: worklog.id,
-          draft: sent,
-          attempted: false,
-          ...(worklog.version === null ? {} : { refusedVersion: worklog.version }),
-        });
+        // §4.56 S9: changed elsewhere — Save waits for the list's read to settle (`awaitingReread`).
+        setEditing({ id: worklog.id, draft: sent, attempted: false, awaitingReread: true });
         ownNotice(WORKLOG_EDIT_CONFLICT_TEXT, error);
         pendingFocus.current = `caret:${formId}-edit-duration`;
         return;
@@ -498,10 +513,6 @@ export function IssueWorklogSection({
   // read is the section's state on opening, not an answer to something the
   // reader did — the same as the comments' read failure.
   const readFailure = loadFailed ? noticeOf("The work log could not be loaded.", worklogsQuery.error) : null;
-  // The list's last read failed and none is out (§4.56 S9): a Save that waits
-  // after a conflict stops waiting. Not `isError` alone — a list that failed
-  // earlier still says so while the conflict's re-read is out.
-  const listReadFailed = worklogsQuery.isError && !worklogsQuery.isFetching;
 
   /**
    * «Show more» (§4.9, §4.24): the next page, appended in the server's order
@@ -638,7 +649,6 @@ export function IssueWorklogSection({
                 readOnly={!canManage}
                 idPrefix={`${formId}-edit`}
                 key={worklog.id}
-                listReadFailed={listReadFailed}
                 onAcceptConfirm={() => acceptConfirm(worklog)}
                 onCancelConfirm={() => cancelConfirm(worklog.id)}
                 onCancelEdit={() => closeEdit(worklog.id)}
@@ -696,7 +706,6 @@ function WorklogRow({
   confirmId,
   idPrefix,
   today,
-  listReadFailed,
   registerFocusable,
   onStartEdit,
   onCancelEdit,
@@ -717,8 +726,6 @@ function WorklogRow({
   confirmId: string;
   idPrefix: string;
   today: string;
-  /** The list's last read failed and none is out: a Save waiting after a conflict stops waiting (§4.56 S9). */
-  listReadFailed: boolean;
   registerFocusable: (key: string) => (node: HTMLElement | null) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -740,10 +747,9 @@ function WorklogRow({
     editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {},
     editing?.dateRefused === true,
   );
-  // §4.56 S9: after a conflict, while the re-read is out — a press now would go
-  // with the version just refused. It ends when the re-read brings another
-  // version or fails; after a failure the press goes with the refused one.
-  const awaitingReread = editing?.refusedVersion !== undefined && worklog.version === editing.refusedVersion && !listReadFailed;
+  // §4.56 S9: after a conflict, until the list's read settles — a press now
+  // would go with the version just refused.
+  const awaitingReread = editing?.awaitingReread === true;
 
   return (
     // Focusable from script only: where focus lands on the first row a «Show

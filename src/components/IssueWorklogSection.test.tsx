@@ -397,6 +397,50 @@ describe("the work log section", () => {
     expect(state.keys[1]).not.toBe(state.keys[0]);
   });
 
+  it("a re-read after a conflict that brings the refused version itself still releases Save, and the press sends that version", async () => {
+    state.writeFailure = trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT");
+    let answerReread = () => {};
+    state.rereadGate = new Promise<void>((resolve) => {
+      answerReread = resolve;
+    });
+    renderSection();
+    await editTo("1h");
+    await screen.findByText(/the entry was changed elsewhere after you opened it/);
+    const save = within(screen.getByRole("form", { name: /^Edit 45m logged/ })).getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+
+    // A lagging read: the list answers with version 3 again, the one refused.
+    answerReread();
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-disabled"));
+    expect(save).not.toHaveAttribute("data-busy");
+    fireEvent.click(save);
+    await waitFor(() => expect(state.versions).toEqual([3, 3]));
+  });
+
+  it("after a conflict another write's own cache update is not the read Save waits for: it waits on for that write's re-read", async () => {
+    state.writeFailure = trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT");
+    let answerReread = () => {};
+    state.rereadGate = new Promise<void>((resolve) => {
+      answerReread = resolve;
+    });
+    renderSection();
+    await editTo("1h");
+    await screen.findByText(/the entry was changed elsewhere after you opened it/);
+
+    // An entry logged meanwhile: its write cancels the held re-read, draws its row, is refused, and reads the list again.
+    const form = screen.getByRole("form", { name: "Log work" });
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+    await screen.findByText(/Your work log entry was not saved/);
+    await waitFor(() => expect(state.pageReads).toHaveLength(3));
+    const save = within(screen.getByRole("form", { name: /^Edit 45m logged/ })).getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveAttribute("data-busy", "true");
+
+    answerReread();
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-disabled"));
+  });
+
   it("after a conflict a re-read that fails releases Save; the press goes with the refused version and the next conflict makes it wait again", async () => {
     state.writeFailure = trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT");
     renderSection();
