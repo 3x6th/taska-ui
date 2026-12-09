@@ -21,6 +21,7 @@ import {
   isTransitionConflict,
   isUndeployedRoute,
   isWorkspaceClosed,
+  namesRefusal,
   refusalCode,
   refusalDetailsCode,
   refusalReasons,
@@ -122,10 +123,15 @@ describe("the B2B refusal classifier (B6)", () => {
     expect(refusalCode(failure({ code: "FAILED_PRECONDITION", details: { code: "SOMETHING_NEW", reason: "LAST_ADMIN" } }))).toBe("LAST_ADMIN");
     // A Problem's own code still wins.
     expect(refusalCode(failure({ code: "MEMBERSHIP_INACTIVE", details: { code: "READ_ONLY" } }))).toBe("MEMBERSHIP_INACTIVE");
-    // Connect's ACCOUNT_MISMATCH is no companies' refusal: the screen reads it by details.code.
+    // Connect's ACCOUNT_MISMATCH is one of the blueprint's 36 since TAS-562; the screen still reads it by details.code too.
     const mismatch = failure({ code: "PERMISSION_DENIED", status: 403, details: { code: "ACCOUNT_MISMATCH" } });
-    expect(refusalCode(mismatch)).toBeNull();
+    expect(refusalCode(mismatch)).toBe("ACCOUNT_MISMATCH");
     expect(refusalDetailsCode(mismatch)).toBe("ACCOUNT_MISMATCH");
+    // TAS-562 (develop 55021b13): the issue create's quota refusals are Problems.
+    expect(refusalCode(failure({ code: "QUOTA_EXCEEDED", status: 422, details: { code: "QUOTA_EXCEEDED", quotaKind: "TASK_LIFETIME" } }))).toBe(
+      "QUOTA_EXCEEDED",
+    );
+    expect(refusalCode(failure({ code: "READ_ONLY", status: 403, reasons: ["OVER_QUOTA"] }))).toBe("READ_ONLY");
     expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: { code: "INVALID_WORK_DATE" } }))).toBe("INVALID_WORK_DATE");
     expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: { reason: "X" } }))).toBeNull();
     expect(refusalDetailsCode(failure({ code: "INVALID_ARGUMENT", details: Object.create({ code: "INVALID_WORK_DATE" }) }))).toBeNull();
@@ -142,15 +148,28 @@ describe("the B2B refusal classifier (B6)", () => {
     );
   });
 
-  it("knows the blueprint's 31 codes, the email change's two (TAS-559), and none of the gateway's gRPC names", () => {
-    expect(B2B_ERROR_CODES).toHaveLength(33);
-    expect(B2B_ERROR_CODES as readonly string[]).toContain("EMAIL_IN_USE");
-    expect(B2B_ERROR_CODES as readonly string[]).toContain("OPERATOR_REQUIRED");
+  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13), and none of the gateway's gRPC names", () => {
+    expect(B2B_ERROR_CODES).toHaveLength(36);
+    for (const code of ["EMAIL_IN_USE", "OPERATOR_REQUIRED", "ACCOUNT_MISMATCH", "REAUTHENTICATION_REQUIRED", "ACCOUNT_DELETING"]) {
+      expect(B2B_ERROR_CODES as readonly string[]).toContain(code);
+    }
     for (const grpc of ["NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "UNKNOWN"]) {
       expect(B2B_ERROR_CODES as readonly string[]).not.toContain(grpc);
     }
-    // Nor auth-service's consent refusal (TAS-556): Connect reads it itself.
-    expect(B2B_ERROR_CODES as readonly string[]).not.toContain("ACCOUNT_MISMATCH");
+    // A refusal a 409 ACCOUNT_DELETING answers is read by its code.
+    expect(refusalCode(failure({ code: "ACCOUNT_DELETING", status: 409 }))).toBe("ACCOUNT_DELETING");
+  });
+
+  it("names a subresource refusal by its code, else details.code — never by its words (TAS-562 S9)", () => {
+    const stale = failure({ code: "ABORTED", status: 409, message: "VERSION_CONFLICT", details: { code: "VERSION_CONFLICT" } });
+    expect(namesRefusal(stale, "VERSION_CONFLICT")).toBe(true);
+    const gone = failure({ code: "NOT_FOUND", status: 404, message: "Запись не найдена или удалена", details: { code: "RESOURCE_NOT_FOUND" } });
+    expect(namesRefusal(gone, "RESOURCE_NOT_FOUND")).toBe(true);
+    expect(namesRefusal(failure({ code: "RESOURCE_NOT_FOUND", status: 404 }), "RESOURCE_NOT_FOUND")).toBe(true);
+    // A classic 404 without the code, and words that merely say it, are not.
+    expect(namesRefusal(failure({ code: "NOT_FOUND", status: 404, message: "RESOURCE_NOT_FOUND" }), "RESOURCE_NOT_FOUND")).toBe(false);
+    expect(namesRefusal(failure({ code: "PERMISSION_DENIED", status: 403, details: Object.create({ code: "RESOURCE_AUTHOR_REQUIRED" }) }), "RESOURCE_AUTHOR_REQUIRED")).toBe(false);
+    expect(namesRefusal(new TypeError("Failed to fetch"), "RESOURCE_NOT_FOUND")).toBe(false);
   });
 
   it("keeps a Problem's reasons and violations as they came, dropping only what is not one", () => {

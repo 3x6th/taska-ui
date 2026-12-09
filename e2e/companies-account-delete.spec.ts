@@ -9,8 +9,11 @@ import { B2B, COMPANY, companyPath, inCompany, setHooks, signIn } from "./compan
  * and signed out — the other tab following — the door from `/companies` for an
  * account with no company, a wrong and a dead code, a second code within the
  * minute, a lost answer pressed again with the same session, the choice of
- * Telegram, and an account with no channel or already being deleted. Today's
- * build has none of it.
+ * Telegram, and an account with no channel or already being deleted; caught
+ * up to develop `55021b13` by TAS-562 (§4.56 S5, S6): another code after a
+ * lost answer is 409 ACCOUNT_DELETING — the deletion under way — and a channel
+ * that can't carry a code yet moves the choice to the other. Today's build has
+ * none of it.
  *
  * The code is read from the companies mock's stand-in inbox,
  * `taska.mockMailbox.v1`, here and only here. Each test runs in a fresh
@@ -219,7 +222,7 @@ test("a lost answer: «may or may not», and the retry — the same session, hel
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
-test("a lost answer, then other codes: one not eight digits is refused here and keeps the outcome open; another the server refuses is «couldn't confirm» (§4.55, H1, H1b)", async ({
+test("a lost answer, then other codes: one not eight digits is refused here and keeps the outcome open; another is 409 ACCOUNT_DELETING — being deleted (§4.55 H1b, §4.56 S5)", async ({
   page,
 }) => {
   await ninaOnDeletePage(page);
@@ -239,11 +242,13 @@ test("a lost answer, then other codes: one not eight digits is refused here and 
   await expect(page.getByRole("alert")).toHaveText(lost);
   await expect(page).toHaveURL(`${B2B}/delete-account`);
 
-  // Another eight: the deletion the first press started answers it 404 — which can't tell, so it is never a dead code.
+  // Another eight, with the session that sent the first: develop 55021b13 answers 409 ACCOUNT_DELETING — the deletion accepted,
+  // with no operation to name (§4.56 S5), never a dead code.
   await page.getByLabel("Code").fill(code === "00000000" ? "11111111" : "00000000");
   await page.getByRole("button", { name: "Delete account" }).click();
   await expect(page).toHaveURL(`${B2B}/account-deleted`);
-  await expect(page.getByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeFocused();
+  await expect(page.getByText(/^Reference /)).toHaveCount(0);
   await expect(page.getByText("This code can’t be used any more", { exact: false })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
@@ -262,13 +267,29 @@ test("two channels: Email with its mask, Telegram with none; a code sent to Tele
   await sendCode(page);
   await expect(page.getByText(/^We sent a code to your Telegram\. It works until /)).toBeVisible();
   await expect(page.getByText("Didn’t get it? Start over to send a new code.")).toBeVisible();
-  // The server's mask for Telegram is its Russian literal: never printed (guard 3.4).
+  // The server sends no mask for Telegram (develop 55021b13); its old Russian literal is never printed either way.
   await expect(page.locator("body")).not.toContainText("привязан");
   const code = await deletionCode(page);
   expect((await deletionMail(page)).at(-1)?.channel).toBe("TELEGRAM");
   await confirmDeletion(page, code);
   await expect(page).toHaveURL(`${B2B}/account-deleted`);
   await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
+});
+
+test("a channel that can't carry a code yet (§4.56 S6): the note names it, the choice moves to the other, and the code goes there", async ({ page }) => {
+  await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["EMAIL"] });
+  const channels = page.getByRole("group", { name: "Send the code to" });
+  await expect(channels.getByRole("radio", { name: "Email" })).toBeChecked();
+  await page.getByRole("button", { name: "Send code" }).click();
+  const note = page.locator(".deletion-note");
+  await expect(note).toContainText("The code was not sent: Taska can’t send codes by email yet.");
+  await expect(note).toBeFocused();
+  // The read again keeps both offered; the choice is the other one now.
+  await expect(channels.getByRole("radio", { name: "Telegram" })).toBeChecked();
+  await expect(channels.getByRole("radio", { name: "Email" })).toBeVisible();
+  await sendCode(page);
+  await expect(page.getByText(/^We sent a code to your Telegram\. It works until /)).toBeVisible();
+  expect((await deletionMail(page)).at(-1)?.channel).toBe("TELEGRAM");
 });
 
 test.describe("an account the server will not send a code for (§4.55 R9, R10): the reason, and only the way back", () => {

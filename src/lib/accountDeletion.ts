@@ -1,4 +1,4 @@
-import { DeletionUnconfirmedError, leavesDeletionUnknown, type AccountDeletionOperation } from "../api/accountDeletion";
+import { DeletionUnconfirmedError, isAccountDeleting, leavesDeletionUnknown, type AccountDeletionOperation } from "../api/accountDeletion";
 import { isWorkspaceClosed } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 
@@ -180,11 +180,15 @@ export function deletionTakesExpiry(): boolean {
 /**
  * One press of «Delete account». Resolves with the operation when the 202
  * says `FAILED` — not deleted, nobody signed out — and with `null` once any
- * other 202 is held as `started`; rejects with what the screen draws:
+ * other 202 is held as `started`, or a 409 `ACCOUNT_DELETING` is (DESIGN.md
+ * §4.56 S5: a deletion of the account is already under way — this press's
+ * lost one, the same challenge with another code, or another session's — so
+ * it is held with no operation); rejects with what the screen draws:
  * `DeletionUnconfirmedError` (held as `unconfirmed` too), or a refusal. An
- * answer that leaves the outcome unknown — none, 408, a 5xx but 503
- * `POLICY_NOT_CONFIGURED` (build NB1) — leaves the deletion `lost`, and after
- * one any refusal that is not definite keeps it so (`leavesDeletionUnknown`).
+ * answer that leaves the outcome unknown — none, 408, a 5xx that did not say
+ * it did nothing (build NB1, `isUnknownAnswer`) — leaves the deletion `lost`,
+ * and after one any refusal that is not definite keeps it so
+ * (`leavesDeletionUnknown`).
  * The session layer is told whether an unknown answer came before
  * (`afterUnknown`, note 1). `WorkspaceClosedError` means nothing was sent, and
  * changes nothing. Ended with no outcome, an expiry taken meanwhile is
@@ -204,6 +208,10 @@ export async function sendAccountDeletion(
   try {
     operation = await api.deleteAccount(challengeId, code, idempotencyKey, { afterUnknown: before === "lost" });
   } catch (error) {
+    if (isAccountDeleting(error)) {
+      settle({ kind: "started", operation: null });
+      return null;
+    }
     if (error instanceof DeletionUnconfirmedError) {
       settle({ kind: "unconfirmed" });
     } else if (isWorkspaceClosed(error)) {

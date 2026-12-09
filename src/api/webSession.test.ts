@@ -1721,6 +1721,7 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
       delivery: "EMAIL",
       maskedDestination: "a•••@example.com",
       retryAfterSeconds: null,
+      resendsRemaining: null,
     });
     // `currentPassword: null` is left out, not sent.
     await client.requestAccountEmailChange("new@example.com", null, "key-f");
@@ -1747,6 +1748,7 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
       delivery: "PIGEON",
       maskedDestination: null,
       retryAfterSeconds: null,
+      resendsRemaining: null,
     });
   });
 
@@ -1760,6 +1762,7 @@ describe("the account's credentials: credentials, bodies, proof and the cross-ta
       delivery: "EMAIL",
       maskedDestination: "a***@example.com",
       retryAfterSeconds: 60,
+      resendsRemaining: null,
     });
     expect(transport.resendAccountEmailChange).toHaveBeenCalledWith("g0-access", "challenge-1", "key-n");
     transport.resendAccountEmailChange.mockResolvedValueOnce({

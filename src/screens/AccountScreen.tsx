@@ -24,11 +24,14 @@ const ignore = () => {};
  * DESIGN.md §4.45 «Токены и подключения вне компании» (TAS-509, the companies
  * build only; art-director's addendum ruling 4, api-contract-guard B3):
  * `/account` in the picker's shell — the reader's access tokens and connected
- * apps in every company, with Revoke and the app-wide Disconnect, and nothing
- * to create. A membership lost closes its company (§4.35) and Settings live
- * only under a company, so without this card a reader with no company left
- * could neither see nor end what they gave it. Both lists and both `DELETE`s
- * accept the account session — which is what a tab without a company sends
+ * apps in every company, with Revoke, Disconnect for a connection that names
+ * no company, and nothing to create. A company's connection is disconnected
+ * only from that company's own session (develop `55021b13`, §4.56 S11), so
+ * here its row says which company to open instead. A membership lost closes
+ * its company (§4.35) and Settings live only under a company, so without this
+ * card a reader with no company left could neither see nor end what they gave
+ * it. Both lists, the token `DELETE` and the company-less Disconnect accept
+ * the account session — which is what a tab without a company sends
  * (`WebSessionClient.call`); a tab still holding one sends its own, which the
  * routes accept as well.
  *
@@ -64,8 +67,8 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
           Tokens and apps
         </h1>
         <p className="account-lead">
-          Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a
-          token, open a company.
+          Your access tokens and connected apps in every company. You can revoke tokens here. To create a token or to
+          disconnect an app from a company, open the company.
         </p>
 
         {user === null && me.isError ? (

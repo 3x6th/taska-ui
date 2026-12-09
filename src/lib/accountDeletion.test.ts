@@ -85,6 +85,19 @@ describe("sendAccountDeletion (B3, B4)", () => {
     expect(accountDeletionOpen()).toBe(false);
   });
 
+  it("409 ACCOUNT_DELETING is the deletion accepted (§4.56 S5): held as started with no operation, the listener told, a lost one closed", async () => {
+    await sendAccountDeletion(api(async () => Promise.reject(lost())), "c", "12345678", "k").catch(() => undefined);
+    expect(accountDeletionLost()).toBe(true);
+    const heard: DeletionOutcome[] = [];
+    const off = onDeletionOutcome((outcome) => heard.push(outcome));
+    heard.length = 0;
+    await expect(sendAccountDeletion(api(async () => Promise.reject(refusal(409, "ACCOUNT_DELETING"))), "c", "87654321", "k2")).resolves.toBeNull();
+    expect(heard).toEqual([{ kind: "started", operation: null }]);
+    expect(heldDeletionOutcome()).toEqual({ kind: "started", operation: null });
+    expect(accountDeletionLost()).toBe(false);
+    off();
+  });
+
   it("an unconfirmed outcome is held, and rejected to the screen as it came", async () => {
     const error = new DeletionUnconfirmedError();
     await expect(sendAccountDeletion(api(async () => Promise.reject(error)), "c", "12345678", "k")).rejects.toBe(error);

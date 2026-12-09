@@ -357,7 +357,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await expect(page).toHaveURL(/\/companies$|\/c\//);
   });
 
-  test("R1: Send a new code waits out the minute, then sends a code that replaces the old; a 429 says its wait with Start over beside it; a lost answer is pressed again with the same key", async ({
+  test("R1: Send a new code waits out the minute, then sends a code that replaces the old; a 429 says its wait; a lost answer is pressed again with the same key", async ({
     page,
   }) => {
     await inCompany(page, "Northwind", COMPANY.northwind);
@@ -403,7 +403,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await page.getByRole("button", { name: "Change email" }).click();
     await expect(page.getByRole("alert")).toHaveText("That code isn’t right.");
 
-    // A 429: the refusal's own wait in the hint, Start over beside it; the status says it, no note.
+    // A 429: the refusal's own wait in the hint (§4.56 S1: no «start over» tail); the status says it, no note.
     await page.clock.fastForward(61_000);
     await expect(resend).not.toHaveAttribute("aria-disabled", { timeout: 10_000 });
     await setHooks(page, {
@@ -411,7 +411,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
       refuseNext: { resendAccountEmailChange: { status: 429, code: "RATE_LIMITED", retryAfterSeconds: 42 } },
     });
     await resend.click();
-    await expect(hint).toHaveText(/^Too many attempts\. You can send a new code in 0:[0-4]\d, or start over to get a new code\.$/);
+    await expect(hint).toHaveText(/^Too many attempts\. You can send a new code in 0:[0-4]\d\.$/);
     await expect(status).toHaveText("Too many attempts. Try again in 42 seconds.");
     await expect(resend).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("alert")).toHaveCount(0);
@@ -430,6 +430,52 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await expect(status).toHaveText("We sent a new code to a***@example.com.");
     expect(await codes()).toHaveLength(3);
     await page.getByLabel("Code").fill((await codes())[2]);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Email changed." })).toBeVisible();
+    await expect(page.locator(".settings-account-email")).toHaveText("anna.new@example.com");
+  });
+
+  test("S1 (§4.56): the third new code is the last — the status says so, the hint says Start over, and the button stays in Tab and refuses", async ({
+    page,
+  }) => {
+    await inCompany(page, "Northwind", COMPANY.northwind);
+    await openAccount(page);
+    await page.getByRole("button", { name: "Change email" }).click();
+    await page.getByLabel("New email").fill("anna.new@example.com");
+    await page.getByLabel("Current password", { exact: true }).fill("anything");
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByLabel("Code")).toBeFocused();
+    const codes = async () => (await mailbox(page)).filter((mail) => mail.kind === "EMAIL_CHANGE_CODE").map((mail) => mail.code ?? "");
+    await expect.poll(codes).toHaveLength(1);
+    const resend = page.getByRole("button", { name: "Send a new code" });
+    const hint = page.locator(".settings-account-form .auth-field-hint");
+    const status = page.locator(".settings-account-form [role=status]");
+
+    // Three new codes, each after its minute — on the page's clock for the countdown, on the mock's for the server.
+    await page.clock.install();
+    for (let sent = 1; sent <= 3; sent += 1) {
+      await page.clock.fastForward(61_000);
+      await setHooks(page, { clockOffsetMs: sent * 61_000 });
+      await expect(resend).not.toHaveAttribute("aria-disabled", { timeout: 10_000 });
+      await resend.click();
+      await expect.poll(codes).toHaveLength(sent + 1);
+    }
+    // The third 201 says none is left: exhausted at once, its wait not counted.
+    await expect(status).toHaveText("We sent a new code to a***@example.com. It’s the last one for this change.");
+    await expect(hint).toHaveText("No more new codes for this change. Start over to get a new one.");
+    await expect(resend).toHaveAttribute("aria-disabled", "true");
+    await expect(resend).toBeFocused();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    // Past that wait it stays so, and a press — Enter on it, still the Tab stop it was — sends nothing.
+    await page.clock.fastForward(61_000);
+    await setHooks(page, { clockOffsetMs: 4 * 61_000 });
+    await expect(resend).toHaveAttribute("aria-disabled", "true");
+    await resend.focus();
+    await page.keyboard.press("Enter");
+    await expect(hint).toHaveText("No more new codes for this change. Start over to get a new one.");
+    expect(await codes()).toHaveLength(4);
+    // The last code still changes the email.
+    await page.getByLabel("Code").fill((await codes())[3]);
     await page.getByRole("button", { name: "Change email" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Email changed." })).toBeVisible();
     await expect(page.locator(".settings-account-email")).toHaveText("anna.new@example.com");

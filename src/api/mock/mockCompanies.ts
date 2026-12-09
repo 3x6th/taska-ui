@@ -58,6 +58,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   disconnectTelegram: "tenant-self",
   listConnectedApps: "account",
   revokeConnectedApp: "account",
+  revokeConnectedAppWithoutTenant: "account",
   listAccessTokens: "account",
   createAccessToken: "withheld",
   revokeAccessToken: "account",

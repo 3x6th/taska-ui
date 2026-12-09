@@ -1755,6 +1755,13 @@ export interface IssueWorklog {
   createdAt: string;
   updatedAt: string | null;
   /**
+   * The entry's version for `If-Match` on its update and delete (develop
+   * `55021b13`, TAS-562): a whole number ≥ 1, or `null` when the answer
+   * carried none — a gateway before TAS-558, or the classic stand today —
+   * and then no `If-Match` goes.
+   */
+  version: number | null;
+  /**
    * Who logged it, as the list names them (backend TAS-421): the profile behind
    * `authorUserId` — a former member included — or `null` when no profile was
    * found. **Absent** — the key not there — on a write's answer, which does not
@@ -1777,6 +1784,13 @@ export interface IssueWorklogPage {
   pageSize: number;
   totalCount: number | null;
   hasMore: boolean | null;
+  /**
+   * How many days past the server's today a work date may be (develop
+   * `55021b13`, `maxFutureDays`; the contract's default 1), or `null` when the
+   * answer did not state a whole number ≥ 0. Carried, not drawn: the date
+   * box's limit is the reader's today, a product rule (DESIGN.md §4.56 S10).
+   */
+  maxFutureDays: number | null;
 }
 
 export interface IssueComment {

@@ -15,11 +15,25 @@ export const WORKLOG_DURATION_HINT = "e.g. 1h 30m, 90m, 1.5h";
 /**
  * The date box's own slot when the server refused the day (DESIGN.md §4.54,
  * TAS-556): 400 `INVALID_ARGUMENT` with `details.code` `INVALID_WORK_DATE` —
- * past «today + maxFutureDays», a number only the server holds. The client's
- * rule (no future day) is stricter, so this is a reader whose today is not the
- * server's.
+ * past the server's today plus `maxFutureDays`, which the list states since
+ * develop `55021b13` (`IssueWorklogPage.maxFutureDays`, carried and not drawn,
+ * §4.56 S10). The client's rule (no future day) is stricter, so this is a
+ * reader whose today is not the server's.
  */
 export const WORKLOG_DATE_REFUSED = "Taska didn’t accept this date. Choose an earlier day.";
+
+/*
+ * DESIGN.md §4.56 S9: the trusted profile's refusals of an entry's change or
+ * delete, in the client's own words — said in the section's note with the
+ * request id, never with the server's (Russian) message.
+ */
+export const WORKLOG_EDIT_CONFLICT_TEXT =
+  "Your change to this work log entry was not saved: the entry was changed elsewhere after you opened it. Your change is still in the boxes — save again to replace the latest version.";
+export const WORKLOG_DELETE_CONFLICT_TEXT =
+  "This work log entry was not deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version.";
+export const WORKLOG_EDIT_GONE_TEXT = "Your change was not saved: the work log entry was deleted elsewhere.";
+export const WORKLOG_EDIT_AUTHOR_TEXT = "Your change was not saved: only the entry’s author can change it.";
+export const WORKLOG_DELETE_AUTHOR_TEXT = "This work log entry was not deleted: only its author can delete it.";
 
 /**
  * `spentMinutes` is `int32` on the wire and the server sets no upper bound of
@@ -187,11 +201,12 @@ export function draftOf(worklog: IssueWorklog): WorklogDraft {
 /**
  * What is wrong with a draft, box by box, judged against the reader's `today`.
  *
- * The future is refused from tomorrow on, though the server takes one day
- * past *its* today (`issue.max-future-days: 1`): work that has not been done
- * yet is not work to log, and the day of grace exists for clocks and zones that
- * disagree with the server's, not as a feature to offer. There is no lower
- * bound, on the server or here.
+ * The future is refused from tomorrow on, though the server takes
+ * `maxFutureDays` past *its* today (the list's, 1 by default): work that has
+ * not been done yet is not work to log, and the days of grace exist for clocks
+ * and zones that disagree with the server's, not as a feature to offer — a
+ * product rule, so the server's number moves nothing here (DESIGN.md §4.56
+ * S10). There is no lower bound, on the server or here.
  *
  * `storedWorkDate` is the day of the entry being edited. A day left as it was
  * is not checked against the future: the server may have accepted it for its
@@ -244,10 +259,11 @@ export function addInputOf(draft: WorklogDraft): AddIssueWorklogInput {
  * that differ from the stored entry, and `{}` when none does — which the caller
  * must not send, because the server refuses an empty body with `400`.
  *
- * Only what changed, and not the whole entry, because the route has no version:
- * a field sent unchanged would still overwrite whatever somebody else saved to
- * it since this panel read the list. A comment emptied by the reader is sent as
- * `""`, which is how this route clears one.
+ * Only what changed, and not the whole entry: an entry with no `version` — the
+ * classic profile, which ignores `If-Match` — has nothing to catch a change
+ * made elsewhere, and a field sent unchanged would still overwrite whatever
+ * somebody else saved to it since this panel read the list. A comment emptied
+ * by the reader is sent as `""`, which is how this route clears one.
  */
 export function updateInputOf(worklog: IssueWorklog, draft: WorklogDraft): UpdateIssueWorklogInput {
   const input: UpdateIssueWorklogInput = {};

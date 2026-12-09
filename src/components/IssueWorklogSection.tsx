@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { apiErrorFacts, isUndeployedRoute, isWorkspaceClosed, refusalDetailsCode } from "../api/errors";
+import { apiErrorFacts, isUndeployedRoute, isWorkspaceClosed, namesRefusal, refusalDetailsCode } from "../api/errors";
 import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { sendIntent, type SentIntent } from "../lib/intentKey";
 import { refusalWords } from "../lib/projectArchive";
@@ -14,7 +14,12 @@ import { personFor, type Person } from "../lib/people";
 import { formatDuration } from "../lib/planning";
 import {
   WORKLOG_DATE_REFUSED,
+  WORKLOG_DELETE_AUTHOR_TEXT,
+  WORKLOG_DELETE_CONFLICT_TEXT,
   WORKLOG_DURATION_HINT,
+  WORKLOG_EDIT_AUTHOR_TEXT,
+  WORKLOG_EDIT_CONFLICT_TEXT,
+  WORKLOG_EDIT_GONE_TEXT,
   addInputOf,
   applyWorklogUpdate,
   draftOf,
@@ -62,10 +67,34 @@ interface WorklogEditing {
   draft: WorklogDraft;
   attempted: boolean;
   dateRefused?: boolean;
+  /**
+   * The version a 409 `VERSION_CONFLICT` refused (§4.56 S9): Save waits —
+   * `aria-disabled`, `data-busy` — until the list's re-read brings the entry
+   * at another, so the next Save goes with the version that re-read brought.
+   */
+  refusedVersion?: number;
 }
 
 /** The server refused the entry's day (§4.54): said in the date box's slot, not as a notice. */
 const workDateRefused = (error: unknown) => refusalDetailsCode(error) === "INVALID_WORK_DATE";
+
+/**
+ * DESIGN.md §4.56 S9: the trusted profile's refusals of an entry's change or
+ * delete, read by `code` then `details.code` and never by their words (develop
+ * `55021b13`): the entry changed since it was read (409 `VERSION_CONFLICT`),
+ * gone (404 `RESOURCE_NOT_FOUND`), somebody else's (403
+ * `RESOURCE_AUTHOR_REQUIRED`). A classic 404 or 403 names none of them, and
+ * an undeployed route's 404 never does.
+ */
+type EntryRefusal = "conflict" | "gone" | "author" | null;
+const entryRefusal = (error: unknown): EntryRefusal =>
+  namesRefusal(error, "VERSION_CONFLICT")
+    ? "conflict"
+    : namesRefusal(error, "RESOURCE_NOT_FOUND")
+      ? "gone"
+      : namesRefusal(error, "RESOURCE_AUTHOR_REQUIRED")
+        ? "author"
+        : null;
 
 /** The box's problems, with the server's refusal of the date in the date box's slot when the box has none of its own. */
 const withDateRefusal = (problems: WorklogDraftProblems, refused: boolean): WorklogDraftProblems =>
@@ -98,7 +127,9 @@ const withDateRefusal = (problems: WorklogDraftProblems, refused: boolean): Work
  *
  * **One `Idempotency-Key` per intent** (DESIGN.md §4.54, TAS-556): the same
  * key only when the same write is pressed again after an answer that never
- * came (`sendIntent`); no `If-Match` — the entry carries no version.
+ * came (`sendIntent`). An edit and a delete carry the entry's `version` as the
+ * list read it (develop `55021b13`; `If-Match` only for a whole number ≥ 1),
+ * and the trusted profile's refusals of them are §4.56 S9's (`entryRefusal`).
  */
 export function IssueWorklogSection({
   projectId,
@@ -176,8 +207,10 @@ export function IssueWorklogSection({
 
   /**
    * Where focus goes after the next render: back to a row's own Edit or Delete
-   * button once its editor or its confirmation closes, or to the heading once
-   * a deleted row has left with the button that removed it.
+   * button once its editor or its confirmation closes — the heading when that
+   * Edit is no longer offered — or to the heading once a deleted row has left
+   * with the button that removed it. `caret:` puts the caret at the end of the
+   * box it names (§4.56 S9).
    */
   const pendingFocus = useRef<string | null>(null);
   const focusables = useRef(new Map<string, HTMLElement>());
@@ -189,9 +222,21 @@ export function IssueWorklogSection({
     const key = pendingFocus.current;
     if (!key) return;
     pendingFocus.current = null;
+    if (key.startsWith("caret:")) {
+      const box = document.getElementById(key.slice("caret:".length));
+      if (box instanceof HTMLInputElement) {
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      }
+      return;
+    }
     // `#…`: a box by its id — the date box a refusal of its day points at (§4.54).
-    (key === "heading" ? headingRef.current : key.startsWith("#") ? document.getElementById(key.slice(1)) : focusables.current.get(key))?.focus();
+    const target = key === "heading" ? headingRef.current : key.startsWith("#") ? document.getElementById(key.slice(1)) : focusables.current.get(key);
+    (target ?? (key.startsWith("edit:") ? headingRef.current : null))?.focus();
   });
+
+  /** §4.56 S9: the client's sentence and the request id — no server words. */
+  const ownNotice = (sentence: string, error: unknown) => setNotice({ text: sentence, requestId: apiErrorFacts(error).requestId });
 
   const noticeOf = (sentence: string, error: unknown): WorklogNotice => {
     const { requestId } = apiErrorFacts(error);
@@ -245,6 +290,7 @@ export function IssueWorklogSection({
           comment: input.comment ?? null,
           createdAt: stamp,
           updatedAt: stamp,
+          version: null,
         }),
       );
     },
@@ -273,9 +319,10 @@ export function IssueWorklogSection({
   const updateWorklog = useMutation({
     mutationKey: worklogMutationKey(issueId),
     scope: { id: writeScope },
+    // The version is part of the intent: another `If-Match` is another request.
     mutationFn: ({ worklog, input }: { worklog: IssueWorklog; input: UpdateIssueWorklogInput; draft: WorklogDraft }) =>
-      sendIntent(sentUpdate, JSON.stringify([worklog.id, input]), (key) =>
-        taskaApi.updateIssueWorklog(projectId, issueId, worklog.id, input, key),
+      sendIntent(sentUpdate, JSON.stringify([worklog.id, input, worklog.version]), (key) =>
+        taskaApi.updateIssueWorklog(projectId, issueId, worklog.id, input, worklog.version, key),
       ),
     onMutate: async ({ worklog, input }) => {
       setNotice(null);
@@ -283,9 +330,37 @@ export function IssueWorklogSection({
       setPages((current) => withWorklogReplaced(current, worklog.id, (item) => applyWorklogUpdate(item, input)));
     },
     onError: (error, { worklog, draft: sent }) => {
+      const refusal = entryRefusal(error);
+      if (refusal === "gone") {
+        // §4.56 S9: deleted elsewhere — the row is not put back, no editor;
+        // the list's re-read says the rest.
+        setPages((current) => withWorklogRemoved(current, worklog.id));
+        ownNotice(WORKLOG_EDIT_GONE_TEXT, error);
+        pendingFocus.current = "heading";
+        return;
+      }
       setPages((current) => withWorklogReplaced(current, worklog.id, () => worklog));
+      if (refusal === "author") {
+        // §4.56 S9: somebody else's — the row as saved, no editor; the board
+        // reads the context again (`PERMISSION_DENIED`), and the list.
+        ownNotice(WORKLOG_EDIT_AUTHOR_TEXT, error);
+        pendingFocus.current = `edit:${worklog.id}`;
+        return;
+      }
       // Back into the editor with what the reader typed: the change is their
       // work, and a refusal is no reason to make them type it again.
+      if (refusal === "conflict") {
+        // §4.56 S9: changed elsewhere — the next Save goes with the version the list's re-read brings.
+        setEditing({
+          id: worklog.id,
+          draft: sent,
+          attempted: false,
+          ...(worklog.version === null ? {} : { refusedVersion: worklog.version }),
+        });
+        ownNotice(WORKLOG_EDIT_CONFLICT_TEXT, error);
+        pendingFocus.current = `caret:${formId}-edit-duration`;
+        return;
+      }
       if (workDateRefused(error)) {
         // A refused day is the date box's (§4.54), focused, with no notice.
         setEditing({ id: worklog.id, draft: sent, attempted: false, dateRefused: true });
@@ -307,17 +382,25 @@ export function IssueWorklogSection({
     mutationKey: worklogMutationKey(issueId),
     scope: { id: writeScope },
     mutationFn: (worklog: IssueWorklog) =>
-      sendIntent(sentDelete, JSON.stringify([worklog.id]), (key) => taskaApi.deleteIssueWorklog(projectId, issueId, worklog.id, key)),
+      sendIntent(sentDelete, JSON.stringify([worklog.id, worklog.version]), (key) =>
+        taskaApi.deleteIssueWorklog(projectId, issueId, worklog.id, worklog.version, key),
+      ),
     onMutate: async (worklog) => {
       setNotice(null);
       await queryClient.cancelQueries({ queryKey: read.queryKey });
       setPages((current) => withWorklogRemoved(current, worklog.id));
     },
     onError: (error, worklog) => {
+      const refusal = entryRefusal(error);
+      // §4.56 S9: already deleted elsewhere — the row stays gone, nothing to say; the list's re-read follows.
+      if (refusal === "gone") return;
       setPages((current) =>
         current.some((page) => page.items.some((item) => item.id === worklog.id)) ? current : withWorklogAdded(current, worklog),
       );
-      failed("The work log entry was not deleted.", error);
+      // Focus stays on the heading the press put it on (S9).
+      if (refusal === "conflict") ownNotice(WORKLOG_DELETE_CONFLICT_TEXT, error);
+      else if (refusal === "author") ownNotice(WORKLOG_DELETE_AUTHOR_TEXT, error);
+      else failed("The work log entry was not deleted.", error);
     },
     onSuccess: settleIssue,
     onSettled: settleList,
@@ -626,6 +709,8 @@ function WorklogRow({
     editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {},
     editing?.dateRefused === true,
   );
+  // §4.56 S9: after a conflict, until the re-read lands — a press now would go with the version just refused.
+  const awaitingReread = editing?.refusedVersion !== undefined && worklog.version === editing.refusedVersion;
 
   return (
     // Focusable from script only: where focus lands on the first row a «Show
@@ -668,7 +753,7 @@ function WorklogRow({
             }}
             onSubmit={(event) => {
               event.preventDefault();
-              if (!readOnly) onSave();
+              if (!readOnly && !awaitingReread) onSave();
             }}
           >
             <WorklogFields
@@ -685,7 +770,12 @@ function WorklogRow({
                 Cancel
               </button>
               {readOnly ? null : (
-                <button className="primary-button compact-button" type="submit">
+                <button
+                  aria-disabled={awaitingReread || undefined}
+                  className="primary-button compact-button"
+                  data-busy={awaitingReread || undefined}
+                  type="submit"
+                >
                   Save
                 </button>
               )}

@@ -9,11 +9,12 @@ import { SettingsConnectedAppsSection } from "./SettingsConnectedAppsSection";
  * Settings → Connected apps in the companies build (TAS-509; DESIGN.md §5.9
  * «Connected apps — сборка B2B», art-director's addendum rulings 1 and 2,
  * api-contract-guard ruling 4 and B2): a row per app and company, and Connect
- * an AI app as one line. Since develop `51aeb232` (TAS-556, K6 closed)
- * Disconnect on a row that names a company ends that company's connection
- * alone, sent with `?tenantId=`; a row that names none still ends the app in
- * every company — its question naming every connection, every row of the app
- * leaving and coming back together.
+ * an AI app as one line. Disconnect on a row of the tab's company ends that
+ * company's connection alone, sent with `?tenantId=` (TAS-556); another
+ * company's row has none — its last line switches to that company, since the
+ * server ends a company's connection only from its own session (§4.56 S11,
+ * develop `55021b13`). A row that names no company goes by `…/without-tenant`
+ * and ends the app's company-less connections alone.
  */
 
 const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
@@ -26,6 +27,7 @@ const { api } = vi.hoisted(() => ({
     getCurrentUser: vi.fn(),
     listConnectedApps: vi.fn(),
     revokeConnectedApp: vi.fn(),
+    revokeConnectedAppWithoutTenant: vi.fn(),
     listTenants: vi.fn(),
     currentWorkspace: vi.fn(() => null),
     onWorkspaceChange: vi.fn(() => () => {}),
@@ -44,6 +46,7 @@ const row = (appId: string, name: string, tenantId: string | null): ConnectedApp
   expiresAt: "2026-12-10T10:00:00Z",
   tenantId,
 });
+const GONE = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b99";
 const tenantRow = (id: string, name: string) => ({ id, name, ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" });
 
 let apps: ConnectedApps;
@@ -71,26 +74,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Connected apps, companies build", () => {
-  it("draws a row per app and company, each with its company line, under the one-company lead", async () => {
+  it("draws a row per app and company, each with its company line; Disconnect on the company-less row and the tab's company's, a link on another's (§4.56 S11)", async () => {
     draw();
     await screen.findAllByRole("listitem");
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech", "Claude Company: Northwind"]);
     expect(screen.getByText("Each app you connect works only in the company you chose for it, with the access you gave it.")).toBeVisible();
-    // Trigger names: the app's single row with no company keeps TAS-414's; a company's row names its company,
-    // so the company line is not repeated as a description (TAS-556).
     expect(screen.getByRole("button", { name: "Disconnect ChatGPT" })).not.toHaveAttribute("aria-describedby");
-    expect(screen.getByRole("button", { name: "Disconnect Claude from Initech" })).not.toHaveAttribute("aria-describedby");
     expect(screen.getByRole("button", { name: "Disconnect Claude from Northwind" })).not.toHaveAttribute("aria-describedby");
-    expect(screen.queryByRole("button", { name: /from every company/ })).toBeNull();
+    // Initech is not the tab's company: no Disconnect, the last line switches to it.
+    const initech = within(list()).getByText("Company: Initech").closest("li") as HTMLElement;
+    expect(within(initech).queryByRole("button")).toBeNull();
+    expect(initech.querySelector(".token-row-text > :last-child")).toHaveTextContent("To disconnect it, switch to Initech.");
+    expect(within(initech).getByRole("link", { name: "switch to Initech" })).toHaveAttribute("href", `/c/${INITECH}/settings/connected-apps`);
   });
 
-  it("a row that names no company beside the app's company rows says every company, described by its company line", async () => {
+  it("a row of a company the reader can't open, or whose name didn't load, says why, with no link and no stop", async () => {
+    apps = { available: true, items: [row(CLAUDE, "Claude", GONE)] };
+    draw();
+    const item = (await screen.findAllByRole("listitem"))[0];
+    expect(within(item).getByText("It can be disconnected only from inside its company, which you can’t open.")).toBeVisible();
+    expect(within(item).queryByRole("link")).toBeNull();
+    expect(within(item).queryByRole("button")).toBeNull();
+  });
+
+  it("a row that names no company beside the app's company rows asks about that connection alone", async () => {
     apps = { available: true, items: [row(CLAUDE, "Claude", NORTHWIND), row(CLAUDE, "Claude", null)] };
     draw();
     await screen.findAllByRole("listitem");
     expect(screen.getByRole("button", { name: "Disconnect Claude from Northwind" })).toBeVisible();
-    const every = screen.getByRole("button", { name: "Disconnect Claude from every company" });
-    expect(every).toHaveAccessibleDescription("Company: Not stated");
+    const unbound = screen.getByRole("button", { name: "Disconnect Claude’s connection that names no company" });
+    expect(unbound).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(unbound);
+    expect(
+      screen.getByText("Disconnect Claude’s connection that names no company? Only that connection stops — its connections in companies stay."),
+    ).toBeVisible();
   });
 
   it.each([
@@ -159,32 +176,29 @@ describe("Connected apps, companies build", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, NORTHWIND));
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech"]);
-    // No row after the pressed one is left: the last one before it.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect Claude from Initech" })).toHaveFocus());
+    // No row after the pressed one is left: the last one before it with a stop — Initech's link (§4.56 S11(d)).
+    await waitFor(() => expect(screen.getByRole("link", { name: "switch to Initech" })).toHaveFocus());
     apps = { ...apps, items: apps.items.slice(0, 2) };
     finish();
     await waitFor(() => expect(said()).toContain("Claude was disconnected from Northwind."));
   });
 
-  it("a row with no company asks about every company, takes every row of the app out at once, and sends no company", async () => {
+  it("a row with no company is sent by …/without-tenant and takes the app's company-less rows out alone — its company rows stay", async () => {
     apps = { available: true, items: [row(CHATGPT, "ChatGPT", null), row(CLAUDE, "Claude", INITECH), row(CLAUDE, "Claude", NORTHWIND), row(CLAUDE, "Claude", null)] };
     let finish!: () => void;
-    api.revokeConnectedApp.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    api.revokeConnectedAppWithoutTenant.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
     draw();
     await screen.findAllByRole("listitem");
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Claude from every company" }));
-    expect(
-      screen.getByText(
-        "Disconnect Claude from every company? A connection that names no company can’t be disconnected on its own, so all 3 of its connections stop at once: Initech, Northwind and one that names no company. It will need your permission to connect again.",
-      ),
-    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Claude’s connection that names no company" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, null));
-    expect(names()).toEqual(["ChatGPT Company: Not stated"]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect ChatGPT" })).toHaveFocus());
-    apps = { ...apps, items: [apps.items[0]] };
+    await waitFor(() => expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledWith(CLAUDE));
+    expect(api.revokeConnectedApp).not.toHaveBeenCalled();
+    expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech", "Claude Company: Northwind"]);
+    // No row after it: the last one before it with a stop — Northwind's Disconnect.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect Claude from Northwind" })).toHaveFocus());
+    apps = { ...apps, items: apps.items.slice(0, 3) };
     finish();
-    await waitFor(() => expect(said()).toContain("Claude was disconnected from every company."));
+    await waitFor(() => expect(said()).toContain("Claude’s connection that names no company was disconnected."));
   });
 
   it("a refusal brings the row back where it was, with the note under it, and reads the list again", async () => {
@@ -193,24 +207,24 @@ describe("Connected apps, companies build", () => {
     draw();
     await screen.findAllByRole("listitem");
     const reads = api.listConnectedApps.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Claude from Initech" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Claude from Northwind" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    await waitFor(() => expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Northwind"]));
-    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, INITECH));
+    await waitFor(() => expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech"]));
+    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, NORTHWIND));
     fail(Object.assign(new Error("Unavailable"), { status: 503, requestId: "req-503" }));
     expect(
-      await screen.findByText("The server could not confirm that Claude was disconnected from Initech. Refresh the list to check."),
+      await screen.findByText("The server could not confirm that Claude was disconnected from Northwind. Refresh the list to check."),
     ).toBeVisible();
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech", "Claude Company: Northwind"]);
     const note = screen.getByText(/could not confirm that Claude/).closest("li");
-    expect(within(note as HTMLElement).getByText("Company: Initech")).toBeVisible();
+    expect(within(note as HTMLElement).getByText("Company: Northwind")).toBeVisible();
     await waitFor(() => expect(api.listConnectedApps.mock.calls.length).toBeGreaterThan(reads));
-    expect(said()).toContain("Could not confirm that Claude was disconnected from Initech.");
+    expect(said()).toContain("Could not confirm that Claude was disconnected from Northwind.");
   });
 
   it("the app's single row with no company keeps TAS-414's question and words, and the last row gone focuses the lead", async () => {
     apps = { available: true, items: [row(CHATGPT, "ChatGPT", null)] };
-    api.revokeConnectedApp.mockResolvedValue(undefined);
+    api.revokeConnectedAppWithoutTenant.mockResolvedValue(undefined);
     draw();
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect ChatGPT" }));
     expect(screen.getByText("Disconnect ChatGPT? Its access will stop and it will need your permission to connect again.")).toBeVisible();
@@ -218,36 +232,37 @@ describe("Connected apps, companies build", () => {
     expect(await screen.findByText("No apps are connected yet.")).toBeVisible();
     expect(screen.getByText(/Each app you connect works only/)).toHaveFocus();
     await waitFor(() => expect(said()).toBe("ChatGPT was disconnected."));
+    expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledWith(CHATGPT);
   });
 
   it("a refusal brings back both of two identical rows of one app with no company (release-reviewer N3)", async () => {
     apps = { available: true, items: [row(CLAUDE, "Claude", null), row(CHATGPT, "ChatGPT", null), row(CLAUDE, "Claude", null)] };
     let fail!: (reason: Error) => void;
-    api.revokeConnectedApp.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    api.revokeConnectedAppWithoutTenant.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
     // The re-read after the refusal hangs: what is drawn is the rollback's alone.
     draw();
     await screen.findAllByRole("listitem");
     api.listConnectedApps.mockImplementation(() => new Promise<ConnectedApps>(() => {}));
-    fireEvent.click(screen.getAllByRole("button", { name: "Disconnect Claude from every company" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Disconnect Claude" })[1]);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     await waitFor(() => expect(names()).toEqual(["ChatGPT Company: Not stated"]));
-    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalled());
+    await waitFor(() => expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalled());
     fail(Object.assign(new Error("Unavailable"), { status: 503, requestId: "req-503" }));
-    expect(await screen.findByText(/could not confirm that Claude was disconnected from every company/)).toBeVisible();
+    expect(await screen.findByText(/could not confirm that Claude was disconnected\./)).toBeVisible();
     expect(names()).toEqual(["Claude Company: Not stated", "ChatGPT Company: Not stated", "Claude Company: Not stated"]);
     // The note is under the pressed row — the second Claude.
     expect(within(within(list()).getAllByRole("listitem")[2]).getByText(/could not confirm/)).toBeVisible();
   });
 
   it("in a company, a Disconnect voided by the company closing is not sent again — the company's tree goes with it", async () => {
-    api.revokeConnectedApp.mockRejectedValue(new WorkspaceClosedError());
+    api.revokeConnectedAppWithoutTenant.mockRejectedValue(new WorkspaceClosedError());
     draw();
     await screen.findAllByRole("listitem");
     fireEvent.click(screen.getByRole("button", { name: "Disconnect ChatGPT" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledTimes(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(api.revokeConnectedApp).toHaveBeenCalledTimes(1);
+    expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledTimes(1);
   });
 
   it("an app with one row in a company says that company", async () => {

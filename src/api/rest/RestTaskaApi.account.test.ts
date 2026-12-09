@@ -155,6 +155,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       delivery: "EMAIL",
       maskedDestination: "n•••@example.com",
       retryAfterSeconds: null,
+      resendsRemaining: null,
     });
     await api.confirmAccountEmailChange("c-1", "12345678", "k-5");
     expect(sent.slice(before)).toEqual([
@@ -194,6 +195,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       delivery: "EMAIL",
       maskedDestination: "n***@example.com",
       retryAfterSeconds: 60,
+      resendsRemaining: null,
     });
     expect(sent.slice(before)).toEqual([
       { url: "/api/v1/account/email-changes/c-1/resend", method: "POST", authorization: "Bearer g0-access", key: "k-6", body: undefined },
@@ -267,7 +269,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
           status: 400,
           code: "VALIDATION_FAILED",
           requestId: "rid-v",
-          violations: [{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }],
+          violations: [{ field: "code", code: "FORMAT", message: "Invalid format" }],
         }),
         { status: 400, headers: { "Content-Type": "application/problem+json" } },
       );
@@ -295,7 +297,7 @@ describe("the account's credentials on the wire (TAS-527)", () => {
       wait: refusalRetryAfter(error),
       id: typeof apiErrorFacts(error).requestId,
     });
-    expect(facts(restCode)).toEqual({ status: 400, code: "VALIDATION_FAILED", violations: [{ field: "code", code: "INVALID_VALUE" }], wait: null, id: "string" });
+    expect(facts(restCode)).toEqual({ status: 400, code: "VALIDATION_FAILED", violations: [{ field: "code", code: "FORMAT" }], wait: null, id: "string" });
     expect(facts(mockCode)).toEqual(facts(restCode));
     expect(facts(restWait)).toEqual({ status: 429, code: "RATE_LIMITED", violations: [], wait: 42, id: "string" });
     expect(facts(mockWait)).toEqual(facts(restWait));

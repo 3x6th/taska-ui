@@ -7,9 +7,10 @@ import { AccountScreen } from "./AccountScreen";
 
 /*
  * DESIGN.md §4.45 «Токены и подключения вне компании» (TAS-509, art-director's
- * addendum ruling 4, api-contract-guard B3): `/account` — every token and
- * connected app of the reader, revoke and the app-wide disconnect, nothing to
- * create, and the way back to the picker.
+ * addendum ruling 4, api-contract-guard B3; §4.56 S11): `/account` — every
+ * token and connected app of the reader, revoke, Disconnect for a connection
+ * that names no company and a link to the company for one that names it,
+ * nothing to create, and the way back to the picker.
  */
 
 const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
@@ -23,6 +24,7 @@ const { api } = vi.hoisted(() => ({
     createTenantAccessToken: vi.fn(),
     listConnectedApps: vi.fn(),
     revokeConnectedApp: vi.fn(),
+    revokeConnectedAppWithoutTenant: vi.fn(),
     listTenants: vi.fn(),
     currentWorkspace: vi.fn(() => null),
     onWorkspaceChange: vi.fn(() => () => {}),
@@ -58,6 +60,7 @@ beforeEach(() => {
   api.listTenants.mockResolvedValue({ items: [{ id: NORTHWIND, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" }] });
   api.revokeAccessToken.mockResolvedValue(undefined);
   api.revokeConnectedApp.mockResolvedValue(undefined);
+  api.revokeConnectedAppWithoutTenant.mockResolvedValue(undefined);
 });
 
 describe("/account", () => {
@@ -68,7 +71,7 @@ describe("/account", () => {
     expect(document.title).toBe("Tokens and apps — Taska");
     expect(
       screen.getByText(
-        "Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.",
+        "Your access tokens and connected apps in every company. You can revoke tokens here. To create a token or to disconnect an app from a company, open the company.",
       ),
     ).toBeVisible();
     const tokenList = await screen.findByRole("list", { name: "Access tokens 1" });
@@ -98,37 +101,51 @@ describe("/account", () => {
     expect(api.revokeAccessToken).toHaveBeenCalledWith("t-1");
   });
 
-  it("disconnects the app from every company, and focus goes to the section's heading", async () => {
-    const { wrapper } = companiesHarness({ path: "/account" });
-    render(<AccountScreen {...props} />, { wrapper });
-    const list = await screen.findByRole("list", { name: "Connected apps 2" });
-    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
-    expect(
-      screen.getByText(
-        "Disconnect Claude from every company? A connection that names no company can’t be disconnected on its own, so both of its connections stop at once: Northwind and one that names no company. It will need your permission to connect again.",
-      ),
-    ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    expect(await screen.findByText("No connected apps.")).toBeVisible();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Connected apps" })).toHaveFocus());
-    expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, null);
+  it("a company's row offers no Disconnect here, whatever session the tab holds — its last line opens the company (§4.56 S11)", async () => {
+    for (const companyId of [null, NORTHWIND]) {
+      const { wrapper } = companiesHarness({ companyId, path: "/account" });
+      const { unmount } = render(<AccountScreen {...props} />, { wrapper });
+      const list = await screen.findByRole("list", { name: "Connected apps 2" });
+      const row = within(list).getByText("Company: Northwind").closest("li") as HTMLElement;
+      expect(within(row).queryByRole("button")).toBeNull();
+      expect(row.querySelector(".token-meta:last-of-type")).toHaveTextContent("To disconnect it, open Northwind.");
+      expect(within(row).getByRole("link", { name: "open Northwind" })).toHaveAttribute("href", `/c/${NORTHWIND}/settings/connected-apps`);
+      expect(within(row).getByRole("link", { name: "open Northwind" })).toHaveClass("admin-note-link");
+      unmount();
+    }
   });
 
-  it("disconnects the app from one company alone, sending it, and focus goes to the row left (TAS-556)", async () => {
+  it("disconnects the app's connection that names no company alone, by …/without-tenant, and focus goes to the row left's link (§4.56 S11)", async () => {
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
-    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from Northwind" }));
+    const trigger = within(list).getByRole("button", { name: "Disconnect Claude’s connection that names no company" });
+    expect(trigger).not.toHaveAttribute("aria-describedby");
+    fireEvent.click(trigger);
     expect(
-      screen.getByText("Disconnect Claude from Northwind? Its access there stops at once, and it will need your permission to connect again."),
+      screen.getByText("Disconnect Claude’s connection that names no company? Only that connection stops — its connections in companies stay."),
     ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     const left = await screen.findByRole("list", { name: "Connected apps 1" });
-    expect(within(left).getByText("Company: Not stated")).toBeVisible();
-    await waitFor(() => expect(within(left).getByRole("button", { name: "Disconnect Claude" })).toHaveFocus());
-    expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, NORTHWIND);
+    expect(within(left).getByText("Company: Northwind")).toBeVisible();
+    await waitFor(() => expect(within(left).getByRole("link", { name: "open Northwind" })).toHaveFocus());
+    expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledWith(CLAUDE);
+    expect(api.revokeConnectedApp).not.toHaveBeenCalled();
     const said = document.querySelectorAll(".account-section .visually-hidden[role=status]")[1];
-    await waitFor(() => expect(said?.textContent).toBe("Claude was disconnected from Northwind."));
+    await waitFor(() => expect(said?.textContent).toBe("Claude’s connection that names no company was disconnected."));
+  });
+
+  it("the app's only row, with no company: TAS-414's question, and with the section's last row gone focus goes to its heading", async () => {
+    apps = { ...apps, items: [apps.items[1]] };
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    const list = await screen.findByRole("list", { name: "Connected apps 1" });
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude" }));
+    expect(screen.getByText("Disconnect Claude? Its access will stop and it will need your permission to connect again.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
+    expect(await screen.findByText("No connected apps.")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Connected apps" })).toHaveFocus());
+    expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledWith(CLAUDE);
   });
 
   it("says a failed read in each section, with Try again", async () => {
@@ -173,34 +190,33 @@ describe("/account when the tab's company closes while a write is out (release-r
   });
 
   it("a Disconnect voided by the closing is sent once more, and lands", async () => {
-    api.revokeConnectedApp.mockRejectedValueOnce(new WorkspaceClosedError()).mockResolvedValueOnce(undefined);
+    api.revokeConnectedAppWithoutTenant.mockRejectedValueOnce(new WorkspaceClosedError()).mockResolvedValueOnce(undefined);
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
-    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude’s connection that names no company" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
-    await waitFor(() => expect(status(1)).toBe("Claude was disconnected from every company."));
-    expect(api.revokeConnectedApp.mock.calls).toEqual([
-      [CLAUDE, null],
-      [CLAUDE, null],
-    ]);
-    expect(screen.getByText("No connected apps.")).toBeVisible();
+    await waitFor(() => expect(status(1)).toBe("Claude’s connection that names no company was disconnected."));
+    expect(api.revokeConnectedAppWithoutTenant.mock.calls).toEqual([[CLAUDE], [CLAUDE]]);
+    expect(within(screen.getByRole("list", { name: "Connected apps 1" })).getByText("Company: Northwind")).toBeVisible();
   });
 
-  it("a Disconnect voided twice brings every row of the app back, with its refusal, and reads the list again", async () => {
-    api.revokeConnectedApp.mockRejectedValue(new WorkspaceClosedError());
+  it("a Disconnect voided twice brings the row back, with its refusal, and reads the list again", async () => {
+    api.revokeConnectedAppWithoutTenant.mockRejectedValue(new WorkspaceClosedError());
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     const list = await screen.findByRole("list", { name: "Connected apps 2" });
     const reads = api.listConnectedApps.mock.calls.length;
-    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude from every company" }));
+    fireEvent.click(within(list).getByRole("button", { name: "Disconnect Claude’s connection that names no company" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     expect(
-      await screen.findByText("The server could not confirm that Claude was disconnected from every company. Refresh the list to check."),
+      await screen.findByText(
+        "The server could not confirm that Claude’s connection that names no company was disconnected. Refresh the list to check.",
+      ),
     ).toBeVisible();
     expect(within(screen.getByRole("list", { name: "Connected apps 2" })).getAllByRole("listitem")).toHaveLength(2);
-    expect(status(1)).toBe("Could not confirm that Claude was disconnected from every company.");
-    expect(api.revokeConnectedApp).toHaveBeenCalledTimes(2);
+    expect(status(1)).toBe("Could not confirm that Claude’s connection that names no company was disconnected.");
+    expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(api.listConnectedApps.mock.calls.length).toBeGreaterThan(reads));
   });
 });

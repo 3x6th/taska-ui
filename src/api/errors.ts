@@ -484,13 +484,13 @@ export function isAccountLocked(error: unknown): boolean {
 }
 
 /**
- * The blueprint's `ErrorCode` (TAS-500, `docs/contract/b2b/b2b-openapi.yaml` at
- * develop `a0499412`, the same list as the gateway contract's
- * `CapabilityDenialCode` there). At `51aeb232` the blueprint's `ErrorCode`
- * adds `ACCOUNT_MISMATCH` and the gateway's `CapabilityDenialCode` does not;
- * it is left out here — only the consent approval answers it, and its one
- * reader (`approveRefusal`) matches the plain `code`. The `code` of a `Problem`. Disjoint from the
- * gRPC names the gateway's legacy envelope carries (`NOT_FOUND`,
+ * The blueprint's `ErrorCode` (TAS-500, `docs/contract/b2b/b2b-openapi.yaml`;
+ * TAS-562 at develop `55021b13`): all 36 of its codes — the `code` of a
+ * `Problem`. At `55021b13` the gateway contract keeps two lists that each lack
+ * some of these (ask NEW-5): `ErrorCodeDto` has `ACCOUNT_MISMATCH` and not the
+ * last four, `CapabilityDenialCode` the last four and not `ACCOUNT_MISMATCH`;
+ * the server answers every one of them, so this list is their union. Disjoint
+ * from the gRPC names the gateway's legacy envelope carries (`NOT_FOUND`,
  * `PERMISSION_DENIED`, …), so a code is one or the other and never both.
  */
 export const B2B_ERROR_CODES = [
@@ -530,6 +530,14 @@ export const B2B_ERROR_CODES = [
   // administrator, whose email only the operators change (403).
   "EMAIL_IN_USE",
   "OPERATOR_REQUIRED",
+  // TAS-562 (develop `55021b13`): the consent approval's other account
+  // (TAS-544, `approveRefusal`); an email change by an account with no
+  // password whose provider sign-in is too old (403); a deletion already
+  // under way (409 on both deletion commands, and on company writes that
+  // involve the account).
+  "ACCOUNT_MISMATCH",
+  "REAUTHENTICATION_REQUIRED",
+  "ACCOUNT_DELETING",
 ] as const;
 export type B2bErrorCode = (typeof B2B_ERROR_CODES)[number];
 
@@ -545,13 +553,13 @@ export const isB2bErrorCode = (value: unknown): value is B2bErrorCode =>
  * 2. the legacy envelope's `details.code` when *that* is one. In the trusted
  *    profile the gateway writes it on the old data routes (develop `51aeb232`,
  *    `GatewayErrorHandler` copies `details.reason` into `details.code` when
- *    the service set none): an issue create at its limit is 400
- *    `FAILED_PRECONDITION` with `details.code` `QUOTA_EXCEEDED`; over it, 400
- *    `FAILED_PRECONDITION` with `details.code` `READ_ONLY` and `details.reason`
- *    `OVER_QUOTA`; every other content write under a restriction 403
+ *    the service set none): every content write under a restriction is 403
  *    `PERMISSION_DENIED` with `details.code` `READ_ONLY` and the restriction as
  *    `details.reason`. The code is ahead of the reason because the reason
- *    there is the *restriction*, not the refusal;
+ *    there is the *restriction*, not the refusal. (An issue create over the
+ *    plan's lifetime counter is a `Problem` since develop `55021b13` — 422
+ *    `QUOTA_EXCEEDED`, or 403 `READ_ONLY` with `reasons` `[OVER_QUOTA]` — and
+ *    so matches the first rule.);
  * 3. `details.reason` when it is one — the classic profile, which writes no
  *    `details.code` (the stand's `LAST_ADMIN`, backend TAS-394).
  *
@@ -571,6 +579,20 @@ export function refusalCode(error: unknown): B2bErrorCode | null {
   if (isB2bErrorCode(detailsCode)) return detailsCode;
   const reason = details !== null && Object.hasOwn(details, "reason") ? details.reason : null;
   return isB2bErrorCode(reason) ? reason : null;
+}
+
+/**
+ * Whether a refusal names `name` — as its top-level `code`, else as the legacy
+ * envelope's `details.code` (an own property), and never by its words
+ * (DESIGN.md §4.56 S9, TAS-562). For the trusted profile's issue subresource
+ * refusals at develop `55021b13`, which keep the gRPC name on top and put
+ * theirs in `details.code`: 409 `ABORTED` `VERSION_CONFLICT`, 404 `NOT_FOUND`
+ * `RESOURCE_NOT_FOUND`, 403 `PERMISSION_DENIED` `RESOURCE_AUTHOR_REQUIRED`. A
+ * classic refusal without that `details.code` is not one of them.
+ */
+export function namesRefusal(error: unknown, name: string): boolean {
+  if (apiErrorFacts(error).code === name) return true;
+  return refusalDetailsCode(error) === name;
 }
 
 /**

@@ -231,11 +231,9 @@ describe("an account with no password yet (§4.42 «Пароля нет», TAS-5
     expect(screen.getByLabelText("New email")).toHaveFocus();
   });
 
-  it("a 400 on currentPassword is a sign-in too old: the client's sentence and the id, nothing marked, no «Invalid value»", async () => {
+  it("a 403 REAUTHENTICATION_REQUIRED is a sign-in too old (§4.56 S3): the client's sentence and the id, nothing marked, no server words", async () => {
     state.passwordSet = false;
-    state.answers.push(() =>
-      Promise.reject(refusal(400, "VALIDATION_FAILED", { violations: [{ field: "currentPassword", code: "INVALID_VALUE", message: "Invalid value" }] })),
-    );
+    state.answers.push(() => Promise.reject(refusal(403, "REAUTHENTICATION_REQUIRED")));
     open();
     fireEvent.click(await within(emailRow()).findByRole("button", { name: "Change email" }));
     fireEvent.change(screen.getByLabelText("New email"), { target: { value: "anna.new@example.com" } });
@@ -419,6 +417,59 @@ describe("the email change", () => {
     expect(state.starts[1]).toEqual(state.starts[0]);
   });
 
+  it("a confirmation with no answer or a 504 (§4.56 S4): «may or may not», Code read-only as typed, and the next press the same key and body", async () => {
+    open();
+    const code = await toCodeStep();
+    state.answers.push(
+      () => Promise.reject(refusal(504, "INTERNAL", { message: "Gateway Timeout" })),
+      () => Promise.resolve(undefined),
+    );
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The server could not be reached, so your email may or may not have changed. Press Change email again to make sure.");
+    expect(screen.getByText("rid-1")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("the server's words");
+    expect(code).toHaveAttribute("readonly");
+    expect(code).toHaveValue("12345678");
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    await screen.findByText("Email changed. Sign in with the new address from now on.");
+    expect(state.confirms).toHaveLength(2);
+    expect(state.confirms[1]).toEqual(state.confirms[0]);
+  });
+
+  it("a 403 REAUTHENTICATION_REQUIRED at the code says the sentence too, with the id (§4.56 S3)", async () => {
+    open();
+    const code = await toCodeStep();
+    state.answers.push(() => Promise.reject(refusal(403, "REAUTHENTICATION_REQUIRED")));
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "It’s been more than 5 minutes since you signed in. Sign out and sign in again, then change your email right away.",
+    );
+    expect(code).not.toHaveAttribute("aria-invalid");
+    expect(code).not.toHaveAttribute("readonly");
+  });
+
+  it("a REAUTH_REQUIRED violation is the form's own line, nothing marked, the password kept (§4.56 S2)", async () => {
+    state.answers.push(() =>
+      Promise.reject(
+        refusal(400, "VALIDATION_FAILED", { violations: [{ field: "currentPassword", code: "REAUTH_REQUIRED", message: "Sign in again to continue" }] }),
+      ),
+    );
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+    fireEvent.change(screen.getByLabelText("New email"), { target: { value: "anna.new@example.com" } });
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.",
+    );
+    expect(screen.getByLabelText("Current password")).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Current password")).toHaveValue("hunter2");
+    expect(document.body.textContent).not.toContain("Sign in again to continue");
+  });
+
   it("an address in use (§4.55 R2): the client's sentence and the id, New email marked and described by it, the password kept", async () => {
     state.answers.push(() => Promise.reject(refusal(409, "EMAIL_IN_USE")));
     open();
@@ -563,15 +614,62 @@ describe("Send a new code (§4.55 R1)", () => {
     expect(state.confirms).toEqual([{ challengeId: "c-1", code: "12345678", key: expect.any(String) }]);
   });
 
-  it("a 429: the wait again from Retry-After, the hint offers Start over too, the status says it — no note", async () => {
+  it("a 429: the wait again from Retry-After, the hint without Start over (§4.56 S1), the status says it — no note", async () => {
     state.answers.push(() => Promise.resolve(CHALLENGE), () => Promise.reject(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 42 })));
     open();
     await toCodeStep();
     fireEvent.click(resend());
-    await waitFor(() => expect(hint()).toHaveTextContent(/^Too many attempts\. You can send a new code in 0:4[12], or start over to get a new code\.$/));
+    await waitFor(() => expect(hint()).toHaveTextContent(/^Too many attempts\. You can send a new code in 0:4[12]\.$/));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(within(document.querySelector('[role="status"].visually-hidden') as HTMLElement).getByText("Too many attempts. Try again in 42 seconds.")).toBeInTheDocument();
     expect(resend()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("a 429 RESEND_LIMIT is exhausted (§4.56 S1): the hint says so, the button stays in Tab aria-disabled and refuses, the status says it — no note, no id, no countdown", async () => {
+    state.answers.push(
+      () => Promise.resolve(CHALLENGE),
+      () => Promise.reject(refusal(429, "RATE_LIMITED", { details: { code: "RATE_LIMITED", reason: "RESEND_LIMIT" } })),
+    );
+    open();
+    await toCodeStep();
+    resend().focus();
+    fireEvent.click(resend());
+    await waitFor(() => expect(hint()).toHaveTextContent("No more new codes for this change. Start over to get a new one."));
+    expect(resend()).toHaveAttribute("aria-disabled", "true");
+    expect(resend()).toHaveClass("is-waiting");
+    expect(resend()).toHaveFocus();
+    expect(hint().querySelector(".auth-countdown")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("rid-1")).toBeNull();
+    expect(
+      within(document.querySelector('[role="status"].visually-hidden') as HTMLElement).getByText("No more new codes for this change. Start over to get a new one."),
+    ).toBeInTheDocument();
+    fireEvent.click(resend());
+    expect(state.resends).toHaveLength(1);
+    // Start over ends it.
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    expect(resend()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("a 201 with no resends left is exhausted at once, its wait not counted, and the status says it is the last one (§4.56 S1)", async () => {
+    state.answers.push(
+      () => Promise.resolve({ ...CHALLENGE, resendsRemaining: 1 }),
+      () => Promise.resolve({ ...CHALLENGE, maskedDestination: "a***@example.com", retryAfterSeconds: 60, resendsRemaining: 0 }),
+    );
+    open();
+    await toCodeStep();
+    fireEvent.click(resend());
+    await waitFor(() => expect(hint()).toHaveTextContent("No more new codes for this change. Start over to get a new one."));
+    expect(hint().querySelector(".auth-countdown")).toBeNull();
+    expect(resend()).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(document.querySelector('[role="status"].visually-hidden') as HTMLElement).getByText(
+        "We sent a new code to a***@example.com. It’s the last one for this change.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("no answer: «may or may not», the button ready, and the next press the same key; an unreadable 201: its sentence, a new key", async () => {

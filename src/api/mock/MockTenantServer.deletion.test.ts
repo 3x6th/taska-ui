@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
-import { DeletionUnconfirmedError } from "../accountDeletion";
+import { isAccountDeleting } from "../accountDeletion";
 import { WorkspaceClosedError, apiErrorFacts, refusalCode, refusalViolations } from "../errors";
 import type { TaskaApi } from "../TaskaApi";
 import { WebSessionClient, createLocalLockManager } from "../webSession";
@@ -143,7 +143,18 @@ describe("the prerequisites (TAS-559 guard 3.8a: owners in any lifecycle but DEL
     const { local, open } = browser();
     const api = await signedIn(open(), "nina@example.com");
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: false, ownedTenantCount: "0", reason: null });
+    // develop 55021b13: an account that could have been deleted says why it can't.
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({
+      allowed: false,
+      policyReady: false,
+      ownedTenantCount: "0",
+      reason: "POLICY_NOT_CONFIGURED",
+    });
+    // Configured, but no offered channel ready: not ready either (`policyReady` is any channel ready).
+    hooks(local, { accountDeletionChannelsNotReady: ["EMAIL"] });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: false, reason: "POLICY_NOT_CONFIGURED" });
+    hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["EMAIL"] });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: true, policyReady: true, reason: null });
     hooks(local, { accountDeletionAllowed: false });
     expect(await api.getAccountDeletionPrerequisites()).toMatchObject({
       allowed: false,
@@ -165,14 +176,14 @@ describe("the prerequisites (TAS-559 guard 3.8a: owners in any lifecycle but DEL
     expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, reason: "INVALID_STATE" });
   });
 
-  it("the channels: EMAIL by default; TELEGRAM with the server's literal mask under the hook; none at all", async () => {
+  it("the channels: EMAIL by default; TELEGRAM with no mask under the hook (develop 55021b13); none at all", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), "nina@example.com");
     expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([{ channel: "EMAIL", maskedDestination: "n***@example.com" }]);
     hooks(local, { accountDeletionChannels: ["TELEGRAM", "EMAIL"] });
     expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([
       { channel: "EMAIL", maskedDestination: "n***@example.com" },
-      { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
+      { channel: "TELEGRAM", maskedDestination: null },
     ]);
     hooks(local, { accountDeletionChannels: [] });
     expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: true, channels: [] });
@@ -190,24 +201,38 @@ describe("the challenge (B5b; TAS-559 guard 3.8b)", () => {
     expect(local.getItem(MOCK_ACCOUNTS_KEY)).not.toContain(code);
   });
 
-  it("an owner is 409 OWNER_MEMBERSHIP_PROTECTED first, a last admin 409 LAST_ADMIN, the unprovisioned 503 — never INVALID_STATE", async () => {
+  it("an owner is 409 OWNER_MEMBERSHIP_PROTECTED first, a last admin 409 LAST_ADMIN, the unprovisioned 503 POLICY_NOT_CONFIGURED, one under way 409 ACCOUNT_DELETING", async () => {
     const { local, open } = browser();
     const anna = await signedIn(open(), "anna@example.com");
     expect(facts(await caught(anna.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 409, code: "OWNER_MEMBERSHIP_PROTECTED" });
     const nina = await signedIn(open(), "nina@example.com");
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(facts(await caught(nina.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    const unprovisioned = await caught(nina.createAccountDeletionChallenge("EMAIL", key()));
+    expect(facts(unprovisioned)).toEqual({ status: 503, code: "POLICY_NOT_CONFIGURED" });
+    expect(apiErrorFacts(unprovisioned).details).toMatchObject({ code: "POLICY_NOT_CONFIGURED", outcome: "NOT_APPLIED" });
     hooks(local, { accountDeletionAllowed: false });
+    expect(facts(await caught(nina.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 409, code: "ACCOUNT_DELETING" });
+    hooks(local, { accountDeletionAllowed: false, accountDeletionReason: "INVALID_STATE" });
     expect(facts(await caught(nina.createAccountDeletionChallenge("EMAIL", key())))).toEqual({ status: 409, code: "INVALID_STATE" });
     expect(mailbox(local)).toEqual([]);
   });
 
-  it("TELEGRAM when linked: its own delivery, the literal mask, the code in the inbox marked as Telegram's", async () => {
+  it("a channel not ready is 503 POLICY_NOT_CONFIGURED, NOT_APPLIED, for that channel alone (§4.56 S6)", async () => {
+    const { local, open } = browser();
+    const dana = await signedIn(open(), DANA.email);
+    hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["TELEGRAM"] });
+    const refused = await caught(dana.createAccountDeletionChallenge("TELEGRAM", key()));
+    expect(facts(refused)).toEqual({ status: 503, code: "POLICY_NOT_CONFIGURED" });
+    expect(apiErrorFacts(refused).details).toMatchObject({ outcome: "NOT_APPLIED" });
+    await expect(dana.createAccountDeletionChallenge("EMAIL", key())).resolves.toMatchObject({ delivery: "EMAIL" });
+  });
+
+  it("TELEGRAM when linked: its own delivery, no mask, the code in the inbox marked as Telegram's", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
     hooks(local, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
     const { challenge, code } = await deletionCode(api, local, "TELEGRAM");
-    expect(challenge).toMatchObject({ delivery: "TELEGRAM", maskedDestination: "Telegram (привязан)" });
+    expect(challenge).toMatchObject({ delivery: "TELEGRAM", maskedDestination: null });
     expect(lastCode(local, "ACCOUNT_DELETION_CODE")).toMatchObject({ channel: "TELEGRAM", challengeId: challenge.challengeId });
     await expect(api.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
   });
@@ -286,7 +311,7 @@ describe("purpose isolation (B5e: «чужой purpose код не удаляе�
 });
 
 describe("the code (A150)", () => {
-  it("wrong: 400 on code, INVALID_VALUE «Invalid value» (guard 3.8c); the fifth wrong one 422; expired 422", async () => {
+  it("wrong: 400 on code, MISMATCH «The value does not match» (develop 55021b13); the fifth wrong one 422; expired 422", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), DANA.email);
     const { challenge, code } = await deletionCode(api, local);
@@ -294,7 +319,7 @@ describe("the code (A150)", () => {
     for (let attempt = 1; attempt <= 4; attempt += 1) {
       const refused = await caught(api.deleteAccount(challenge.challengeId, wrong, key()));
       expect(facts(refused)).toEqual({ status: 400, code: "VALIDATION_FAILED" });
-      expect(refusalViolations(refused)).toEqual([{ field: "code", code: "INVALID_VALUE", message: "Invalid value" }]);
+      expect(refusalViolations(refused)).toEqual([{ field: "code", code: "MISMATCH", message: "The value does not match" }]);
     }
     expect(facts(await caught(api.deleteAccount(challenge.challengeId, wrong, key())))).toEqual({ status: 422, code: "CONFIRMATION_EXPIRED" });
     expect(facts(await caught(api.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 422, code: "CONFIRMATION_EXPIRED" });
@@ -353,7 +378,7 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     expect(await caught(other.listTenants())).toBeInstanceOf(WorkspaceClosedError);
   });
 
-  it("another bearer on a challenge that made an operation is 404, before its session is looked at — why the client pins the first (guard 3.5)", async () => {
+  it("another bearer on a challenge that made an operation is 404 without a live session of the account, before its session is looked at — why the client pins the first (guard 3.5); the same bearer with another code 409 ACCOUNT_DELETING", async () => {
     const local = new MemoryStorage();
     const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
     const transport = server.transport();
@@ -366,9 +391,10 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     expect(made).toMatchObject({ type: "DELETE_ACCOUNT", state: "RUNNING" });
     await expect(transport.deleteAccount(first.accessToken, body, key())).resolves.toEqual(made);
     expect(facts(await caught(transport.deleteAccount(second.accessToken, body, key())))).toEqual({ status: 404, code: "RESOURCE_NOT_FOUND" });
+    // develop 55021b13 (`operationProof`): the bearer that made it, with another code — the deletion is under way.
     expect(facts(await caught(transport.deleteAccount(first.accessToken, { ...body, code: code === "00000000" ? "11111111" : "00000000" }, key())))).toEqual({
-      status: 404,
-      code: "RESOURCE_NOT_FOUND",
+      status: 409,
+      code: "ACCOUNT_DELETING",
     });
   });
 
@@ -450,16 +476,18 @@ describe("the 202 and what it takes (A153, A154, N3)", () => {
     hooks(local, { refuseNext: { deleteAccount: { status: 429, code: "RATE_LIMITED", retryAfterSeconds: 30 } } });
     expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 429, code: "RATE_LIMITED" });
     hooks(local, { accountDeletionPolicyReady: false });
-    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
+    const unprovisioned = await caught(nina.deleteAccount(challenge.challengeId, code, key()));
+    expect(facts(unprovisioned)).toEqual({ status: 503, code: "POLICY_NOT_CONFIGURED" });
+    expect(apiErrorFacts(unprovisioned).details).toMatchObject({ outcome: "NOT_APPLIED" });
     hooks(local, { accountDeletionAllowed: false });
-    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 409, code: "INVALID_STATE" });
+    expect(facts(await caught(nina.deleteAccount(challenge.challengeId, code, key())))).toEqual({ status: 409, code: "ACCOUNT_DELETING" });
     hooks(local, {});
     await expect(nina.deleteAccount(challenge.challengeId, code, key())).resolves.toMatchObject({ state: "RUNNING" });
     expect(MOCK_ACCOUNT_IDS.nina).toBeTruthy();
   });
 });
 
-describe("after an unknown answer, any 404 on its challenge is «couldn't confirm» — through the session layer (DESIGN.md §4.55, guard H1, release-reviewer H1a)", () => {
+describe("after an unknown answer on its challenge, through the session layer (DESIGN.md §4.55, guard H1, release-reviewer H1a; §4.56 S5: the same account is 409 ACCOUNT_DELETING since develop 55021b13)", () => {
   /**
    * Nina's browser: the session layer over the mock's own transport, whose
    * `deleteAccount` answers can be dropped one press at a time — sent and
@@ -496,21 +524,21 @@ describe("after an unknown answer, any 404 on its challenge is «couldn't confir
 
   const deleted = (local: MemoryStorage) => Object.keys((JSON.parse(local.getItem(MOCK_ACCOUNTS_KEY) ?? "{}") as { deleted?: object }).deleted ?? {});
 
-  it("(a) X lost — it landed — then Y on the same challenge: the server's 404 is unconfirmed, not a dead code", async () => {
+  it("(a) X lost — it landed — then Y on the same challenge with the same bearer: 409 ACCOUNT_DELETING, the deletion under way (develop 55021b13)", async () => {
     const { web, local, lose, challengeId, code, other } = await nina();
     lose.push(true);
     expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
     expect(deleted(local)).toEqual([MOCK_ACCOUNT_IDS.nina]);
-    expect(await caught(web.deleteAccount(challengeId, other, key(), { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+    expect(isAccountDeleting(await caught(web.deleteAccount(challengeId, other, key(), { afterUnknown: true })))).toBe(true);
   });
 
-  it("(b) X lost, then Y answered 404 and that answer lost too; Y's pinned retry, answered 404, is unconfirmed", async () => {
+  it("(b) X lost, then Y answered and that answer lost too; Y's retry with the one bearer is 409 ACCOUNT_DELETING", async () => {
     const { web, lose, bearers, challengeId, code, other } = await nina();
     lose.push(true, true);
     expect(await caught(web.deleteAccount(challengeId, code, key()))).toBeInstanceOf(TypeError);
     const pressY = key();
     expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(TypeError);
-    expect(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true }))).toBeInstanceOf(DeletionUnconfirmedError);
+    expect(isAccountDeleting(await caught(web.deleteAccount(challengeId, other, pressY, { afterUnknown: true })))).toBe(true);
     // Every press went with the one bearer: the pinned retry renews nothing.
     expect(new Set(bearers).size).toBe(1);
   });

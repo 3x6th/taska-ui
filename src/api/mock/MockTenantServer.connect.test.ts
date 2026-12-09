@@ -225,8 +225,8 @@ describe("an approval (ruling 8)", () => {
     const first = key();
     const refused = await caught(api.approveTenantOAuthGrant(IN, input(), first));
     expect(apiErrorFacts(refused)).toMatchObject({ status: 403, code: "ACCOUNT_MISMATCH", details: { code: "ACCOUNT_MISMATCH" } });
-    // Not one of the companies' codes: the Connect screen reads it from details.code itself.
-    expect(refusalCode(refused)).toBeNull();
+    // One of the companies' codes since TAS-562 (B2B_ERROR_CODES), read from details.code as well.
+    expect(refusalCode(refused)).toBe("ACCOUNT_MISMATCH");
     // The company stays: a refusal of this request, not of the membership.
     expect(api.currentWorkspace()?.tenantId).toBe(IN);
     expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").oauthGrants).toEqual([]);

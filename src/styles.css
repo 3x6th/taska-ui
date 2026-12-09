@@ -10473,6 +10473,12 @@ button.attachment-open:hover:not(:disabled) {
   gap: 8px;
 }
 
+/* §4.1 in flight, no dimming: Save after a conflict while the list is read
+   again (§4.56 S9). `.primary-button` has no hover accent to take away. */
+.worklog-form-actions [data-busy="true"] {
+  cursor: progress;
+}
+
 .worklog-note-sentence {
   margin: 0;
 }

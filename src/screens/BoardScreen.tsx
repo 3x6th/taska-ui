@@ -59,6 +59,7 @@ import {
   isTransitionConflict,
   isWorkspaceClosed,
   IssueVersionConflictError,
+  namesRefusal,
   refusalCode,
   reportable,
 } from "../api/errors";
@@ -6253,6 +6254,19 @@ const COMMENT_EDIT_CONFLICT =
 const COMMENT_DELETE_CONFLICT =
   "This comment was not deleted: it was changed elsewhere after the list was loaded. The list now shows the latest version.";
 
+/**
+ * DESIGN.md §4.56 S9: the trusted profile's refusals of a comment's edit or
+ * delete (develop `55021b13`), read by `code` then `details.code` and never by
+ * their words, which are Russian and never printed — a comment gone (404
+ * `RESOURCE_NOT_FOUND`) and somebody else's (403 `RESOURCE_AUTHOR_REQUIRED`).
+ * A classic 404 or 403 names neither and keeps the server's words as before.
+ */
+const commentGone = (error: unknown) => namesRefusal(error, "RESOURCE_NOT_FOUND");
+const commentNotAuthor = (error: unknown) => namesRefusal(error, "RESOURCE_AUTHOR_REQUIRED");
+const COMMENT_EDIT_GONE = "Your edit was not saved: the comment was deleted elsewhere.";
+const COMMENT_EDIT_AUTHOR = "Your edit was not saved: only the comment’s author can change it.";
+const COMMENT_DELETE_AUTHOR = "This comment was not deleted: only its author can delete it.";
+
 function CommentsSection({
   projectId,
   issueId,
@@ -6292,6 +6306,9 @@ function CommentsSection({
   // The comment whose Delete has asked (TAS-259). One at a time, and never
   // together with an open editor — the work log's rule.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // Comments the server said only their author may change (§4.56 S9): an
+  // editor open on one stays, read-only, and none of them offers Edit or Delete again.
+  const [notAuthorOf, setNotAuthorOf] = useState<ReadonlySet<string>>(() => new Set());
 
   // The panel has usually started this read already (`issueCommentsOptions`).
   const commentsRead = issueCommentsOptions(projectId, issueId);
@@ -6363,6 +6380,20 @@ function CommentsSection({
     // into the editor, the caret after the text (art-director B2): Save is off
     // in flight, so without this it is left on <body>.
     onError: async (error, { commentId }) => {
+      if (commentGone(error)) {
+        // §4.56 S9: deleted elsewhere — the editor goes, and the row with the re-read; focus to the heading.
+        setEditingId(null);
+        headingRef.current?.focus();
+        await refresh();
+        return;
+      }
+      if (commentNotAuthor(error)) {
+        // §4.56 S9: the editor stays with the reader's text, read-only, Save gone; focus back in it.
+        setNotAuthorOf((current) => new Set(current).add(commentId));
+        pendingEditorFocus.current = commentId;
+        await refresh();
+        return;
+      }
       if (!commentChangedElsewhere(error)) return;
       pendingEditorFocus.current = commentId;
       await refresh();
@@ -6379,23 +6410,32 @@ function CommentsSection({
         taskaApi.deleteComment(projectId, issueId, commentId, version, key),
       ),
     onSuccess: refresh,
-    onError: (error) => {
-      if (commentChangedElsewhere(error)) void refresh();
+    // Focus is on the heading already (`acceptConfirm`), which S9 keeps.
+    onError: (error, { commentId }) => {
+      if (commentNotAuthor(error)) setNotAuthorOf((current) => new Set(current).add(commentId));
+      if (commentChangedElsewhere(error) || commentGone(error) || commentNotAuthor(error)) void refresh();
     },
   });
 
   const comments = commentsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const totalCount = commentsQuery.data?.pages[0]?.totalCount ?? comments.length;
   const updateError = reportable(updateComment.error);
-  const deleteError = reportable(deleteComment.error);
+  // A comment already deleted elsewhere is no refusal to report (§4.56 S9): the row just leaves.
+  const deleteError = reportable(deleteComment.error) !== null && commentGone(deleteComment.error) ? null : reportable(deleteComment.error);
   const mutationError = reportable(addComment.error) ?? updateError ?? deleteError;
   const mutationWords = !mutationError
     ? ""
     : mutationError === updateError && commentChangedElsewhere(updateError)
       ? COMMENT_EDIT_CONFLICT
-      : mutationError === deleteError && commentChangedElsewhere(deleteError)
-        ? COMMENT_DELETE_CONFLICT
-        : (refusalWords(mutationError, refusalCompany) ?? mutationError.message);
+      : mutationError === updateError && commentGone(updateError)
+        ? COMMENT_EDIT_GONE
+        : mutationError === updateError && commentNotAuthor(updateError)
+          ? COMMENT_EDIT_AUTHOR
+          : mutationError === deleteError && commentChangedElsewhere(deleteError)
+            ? COMMENT_DELETE_CONFLICT
+            : mutationError === deleteError && commentNotAuthor(deleteError)
+              ? COMMENT_DELETE_AUTHOR
+              : (refusalWords(mutationError, refusalCompany) ?? mutationError.message);
   const mutationRequestId = mutationError ? apiErrorFacts(mutationError).requestId : null;
   // The composer stays for a draft the right to comment left unsent — an archive,
   // or a refusal that read the role again and found a VIEWER (§5.7) — read-only
@@ -6512,7 +6552,7 @@ function CommentsSection({
           key={`${comment.id}:${editingId === comment.id}`}
           comment={comment}
           author={personFor(comment.authorUserId, comment.author, userById)}
-          canManage={canComment && comment.authorUserId === currentUserId}
+          canManage={canComment && comment.authorUserId === currentUserId && !notAuthorOf.has(comment.id)}
           // An edit the archive caught open stays open, read-only (§5.7):
           // `canManage` goes, `editing` does not.
           editing={editingId === comment.id}

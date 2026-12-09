@@ -900,7 +900,7 @@ describe("MockTaskaApi", () => {
           () => api.createProjectWorkflow(project.id, workflowCopyInput(workflows[0].workflow, "Late", ["TASK"])),
         ],
       ];
-      if (worklog) writes.push(["deleteIssueWorklog", () => api.deleteIssueWorklog(project.id, issue.id, worklog.id, "k894")]);
+      if (worklog) writes.push(["deleteIssueWorklog", () => api.deleteIssueWorklog(project.id, issue.id, worklog.id, null, "k894")]);
       if (comment) writes.push(["deleteComment", () => api.deleteComment(project.id, issue.id, comment.id, null, "k895")]);
 
       for (const [name, write] of writes) {
@@ -6092,9 +6092,9 @@ describe("MockTaskaApi", () => {
       expect(issue.timeSpentMinutes).toBe(90 + 120 + 45);
       const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 30, workDate: "2026-06-14" }, "k6084");
       expect((await api.getIssueByKey("TAS-101")).timeSpentMinutes).toBe(285);
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, "k6086");
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, null, "k6086");
       expect((await api.getIssue(project.id, issue.id)).issue.timeSpentMinutes).toBe(315);
-      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6088");
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, null, "k6088");
       const current = (await api.getIssue(project.id, issue.id)).issue;
       expect(current.timeSpentMinutes).toBe(255);
       // A write's answer carries it too.
@@ -6174,7 +6174,7 @@ describe("MockTaskaApi", () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
       const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: "2026-06-14" }, "k6167");
-      const updated = await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 6 }, "k6168");
+      const updated = await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 6 }, null, "k6168");
       expect(Object.hasOwn(added, "author")).toBe(false);
       expect(Object.hasOwn(updated, "author")).toBe(false);
     });
@@ -6208,18 +6208,18 @@ describe("MockTaskaApi", () => {
       expect(now.version).toBe(start.version + 1);
       expect(now.remainingEstimateMinutes).toBe(210);
 
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, "k6202");
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { spentMinutes: 60 }, null, "k6202");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 2);
       expect(now.remainingEstimateMinutes).toBe(240);
 
       // A change of the comment alone still moves the version, and not the estimate.
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { comment: "Reviewed" }, "k6208");
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { comment: "Reviewed" }, null, "k6208");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 3);
       expect(now.remainingEstimateMinutes).toBe(240);
 
-      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6213");
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, null, "k6213");
       now = (await api.getIssue(project.id, issue.id)).issue;
       expect(now.version).toBe(start.version + 4);
       expect(now.remainingEstimateMinutes).toBe(300);
@@ -6248,7 +6248,7 @@ describe("MockTaskaApi", () => {
         workDate: "2026-06-14",
         comment: "Pairing",
       }, "k6237");
-      const cleared = await api.updateIssueWorklog(project.id, issue.id, noted.id, { comment: "" }, "k6242");
+      const cleared = await api.updateIssueWorklog(project.id, issue.id, noted.id, { comment: "" }, null, "k6242");
       expect(cleared.comment).toBeNull();
       expect(cleared.spentMinutes).toBe(15);
     });
@@ -6257,7 +6257,7 @@ describe("MockTaskaApi", () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
       const [first] = (await api.listIssueWorklogs(project.id, issue.id)).items;
-      await expect(api.updateIssueWorklog(project.id, issue.id, first.id, {}, "k6251")).rejects.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, issue.id, first.id, {}, null, "k6251")).rejects.toMatchObject({
         code: "INVALID_ARGUMENT",
         message: "No data provided for update",
       });
@@ -6277,10 +6277,10 @@ describe("MockTaskaApi", () => {
       const tas101 = await issueByKey("TAS-101");
       const tas107 = await issueByKey("TAS-107");
       const [other] = (await api.listIssueWorklogs(project.id, tas107.id)).items;
-      await expect(api.updateIssueWorklog(project.id, tas101.id, other.id, { spentMinutes: 5 }, "k6271")).rejects.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, tas101.id, other.id, { spentMinutes: 5 }, null, "k6271")).rejects.toMatchObject({
         code: "NOT_FOUND",
       });
-      await expect(api.deleteIssueWorklog(project.id, tas101.id, other.id, "k6274")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(api.deleteIssueWorklog(project.id, tas101.id, other.id, null, "k6274")).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect((await api.listIssueWorklogs(project.id, tas107.id)).items).toHaveLength(2);
     });
 
@@ -6292,18 +6292,18 @@ describe("MockTaskaApi", () => {
       const someoneElses = entries.find((item) => item.authorUserId !== "e65186a2-b807-42ae-a66f-711be116a93b");
       if (!marks || !someoneElses) throw new Error("seed changed");
 
-      await expect(api.updateIssueWorklog(project.id, issue.id, marks.id, { spentMinutes: 100 }, "k6286")).resolves.toMatchObject({
+      await expect(api.updateIssueWorklog(project.id, issue.id, marks.id, { spentMinutes: 100 }, null, "k6286")).resolves.toMatchObject({
         spentMinutes: 100,
       });
       await expect(
-        api.updateIssueWorklog(project.id, issue.id, someoneElses.id, { spentMinutes: 100 }, "k6290"),
+        api.updateIssueWorklog(project.id, issue.id, someoneElses.id, { spentMinutes: 100 }, null, "k6290"),
       ).rejects.toMatchObject({ code: "PERMISSION_DENIED", message: "Not allowed role" });
-      await expect(api.deleteIssueWorklog(project.id, issue.id, someoneElses.id, "k6292")).rejects.toMatchObject({
+      await expect(api.deleteIssueWorklog(project.id, issue.id, someoneElses.id, null, "k6292")).rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       });
 
       await signIn("anna@example.com");
-      await api.deleteIssueWorklog(project.id, issue.id, marks.id, "k6297");
+      await api.deleteIssueWorklog(project.id, issue.id, marks.id, null, "k6297");
       expect((await api.listIssueWorklogs(project.id, issue.id)).items.map((item) => item.id)).not.toContain(marks.id);
     });
 
@@ -6311,8 +6311,8 @@ describe("MockTaskaApi", () => {
       await signIn("anna@example.com");
       const issue = await issueByKey("TAS-101");
       const added = await api.addIssueWorklog(project.id, issue.id, { spentMinutes: 45, workDate: "2026-06-14" }, "k6304");
-      await api.updateIssueWorklog(project.id, issue.id, added.id, { workDate: "2026-06-13" }, "k6305");
-      await api.deleteIssueWorklog(project.id, issue.id, added.id, "k6306");
+      await api.updateIssueWorklog(project.id, issue.id, added.id, { workDate: "2026-06-13" }, null, "k6305");
+      await api.deleteIssueWorklog(project.id, issue.id, added.id, null, "k6306");
       const { history } = await api.getIssue(project.id, issue.id);
       const events = history.map((event) => event.eventType).filter((type) => type.startsWith("WORKLOG_"));
       expect(events).toEqual(["WORKLOG_ADDED", "WORKLOG_UPDATED", "WORKLOG_DELETED"]);

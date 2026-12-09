@@ -92,15 +92,26 @@ describe("comment writes (§4.54)", () => {
 describe("work-log writes (§4.54)", () => {
   const entry = { id: WORKLOG, issueId: ISSUE, projectId: PROJECT, authorUserId: "u-1", spentMinutes: 30, workDate: "2026-12-01", comment: null, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z" };
 
-  it("send their key and never If-Match: the entry carries no version", async () => {
+  it("send their key, and an edit or a delete If-Match only for a version of 1 or more (develop 55021b13, §4.56 S9)", async () => {
     const fetchStub = stubFetch(entry, 201);
     const api = new RestTaskaApi();
     await api.addIssueWorklog(PROJECT, ISSUE, { spentMinutes: 30, workDate: "2026-12-01" }, "key-add");
-    await api.updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { spentMinutes: 45 }, "key-update");
-    expect(fetchStub.mock.calls.map(([, init]) => writeHeaders(init))).toEqual([{ "Idempotency-Key": "key-add" }, { "Idempotency-Key": "key-update" }]);
+    await api.updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { spentMinutes: 45 }, null, "key-update");
+    await api.updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { spentMinutes: 45 }, 3, "key-update-3");
+    await api.updateIssueWorklog(PROJECT, ISSUE, WORKLOG, { spentMinutes: 45 }, 0, "key-update-0");
+    expect(fetchStub.mock.calls.map(([, init]) => writeHeaders(init))).toEqual([
+      { "Idempotency-Key": "key-add" },
+      { "Idempotency-Key": "key-update" },
+      { "Idempotency-Key": "key-update-3", "If-Match": '"3"' },
+      { "Idempotency-Key": "key-update-0" },
+    ]);
     const deleteStub = stubFetch(undefined, 204);
-    await api.deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, "key-delete");
-    expect(writeHeaders(deleteStub.mock.calls[0][1])).toEqual({ "Idempotency-Key": "key-delete" });
+    await api.deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, null, "key-delete");
+    await api.deleteIssueWorklog(PROJECT, ISSUE, WORKLOG, 5, "key-delete-5");
+    expect(deleteStub.mock.calls.map(([, init]) => writeHeaders(init as Init | undefined))).toEqual([
+      { "Idempotency-Key": "key-delete" },
+      { "Idempotency-Key": "key-delete-5", "If-Match": '"5"' },
+    ]);
   });
 });
 

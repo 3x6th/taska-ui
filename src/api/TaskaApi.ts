@@ -941,7 +941,9 @@ export interface AddIssueWorklogInput {
  * `UpdateIssueWorklogRequestDto` (backend PR #178): a partial update. An absent
  * field is left as it is; `comment: ""` clears the comment (stored `null`); a
  * body with no field at all is refused `400` ("No data provided for update").
- * There is no version and no `If-Match`: the last write wins.
+ * The version goes beside it, as `If-Match` (`updateIssueWorklog`'s
+ * `expectedVersion`, develop `55021b13`); without one — the classic profile
+ * ignores it — the last write wins.
  *
  * The server declares no `maxLength` on this `comment` and stores `text`, so
  * it would keep a longer one; the panel holds an edit to the same
@@ -1484,9 +1486,18 @@ export interface TaskaApi {
    * not `null` — since develop `51aeb232` the gateway binds it and revokes only
    * that (app, company) connection; `null` revokes the app in every company.
    * 204 whether anything matched; a company id that is not a UUID is 400.
+   * Since develop `55021b13` a `tenantId` that is not the calling session's
+   * own company — any, from an account session — is 403 `PERMISSION_DENIED`
+   * (the contract's «сессия той же компании»).
+   *
+   * `revokeConnectedAppWithoutTenant(appId)` (TAS-562, develop `55021b13`):
+   * `DELETE /users/me/connected-apps/{appId}/without-tenant` — only the app's
+   * connections that name no company, from either web session; 204 whether
+   * anything matched.
    */
   listConnectedApps(): Promise<ConnectedApps>;
   revokeConnectedApp(appId: string, tenantId: string | null): Promise<void>;
+  revokeConnectedAppWithoutTenant(appId: string): Promise<void>;
   listAccessTokens(): Promise<AccessTokenList>;
   createAccessToken(input: CreateAccessTokenInput): Promise<IssuedAccessToken>;
   revokeAccessToken(tokenId: string): Promise<void>;
@@ -3137,10 +3148,19 @@ export interface TaskaApi {
    * answer that never came and on the 401 re-send — the trusted profile
    * refuses a write without one (400 `IDEMPOTENCY_KEY_REQUIRED`), replays the
    * first answer for the same key and body and refuses another body 409
-   * `ALREADY_EXISTS`; the classic profile ignores it. No `If-Match`: the work
-   * log's answer carries no version. In the trusted profile a date past the
-   * server's limit is 400 `INVALID_ARGUMENT` with `details.code`
+   * `ALREADY_EXISTS`; the classic profile ignores it. In the trusted profile a
+   * date past the server's limit is 400 `INVALID_ARGUMENT` with `details.code`
    * `INVALID_WORK_DATE`; the classic one words it in the message only.
+   *
+   * **The update and the delete take an `expectedVersion`** (TAS-562, develop
+   * `55021b13`): the entry's `version` as the list carried it, sent as
+   * `If-Match: "N"` only when it is a whole number ≥ 1 — `null`, or anything
+   * else, sends none. The trusted profile refuses a stale one 409 `ABORTED`
+   * with `details.code` `VERSION_CONFLICT`; the classic profile ignores it.
+   * The trusted profile's other refusals of these two name themselves in
+   * `details.code` too — 404 `RESOURCE_NOT_FOUND`, 403
+   * `RESOURCE_AUTHOR_REQUIRED` — with a message in Russian that is never
+   * printed (DESIGN.md §4.56 S9). The list states `maxFutureDays`.
    */
   listIssueWorklogs(projectId: string, issueId: string, params?: ListWorklogsParams): Promise<IssueWorklogPage>;
   /** `POST …/worklogs`, answered `201` with the entry. */
@@ -3151,10 +3171,11 @@ export interface TaskaApi {
     issueId: string,
     worklogId: string,
     input: UpdateIssueWorklogInput,
+    expectedVersion: number | null,
     idempotencyKey: string,
   ): Promise<IssueWorklog>;
   /** `DELETE …/worklogs/{worklogId}`, answered `204`. */
-  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, idempotencyKey: string): Promise<void>;
+  deleteIssueWorklog(projectId: string, issueId: string, worklogId: string, expectedVersion: number | null, idempotencyKey: string): Promise<void>;
 
   /**
    * The four workflow routes of backend PR #208 (TAS-381), merged into develop

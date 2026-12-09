@@ -27,6 +27,7 @@ const entry = (overrides: Partial<IssueWorklog>): IssueWorklog => ({
   comment: null,
   createdAt: "2026-10-09T09:00:00Z",
   updatedAt: null,
+  version: null,
   ...overrides,
 });
 
@@ -131,6 +132,7 @@ describe("the work log in pages", () => {
     pageSize: 100,
     totalCount: 10,
     hasMore: true,
+    maxFutureDays: null,
     ...overrides,
   });
   const newest = entry({ id: "w-new", workDate: "2026-10-09" });

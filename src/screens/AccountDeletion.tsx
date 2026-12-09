@@ -4,6 +4,8 @@ import { MalformedAnswerError } from "../api/accountCredentials";
 import {
   DeletionUnconfirmedError,
   deletionVerdict,
+  isAccountDeleting,
+  isPolicyNotConfigured,
   isUnknownAnswer,
   leavesDeletionUnknown,
   type AccountDeletionChallenge,
@@ -25,7 +27,6 @@ import { COMPANIES_ROUTE, companyRoute } from "../lib/companies";
 import {
   ACCOUNT_CHANGED_TEXT,
   ACCOUNT_DELETION_LOST_TEXT,
-  ACCOUNT_NOT_DELETED_NOT_READY_TEXT,
   ACCOUNT_NOT_DELETED_TEXT,
   CODE_HINT,
   CODE_NOT_RIGHT_TEXT,
@@ -60,12 +61,12 @@ import {
   answered,
   codeSentText,
   companiesCountText,
+  deletionChannelNotReadyText,
   deletionCodeTargetText,
   failedOperationDetail,
   isDeadCode,
   isInvalidState,
   isMembershipChange,
-  isPolicyNotConfigured,
   isWholeCode,
   isTooMany,
   moreCompaniesText,
@@ -114,8 +115,6 @@ interface TopNote {
   /** The server's title, or the FAILED operation's detail line. */
   detail: string | null;
   requestId: string | null;
-  /** 503 `POLICY_NOT_CONFIGURED` on Delete: the note says «can't delete accounts yet» itself. */
-  replacesVerdict?: boolean;
 }
 
 type FocusTarget = "anchor" | "anchor-ring" | "code" | "ack" | "dead" | "note" | "send" | "again" | "retry";
@@ -281,22 +280,6 @@ export function AccountDeletion({
     read("under-note");
   };
 
-  /** 503 `POLICY_NOT_CONFIGURED` on either command: the not-ready state, under its note (R7, R10). */
-  const notReady = (next: Omit<TopNote, "key">) => {
-    attempts.current += 1;
-    setRereading(null);
-    setUnderNote(false);
-    setNote((last) => ({ ...next, key: (last?.key ?? 0) + 1 }));
-    setCheck({ kind: "answered", verdict: { kind: "not-ready" } });
-    setReadKey((value) => value + 1);
-    setStep("check");
-    setChallenge(null);
-    setCode("");
-    setAcknowledged(false);
-    setMissing(null);
-    moveFocus("note");
-  };
-
   const send = useMutation({
     mutationFn: (input: { channel: DeletionChannelName; key: string }) => taskaApi.createAccountDeletionChallenge(input.channel, input.key),
     gcTime: 0,
@@ -304,7 +287,7 @@ export function AccountDeletion({
     onSuccess: (answer, input) => {
       sendKeys.answered();
       send.reset();
-      // The channel asked for stands in for a `delivery` the answer left out — so Telegram's mask is never printed (guard 3.4).
+      // The channel asked for stands in for a `delivery` the answer left out — so a TELEGRAM mask, should one ever come, is never printed (§4.56 S8).
       const delivered = { ...answer, delivery: answer.delivery ?? input.channel };
       setChallenge({ value: answer, sentence: codeSentText(delivered), channel: input.channel });
       setCode("");
@@ -313,15 +296,21 @@ export function AccountDeletion({
       setStep("code");
       moveFocus("code");
     },
-    onError: (error) => {
-      // An answer that leaves it unknown whether a code went (none, 408, 5xx
-      // but the policy's 503) keeps the key: Send code again is the same press
-      // (build NB1). `usePressKeys`' own rule — TAS-527's — is unchanged.
+    onError: (error, input) => {
+      // An answer that leaves it unknown whether a code went (none, 408, a 5xx
+      // that did not say it did nothing) keeps the key: Send code again is the
+      // same press (build NB1). `usePressKeys`' own rule — TAS-527's — is unchanged.
       if (!isUnknownAnswer(error)) sendKeys.answered(error);
       const { message, requestId } = apiErrorFacts(error);
       if (isMembershipChange(error)) {
         send.reset();
         noteAndReread({ text: DELETION_CODE_CHANGED_TEXT, detail: null, requestId });
+        return;
+      }
+      if (isAccountDeleting(error)) {
+        // §4.56 S5: a deletion is already under way — the read under the note says so (R6's first case); the note no reason.
+        send.reset();
+        noteAndReread({ text: DELETION_CODE_NOT_SENT_TEXT, detail: null, requestId });
         return;
       }
       if (isInvalidState(error)) {
@@ -330,8 +319,16 @@ export function AccountDeletion({
         return;
       }
       if (isPolicyNotConfigured(error)) {
+        // §4.56 S6: the channel pressed cannot carry a code yet. The note names
+        // it; the choice moves to the first other channel offered — a new
+        // intent, a new key — and one read decides the rest (R6): nothing
+        // ready is «not ready», else the choice again. The refused channel
+        // stays while the server offers it; nothing else is remembered.
         send.reset();
-        notReady({ text: DELETION_CODE_NOT_SENT_TEXT, detail: message, requestId });
+        const other = offered.find((item) => item.channel !== input.channel);
+        if (other !== undefined) setChannel(other.channel);
+        sendKeys.drop();
+        noteAndReread({ text: deletionChannelNotReadyText(input.channel), detail: null, requestId });
       }
     },
   });
@@ -382,8 +379,9 @@ export function AccountDeletion({
         return;
       }
       if (isPolicyNotConfigured(error)) {
+        // §4.56 S6: nothing was done; the read under the note says whether anything is ready.
         remove.reset();
-        notReady({ text: ACCOUNT_NOT_DELETED_NOT_READY_TEXT, detail: null, requestId, replacesVerdict: true });
+        noteAndReread({ text: ACCOUNT_NOT_DELETED_TEXT, detail: null, requestId });
         return;
       }
       // A refused code from Enter in Code: the code stays, selected, to retype at once (R10).
@@ -583,7 +581,7 @@ export function AccountDeletion({
   } else if (verdict.kind === "not-ready") {
     content = (
       <>
-        {note?.replacesVerdict ? null : <p className="deletion-lead">{DELETION_NOT_READY_TEXT}</p>}
+        <p className="deletion-lead">{DELETION_NOT_READY_TEXT}</p>
         {page ? back : <div className="settings-account-actions">{cancelButton}</div>}
       </>
     );
@@ -900,12 +898,13 @@ function BlockerGroup<Row extends { id: string; name: string }>({
 
 /**
  * A company the account owns (§4.55 R8): its name, and on a second line the
- * way out its first known resolution names. With a place to do it the whole
- * row is one link — to Company › General, or to the company's projects where
- * its creation is cancelled; without one it is plain text.
+ * way out its first known resolution names — or, with none known, that it is
+ * still being set up when it is `PROVISIONING` (§4.56 S7). With a place to do
+ * it the whole row is one link — to Company › General, or to the company's
+ * projects where its creation is cancelled; without one it is plain text.
  */
 function OwnedRow({ company }: { company: OwnedTenant }) {
-  const { text, to } = ownedResolution(company.resolutions);
+  const { text, to } = ownedResolution(company.resolutions, company.lifecycle);
   const name = companyName(company);
   const lines = (
     <>
@@ -930,8 +929,8 @@ function OwnedRow({ company }: { company: OwnedTenant }) {
 
 /**
  * Where the code goes, when the read offers two channels (§4.55 R10): a radio
- * group, Email first with its mask, Telegram with none — the server's mask for
- * it is never printed. In flight the radios refuse a click and the arrows,
+ * group, Email first with its mask, Telegram with none — the server sends
+ * none for it (§4.56 S8), and one that ever came would not be printed. In flight the radios refuse a click and the arrows,
  * keep their Tab stop and are not dimmed (§4.51).
  */
 function ChannelChoice({
@@ -994,7 +993,9 @@ function useScrolledIn() {
 /**
  * Send code's refusal under the action (R7, R7 amended, build NB1): an alert,
  * remounted per press — «may or may not have been sent» for no answer, a 408
- * or a 5xx but the policy's 503, with the words and id when it answered.
+ * or a 5xx that did not say it did nothing (`isUnknownAnswer`), with the words
+ * and id when it answered; any other refusal it keeps, «The code was not
+ * sent.» with them.
  */
 function SendRefusal({ error }: { error: unknown }) {
   const ref = useScrolledIn();
@@ -1026,7 +1027,7 @@ function SendRefusal({ error }: { error: unknown }) {
  * press, for the refusals that keep the code step: a 400's violations (the
  * one on `code` carries the id the field is described by), a 429's wait;
  * «may or may not have been deleted» for an unknown outcome — no answer, a
- * 408 or 5xx but the policy's 503 (build NB1), or after an unknown press
+ * 408 or a 5xx that did not say it did nothing (build NB1), or after an unknown press
  * anything not definite (B4) — with the server's words and id when it
  * answered; and «Your account was not deleted.» with the words and id for the
  * rest on a first press — `IDEMPOTENCY_CONFLICT`, `CONFIRMATION_REQUIRED`, a

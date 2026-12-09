@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
 import { BrowserRouter, HashRouter, useLocation } from "react-router-dom";
 import { ROUTER_MODE } from "../lib/appLinks";
 import { splitCompanyRoute } from "../lib/companies";
@@ -101,6 +101,8 @@ export function AddressLink({
   state?: unknown;
   onFollow?: () => void;
   children: ReactNode;
+  /** The anchor itself — where a page puts focus back (§4.56 S11(d)); handed to `<a>` with the rest. */
+  ref?: Ref<HTMLAnchorElement>;
 } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">) {
   const address = useCompanyAddress();
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
