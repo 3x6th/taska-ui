@@ -5,7 +5,7 @@ import { HashRouter } from "react-router-dom";
 import { createQueryClient } from "../lib/queryClient";
 import { createAdminApi } from "./adminApi";
 import { AdminApp } from "./AdminApp";
-import { productBase } from "./basePaths";
+import { productBase } from "../lib/basePaths";
 import "../styles.css";
 
 /*
@@ -21,7 +21,7 @@ import "../styles.css";
  * screens or its `api/client` (eslint.config.js, and `importBoundary.test.ts`).
  *
  * «Taska» in the bar and «Go to Taska» lead to the product's base, the same
- * `VITE_BASE_PATH` the product is built with (src/admin/basePaths.ts).
+ * `VITE_BASE_PATH` the product is built with (src/lib/basePaths.ts).
  *
  * `useTransitions={false}` for the product's reason (TAS-396): a section's
  * data-driven `<Navigate replace>` must not overtake a rail click React has
