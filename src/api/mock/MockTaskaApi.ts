@@ -8351,7 +8351,7 @@ export class MockTaskaStore {
    * keyed by one (read at backend develop `398285cde074`); the console's other
    * branch — a key the gateway's `UUID` path parameter cannot take, whose rows
    * are not linked — has no real table to stand on, and is pinned against a
-   * made-up one in src/screens/admin/AdminScreen.test.tsx instead.
+   * made-up one in src/screens/LegacyAdminScreen.test.tsx instead.
    */
   adminCatalog(): AdminCatalog {
     return {
@@ -9074,7 +9074,7 @@ export class MockTaskaStore {
    * — parse as JSON and lay it out, anything else print verbatim — is untouched
    * and is not a compensation; it is TAS-167's instruction to escalate rather
    * than repair, and its verbatim branch is tested directly in
-   * src/screens/admin/columns.test.ts.
+   * src/admin/columns.test.ts.
    */
   private seedOutboxEvents(): Record<string, AdminRow[]> {
     const base = Date.now();

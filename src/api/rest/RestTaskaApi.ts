@@ -5690,7 +5690,7 @@ function refuseAvatar(input: CreateAvatarUploadUrlInput): void {
  * `GrpcRequestValidators.requireNonBlank` alone.
  *
  * It costs nothing. The field carries `maxLength={ADMIN_WRITE_REASON_MAX_LENGTH}`
- * (src/screens/admin/AdminUserActionModal.tsx), so the UI cannot produce an
+ * (src/admin/AdminUserActionModal.tsx), so the UI cannot produce an
  * over-long reason; the guard is for a caller that bypasses the field, and both
  * implementations owe that caller the same answer. Before this, a 600-character
  * reason threw `INVALID_ARGUMENT` against the mock and went out on the wire

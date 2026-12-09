@@ -578,7 +578,7 @@ export const OUTBOX_RETRY_REASON_TOO_LONG_MESSAGE = `A reason is at most ${OUTBO
  * enum is the truth and the bare string is the description.
  *
  * Listed rather than read from `GET /readonly/catalog` — which is where
- * `outboxServices` (src/screens/admin/events.ts) gets the journal's selector
+ * `outboxServices` (src/admin/events.ts) gets the journal's selector
  * from — because these are two different questions. The catalog answers "which
  * services have an `outbox_events` table to read", and a fourth one appearing
  * there should grow a journal tab by itself. This answers "which services this

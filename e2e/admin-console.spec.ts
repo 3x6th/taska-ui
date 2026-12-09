@@ -74,7 +74,7 @@ test("never renders the value of a column the catalog marked sensitive", async (
   // transient leak that used to happen mid-switch is invisible to Playwright,
   // because `not.toContainText` polls until it holds and a leak lasting one
   // render passes trivially. That case is pinned in
-  // src/screens/admin/AdminScreen.test.tsx, which can hold the request open and
+  // src/screens/LegacyAdminScreen.test.tsx, which can hold the request open and
   // look at the frame in between. Do not treat this assertion as covering it.
   await page.getByRole("link", { name: "admin_audit_log", exact: true }).click();
   await expect(page.getByRole("heading", { name: "admin.admin_audit_log" })).toBeVisible();
@@ -380,7 +380,7 @@ test("opens one row and comes back to the page and filter it was opened from", a
 
 // No case here for a table whose rows cannot be linked: every table on the
 // stand is keyed by a uuid, so the mock seeds none, and that branch is pinned on
-// a made-up table in src/screens/admin/AdminScreen.test.tsx.
+// a made-up table in src/screens/LegacyAdminScreen.test.tsx.
 
 // The gateway parses the row id in the path as a UUID, so this hand-typed
 // address is a 400 there whatever the table. The mock refuses it the same way,

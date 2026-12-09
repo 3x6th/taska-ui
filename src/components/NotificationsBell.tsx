@@ -32,7 +32,7 @@ const NOTIFICATIONS_KEY = ["notifications"];
  *
  * **Nothing is duplicated on screen.** The board renders its own
  * `<header className="board-topbar">` and never renders `TopBar`; `TopBar` is
- * rendered only by `ProjectsScreen` and `AdminScreen`, neither of which has a
+ * rendered only by `ProjectsScreen` and `LegacyAdminScreen`, neither of which has a
  * board bar. The two bars are mutually exclusive, so there is exactly one bell
  * at a time — which is also what lets `.notification-wrap` stay a single global
  * selector in the specs.

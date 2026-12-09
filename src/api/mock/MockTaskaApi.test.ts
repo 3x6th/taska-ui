@@ -3191,7 +3191,7 @@ describe("MockTaskaApi", () => {
       // Read at backend develop `398285cde074`: every table the catalog lists
       // has a uuid key, so every row the console shows is addressable. §5.8's
       // other branch — a key the gateway cannot take, not linked — is pinned
-      // in src/screens/admin/AdminScreen.test.tsx on a made-up table rather
+      // in src/screens/LegacyAdminScreen.test.tsx on a made-up table rather
       // than seeded here as though the stand had one.
       expect(keyTypes.length).toBeGreaterThan(0);
       expect(keyTypes.every((type) => type === "uuid")).toBe(true);
@@ -3878,7 +3878,7 @@ describe("MockTaskaApi", () => {
       // So the mock stopped modelling a wire format the gateway cannot produce.
       // The card's rule did not change and is not a compensation — a payload
       // that does not parse is still printed verbatim, and that branch is tested
-      // where it lives, in src/screens/admin/columns.test.ts.
+      // where it lives, in src/admin/columns.test.ts.
       expect(payloads.length).toBeGreaterThan(0);
       for (const payload of payloads) {
         expect(() => JSON.parse(payload) as unknown).not.toThrow();
