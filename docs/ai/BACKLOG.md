@@ -5621,3 +5621,25 @@ From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy n
 
 - **The `.58` opacity of an unavailable button fades its focus ring to about 2.6:1 on the light page** (§4.1's shared rule;
   «Send a new code» while waiting and §4.31's Resend link alike). Keep the ring at full strength on `aria-disabled`.
+
+### Left by TAS-526 (Taska Admin, the console as its own app at `/admin/`, 2026-12-09)
+
+Taska Admin is classic-session only until TAS-510 — see «TAS-526» in API-DIVERGENCE.
+
+From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `b941910`):
+
+- **`login` and `refresh` store whatever a 200 carries** (`RestTaskaApi.ts` ~1219–1229, ~1327–1335): an answer without
+  string tokens puts `"undefined"` in the keys and every next sign-in ends in «Your session expired». No answer can do it
+  today (classic proto has no challenge; #362 refuses with a 403). If done: narrow as `completeOAuthSignup` does
+  (`toSessionTokens`) and throw an `ApiError` carrying the 200's `X-Request-Id`, not a plain `Error` — `signInRefusal`
+  reads anything without a status as «Couldn't reach Taska». Shared with the product's sign-in, so not in TAS-526's scope.
+- **A GLOBAL_ADMIN who signs in only through a provider cannot use Taska Admin** — email and password only, the story's
+  choice. Revisit with TAS-510.
+- **Classic multi-tab refresh race** (unchanged from the product, likelier with operators in several tabs): a tab whose
+  refresh fails clears the pair another tab just stored; classic sign-out revokes nothing server-side (no route).
+
+From release-reviewer's verdict (APPROVE WITH NON-BLOCKING NOTES on `b941910`):
+
+- **A product file can still reach `src/admin` through a dynamic `import()`**: ESLint ignores dynamic imports and
+  `importBoundary.test.ts` walks only the admin entry. Walk `src/main.tsx` too once the bridge is gone (TAS-526's second PR),
+  asserting no `src/admin` module is reachable.

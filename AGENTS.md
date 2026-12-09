@@ -316,8 +316,11 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   third mock server runs on `PORT+2` with `VITE_TASKA_TENANTS` on, for the company
   specs only (the B2B build, ahead of the gateway). Since TAS-526 a fourth runs
   on `PORT+3`: Taska Admin's own dev server (`vite.admin.config.ts`) at
-  `/admin/`, started with `VITE_TASKA_TENANTS=true` so that every `e2e/admin-*`
-  spec also proves the admin build's pin of that flag wins. The suite therefore
+  `/admin/`, started with `VITE_TASKA_TENANTS=true`. The console is classic by
+  construction (`src/admin/adminApi.ts`) and reads neither that flag nor the
+  router mode; the admin config's pins of both are a guard for a shared module
+  that might one day read them, and the flag-on server is where that would show.
+  The suite therefore
   binds `PORT` through `PORT+3`: a parallel run in a worktree must pick a
   `TASKA_E2E_PORT` at least 4 away from any other run's.
 - **Two apps, one repository** (TAS-526). The product is `index.html` →

@@ -1114,7 +1114,7 @@ Same rule as above: "Closed by" is settled, the rest is live.
   from `details.retryAfterSeconds`, and only when that is 1–6 digits, so the details never say
   less than the header. `ApiError` carries no response header but the request id; the client
   reads `details.retryAfterSeconds` (a string) through `retryAfterSeconds()`
-  (`src/admin/users.ts`) and says "Try again in a minute." when it does not parse.
+  (`src/lib/retryAfter.ts` since TAS-526) and says "Try again in a minute." when it does not parse.
   **Compensation: none.** The candidate ask is withdrawn; stating `details.retryAfterSeconds` on
   every 429 in the yml is part of [TAS-444](https://jira.ozero.dev/browse/TAS-444) (A1).
 - **Two sentences for a short query.** The edge refuses a raw query under 3
@@ -2441,7 +2441,8 @@ Everything below is the entry as it stood, in the past tense.
   - Refusals read from Problem (`code`, `requestId`, `reasons`) and from the legacy envelope's `details.reason`.
     Removal: ask A6 on TAS-316.
   - GLOBAL_ADMIN: either sign-in answer (200 `MfaChallenge`, 403 `MFA_REQUIRED`) ends in a "not in this version"
-    note; the admin console is flag-off only; platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
+    note; the admin console is not in the product's companies build — since TAS-526 it is Taska Admin, a classic
+    session whatever the flag (see «TAS-526»); platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
     then the frontend in [TAS-521](https://jira.ozero.dev/browse/TAS-521).
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
@@ -2821,6 +2822,27 @@ Everything below is the entry as it stood, in the past tense.
   sessions dead in every tab and company after the 202; the address reusable for sign-up.
 - **Removal:** delete with the flag, after the probe. Asks A150–A153 and A155–A159 on TAS-461 (comment 15119), A154 on TAS-494
   (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
+
+### TAS-526: Taska Admin signs in on the classic session only
+
+- **Endpoints:** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and every `/api/v1/readonly/*` and
+  `/api/v1/admin/*` route the console calls (all in `openapi.yml` at `270ac16d`, unchanged at develop `4f9fec13`).
+- **Contract:** the B2B blueprint (`docs/contract/b2b/contracts.md` §2–3) has the old `/auth/login` delegate to
+  `/auth/web-sessions` or refuse, and gives a GLOBAL_ADMIN a session only after an emailed code (`ADMIN_EMAIL_MFA`).
+- **Observed** (api-contract-guard, develop `4f9fec13`, stand probed 2026-12-09 without a token — rid
+  `9f80f2c2-8360-4d54-845a-130592f414d2`): the stand is classic, and classic `/auth/login` gives a GLOBAL_ADMIN tokens that
+  `/readonly` and `/admin` accept. `POST /auth/web-sessions` and the MFA routes exist only in backend PR #362 (TAS-328).
+  Read in code, not probed: with `taska.rpc.context.enabled=true` a classic token gets 401 on every protected route; with
+  #362 and `TASKA_B2B_SESSIONS_ENABLED=true`, a GLOBAL_ADMIN's classic login, refresh and validation get 403
+  `PERMISSION_DENIED`, `details.code` `MFA_REQUIRED`.
+- **The UI instead:** `src/admin/adminApi.ts` is a classic `RestTaskaApi` (`tenancy: false`) on `taska.admin.accessToken` /
+  `taska.admin.refreshToken`, whatever `VITE_TASKA_TENANTS` says. It works exactly as long as the stand accepts a classic
+  GLOBAL_ADMIN session, and synthesises nothing. After TAS-561 with #362 deployed, the sign-in form prints the 403 and its
+  request id and stores nothing; without #362, sign-in answers 200 and the first read ends in «Your session expired».
+  **Compensation: none.** Not a regression: the product's companies build has no console at all (see «TAS-500»).
+- **Removal:** TAS-328 (PR #362) deployed, then the frontend half in [TAS-510](https://jira.ozero.dev/browse/TAS-510), built in
+  Taska Admin: `POST /auth/web-sessions`, the emailed-code verify and resend, `/auth/web-sessions/refresh`. Order: TAS-561 must
+  not turn on trusted mode before #362's refusal is live.
 
 ### TAS-528: the project's issue counter ships ahead of the gateway; permanent project deletion waits for TAS-459
 
@@ -6734,7 +6756,7 @@ The entry itself, in the past tense:
   — backend PR #147 is open (it merged 2026-09-14 and deployed; TAS-224 removed
   the attachment caller, and `UserProfileMenu` and `EditProjectModal` are the
   callers left) — which is why TAS-190 moved the predicate out of
-  `src/admin/users.ts` in the first place. Every other failure keeps the
+  `src/screens/admin/users.ts` in the first place. Every other failure keeps the
   section's ordinary taxonomy.
 - **The response timestamp is `changedAt`, and this entry has now been wrong
   about it twice.** The first revision said the backend leaves the field unset,
