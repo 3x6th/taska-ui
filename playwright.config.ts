@@ -7,10 +7,10 @@ import { defineConfig } from "@playwright/test";
 // `TASKA_E2E_PORT` moves it, for a second worktree running the gate while
 // another checkout runs its own: with `strictPort` and no server reuse, two
 // suites on one port do not share a server, the second one simply fails to
-// start. Moving the port keeps both properties. The suite takes **three** ports,
-// `TASKA_E2E_PORT` and the two above it (the hash-routed server and the B2B
-// server below), so a second run has to sit at least three away from the first —
-// 5186 beside the default 5183.
+// start. Moving the port keeps both properties. The suite takes **four** ports,
+// `TASKA_E2E_PORT` and the three above it (the hash-routed server, the B2B
+// server and Taska Admin's server below), so a second run has to sit at least
+// four away from the first — 5187 beside the default 5183.
 const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
 // A second server one port up, built the way the Pages build routes: by the
 // hash. It exists for the specs that are *about* that — the invitation link
@@ -28,6 +28,28 @@ const HASH_BASE = "/";
 // by absolute URL like the hash server; every other spec stays on the first
 // server and keeps proving the flag-off build the stand runs.
 const B2B_PORT = PORT + 2;
+// A fourth server three ports up, Taska Admin (TAS-526): its own dev server
+// (`vite.admin.config.ts`) at its own base, `/admin/`, routed by the hash. Only
+// the console's specs address it (`e2e/adminApp.ts`). It gets the first server's
+// environment and the companies flag on top, which the admin build pins off —
+// so every console spec also proves that the pin wins.
+const ADMIN_PORT = PORT + 3;
+
+// Every variable the suite depends on is pinned rather than inherited from the
+// developer's .env, so the run is hermetic by construction: Playwright passes
+// these over process.env, and Vite's loadEnv applies process.env last, above
+// every .env file. Empty proxy target means the dev server mounts no /api proxy
+// at all — without it the e2e server still forwards to the live gateway, one
+// stray request away from the team's real backend.
+const HERMETIC_ENV = {
+  VITE_TASKA_API_MODE: "mock",
+  VITE_TASKA_API_PROXY_TARGET: "",
+  VITE_BASE_PATH: "/",
+  VITE_ROUTER_MODE: "browser",
+  // Any address will do: the suite never calls it, it only checks that
+  // Settings → Access tokens puts it into the snippets (TAS-412).
+  VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
+};
 
 // CI runs this suite as shards, each on a runner of its own, so a shard takes
 // one worker per vCPU ("100%") rather than Playwright's default half. Each
@@ -66,22 +88,7 @@ export default defineConfig({
       command: `npm run dev -- --port ${PORT} --strictPort`,
       url: `http://localhost:${PORT}`,
       reuseExistingServer: false,
-      // Every variable the suite depends on is pinned here rather than inherited
-      // from the developer's .env, so the run is hermetic by construction:
-      // Playwright passes these over process.env, and Vite's loadEnv applies
-      // process.env last, above every .env file. Empty proxy target means the
-      // dev server mounts no /api proxy at all — without it the e2e server
-      // still forwards to the live gateway, one stray request away from the
-      // team's real backend.
-      env: {
-        VITE_TASKA_API_MODE: "mock",
-        VITE_TASKA_API_PROXY_TARGET: "",
-        VITE_BASE_PATH: "/",
-        VITE_ROUTER_MODE: "browser",
-        // Any address will do: the suite never calls it, it only checks that
-        // Settings → Access tokens puts it into the snippets (TAS-412).
-        VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
-      },
+      env: HERMETIC_ENV,
     },
     {
       command: `npm run dev -- --port ${HASH_PORT} --strictPort`,
@@ -110,6 +117,12 @@ export default defineConfig({
         // `e2e/companies-connect.spec.ts` intercepts every navigation to it.
         VITE_TASKA_OAUTH_ORIGIN: "http://localhost:8099",
       },
+    },
+    {
+      command: `npm run dev:admin -- --port ${ADMIN_PORT} --strictPort`,
+      url: `http://localhost:${ADMIN_PORT}/admin/`,
+      reuseExistingServer: false,
+      env: { ...HERMETIC_ENV, VITE_TASKA_TENANTS: "true" },
     },
   ],
 });
