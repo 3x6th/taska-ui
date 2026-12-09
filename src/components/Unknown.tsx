@@ -1,7 +1,7 @@
 /**
  * The value of something the server did not tell us.
  *
- * An em dash is what this interface already says for that (AdminScreen's
+ * An em dash is what this interface already says for that (the admin console's
  * `formatCell`); the word behind it is for the screen reader, which would
  * otherwise hear a bare "issues". It is deliberately not `0` and not blank:
  * both of those are claims about the thing being counted, where this is an

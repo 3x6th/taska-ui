@@ -25,7 +25,7 @@ import {
   heldOAuthCallback,
   readOAuthAttempt,
 } from "../lib/oauthCallback";
-import { retryAfterSeconds } from "./admin/users";
+import { retryAfterSeconds } from "../lib/retryAfter";
 import {
   NAME_HINT,
   inAppPath,

@@ -364,7 +364,7 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
   unchanged.
 - **`userWriteFailure` now serves two sections and is named for one**
   (`frontend-builder`, 2026-09-08, TAS-194). The outbox retry dialog imports it
-  from `src/screens/admin/users.ts` rather than copying it, which is right — its
+  from `src/admin/users.ts` rather than copying it, which is right — its
   ordering reasoning (`isConflict` before the 4xx arm, because
   `FAILED_PRECONDITION` arrives on a 400) is the exact subtlety the retry's most
   common refusal depends on, and two copies would be two chances to drift. But
@@ -5621,3 +5621,41 @@ From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy n
 
 - **The `.58` opacity of an unavailable button fades its focus ring to about 2.6:1 on the light page** (§4.1's shared rule;
   «Send a new code» while waiting and §4.31's Resend link alike). Keep the ring at full strength on `aria-disabled`.
+
+### Left by TAS-526 (Taska Admin, the console as its own app at `/admin/`, 2026-12-09)
+
+Taska Admin is classic-session only until TAS-510 — see «TAS-526» in API-DIVERGENCE.
+
+From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `b941910`):
+
+- **`login` and `refresh` store whatever a 200 carries** (`RestTaskaApi.ts` ~1219–1229, ~1327–1335): an answer without
+  string tokens puts `"undefined"` in the keys and every next sign-in ends in «Your session expired». No answer can do it
+  today (classic proto has no challenge; #362 refuses with a 403). If done: narrow as `completeOAuthSignup` does
+  (`toSessionTokens`) and throw an `ApiError` carrying the 200's `X-Request-Id`, not a plain `Error` — `signInRefusal`
+  reads anything without a status as «Couldn't reach Taska». Shared with the product's sign-in, so not in TAS-526's scope.
+- **A GLOBAL_ADMIN who signs in only through a provider cannot use Taska Admin** — email and password only, the story's
+  choice. Revisit with TAS-510.
+- **Classic multi-tab refresh race** (unchanged from the product, likelier with operators in several tabs): a tab whose
+  refresh fails clears the pair another tab just stored; classic sign-out revokes nothing server-side (no route).
+
+From release-reviewer's verdict (APPROVE WITH NON-BLOCKING NOTES on `b941910`):
+
+- **A product file can still reach `src/admin` through a dynamic `import()`**: ESLint ignores dynamic imports and
+  `importBoundary.test.ts` walks only the admin entry. Walk `src/main.tsx` too once the bridge is gone (TAS-526's second PR),
+  asserting no `src/admin` module is reachable.
+
+From art-director's re-verdict (APPROVE WITH NON-BLOCKING NOTES on `af094fe`):
+
+- **«Go to Data» on Taska Admin's not-found drops focus to `<body>`** (`src/admin/AdminShell.tsx` ~133), reachable only by
+  a mistyped address. Fix: the link's `onClick` arms a one-shot ref in `AdminShell` (context) and an effect on
+  `location.pathname` focuses the area `h1`.
+- **A deliberate sign-out leaves focus on `<body>` over the sign-in card** (`src/admin/AdminApp.tsx` ~68–74;
+  `AdminSignIn.tsx` ~55 moves focus only for an expired session). B2 in reverse; the product's sign-out does the same.
+  Fix: focus «Sign in to Taska Admin» (`tabIndex=-1`, the `.auth-title` ring exists), not Email — no touch keyboard.
+- **The ghost «Sign out» on «Couldn't check» keeps `cursor:pointer` in flight** (`AdminGateScreens.tsx` ~138; `.auth-ghost`
+  has an in-flight rule only under `.deletion-body`). One tick in REST. Fix:
+  `.auth-card-wrap .auth-ghost[aria-disabled="true"] { cursor: progress; }` (§4.1).
+- **One focus-ring rule written three times**: `.area-section-title`, `.issue-key-failure .notfound-title`,
+  `.admin-notfound .notfound-title` — one selector list. Hygiene.
+- **Product-wide, pre-existing: `.auth-title:focus-visible` draws a square ring** (`src/styles.css` ~1426) while the area
+  and not-found `h1` rings have radius 6. Touches §4.27's cards, so not here.

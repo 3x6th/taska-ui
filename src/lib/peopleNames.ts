@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { PROJECT_STATS_KEY } from "./boardQuery";
+import { PROJECT_STATS_KEY } from "./projectStatsKey";
 
 /**
  * Every cached read that names people by the name their account carries

@@ -17,7 +17,7 @@ import { DELETED_USER, DELETED_USER_IN_SENTENCE } from "../lib/deletedUser";
 import { keyBadgeStyle } from "../lib/format";
 import { deletedPerson } from "../lib/people";
 import { projectContextKey } from "../lib/projectContext";
-import { shortKey } from "../screens/admin/columns";
+import { shortKey } from "../lib/shortKey";
 import type { Membership } from "../api/tenantMembers";
 import { useAddressedCompanyName, useCompanies, useCompanyName } from "../hooks/useCompanies";
 import { useCompanyAddress } from "../lib/companyAddress";

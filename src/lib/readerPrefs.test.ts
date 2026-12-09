@@ -201,3 +201,56 @@ describe("the inline script in index.html", () => {
     expect(root.dataset.boardColumns).toBe("left");
   });
 });
+
+/**
+ * Taska Admin's page (TAS-526) carries the same theme rule — the product's key,
+ * values and default, so the two apps on one origin agree — and only the theme:
+ * the issue panel and the board's columns are the product's.
+ */
+describe("the inline script in admin/index.html", () => {
+  const html = readFileSync(resolve(process.cwd(), "admin/index.html"), "utf8");
+  const head = html.slice(0, html.indexOf("</head>"));
+  const inline = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body]) => body);
+
+  const runScript = () => {
+    expect(inline).toHaveLength(1);
+    new Function(inline[0])();
+  };
+
+  it("sits in <head>, before the stylesheets and the app", () => {
+    expect(head.indexOf("<script>")).toBeGreaterThan(-1);
+    expect(head.indexOf("<script>")).toBeLessThan(head.indexOf("<link"));
+  });
+
+  it.each([
+    [{}, "light"],
+    [{ [THEME_STORAGE_KEY]: "dark" }, "dark"],
+    [{ [THEME_STORAGE_KEY]: "sepia" }, "light"],
+  ])("puts the theme the module would read on <html>, and nothing else (%o)", (stored, expected) => {
+    Object.entries(stored).forEach(([key, value]) => window.localStorage.setItem(key, value));
+    runScript();
+    expect(root.dataset.theme).toBe(expected);
+    expect(initialTheme()).toBe(expected);
+    expect(Object.keys(root.dataset)).toEqual(["theme"]);
+  });
+
+  it("follows the system's dark preference on a first visit", () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) => ({ matches: query === "(prefers-color-scheme: dark)", media: query }) as MediaQueryList,
+    );
+    runScript();
+    expect(root.dataset.theme).toBe("dark");
+  });
+
+  it("still sets the theme when storage throws", () => {
+    refuseStorage();
+    expect(runScript).not.toThrow();
+    expect(root.dataset.theme).toBe("light");
+  });
+
+  it("asks search engines not to index the console and offers no link preview", () => {
+    expect(head).toContain('<meta name="robots" content="noindex" />');
+    expect(head).not.toMatch(/og:|twitter:/);
+    expect(head).toContain("<title>Taska Admin</title>");
+  });
+});

@@ -1,7 +1,8 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+import { adminUrl, openConsole, signInToAdmin } from "./adminApp";
 
-// Like the other suites, this runs against MockTaskaApi
-// (playwright.config.ts starts the server with VITE_TASKA_API_MODE=mock): any
+// Taska Admin's Data section (TAS-526), on the app's own server
+// (e2e/adminApp.ts). Like the other suites, this runs against MockTaskaApi: any
 // seeded user's email signs in with any password. Mark is the seed's only
 // GLOBAL_ADMIN, so he is the only one who can reach this section at all.
 //
@@ -11,34 +12,17 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // `recovery_email` partly starred (MASK_PARTIAL), and `auth.sessions.token_hash`
 // does not arrive at all (HIDE).
 
-async function openConsole(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("mark@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
-
-  await page.goto("/admin");
-  // /admin is an area with sections now (DESIGN.md §5.8): it redirects into
-  // Data, and the heading is the section's.
-  await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
-  // And on into the catalog's first table, once the catalog has answered. The
-  // rail is drawn before that, and a rail click in between can be undone by
-  // Data's redirect (see `openUsers` in admin-users.spec.ts).
-  await expect(page).toHaveURL(/\/admin\/data\/[^/]+\/[^/]+$/);
-}
-
 test("walks the catalog from a service down to a table's rows", async ({ page }) => {
   await openConsole(page);
 
   // Opens on something rather than an empty frame — and says so in the address.
-  await expect(page).toHaveURL(/\/admin\/data\/auth\/users$/);
+  await expect(page).toHaveURL(/#\/data\/auth\/users$/);
   await expect(page.getByRole("heading", { name: "auth.users" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "anna@example.com" })).toBeVisible();
 
   await page.getByRole("link", { name: "admin_audit_log", exact: true }).click();
 
-  await expect(page).toHaveURL(/\/admin\/data\/admin\/admin_audit_log$/);
+  await expect(page).toHaveURL(/#\/data\/admin\/admin_audit_log$/);
   await expect(page.getByRole("heading", { name: "admin.admin_audit_log" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: /action/i })).toBeVisible();
 });
@@ -46,7 +30,10 @@ test("walks the catalog from a service down to a table's rows", async ({ page })
 test("a copied link opens the same table, page and filter", async ({ page }) => {
   await openConsole(page);
 
-  await page.goto("/admin/data/auth/users?filter=email:contains:anna@");
+  // Away first: under the hash router an address that differs only after `#`
+  // is a jump within the page, and the point is a fresh load of a pasted link.
+  await page.goto("about:blank");
+  await page.goto(adminUrl("/data/auth/users?filter=email:contains:anna@"));
 
   await expect(page.getByRole("heading", { name: "auth.users" })).toBeVisible();
   await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
@@ -74,7 +61,7 @@ test("never renders the value of a column the catalog marked sensitive", async (
   // transient leak that used to happen mid-switch is invisible to Playwright,
   // because `not.toContainText` polls until it holds and a leak lasting one
   // render passes trivially. That case is pinned in
-  // src/screens/admin/AdminScreen.test.tsx, which can hold the request open and
+  // src/screens/LegacyAdminScreen.test.tsx, which can hold the request open and
   // look at the frame in between. Do not treat this assertion as covering it.
   await page.getByRole("link", { name: "admin_audit_log", exact: true }).click();
   await expect(page.getByRole("heading", { name: "admin.admin_audit_log" })).toBeVisible();
@@ -249,14 +236,14 @@ test.describe("the filter group and its popover stay on the plane", () => {
     {
       name: "Events with no filter at 320",
       width: 320,
-      url: "/admin/events/outbox/auth",
+      url: "/events/outbox/auth",
       opener: "Filter",
       dialog: "Filter events",
     },
     {
       name: "Events with one filter at 390",
       width: 390,
-      url: "/admin/events/outbox/auth?filter=status%3Aequals%3ANEW",
+      url: "/events/outbox/auth?filter=status%3Aequals%3ANEW",
       opener: "Filter",
       dialog: "Filter events",
     },
@@ -264,7 +251,7 @@ test.describe("the filter group and its popover stay on the plane", () => {
       name: "Events with three filters at 390",
       width: 390,
       url:
-        "/admin/events/outbox/auth?filter=status%3Aequals%3ANEW&filter=event_type%3Aequals%3AUserCreated" +
+        "/events/outbox/auth?filter=status%3Aequals%3ANEW&filter=event_type%3Aequals%3AUserCreated" +
         "&filter=attempts%3Afrom%3A3",
       opener: "Filter",
       dialog: "Filter events",
@@ -272,7 +259,7 @@ test.describe("the filter group and its popover stay on the plane", () => {
     {
       name: "Audit with two filters at 320",
       width: 320,
-      url: "/admin/audit?filter=action%3Aequals%3ARESET_CREDENTIAL_LOCKOUT&filter=createdAt%3Afrom%3A2026-10-01",
+      url: "/audit?filter=action%3Aequals%3ARESET_CREDENTIAL_LOCKOUT&filter=createdAt%3Afrom%3A2026-10-01",
       opener: "Filter",
       dialog: "Filter audit entries",
     },
@@ -280,14 +267,14 @@ test.describe("the filter group and its popover stay on the plane", () => {
     {
       name: "Data with a UUID filter at 390",
       width: 390,
-      url: `/admin/data/auth/users?filter=id%3Aequals%3A${SEEDED_USER_ID}`,
+      url: `/data/auth/users?filter=id%3Aequals%3A${SEEDED_USER_ID}`,
       opener: `id is ${SEEDED_USER_ID}`,
       dialog: "Filter rows",
     },
     {
       name: "Data with a UUID filter at 320",
       width: 320,
-      url: `/admin/data/auth/users?filter=id%3Aequals%3A${SEEDED_USER_ID}`,
+      url: `/data/auth/users?filter=id%3Aequals%3A${SEEDED_USER_ID}`,
       opener: `id is ${SEEDED_USER_ID}`,
       dialog: "Filter rows",
     },
@@ -297,7 +284,7 @@ test.describe("the filter group and its popover stay on the plane", () => {
     test(name, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await openConsole(page);
-      await page.goto(url);
+      await page.goto(adminUrl(url));
 
       const group = page.locator(".admin-plane-head > .admin-filter");
       const head = group.locator("xpath=..");
@@ -352,13 +339,13 @@ test("opens one row and comes back to the page and filter it was opened from", a
   // A filtered second page, so the way back has something to lose: without the
   // table's query travelling with the row address, Back lands on page 1 of an
   // unfiltered table and the reader has to find their place again.
-  await page.goto("/admin/data/auth/sessions?filter=revoked:equals:false&page=2");
+  await page.goto(adminUrl("/data/auth/sessions?filter=revoked:equals:false&page=2"));
   await expect(page.getByText("Page 2 of 2")).toBeVisible();
   const key = await page.locator(".admin-table tbody tr td").first().innerText();
 
   await page.getByRole("link", { name: /^Open row / }).first().click();
 
-  await expect(page).toHaveURL(/\/admin\/data\/auth\/sessions\/[0-9a-f-]{36}\?/);
+  await expect(page).toHaveURL(/#\/data\/auth\/sessions\/[0-9a-f-]{36}\?/);
   // The card is the section body: the table is gone, the rail and the catalog
   // are not.
   await expect(page.locator(".admin-table")).toHaveCount(0);
@@ -380,7 +367,7 @@ test("opens one row and comes back to the page and filter it was opened from", a
 
 // No case here for a table whose rows cannot be linked: every table on the
 // stand is keyed by a uuid, so the mock seeds none, and that branch is pinned on
-// a made-up table in src/screens/admin/AdminScreen.test.tsx.
+// a made-up table in src/screens/LegacyAdminScreen.test.tsx.
 
 // The gateway parses the row id in the path as a UUID, so this hand-typed
 // address is a 400 there whatever the table. The mock refuses it the same way,
@@ -388,7 +375,7 @@ test("opens one row and comes back to the page and filter it was opened from", a
 test("refuses a row address the gateway could not parse, instead of serving a card", async ({ page }) => {
   await openConsole(page);
 
-  await page.goto("/admin/data/admin/admin_audit_log/audit-001");
+  await page.goto(adminUrl("/data/admin/admin_audit_log/audit-001"));
 
   await expect(page.getByRole("alert")).toContainText("would not accept this request");
   // Not "could not be reached": nothing is down, the request was read and
@@ -407,7 +394,7 @@ test("refuses a row address the gateway could not parse, instead of serving a ca
 test("keeps every line of a gateway failure above the meta colour", async ({ page }) => {
   await openConsole(page);
 
-  await page.goto("/admin/data/admin/admin_audit_log/audit-001");
+  await page.goto(adminUrl("/data/admin/admin_audit_log/audit-001"));
 
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("would not accept this request");
@@ -468,7 +455,7 @@ test("keeps a hover visible on whichever plane it lands on", async ({ page }) =>
   // in the right direction on one plane, and this rule serves three.
   expect(keyHover).not.toMatch(/^rgb\(/);
 
-  await page.goto("/admin/data/admin/admin_audit_log/audit-001");
+  await page.goto(adminUrl("/data/admin/admin_audit_log/audit-001"));
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("would not accept this request");
   // Mock mode cannot produce a request id (see the test above), so the line is
@@ -531,7 +518,7 @@ test("filters a timestamp with the picker, in the digits the column shows", asyn
 test("says a row is missing instead of showing the not-found screen", async ({ page }) => {
   await openConsole(page);
 
-  await page.goto("/admin/data/auth/sessions/0f3d5cb0-0000-0000-0000-000000000000");
+  await page.goto(adminUrl("/data/auth/sessions/0f3d5cb0-0000-0000-0000-000000000000"));
 
   await expect(page.getByText("No row with this key in auth.sessions.")).toBeVisible();
   // The address is a real one, so this is not §4.18 — and the section keeps
@@ -561,21 +548,17 @@ test("no longer stands in for Audit, the last section that had no endpoints", as
 
   await page.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Audit" }).click();
 
-  await expect(page).toHaveURL(/\/admin\/audit$/);
+  await expect(page).toHaveURL(/#\/audit$/);
   await expect(page.getByRole("table", { name: "Audit entries" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /under construction/ })).toHaveCount(0);
 });
 
 test("a plain user cannot reach the console at all", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("anna@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
+  await signInToAdmin(page, "anna@example.com", "/data/auth/users");
 
-  await page.goto("/admin");
-
-  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  // Taska Admin's own refusal (TAS-526), where the product's /admin answers
+  // with its not-found screen.
+  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
   // No fragment of the console leaks through the refusal.
   await expect(page.locator(".admin-table")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("$2b$10$");

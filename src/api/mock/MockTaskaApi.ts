@@ -8351,7 +8351,7 @@ export class MockTaskaStore {
    * keyed by one (read at backend develop `398285cde074`); the console's other
    * branch — a key the gateway's `UUID` path parameter cannot take, whose rows
    * are not linked — has no real table to stand on, and is pinned against a
-   * made-up one in src/screens/admin/AdminScreen.test.tsx instead.
+   * made-up one in src/screens/LegacyAdminScreen.test.tsx instead.
    */
   adminCatalog(): AdminCatalog {
     return {
@@ -9074,7 +9074,7 @@ export class MockTaskaStore {
    * — parse as JSON and lay it out, anything else print verbatim — is untouched
    * and is not a compensation; it is TAS-167's instruction to escalate rather
    * than repair, and its verbatim branch is tested directly in
-   * src/screens/admin/columns.test.ts.
+   * src/admin/columns.test.ts.
    */
   private seedOutboxEvents(): Record<string, AdminRow[]> {
     const base = Date.now();
@@ -10057,27 +10057,35 @@ export class MockTaskaStore {
  * story is about; making the store throw would be a different, larger change.
  */
 export class MockTaskaApi implements TaskaApi {
+  /** Where the signed-in id is kept: `options.sessionKey`, or the product's `taska.mockSession`. */
+  private readonly sessionKey: string;
+
   constructor(
     private readonly store = new MockTaskaStore(),
     /**
      * `restoreSession: false` is the companies build's (TAS-500,
      * `createCompaniesMockApi`): its sessions are `MockTenantServer`'s, and it
      * neither reads nor clears `taska.mockSession`.
+     *
+     * `sessionKey` is Taska Admin's (TAS-526, `taska.admin.mockSession`): its
+     * session is its own, as `RestTaskaApiOptions.tokenKeys` makes the REST
+     * one, so signing in or out of one app on an origin leaves the other's.
      */
-    options: { restoreSession?: boolean } = {},
+    options: { restoreSession?: boolean; sessionKey?: string } = {},
   ) {
+    this.sessionKey = options.sessionKey ?? SESSION_KEY;
     // The session has to survive a reload the way the REST tokens do, or the
     // route guard would bounce every full page load back to the login form.
     if (options.restoreSession === false) return;
-    const userId = window.localStorage.getItem(SESSION_KEY);
+    const userId = window.localStorage.getItem(this.sessionKey);
     if (userId && !this.store.restoreSession(userId)) {
-      window.localStorage.removeItem(SESSION_KEY);
+      window.localStorage.removeItem(this.sessionKey);
     }
   }
 
   async login(input: LoginInput): Promise<AuthTokens> {
     const tokens = this.store.login(input);
-    window.localStorage.setItem(SESSION_KEY, this.store.currentUser().id);
+    window.localStorage.setItem(this.sessionKey, this.store.currentUser().id);
     return wait(tokens);
   }
 
@@ -10120,14 +10128,14 @@ export class MockTaskaApi implements TaskaApi {
   async exchangeOAuthCode(code: string): Promise<OAuthExchangeResult> {
     await wait(null);
     const result = this.store.exchangeOAuthCode(code, readMockAuthMethods());
-    if (result.status === "SIGNED_IN") window.localStorage.setItem(SESSION_KEY, this.store.currentUser().id);
+    if (result.status === "SIGNED_IN") window.localStorage.setItem(this.sessionKey, this.store.currentUser().id);
     return clone(result);
   }
 
   async completeOAuthSignup(input: OAuthSignupInput): Promise<AuthTokens> {
     await wait(null);
     const tokens = this.store.completeOAuthSignup(input, readMockAuthMethods());
-    window.localStorage.setItem(SESSION_KEY, this.store.currentUser().id);
+    window.localStorage.setItem(this.sessionKey, this.store.currentUser().id);
     return clone(tokens);
   }
 
@@ -10144,7 +10152,7 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   async logout(): Promise<void> {
-    window.localStorage.removeItem(SESSION_KEY);
+    window.localStorage.removeItem(this.sessionKey);
     await wait(null);
   }
 
@@ -10252,7 +10260,7 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   hasSession(): boolean {
-    return window.localStorage.getItem(SESSION_KEY) !== null;
+    return window.localStorage.getItem(this.sessionKey) !== null;
   }
 
   // Implemented, never fired: the mock hands out tokens that never expire and

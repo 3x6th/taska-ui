@@ -36,15 +36,11 @@ import {
   recoveryTokenOf,
 } from "../lib/recoveryLink";
 import { AccountDeletedScreen } from "./AccountDeletedScreen";
-import { AdminAuditSection } from "./admin/AdminAuditSection";
-import { AdminDataSection } from "./admin/AdminDataSection";
-import { AdminEventsProblems } from "./admin/AdminEventsProblems";
-import { AdminEventsSection } from "./admin/AdminEventsSection";
-import { AdminOutboxSection } from "./admin/AdminOutboxSection";
-import { AdminScreen } from "./admin/AdminScreen";
-import { AdminSectionPlaceholder } from "./admin/AdminSectionPlaceholder";
-import { AdminUsersSection } from "./admin/AdminUsersSection";
-import { adminSections } from "./admin/sections";
+// Transition bridge (TAS-526): the product's `/admin` renders Taska Admin's
+// section routes, the one import from `src/admin` the product keeps
+// (eslint.config.js). It goes in TAS-526's second PR.
+import { adminSectionRoutes } from "../admin/adminRoutes";
+import { LEGACY_ADMIN_ROOT, LegacyAdminScreen } from "./LegacyAdminScreen";
 import { AccountScreen } from "./AccountScreen";
 import { AppFailureScreen } from "./AppFailureScreen";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
@@ -497,58 +493,16 @@ export function App() {
             no section falls through to the `*` route below and gets the
             full-screen answer, which is why there is no catch-all here. */}
         <Route
-          path="/admin"
+          path={LEGACY_ADMIN_ROOT}
           element={
             <RequireSession>
-              <AdminScreen {...screenProps} />
+              <LegacyAdminScreen {...screenProps} />
             </RequireSession>
           }
         >
-          <Route index element={<Navigate to="/admin/data" replace />} />
-          {/* The service and the table are optional so that `/admin/data` is a
-              real address: it resolves to the catalog's first table and redirects
-              into it, in the bar rather than silently. */}
-          <Route path="/admin/data/:service?/:table?" element={<AdminDataSection />} />
-          {/* One row of that table, by its primary key (§5.8). The same section:
-              the card replaces the table in the body while the rail and the
-              catalog column stay, so this is a deeper address rather than another
-              screen. */}
-          <Route path="/admin/data/:service/:table/:id" element={<AdminDataSection />} />
-          {/* The Events section has two views under one section head (§5.8), so
-              the head is a layout route and each view is a child of it: the
-              Problems / Outbox switch is then rendered once and `aria-current`
-              comes from the router rather than from a component asserting it.
-              Problems is the index — the section opens on the summary, and there
-              is no redirect because the summary *is* the root. */}
-          <Route path="/admin/events" element={<AdminEventsSection />}>
-            <Route index element={<AdminEventsProblems />} />
-            {/* The service is optional so that `/admin/events/outbox` is a real
-                address: it resolves into the first service with an outbox and
-                redirects there, in the bar rather than silently. */}
-            <Route path="/admin/events/outbox/:service?" element={<AdminOutboxSection />} />
-            {/* One event of that journal, by its id — the same section with the
-                card in place of the table. */}
-            <Route path="/admin/events/outbox/:service/:id" element={<AdminOutboxSection />} />
-          </Route>
-          {/* The one section of this area that writes (§5.8). No child routes:
-              an account is a row of a table the Data section already addresses,
-              so there is nothing here a deeper address would open — and the two
-              writes are dialogs over the list rather than pages of their own. */}
-          <Route path="/admin/users" element={<AdminUsersSection />} />
-          {/* The audit log (TAS-251). No child routes: an entry has no id, so
-              it opens in place under its row rather than at an address. */}
-          <Route path="/admin/audit" element={<AdminAuditSection />} />
-          {/* Every section is drawn, including the ones with no endpoints yet
-              (§4.19) — the shape of the area is itself information. */}
-          {adminSections
-            .filter((section) => section.stories.length > 0)
-            .map((section) => (
-              <Route
-                key={section.id}
-                path={section.path}
-                element={<AdminSectionPlaceholder section={section} />}
-              />
-            ))}
+          {/* The sections' own table (src/admin/adminRoutes.tsx), under /admin —
+              the same routes Taska Admin draws from its own root (TAS-526). */}
+          {adminSectionRoutes(LEGACY_ADMIN_ROOT)}
         </Route>
         {/* The reader's own settings (TAS-380, DESIGN.md §5.9): an area with
             sections like /admin, behind the session guard and open to every

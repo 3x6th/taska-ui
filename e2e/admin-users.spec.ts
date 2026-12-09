@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { signInToAdmin } from "./adminApp";
 
-// Like the other suites, this runs against MockTaskaApi
-// (playwright.config.ts starts the server with VITE_TASKA_API_MODE=mock): any
+// Taska Admin's Users section (TAS-526), on the app's own server
+// (e2e/adminApp.ts). Like the other suites, this runs against MockTaskaApi: any
 // seeded ACTIVE user's email signs in with any password. Mark is the seed's
 // only GLOBAL_ADMIN, so he is the only one who can reach this section — and
 // being the only one is also what makes the last-active-admin refusal reachable
@@ -16,22 +17,16 @@ import { expect, test, type Page } from "@playwright/test";
 // state is seen.
 
 async function openUsers(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("mark@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
-
-  await page.goto("/admin");
-  // `/admin` settles in two redirects — into Data, then, once the catalog has
-  // answered, into its first table — and the rail is drawn before the second.
-  // A rail click in between can be undone by it: the catalog answer renders
-  // the Data section under the address the click has just left, and its
+  await signInToAdmin(page);
+  // The app's root settles in two redirects — into Data, then, once the
+  // catalog has answered, into its first table — and the rail is drawn before
+  // the second. A rail click in between can be undone by it: the catalog answer
+  // renders the Data section under the address the click has just left, and its
   // redirect replaces the click's history entry (the PR #103 CI flake). So the
   // address settles first.
-  await expect(page).toHaveURL(/\/admin\/data\/[^/]+\/[^/]+$/);
+  await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
   await page.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Users" }).click();
-  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(page).toHaveURL(/#\/users$/);
   await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 }
 
@@ -291,9 +286,8 @@ test("keeps the person column in view while a row's action has focus, frozen onl
 });
 
 // Renaming (TAS-425, DESIGN.md §5.8 «Users: переименование»): any keyed row,
-// any status. The mock's store lives in memory, so the rename is followed into
-// a project's members within the same visit — by the links, never by a reload.
-test("renames an account from its row: the row takes the server's name, says so, and the project's members follow", async ({
+// any status.
+test("renames an account from its row: the row takes the server's name and says so", async ({
   page,
 }) => {
   await openUsers(page);
@@ -334,15 +328,9 @@ test("renames an account from its row: the row takes the server's name, says so,
   const back = renamed.getByRole("button", { name: "Rename Sofia Reyes-Park" });
   await expect(back).toBeFocused();
   expect(await page.evaluate(() => document.activeElement?.matches(":focus-visible"))).toBe(true);
-
-  // The members of a project she is on name her as the server now does.
-  await page.getByRole("link", { name: "Back to projects" }).click();
-  await expect(page).toHaveURL(/\/projects$/);
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
-  await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
-  await page.getByRole("button", { name: "Members", exact: true }).click();
-  const members = page.getByRole("dialog", { name: "Members" });
-  await expect(members.locator(".member-row", { hasText: "sofia@example.com" })).toContainText("Sofia Reyes-Park");
+  // How the product's project Members name her afterwards was followed here
+  // until TAS-526 made the console an app of its own: it has no projects to
+  // walk into, and its mock is not the product's page's.
 });
 
 test("closes the rename on Esc with focus back on the pencil, and changes nothing for an unchanged name", async ({ page }) => {

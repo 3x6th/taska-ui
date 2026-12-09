@@ -1,6 +1,6 @@
 import { apiErrorFacts, refusalCode, refusalRetryAfter } from "../api/errors";
 import { formatWait } from "./authText";
-import { retryAfterSeconds } from "./admin/users";
+import { retryAfterSeconds } from "../lib/retryAfter";
 
 /*
  * What a refused «Create company» means (TAS-501, DESIGN.md §4.36 «Отказы»,
