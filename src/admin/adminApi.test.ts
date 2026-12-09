@@ -1,0 +1,45 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ADMIN_MOCK_SESSION_KEY, ADMIN_TOKEN_KEYS, createAdminApi } from "./adminApi";
+
+/**
+ * Taska Admin's session lives under its own keys (TAS-526), in both builds, so
+ * the product signing in or out on the same origin — and the companies build
+ * deleting the legacy pair at sign-in (B8) — leaves it alone, and the other way
+ * round.
+ */
+beforeEach(() => window.localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("createAdminApi", () => {
+  it("keeps the REST session in the admin's token pair, on today's client and never the companies one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ accessToken: "a", refreshToken: "r", expiresIn: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } })),
+    );
+    window.localStorage.setItem("taska.accessToken", "product-access");
+    const api = createAdminApi("rest", "/api/v1");
+    expect(api.getTenancy().companies).toBe(false);
+    expect(api.hasSession()).toBe(false);
+
+    await api.login({ email: "mark@example.com", password: "x" });
+    expect(window.localStorage.getItem(ADMIN_TOKEN_KEYS.access)).toBe("a");
+    expect(window.localStorage.getItem(ADMIN_TOKEN_KEYS.refresh)).toBe("r");
+    expect(window.localStorage.getItem("taska.accessToken")).toBe("product-access");
+    expect(window.localStorage.getItem("taska.refreshToken")).toBeNull();
+
+    await api.logout();
+    expect(window.localStorage.getItem(ADMIN_TOKEN_KEYS.access)).toBeNull();
+    expect(window.localStorage.getItem("taska.accessToken")).toBe("product-access");
+  });
+
+  it("keeps the mock session under the admin's key", async () => {
+    window.localStorage.setItem("taska.mockSession", "product-session");
+    const api = createAdminApi("mock");
+    expect(api.hasSession()).toBe(false);
+
+    await api.login({ email: "mark@example.com", password: "x" });
+    expect(window.localStorage.getItem(ADMIN_MOCK_SESSION_KEY)).not.toBeNull();
+    expect(window.localStorage.getItem("taska.mockSession")).toBe("product-session");
+    expect(createAdminApi("mock").hasSession()).toBe(true);
+  });
+});
