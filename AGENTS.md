@@ -320,20 +320,24 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   construction (`src/admin/adminApi.ts`) and reads neither that flag nor the
   router mode; the admin config's pins of both are a guard for a shared module
   that might one day read them, and the flag-on server is where that would show.
-  The suite therefore
+  The product's three servers get `VITE_TASKA_ADMIN_ORIGIN` pointing at it, so
+  the old `/admin` addresses forward across ports as they do on Pages. The suite therefore
   binds `PORT` through `PORT+3`: a parallel run in a worktree must pick a
   `TASKA_E2E_PORT` at least 4 away from any other run's.
 - **Two apps, one repository** (TAS-526). The product is `index.html` →
   `src/main.tsx`; Taska Admin, the platform console, is `admin/index.html` →
   `src/admin/main.tsx`, built by its own `vite.admin.config.ts` into
-  `dist/admin/` and served at `taska.ozero.dev/admin/` beside the product. The
+  `dist/admin/` and served at `taska.ozero.dev/admin/` beside the product, which keeps only the
+  way to it: its old `/admin` addresses forward there
+  (`src/screens/OpenTaskaAdminScreen.tsx`). The
   console shares `api`, `components`, `hooks`, `lib`, `domain` and the styles,
   never the product's screens or `src/api/client.ts`: it builds its own client
   on its own session keys (`src/admin/adminApi.ts`), always hash-routed and
   with the companies flag pinned off whatever the environment says. The product
   does not import `src/admin`. Both directions are enforced by
   `no-restricted-imports` in `eslint.config.js` and by
-  `src/admin/importBoundary.test.ts`, which walks the console's import graph —
+  `src/admin/importBoundary.test.ts`, which walks both apps' import graphs from
+  their entries, dynamic `import()` included —
   so something both apps need moves to a shared layer, it is not reached for
   across the line.
 - Never commit secrets, build output, or IDE state.
