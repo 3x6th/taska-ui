@@ -1,12 +1,16 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, globSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
  * The boundary between the two apps (TAS-526), walked rather than linted, in
- * both directions: every module reachable from an entry through relative
- * imports — static, re-exports, side-effect and dynamic `import()`.
+ * both directions: every module reachable from an entry — static imports,
+ * re-exports, side-effect imports, dynamic `import()` (with a quoted or a
+ * plain backtick specifier, after any `/* … *\/` such as `@vite-ignore`), and
+ * `import.meta.glob`, which reaches every file it matches. Relative
+ * specifiers resolve from the importing file, Vite's root-relative `/src/…`
+ * from the repository; a package is not followed.
  *
  * From the console's entry, none may be one of the product's screens or the
  * product's `api/client`. ESLint's `no-restricted-imports` (eslint.config.js)
@@ -27,17 +31,58 @@ const PRODUCT_ENTRY = "src/main.tsx";
 const SPECIFIERS = [
   /\b(?:import|export)\s[^"'`;]*?\sfrom\s*["']([^"']+)["']/g,
   /\bimport\s*["']([^"']+)["']/g,
-  /\bimport\(\s*["']([^"']+)["']\s*\)/g,
+  // A template literal only without `${}`: one with a variable names no file.
+  /\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*["'`]([^"'`$]+)["'`]/g,
 ];
+/** `import.meta.glob(pattern | [patterns], options?)`: the pattern argument, a literal or an array of them. */
+const GLOBS = /\bimport\.meta\.glob\s*(?:<[^>]*>)?\s*\(\s*(\[[\s\S]*?\]|(["'`])[^"'`]*\2)/g;
+const LITERALS = /["'`]([^"'`]*)["'`]/g;
 const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 
+const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
+
+/**
+ * Where a specifier points before extensions: from the importing file's
+ * folder for `./` and `../`, from the repository for Vite's root-relative
+ * `/src/…` (the root both configs serve from), and nowhere for a package.
+ */
+function pathOf(from: string, specifier: string): string | null {
+  if (specifier.startsWith(".")) return resolve(dirname(from), specifier);
+  if (specifier.startsWith("/")) return resolve(repoRoot, `.${specifier}`);
+  return null;
+}
+
 function resolveSpecifier(from: string, specifier: string): string | null {
-  const base = resolve(dirname(from), specifier);
+  const base = pathOf(from, specifier);
+  if (base === null) return null;
   for (const extension of EXTENSIONS) {
     const candidate = `${base}${extension}`;
-    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    if (isFile(candidate)) return candidate;
   }
-  return null;
+  throw new Error(`${relative(repoRoot, from)} imports ${specifier}, which resolves to no file.`);
+}
+
+/**
+ * Every file an `import.meta.glob` matches — Vite bundles each of them, so
+ * each is reached. Its patterns read as Vite reads them: relative to the file
+ * or to the root, `!` excluding.
+ */
+function globTargets(from: string, patterns: string[]): string[] {
+  const included = new Set<string>();
+  const excluded = new Set<string>();
+  for (const raw of patterns) {
+    const negative = raw.startsWith("!");
+    const pattern = negative ? raw.slice(1) : raw;
+    if (!pattern.startsWith(".") && !pattern.startsWith("/")) {
+      throw new Error(`${relative(repoRoot, from)} globs ${raw}, which this walk cannot follow.`);
+    }
+    const cwd = pattern.startsWith("/") ? repoRoot : dirname(from);
+    for (const match of globSync(pattern.startsWith("/") ? `.${pattern}` : pattern, { cwd })) {
+      const file = resolve(cwd, match);
+      if (isFile(file)) (negative ? excluded : included).add(file);
+    }
+  }
+  return [...included].filter((file) => !excluded.has(file));
 }
 
 /** Every module reachable from `entry`, each with the module that first reached it. */
@@ -48,16 +93,20 @@ function walk(entry: string): Map<string, string | null> {
     const file = queue.shift()!;
     if (!/\.tsx?$/.test(file)) continue;
     const source = readFileSync(file, "utf8");
+    const targets: string[] = [];
     for (const pattern of SPECIFIERS) {
       for (const match of source.matchAll(pattern)) {
-        const specifier = match[1];
-        if (!specifier.startsWith(".")) continue;
-        const target = resolveSpecifier(file, specifier);
-        if (target === null) throw new Error(`${relative(repoRoot, file)} imports ${specifier}, which resolves to no file.`);
-        if (!reachedFrom.has(target)) {
-          reachedFrom.set(target, file);
-          queue.push(target);
-        }
+        const target = resolveSpecifier(file, match[1]);
+        if (target !== null) targets.push(target);
+      }
+    }
+    for (const match of source.matchAll(GLOBS)) {
+      targets.push(...globTargets(file, [...match[1].matchAll(LITERALS)].map((literal) => literal[1])));
+    }
+    for (const target of targets) {
+      if (!reachedFrom.has(target)) {
+        reachedFrom.set(target, file);
+        queue.push(target);
       }
     }
   }
