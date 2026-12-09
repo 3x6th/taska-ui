@@ -260,7 +260,7 @@ const fullyMaskedValue = "***";
  * printed only when it carries evidence of having been masked — a `*` — and a
  * sensitive column that arrives in clear is withheld here anyway. That is not
  * hypothetical: printing whatever the gateway sends is exactly the regression
-^ * `LegacyAdminScreen.test.tsx` pins, where a password hash reached the screen. The
+ * `AdminConsole.test.tsx` pins, where a password hash reached the screen. The
  * catalog said the column holds secrets; if the value contradicts that, the
  * catalog is the one we believe. `maskPartial` on the backend stars every
  * result it produces — a value of two characters or fewer, and `null` itself,
