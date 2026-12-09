@@ -35,6 +35,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     updateAnswer: null as IssueWorklog | null,
     /** Every read after the first never answers: what is drawn is what the section put in the cache. */
     rereadsHeld: false,
+    /** Every read after the first answers once this settles, with what `state` says then. */
+    rereadGate: null as Promise<void> | null,
   };
   const api = {
     // `GET /meta` (TAS-173), answered with no dictionaries: every reader then
@@ -45,6 +47,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     listIssueWorklogs: async (_p: string, _i: string, params: { page?: number; pageSize?: number } = {}) => {
       state.pageReads.push(params);
       if (state.rereadsHeld && state.pageReads.length > 1) return new Promise<IssueWorklogPage>(() => {});
+      if (state.rereadGate && state.pageReads.length > 1) await state.rereadGate;
       if (state.listFailure) throw state.listFailure;
       const page = params.page ?? 0;
       const pageSize = params.pageSize ?? 20;
@@ -133,6 +136,7 @@ describe("the work log section", () => {
     state.versions = [];
     state.updateAnswer = null;
     state.rereadsHeld = false;
+    state.rereadGate = null;
   });
 
   it("says the gateway does not serve work logs yet, and offers no form, on the static-resource 404", async () => {
@@ -330,6 +334,22 @@ describe("the work log section", () => {
     expect(state.keys[1]).toBe(state.keys[0]);
   });
 
+  it("the same change at another version is another intent: after no answer, a re-read with a new version sends a new key", async () => {
+    state.writeFailure = new TypeError("Failed to fetch");
+    renderSection();
+    await screen.findByRole("button", { name: /^Edit 45m logged/ });
+    // Changed elsewhere while the change was out: the re-read after no answer brings it.
+    state.worklogs = [{ ...entry, spentMinutes: 50, version: 4 }];
+    await editTo("1h");
+    await screen.findByText(/Your change to the work log entry was not saved/);
+    const editor = await screen.findByRole("form", { name: /^Edit 50m logged/ });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(state.versions).toEqual([3, 4]));
+    // Same entry, same change: only the version differs, and it alone makes a new intent.
+    expect(state.updates).toEqual([{ spentMinutes: 60 }, { spentMinutes: 60 }]);
+    expect(state.keys[1]).not.toBe(state.keys[0]);
+  });
+
   it("an edit refused as changed elsewhere keeps the draft, says so in its own words, and puts the caret at the end of Time spent", async () => {
     state.writeFailure = trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT");
     renderSection();
@@ -377,6 +397,46 @@ describe("the work log section", () => {
     expect(state.keys[1]).not.toBe(state.keys[0]);
   });
 
+  it("after a conflict a re-read that fails releases Save; the press goes with the refused version and the next conflict makes it wait again", async () => {
+    state.writeFailure = trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT");
+    renderSection();
+    await screen.findByRole("button", { name: /^Edit 45m logged/ });
+    // The re-read the conflict starts is refused (a refusal: not asked twice).
+    state.listFailure = refusal("Not allowed role", 403, "PERMISSION_DENIED");
+    await editTo("1h");
+    const sentence = await screen.findByText(/the entry was changed elsewhere after you opened it/);
+    const readFailure = await screen.findByText("The work log could not be loaded. Not allowed role");
+
+    const editor = screen.getByRole("form", { name: /^Edit 45m logged/ });
+    const save = within(editor).getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-disabled"));
+    expect(save).not.toHaveAttribute("data-busy");
+    // The conflict sentence stays; the read failure is said under it, not live, with its own id.
+    expect(sentence).toBeVisible();
+    expect(sentence.compareDocumentPosition(readFailure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(readFailure.closest("[aria-live]")).toBeNull();
+    expect(screen.getByText("req-562")).toBeVisible();
+    expect(screen.getByText("req-251")).toBeVisible();
+    // The draft stays and focus does not move.
+    const box = within(editor).getByLabelText("Time spent");
+    expect(box).toHaveValue("1h");
+    expect(box).toHaveFocus();
+
+    // The list still holds the refused version: the press sends it and meets the conflict again.
+    state.writeFailure = Object.assign(trusted(409, "ABORTED", "VERSION_CONFLICT", "VERSION_CONFLICT"), { requestId: "req-562-again" });
+    state.rereadsHeld = true;
+    fireEvent.click(save);
+    await waitFor(() => expect(state.versions).toEqual([3, 3]));
+    expect(await screen.findByText("req-562-again")).toBeVisible();
+    const reopened = screen.getByRole("form", { name: /^Edit 45m logged/ });
+    expect(within(reopened).getByLabelText("Time spent")).toHaveValue("1h");
+    const waiting = within(reopened).getByRole("button", { name: "Save" });
+    await waitFor(() => expect(waiting).toHaveAttribute("aria-disabled", "true"));
+    expect(waiting).toHaveAttribute("data-busy", "true");
+    fireEvent.click(waiting);
+    expect(state.versions).toEqual([3, 3]);
+  });
+
   it("an edit of an entry deleted elsewhere takes the row away, closes the editor and focuses the heading", async () => {
     state.rereadsHeld = true;
     state.writeFailure = trusted(404, "NOT_FOUND", "Запись не найдена или удалена", "RESOURCE_NOT_FOUND");
@@ -400,6 +460,26 @@ describe("the work log section", () => {
     expect(screen.queryByRole("form", { name: /^Edit/ })).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: /^Edit 45m logged/ })).toHaveFocus());
     expect(screen.queryByText(/Для изменения/)).toBeNull();
+  });
+
+  it("after an author refusal, a re-read that takes the focused Edit away hands focus to the heading, not the page", async () => {
+    state.writeFailure = trusted(403, "PERMISSION_DENIED", "Для изменения записи нужны права автора", "RESOURCE_AUTHOR_REQUIRED");
+    let answerReread = () => {};
+    state.rereadGate = new Promise<void>((resolve) => {
+      answerReread = resolve;
+    });
+    // A MEMBER: Edit only on their own entries.
+    renderSection({ isProjectAdmin: false });
+    await editTo("1h");
+    await screen.findByText("Your change was not saved: only the entry’s author can change it.");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Edit 45m logged/ })).toHaveFocus());
+
+    // The re-read says the entry is somebody else's: its Edit goes while it holds focus.
+    state.worklogs = [{ ...entry, authorUserId: "u-boris" }];
+    answerReread();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Edit 45m logged/ })).toBeNull());
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Work log/ })).toHaveFocus());
+    expect(screen.getByText("Your change was not saved: only the entry’s author can change it.")).toBeVisible();
   });
 
   it("a delete refused as changed elsewhere or somebody else's puts the row back with its own sentence", async () => {

@@ -69,8 +69,11 @@ interface WorklogEditing {
   dateRefused?: boolean;
   /**
    * The version a 409 `VERSION_CONFLICT` refused (§4.56 S9): Save waits —
-   * `aria-disabled`, `data-busy` — until the list's re-read brings the entry
-   * at another, so the next Save goes with the version that re-read brought.
+   * `aria-disabled`, `data-busy` — while the list's re-read is out, so the
+   * next Save goes with the version that re-read brought. The wait ends when
+   * the read is idle: it brought the entry at another version, or it failed —
+   * then the next Save goes with the version the list still holds, the one
+   * refused, and meets the 409 again.
    */
   refusedVersion?: number;
 }
@@ -214,13 +217,33 @@ export function IssueWorklogSection({
    */
   const pendingFocus = useRef<string | null>(null);
   const focusables = useRef(new Map<string, HTMLElement>());
+  /**
+   * A row's Edit that left the page holding focus — the re-read after an
+   * author refusal took it away (§4.56 S9: Edit if still offered, else the
+   * heading). Cleared when the same Edit comes back in the same commit: a
+   * render hands each button a new ref, so React detaches and re-attaches it.
+   */
+  const editLeftWithFocus = useRef<string | null>(null);
   const registerFocusable = (key: string) => (node: HTMLElement | null) => {
-    if (node) focusables.current.set(key, node);
-    else focusables.current.delete(key);
+    if (node) {
+      focusables.current.set(key, node);
+      if (editLeftWithFocus.current === key) editLeftWithFocus.current = null;
+      return;
+    }
+    // Detached while still in the document, so it can still be the focused one.
+    if (key.startsWith("edit:") && focusables.current.get(key) === document.activeElement) editLeftWithFocus.current = key;
+    focusables.current.delete(key);
   };
   useEffect(() => {
+    const left = editLeftWithFocus.current;
+    editLeftWithFocus.current = null;
     const key = pendingFocus.current;
-    if (!key) return;
+    if (!key) {
+      // Only when focus went nowhere: an editor the Edit opened has already taken it.
+      const active = document.activeElement;
+      if (left && (!active || active === document.body || !active.isConnected)) headingRef.current?.focus();
+      return;
+    }
     pendingFocus.current = null;
     if (key.startsWith("caret:")) {
       const box = document.getElementById(key.slice("caret:".length));
@@ -475,6 +498,10 @@ export function IssueWorklogSection({
   // read is the section's state on opening, not an answer to something the
   // reader did — the same as the comments' read failure.
   const readFailure = loadFailed ? noticeOf("The work log could not be loaded.", worklogsQuery.error) : null;
+  // The list's last read failed and none is out (§4.56 S9): a Save that waits
+  // after a conflict stops waiting. Not `isError` alone — a list that failed
+  // earlier still says so while the conflict's re-read is out.
+  const listReadFailed = worklogsQuery.isError && !worklogsQuery.isFetching;
 
   /**
    * «Show more» (§4.9, §4.24): the next page, appended in the server's order
@@ -611,6 +638,7 @@ export function IssueWorklogSection({
                 readOnly={!canManage}
                 idPrefix={`${formId}-edit`}
                 key={worklog.id}
+                listReadFailed={listReadFailed}
                 onAcceptConfirm={() => acceptConfirm(worklog)}
                 onCancelConfirm={() => cancelConfirm(worklog.id)}
                 onCancelEdit={() => closeEdit(worklog.id)}
@@ -668,6 +696,7 @@ function WorklogRow({
   confirmId,
   idPrefix,
   today,
+  listReadFailed,
   registerFocusable,
   onStartEdit,
   onCancelEdit,
@@ -688,6 +717,8 @@ function WorklogRow({
   confirmId: string;
   idPrefix: string;
   today: string;
+  /** The list's last read failed and none is out: a Save waiting after a conflict stops waiting (§4.56 S9). */
+  listReadFailed: boolean;
   registerFocusable: (key: string) => (node: HTMLElement | null) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -709,8 +740,10 @@ function WorklogRow({
     editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {},
     editing?.dateRefused === true,
   );
-  // §4.56 S9: after a conflict, until the re-read lands — a press now would go with the version just refused.
-  const awaitingReread = editing?.refusedVersion !== undefined && worklog.version === editing.refusedVersion;
+  // §4.56 S9: after a conflict, while the re-read is out — a press now would go
+  // with the version just refused. It ends when the re-read brings another
+  // version or fails; after a failure the press goes with the refused one.
+  const awaitingReread = editing?.refusedVersion !== undefined && worklog.version === editing.refusedVersion && !listReadFailed;
 
   return (
     // Focusable from script only: where focus lands on the first row a «Show

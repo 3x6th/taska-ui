@@ -29,11 +29,13 @@ const ignore = () => {};
  * only from that company's own session (develop `55021b13`, §4.56 S11), so
  * here its row says which company to open instead. A membership lost closes
  * its company (§4.35) and Settings live only under a company, so without this
- * card a reader with no company left could neither see nor end what they gave
- * it. Both lists, the token `DELETE` and the company-less Disconnect accept
- * the account session — which is what a tab without a company sends
- * (`WebSessionClient.call`); a tab still holding one sends its own, which the
- * routes accept as well.
+ * card a reader with no company left could not see the tokens and connections
+ * they made, revoke those tokens, or end a connection that names no company. A
+ * company's connection is only listed here: it ends from that company's own
+ * session, which such a reader can no longer open. Both lists, the token
+ * `DELETE` and the company-less Disconnect accept the account session — which
+ * is what a tab without a company sends (`WebSessionClient.call`); a tab still
+ * holding one sends its own, which the routes accept as well.
  *
  * The rows are Settings' own (`AccessTokens`, `CompanyConnectedApps`) in their
  * `account` placement: the company line, the confirmation strip, the refusal

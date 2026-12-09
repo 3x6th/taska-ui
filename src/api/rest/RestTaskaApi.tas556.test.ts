@@ -209,4 +209,14 @@ describe("Disconnect of one company's connection (K6 closed at 51aeb232)", () =>
       "/api/v1/users/me/connected-apps/4c7dd987-4192-4b58-a16c-55bb07c01a28",
     ]);
   });
+
+  it("ends only the company-less connections at …/{appId}/without-tenant: a DELETE, the id encoded, no query, no body (develop 55021b13, TAS-562)", async () => {
+    const fetchStub = stubFetch(undefined, 204);
+    await new RestTaskaApi().revokeConnectedAppWithoutTenant("app/1?x=y #z");
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchStub.mock.calls[0];
+    expect(url).toBe("/api/v1/users/me/connected-apps/app%2F1%3Fx%3Dy%20%23z/without-tenant");
+    expect(init?.method).toBe("DELETE");
+    expect(init?.body).toBeUndefined();
+  });
 });
