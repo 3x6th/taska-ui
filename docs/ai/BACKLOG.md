@@ -5643,3 +5643,19 @@ From release-reviewer's verdict (APPROVE WITH NON-BLOCKING NOTES on `b941910`):
 - **A product file can still reach `src/admin` through a dynamic `import()`**: ESLint ignores dynamic imports and
   `importBoundary.test.ts` walks only the admin entry. Walk `src/main.tsx` too once the bridge is gone (TAS-526's second PR),
   asserting no `src/admin` module is reachable.
+
+From art-director's re-verdict (APPROVE WITH NON-BLOCKING NOTES on `af094fe`):
+
+- **«Go to Data» on Taska Admin's not-found drops focus to `<body>`** (`src/admin/AdminShell.tsx` ~133), reachable only by
+  a mistyped address. Fix: the link's `onClick` arms a one-shot ref in `AdminShell` (context) and an effect on
+  `location.pathname` focuses the area `h1`.
+- **A deliberate sign-out leaves focus on `<body>` over the sign-in card** (`src/admin/AdminApp.tsx` ~68–74;
+  `AdminSignIn.tsx` ~55 moves focus only for an expired session). B2 in reverse; the product's sign-out does the same.
+  Fix: focus «Sign in to Taska Admin» (`tabIndex=-1`, the `.auth-title` ring exists), not Email — no touch keyboard.
+- **The ghost «Sign out» on «Couldn't check» keeps `cursor:pointer` in flight** (`AdminGateScreens.tsx` ~138; `.auth-ghost`
+  has an in-flight rule only under `.deletion-body`). One tick in REST. Fix:
+  `.auth-card-wrap .auth-ghost[aria-disabled="true"] { cursor: progress; }` (§4.1).
+- **One focus-ring rule written three times**: `.area-section-title`, `.issue-key-failure .notfound-title`,
+  `.admin-notfound .notfound-title` — one selector list. Hygiene.
+- **Product-wide, pre-existing: `.auth-title:focus-visible` draws a square ring** (`src/styles.css` ~1426) while the area
+  and not-found `h1` rings have radius 6. Touches §4.27's cards, so not here.
