@@ -28,6 +28,11 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 ## Frontend, needs a story when its turn comes
 
+- **The live `og:url` and `og:image` point at `https://3x6th.github.io/taska-ui/…`** (release-reviewer on TAS-537,
+  2026-12-09, measured; that address 301s to taska.ozero.dev): `deploy-pages.yml` never passes `VITE_SITE_URL`, so
+  `vite.config.ts:36` falls back to the github.io URL. `README.md:107-112` tells operators to set a repository variable
+  the workflow never reads, and `README.md:98-101` still shows `VITE_BASE_PATH=/${repo}/`. Fix: forward
+  `VITE_SITE_URL` from a repository variable set to `https://taska.ozero.dev/`, and correct the README.
 - **Seven `TaskaApi` reads have no screen caller since TAS-202:** `getMembership`,
   `getProject`, `listProjectLabels`, `listIssues`, `listIssueLinks`,
   `listIssueLabels`, `listIssueWatchers` — delete together (about 140 test call
@@ -5420,8 +5425,9 @@ into the fix round.
   not-yet-paid company still gets a grant that every MCP operation then refuses. Ask, not filed yet: approval refuses
   `CAPABILITY_DISABLED` with `reasons` OWNER_PAUSE, PLATFORM_BLOCK, PENDING_FIRST_PAYMENT; §4.51's entering row already
   has words for a reason clause.
-- **`deploy-pages.yml` passes no `VITE_TASKA_OAUTH_ORIGIN`** — like `VITE_TASKA_TENANTS`, it is wired when the B2B
-  build ships, and only once TAS-543 is deployed (release-reviewer residual).
+- ~~**`deploy-pages.yml` passes no `VITE_TASKA_OAUTH_ORIGIN`** — like `VITE_TASKA_TENANTS`, it is wired when the B2B
+  build ships, and only once TAS-543 is deployed (release-reviewer residual).~~ **Closed by TAS-537** on 2026-12-09
+  (`3dfd83c`): both come from repository variables; the workflow says to set the origin only once TAS-543 is deployed.
 - **`/connect` can be framed on Pages** (no `frame-ancestors` header there; release-reviewer residual): bounded — Allow
   lives on oauth-server, the claim needs the same principal, storage is partitioned in a frame. Revisit with hosting.
 

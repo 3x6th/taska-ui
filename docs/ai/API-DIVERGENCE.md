@@ -2446,8 +2446,11 @@ Everything below is the entry as it stood, in the past tense.
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
 - **Turning the flag on** needs TAS-315, TAS-338, TAS-316 and TAS-340 deployed — and, since TAS-537, everything
-  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541) — and the enabling PR carries the
-  stand probe: two companies, a project in each, two tabs; each lists only its own, a foreign project id answers
+  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541). There is no enabling PR any more: since
+  TAS-537 (`3dfd83c`) the switch is the repository variable `VITE_TASKA_TENANTS=true` plus a new run of
+  `deploy-pages.yml` on main, in the stand's switch window (TAS-561). The stand probe follows at once and is recorded
+  on TAS-537 and in `JIRA-WORKFLOW.md`; a failed probe unsets the variable and runs the workflow again, alongside the
+  stand's own rollback. The probe: two companies, a project in each, two tabs; each lists only its own, a foreign project id answers
   404, a suspended membership closes its tab. Before TAS-316 and TAS-340 the flag is **unsafe**, not merely early:
   a gateway that issues tenant sessions but does not scope data routes would show the same projects in every
   company's tab, and the UI cannot tell.
@@ -3588,7 +3591,7 @@ Everything below is the entry as it stood, in the past tense.
   of at most 60 s so the browser streams to disk instead of holding the archive in memory; A189 `downloadPath` defined
   (present exactly when READY and before expiry, relative to the API origin) or dropped.
 - **Turning the flag on** additionally needs TAS-372's three routes on the gateway and asks A180, A183 and A184
-  answered. The enabling PR carries the stand probe: an admin's export → READY → the zip holds every project; a member's
+  answered. The switch (TAS-537, «TAS-500» → Turning the flag on) is followed by the stand probe: an admin's export → READY → the zip holds every project; a member's
   holds only theirs; removing the member from a project refuses their ready archive; flag off → create 403
   `CAPABILITY_DISABLED` while the ready one still downloads; after `expiresAt` the download is refused (code recorded);
   the same key twice → the same export id; another member's export id → 404.
@@ -3662,7 +3665,8 @@ Everything below is the entry as it stood, in the past tense.
   for the accept only; `restrict` and `paymentDispute` reach the accept too (`PAYMENT_EXPIRED` or `OVER_QUOTA` there
   accepts; anything else refuses 403 `READ_ONLY`; `restrict` is the only way to `PENDING_FIRST_PAYMENT`, D208).
 - **Turning the flag on** additionally needs TAS-335, TAS-336 and TAS-339 on the gateway, the stand's company accept URL
-  (A127), and **asks A128, A129 and A130 answered**. The enabling PR carries the stand probe: invite → reserved + 1;
+  (A127), and **asks A128, A129 and A130 answered**. The switch (TAS-537, «TAS-500» → Turning the flag on) is
+  followed by the stand probe: invite → reserved + 1;
   preview with no credential → 200; existing-identity accept → used + 1, reserved − 1; reload and accept with a new key
   → no change; wrong account → 422 and no sign-out; revoke, and resend → the old link dead, `expiresAt` unchanged;
   paused company → refused; OVER_QUOTA → accepted.
