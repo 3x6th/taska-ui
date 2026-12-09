@@ -82,8 +82,8 @@ function MenuOnProfile() {
   return <UserProfileMenu loading={me.isPending} onLogout={() => {}} user={me.data} />;
 }
 
-// The menu always holds router <Link>s (Settings, and Administration for an
-// admin), so every case renders inside a router. The query client is per
+// The menu always holds a router <Link> (Settings), so every case renders
+// inside a router. The query client is per
 // render unless a case brings its own, so one case's avatar never answers the
 // next one's read.
 const renderMenu = (
@@ -257,39 +257,21 @@ describe("UserProfileMenu", () => {
     expect(screen.queryByText("Global admin")).not.toBeInTheDocument();
   });
 
-  it("offers a global admin a link into the administration section", () => {
+  // The console left the product for Taska Admin (TAS-526): an app with its
+  // own address and sign-in, which the menu does not lead to — not for a global
+  // admin either. Absent from the markup, not hidden and not disabled.
+  it("gives a global admin no administration entry: the console is Taska Admin's", () => {
     renderMenu({ user: { ...anna, globalRole: "GLOBAL_ADMIN" }, loading: false, onLogout: vi.fn() });
 
     fireEvent.click(screen.getByRole("button", { name: "Open profile for Anna Ivanova" }));
 
-    // A link, not a button: /admin is a page, so it has to be middle-clickable
-    // and copyable.
-    const entry = screen.getByRole("link", { name: "Administration" });
-    expect(entry).toHaveAttribute("href", "/admin");
-    // Before Log out, which stays the last item in the menu.
-    expect(entry.nextElementSibling).toBe(screen.getByRole("button", { name: "Log out" }));
+    expect(screen.getByText("Global admin")).toBeVisible();
+    expect(screen.queryByText("Administration")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Settings"]);
+    // Settings, then Log out, which stays the last item in the menu.
+    expect(screen.getByRole("link", { name: "Settings" }).nextElementSibling).toBe(screen.getByRole("button", { name: "Log out" }));
   });
 
-  // Nothing unmounts the trigger here, and that is the case being pinned: the
-  // real app reaches it by choosing Administration while already on /admin, so
-  // the popover closes without a route change. When the route does change,
-  // focus lands on <body> a tick later no matter what this component does —
-  // app-wide behaviour, recorded in docs/ai/BACKLOG.md.
-  it("closes the popover on selection, keeping focus on the trigger when no navigation follows", () => {
-    renderMenu({ user: { ...anna, globalRole: "GLOBAL_ADMIN" }, loading: false, onLogout: vi.fn() });
-
-    const trigger = screen.getByRole("button", { name: "Open profile for Anna Ivanova" });
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("link", { name: "Administration" }));
-
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    // The element that had focus went with the popover, so without the handoff
-    // the keyboard would be left on <body> (§7).
-    expect(trigger).toHaveFocus();
-  });
-
-  // Absent from the markup, not hidden and not disabled: a plain user has no
-  // Administration entry to find in the DOM at all.
   /**
    * DESIGN.md §4.16 asks for all three ways out, and this menu is where the
    * repository's implementation of them lives — it is now `useDismissOnOutside`
@@ -403,9 +385,9 @@ describe("UserProfileMenu", () => {
   });
 
   /**
-   * Settings (TAS-380, art-director's ruling 6): one row above Administration
-   * and Log out, in Administration's own shape and class, for every reader —
-   * including one whose profile did not load, because Appearance needs none.
+   * Settings (TAS-380, art-director's ruling 6): one row above Log out, in the
+   * menu's link shape and class, for every reader — including one whose
+   * profile did not load, because Appearance needs none.
    */
   describe("the Settings row", () => {
     it.each([
@@ -413,7 +395,7 @@ describe("UserProfileMenu", () => {
       ["a global admin", { ...anna, globalRole: "GLOBAL_ADMIN" as const }, "Open profile for Anna Ivanova"],
       ["an account with no stated role", anna, "Open profile for Anna Ivanova"],
       ["a profile that failed to load", undefined, "Open profile"],
-    ])("is there for %s, first of the rows, in the class Administration wears", (_who, user, triggerName) => {
+    ])("is there for %s, first of the rows, in the menu's link class", (_who, user, triggerName) => {
       renderMenu({ user, loading: false, onLogout: vi.fn() });
       fireEvent.click(screen.getByRole("button", { name: triggerName }));
 
@@ -424,11 +406,8 @@ describe("UserProfileMenu", () => {
       const rows = [...settings.parentElement!.children].map((row) => row.textContent);
       expect(rows[0]).toBe("Settings");
       expect(rows[rows.length - 1]).toBe("Log out");
-      const admin = screen.queryByRole("link", { name: "Administration" });
-      if (admin) {
-        expect(admin).toHaveClass("user-profile-link");
-        expect(settings.nextElementSibling).toBe(admin);
-      }
+      // No Administration row for anybody since TAS-526.
+      expect(screen.queryByRole("link", { name: "Administration" })).toBeNull();
       // The photo controls left with TAS-380; nothing else did.
       expect(screen.queryByRole("button", { name: /photo/ })).not.toBeInTheDocument();
       // The companies build's «Manage company» (TAS-522) is not this build's, at any width.

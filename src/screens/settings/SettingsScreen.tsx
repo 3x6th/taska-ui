@@ -16,8 +16,8 @@ interface SettingsScreenProps extends ScreenProps {
 /**
  * Settings (`/settings`, TAS-380, DESIGN.md §5.9): the reader's own profile and
  * the way the product is drawn for them. An area with sections, on the shared
- * recipe `/admin` uses (`SectionArea`), inside the app shell with the same top
- * bar.
+ * recipe Taska Admin's console uses too (`SectionArea`), inside the app shell
+ * with the same top bar as `/projects`.
  *
  * Every role may use it, so there is no gate and nothing waits for the profile
  * before drawing: Appearance needs no profile at all, and My profile says for

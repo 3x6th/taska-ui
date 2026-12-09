@@ -37,6 +37,13 @@ const B2B_PORT = PORT + 2;
 // build pins both as a guard; the flag on here is where a shared module that
 // started reading it would show.
 const ADMIN_PORT = PORT + 3;
+// Where the product's servers find it (TAS-526): the console's old `/admin`
+// forwards there, and the Members dialog links there. An origin, not a base —
+// a variable of its own rather than `VITE_ADMIN_BASE_PATH`, because Taska
+// Admin's server inherits the first server's environment and takes
+// `adminBase()` for its Vite `base`; a full URL there would move the console
+// itself. The path is `adminBase()`'s on both sides, so the two agree.
+const ADMIN_ORIGIN = `http://localhost:${ADMIN_PORT}`;
 
 // Every variable the suite depends on is pinned rather than inherited from the
 // developer's .env, so the run is hermetic by construction: Playwright passes
@@ -52,6 +59,7 @@ const HERMETIC_ENV = {
   // Any address will do: the suite never calls it, it only checks that
   // Settings → Access tokens puts it into the snippets (TAS-412).
   VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
+  VITE_TASKA_ADMIN_ORIGIN: ADMIN_ORIGIN,
 };
 
 // CI runs this suite as shards, each on a runner of its own, so a shard takes
@@ -103,6 +111,7 @@ export default defineConfig({
         VITE_BASE_PATH: HASH_BASE,
         VITE_ROUTER_MODE: "hash",
         VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
+        VITE_TASKA_ADMIN_ORIGIN: ADMIN_ORIGIN,
       },
     },
     {
@@ -115,6 +124,7 @@ export default defineConfig({
         VITE_BASE_PATH: "/",
         VITE_ROUTER_MODE: "browser",
         VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
+        VITE_TASKA_ADMIN_ORIGIN: ADMIN_ORIGIN,
         VITE_TASKA_TENANTS: "true",
         // TAS-544: the authorization server's origin, a stub nobody serves —
         // `e2e/companies-connect.spec.ts` intercepts every navigation to it.
@@ -123,8 +133,10 @@ export default defineConfig({
     },
     {
       command: `npm run dev:admin -- --port ${ADMIN_PORT} --strictPort`,
-      url: `http://localhost:${ADMIN_PORT}/admin/`,
+      url: `${ADMIN_ORIGIN}/admin/`,
       reuseExistingServer: false,
+      // `VITE_TASKA_ADMIN_ORIGIN` comes along with the rest and is read by
+      // nothing on this side: the console's base is `adminBase()`'s.
       env: { ...HERMETIC_ENV, VITE_TASKA_TENANTS: "true" },
     },
   ],

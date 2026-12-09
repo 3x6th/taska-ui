@@ -18,7 +18,7 @@ export const NOTICE_ROUTES = { billing: "/company/billing", plan: "/company/plan
  * carries `issueId`, `issueKey` and `projectId`, and the two ids are all this
  * app's issue route needs. So the route is built from the notification alone —
  * no read, and nothing from the screen the bell happens to be open on, which is
- * what lets `/projects` and `/admin` open a notification exactly as a board
+ * what lets `/projects` and `/settings` open a notification exactly as a board
  * does.
  *
  * **Both ids open the issue.** Any kind, attachments included since backend PR

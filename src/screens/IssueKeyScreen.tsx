@@ -37,8 +37,9 @@ const retryUnlessMissing = (failureCount: number, error: Error) => !isMissingOrF
  *   to ask again.
  *
  * While the key is being resolved nothing is drawn but the plane — the same
- * choice `/admin` makes for the same reason: a board drawn and then replaced is
- * "a second of plausible chrome" (§4.18). The words are for a screen reader.
+ * choice Taska Admin's gate makes for the same reason (§5.8 R3): a board drawn
+ * and then replaced is "a second of plausible chrome" (§4.18). The words are
+ * for a screen reader.
  *
  * **Once the lookup has failed, the failure screen stays mounted until it
  * succeeds** (art-director, TAS-246). react-query puts a query with no data

@@ -35,12 +35,8 @@ import {
   isResetPasswordPath,
   recoveryTokenOf,
 } from "../lib/recoveryLink";
+import { LEGACY_ADMIN_ROUTE } from "../lib/taskaAdmin";
 import { AccountDeletedScreen } from "./AccountDeletedScreen";
-// Transition bridge (TAS-526): the product's `/admin` renders Taska Admin's
-// section routes, the one import from `src/admin` the product keeps
-// (eslint.config.js). It goes in TAS-526's second PR.
-import { adminSectionRoutes } from "../admin/adminRoutes";
-import { LEGACY_ADMIN_ROOT, LegacyAdminScreen } from "./LegacyAdminScreen";
 import { AccountScreen } from "./AccountScreen";
 import { AppFailureScreen } from "./AppFailureScreen";
 import { AuthCallbackScreen } from "./AuthCallbackScreen";
@@ -56,6 +52,7 @@ import { IssueKeyScreen } from "./IssueKeyScreen";
 import { JoinCompanyScreen } from "./JoinCompanyScreen";
 import { LoginScreen } from "./LoginScreen";
 import { NotFoundScreen } from "./NotFoundScreen";
+import { OpenTaskaAdminScreen } from "./OpenTaskaAdminScreen";
 import { ProjectsScreen } from "./ProjectsScreen";
 import { ResetPasswordScreen } from "./ResetPasswordScreen";
 import { SettingsAppearanceSection } from "./settings/SettingsAppearanceSection";
@@ -347,8 +344,11 @@ export function App() {
                 }
               />
             ))}
-            {/* No /admin in the companies build (§4.16): the console needs the
-                administrator's emailed code (TAS-510). */}
+            {/* The console's old address (TAS-526, §5.8): forwarded to Taska
+                Admin, query and all — in this build too, where the console never
+                lived. Under the prefix it is one of the routes outside every
+                company, moved out first like the rest. */}
+            <Route path={`${LEGACY_ADMIN_ROUTE}/*`} element={<OpenTaskaAdminScreen />} />
             <Route path="*" element={<NotFoundScreen />} />
           </Routes>
         ) : (
@@ -483,31 +483,16 @@ export function App() {
             </RequireSession>
           }
         />
-        {/* Behind the session guard like any other private page; who may actually
-            see it is decided inside the screen, which answers a non-admin with
-            the not-found screen rather than confirming the area exists.
-
-            An area with sections rather than a screen (DESIGN.md §5.8), so the
-            shell — gate, top bar, rail, section heading — is the parent route and
-            each section is a child of it. An address inside /admin that matches
-            no section falls through to the `*` route below and gets the
-            full-screen answer, which is why there is no catch-all here. */}
-        <Route
-          path={LEGACY_ADMIN_ROOT}
-          element={
-            <RequireSession>
-              <LegacyAdminScreen {...screenProps} />
-            </RequireSession>
-          }
-        >
-          {/* The sections' own table (src/admin/adminRoutes.tsx), under /admin —
-              the same routes Taska Admin draws from its own root (TAS-526). */}
-          {adminSectionRoutes(LEGACY_ADMIN_ROOT)}
-        </Route>
+        {/* The console's old address (TAS-526, DESIGN.md §5.8). The console is
+            Taska Admin now, an app of its own, and `/admin` with anything under
+            it is replaced by the same place there, query and all. Outside the
+            session guard: Taska Admin has a sign-in and a session of its own,
+            and the product's would decide nothing. */}
+        <Route path={`${LEGACY_ADMIN_ROUTE}/*`} element={<OpenTaskaAdminScreen />} />
         {/* The reader's own settings (TAS-380, DESIGN.md §5.9): an area with
-            sections like /admin, behind the session guard and open to every
-            role. An address inside /settings that matches no section falls
-            through to the `*` route below, as /admin's do. */}
+            sections, behind the session guard and open to every role. An
+            address inside /settings that matches no section falls through to
+            the `*` route below. */}
         <Route
           path="/settings"
           element={

@@ -36,7 +36,7 @@ type Session = "none" | "stored" | "opened";
  * protects it.
  *
  * `api` is the app's own (`createAdminApi`); the sections get it through
- * `AdminHostContext`, as the product's legacy `/admin` hands them its own.
+ * `AdminHostContext`, so a test hands them a fake the same way.
  * `productUrl` is the product's base, where «Taska» in the bar and «Go to
  * Taska» on the refusal lead (`productBase`, src/lib/basePaths.ts).
  */

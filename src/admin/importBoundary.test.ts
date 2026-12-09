@@ -4,18 +4,25 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * Taska Admin's boundary (TAS-526), walked rather than linted: every module
- * reachable from the console's entry through relative imports — static,
- * re-exports, side-effect and dynamic — and none of them may be one of the
- * product's screens or the product's `api/client`. ESLint's
- * `no-restricted-imports` (eslint.config.js) catches a console file importing
- * one; this catches a *shared* module doing it on the console's behalf, which
- * no rule on `src/admin/**` can see — `useMeta` and `peopleNames` both did,
- * through `api/client`, until this story.
+ * The boundary between the two apps (TAS-526), walked rather than linted, in
+ * both directions: every module reachable from an entry through relative
+ * imports — static, re-exports, side-effect and dynamic `import()`.
+ *
+ * From the console's entry, none may be one of the product's screens or the
+ * product's `api/client`. ESLint's `no-restricted-imports` (eslint.config.js)
+ * catches a console file importing one; this catches a *shared* module doing
+ * it on the console's behalf, which no rule on `src/admin/**` can see —
+ * `useMeta` and `peopleNames` both did, through `api/client`, until this story.
+ *
+ * From the product's entry, none may be the console's (`src/admin`) — with no
+ * exception since the product's own `/admin` left in TAS-526's second PR. The
+ * lint rule cannot say this alone: it does not look at a dynamic `import()`,
+ * nor at what a shared module imports on the product's behalf.
  */
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const ENTRY = "src/admin/main.tsx";
+const PRODUCT_ENTRY = "src/main.tsx";
 
 const SPECIFIERS = [
   /\b(?:import|export)\s[^"'`;]*?\sfrom\s*["']([^"']+)["']/g,
@@ -68,6 +75,8 @@ const isForbidden = (file: string) => {
   return path.startsWith("src/screens/") || path === "src/api/client.ts";
 };
 
+const isConsole = (file: string) => relative(repoRoot, file).startsWith("src/admin/");
+
 describe("Taska Admin's import graph", () => {
   const reachedFrom = walk(resolve(repoRoot, ENTRY));
 
@@ -91,6 +100,33 @@ describe("Taska Admin's import graph", () => {
 
   it("reaches none of the product's screens and not the product's api/client", () => {
     const offenders = [...reachedFrom.keys()].filter(isForbidden).map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("the product's import graph", () => {
+  const reachedFrom = walk(resolve(repoRoot, PRODUCT_ENTRY));
+
+  it("reaches the product's screens, its shared layers and its lazy chunks from its entry", () => {
+    const reached = [...reachedFrom.keys()].map((file) => relative(repoRoot, file));
+    // As above: a walker that stopped early would pass the test below for
+    // nothing. The mock's payment page is reached only through a dynamic
+    // `import()` (App.tsx), which is the kind ESLint does not see.
+    expect(reached).toEqual(
+      expect.arrayContaining([
+        "src/screens/App.tsx",
+        "src/screens/OpenTaskaAdminScreen.tsx",
+        "src/screens/MockCheckoutScreen.tsx",
+        "src/api/client.ts",
+        "src/components/SectionArea.tsx",
+        "src/lib/basePaths.ts",
+        "src/styles.css",
+      ]),
+    );
+  });
+
+  it("reaches nothing of Taska Admin's", () => {
+    const offenders = [...reachedFrom.keys()].filter(isConsole).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);
   });
 });

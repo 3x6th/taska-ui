@@ -27,13 +27,13 @@ const NOTIFICATIONS_KEY = ["notifications"];
  * assigned to you in a project that is not the one you are looking at. The bell
  * lived inside `BoardScreen`'s own bar, so reaching it meant first walking into
  * some project's board — a project the notification was probably not about
- * (TAS-185). It now hangs in the shared bar too, which is `/projects` and
- * `/admin`.
+ * (TAS-185). It now hangs in the shared bar too, which is `/projects`,
+ * `/settings` and, in the companies build, `/company`.
  *
  * **Nothing is duplicated on screen.** The board renders its own
  * `<header className="board-topbar">` and never renders `TopBar`; `TopBar` is
- * rendered only by `ProjectsScreen` and `LegacyAdminScreen`, neither of which has a
- * board bar. The two bars are mutually exclusive, so there is exactly one bell
+ * rendered only by `ProjectsScreen`, `SettingsScreen` and `CompanyScreen`, none
+ * of which has a board bar. The two bars are mutually exclusive, so there is exactly one bell
  * at a time — which is also what lets `.notification-wrap` stay a single global
  * selector in the specs.
  *
@@ -49,7 +49,7 @@ const NOTIFICATIONS_KEY = ["notifications"];
  * absolute `/projects/…/issues/…` route — or, for a row naming only a project,
  * `/projects/…/board` (TAS-149) — from those two alone. No caller has to
  * have a project in scope, and no read stands between the press and the route,
- * so `/projects` and `/admin` — which have no project — open a notification
+ * so `/projects` and `/settings` — which have no project — open a notification
  * exactly as the board does.
  */
 export function NotificationsBell({

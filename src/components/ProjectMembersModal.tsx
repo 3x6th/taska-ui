@@ -18,6 +18,7 @@ import { keyBadgeStyle } from "../lib/format";
 import { deletedPerson } from "../lib/people";
 import { projectContextKey } from "../lib/projectContext";
 import { shortKey } from "../lib/shortKey";
+import { taskaAdminHref } from "../lib/taskaAdmin";
 import type { Membership } from "../api/tenantMembers";
 import { useAddressedCompanyName, useCompanies, useCompanyName } from "../hooks/useCompanies";
 import { useCompanyAddress } from "../lib/companyAddress";
@@ -185,7 +186,7 @@ interface ProjectMembersModalProps {
   /**
    * The reader's account-wide role, from the same `GET /users/me`. It decides
    * one sentence only: who to send somebody to when a search finds nobody —
-   * Administration › Users for a global admin, a global admin for everybody
+   * Taska Admin › Users for a global admin, a global admin for everybody
    * else, and the second for a role not stated (§4.22).
    */
   globalRole?: GlobalRole;
@@ -1066,9 +1067,11 @@ export function ProjectMembersModal({
                     ) : globalRole === "GLOBAL_ADMIN" ? (
                       <>
                         People need a Taska account first. Invite them from{" "}
-                        <Link className="admin-note-link" to="/admin/users">
-                          Administration › Users
-                        </Link>
+                        {/* Another app since TAS-526, with its own sign-in:
+                            a plain link and a page load, not the router's. */}
+                        <a className="admin-note-link" href={taskaAdminHref("/users")}>
+                          Taska Admin › Users
+                        </a>
                         .
                       </>
                     ) : (

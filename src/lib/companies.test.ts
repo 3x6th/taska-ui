@@ -47,6 +47,9 @@ describe("the company in the address (DESIGN.md §5.1)", () => {
     // TAS-503: a company invitation's landing.
     for (const path of ["/join", "/join?token=x"]) expect(isOutsideCompanies(path)).toBe(true);
     expect(inCompanyRest("/join")).toBeNull();
+    // TAS-526: the console's old address, which forwards to Taska Admin — never a neighbour.
+    for (const path of ["/admin", "/admin/users", "/admin/data/auth/users?filter=x"]) expect(isOutsideCompanies(path)).toBe(true);
+    for (const path of ["/adminx", "/c/x/admin"]) expect(isOutsideCompanies(path)).toBe(false);
     // The landing itself, with its trailing slash too — never a neighbour (release-reviewer N2).
     for (const path of ["/join", "/join/"]) expect(isJoinPath(path)).toBe(true);
     for (const path of ["/joinx", "/join/x", "/c/n/join", "/invite", ""]) expect(isJoinPath(path)).toBe(false);
