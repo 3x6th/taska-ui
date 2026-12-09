@@ -157,6 +157,21 @@ describe("MockTaskaApi", () => {
       await expect(reloaded.getCurrentUser()).resolves.toMatchObject({ email: "mark@example.com" });
     });
 
+    it("keeps Taska Admin's session under its own key and leaves the product's alone (TAS-526)", async () => {
+      const admin = new MockTaskaApi(undefined, { sessionKey: "taska.admin.mockSession" });
+      await admin.login({ email: "mark@example.com", password: "mock-accepts-anything" });
+
+      expect(window.localStorage.getItem("taska.admin.mockSession")).not.toBeNull();
+      expect(window.localStorage.getItem("taska.mockSession")).toBeNull();
+      expect(new MockTaskaApi().hasSession()).toBe(false);
+      const reloaded = new MockTaskaApi(undefined, { sessionKey: "taska.admin.mockSession" });
+      expect(reloaded.hasSession()).toBe(true);
+      await expect(reloaded.getCurrentUser()).resolves.toMatchObject({ email: "mark@example.com" });
+
+      await reloaded.logout();
+      expect(window.localStorage.getItem("taska.admin.mockSession")).toBeNull();
+    });
+
     it("drops a stored id that no longer names an active user", () => {
       window.localStorage.setItem("taska.mockSession", "00000000-0000-4000-8000-000000000000");
 
@@ -3176,7 +3191,7 @@ describe("MockTaskaApi", () => {
       // Read at backend develop `398285cde074`: every table the catalog lists
       // has a uuid key, so every row the console shows is addressable. §5.8's
       // other branch — a key the gateway cannot take, not linked — is pinned
-      // in src/screens/admin/AdminScreen.test.tsx on a made-up table rather
+      // in src/screens/LegacyAdminScreen.test.tsx on a made-up table rather
       // than seeded here as though the stand had one.
       expect(keyTypes.length).toBeGreaterThan(0);
       expect(keyTypes.every((type) => type === "uuid")).toBe(true);
@@ -3863,7 +3878,7 @@ describe("MockTaskaApi", () => {
       // So the mock stopped modelling a wire format the gateway cannot produce.
       // The card's rule did not change and is not a compensation — a payload
       // that does not parse is still printed verbatim, and that branch is tested
-      // where it lives, in src/screens/admin/columns.test.ts.
+      // where it lives, in src/admin/columns.test.ts.
       expect(payloads.length).toBeGreaterThan(0);
       for (const payload of payloads) {
         expect(() => JSON.parse(payload) as unknown).not.toThrow();

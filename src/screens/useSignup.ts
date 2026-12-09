@@ -5,7 +5,7 @@ import { taskaApi } from "../api/client";
 import { apiErrorFacts, isSignupDisabled } from "../api/errors";
 import type { SignupInput } from "../api/TaskaApi";
 import { displayNameProblem, trimDisplayName } from "../lib/displayName";
-import { retryAfterSeconds } from "./admin/users";
+import { retryAfterSeconds } from "../lib/retryAfter";
 import { tooManyAttemptsText } from "./authText";
 import { AUTH_METHODS_QUERY_KEY } from "../hooks/useAuthMethods";
 

@@ -28,6 +28,7 @@ export function SectionArea({
   className,
   item = null,
   headingDescribedBy,
+  exit,
   children,
 }: {
   /** The area's own name: the rail's `aria-label` and the crumb in the heading. */
@@ -46,6 +47,12 @@ export function SectionArea({
   item?: string | null;
   /** What the heading is described by, when a section asks (a return from the payment page, TAS-513 B11). */
   headingDescribedBy?: string | null;
+  /**
+   * The rail's way out of the area. Unset, it is the product's «Back to
+   * projects»; Taska Admin (TAS-526), an app of its own with no projects to go
+   * back to, passes `null` for none.
+   */
+  exit?: ReactNode;
   children: ReactNode;
 }) {
   const headingId = useId();
@@ -162,12 +169,16 @@ export function SectionArea({
         </ul>
         {/* The way out of the area belongs to the area, not to whichever
             section happens to be open (§5.8). */}
-        <div className="area-rail-foot">
-          <Link className="area-rail-link area-rail-exit" to="/projects">
-            <ArrowLeft aria-hidden="true" size={15} />
-            Back to projects
-          </Link>
-        </div>
+        {exit === undefined ? (
+          <div className="area-rail-foot">
+            <Link className="area-rail-link area-rail-exit" to="/projects">
+              <ArrowLeft aria-hidden="true" size={15} />
+              Back to projects
+            </Link>
+          </div>
+        ) : exit !== null ? (
+          <div className="area-rail-foot">{exit}</div>
+        ) : null}
       </nav>
 
       <section aria-labelledby={headingId} className="area-section">

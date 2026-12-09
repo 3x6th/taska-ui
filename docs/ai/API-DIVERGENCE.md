@@ -483,7 +483,7 @@ The entry as it stood:
   has read a payload since the deploy. Probe one `issue.outbox_events` row
   before closing this — as confirmation, not as an open question.
 - **The UI instead:** prints it verbatim, never repaired. The card's jsonb
-  rule (`src/screens/admin/columns.ts`) is parse-as-JSON → pretty-print,
+  rule (`src/admin/columns.ts`) is parse-as-JSON → pretty-print,
   anything else → verbatim, so the broken format stays *visible* by design —
   TAS-167's own instruction is to escalate, not to strip the java prefix
   client-side. The mock deliberately seeds one such payload
@@ -980,7 +980,7 @@ Same rule as above: "Closed by" is settled, the rest is live.
   #172 closed unmerged and was replaced by #197, which **merged as `398285c`
   (head `3eafb22`) and deployed on 2026-10-19**; in the snapshot since TAS-265
   (the `pr-172` extract is deleted). TAS-251 built the Audit section
-  (`src/screens/admin/AdminAuditSection.tsx`) on `listAuditEntries` against
+  (`src/admin/AdminAuditSection.tsx`) on `listAuditEntries` against
   the #172 extract; the live section rendered the 21 real entries the same
   evening without a change.
 - **Probed 2026-10-19:** with a `GLOBAL_ADMIN` token, 200 with an `id` on every
@@ -1116,7 +1116,7 @@ Same rule as above: "Closed by" is settled, the rest is live.
   from `details.retryAfterSeconds`, and only when that is 1–6 digits, so the details never say
   less than the header. `ApiError` carries no response header but the request id; the client
   reads `details.retryAfterSeconds` (a string) through `retryAfterSeconds()`
-  (`src/screens/admin/users.ts`) and says "Try again in a minute." when it does not parse.
+  (`src/lib/retryAfter.ts` since TAS-526) and says "Try again in a minute." when it does not parse.
   **Compensation: none.** The candidate ask is withdrawn; stating `details.retryAfterSeconds` on
   every 429 in the yml is part of [TAS-444](https://jira.ozero.dev/browse/TAS-444) (A1).
 - **Two sentences for a short query.** The edge refuses a raw query under 3
@@ -2476,7 +2476,8 @@ Everything below is the entry as it stood, in the past tense.
   - Refusals read from Problem (`code`, `requestId`, `reasons`) and from the legacy envelope's `details.reason`.
     Removal: ask A6 on TAS-316.
   - GLOBAL_ADMIN: either sign-in answer (200 `MfaChallenge`, 403 `MFA_REQUIRED`) ends in a "not in this version"
-    note; the admin console is flag-off only; platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
+    note; the admin console is not in the product's companies build — since TAS-526 it is Taska Admin, a classic
+    session whatever the flag (see «TAS-526»); platform mode is not built. Removal: TAS-510 + ask A5 on TAS-345,
     then the frontend in [TAS-521](https://jira.ozero.dev/browse/TAS-521).
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
@@ -2860,6 +2861,27 @@ Everything below is the entry as it stood, in the past tense.
   sessions dead in every tab and company after the 202; the address reusable for sign-up.
 - **Removal:** delete with the flag, after the probe. Asks A150–A153 and A155–A159 on TAS-461 (comment 15119), A154 on TAS-494
   (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
+
+### TAS-526: Taska Admin signs in on the classic session only
+
+- **Endpoints:** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and every `/api/v1/readonly/*` and
+  `/api/v1/admin/*` route the console calls (all in `openapi.yml` at `270ac16d`, unchanged at develop `4f9fec13`).
+- **Contract:** the B2B blueprint (`docs/contract/b2b/contracts.md` §2–3) has the old `/auth/login` delegate to
+  `/auth/web-sessions` or refuse, and gives a GLOBAL_ADMIN a session only after an emailed code (`ADMIN_EMAIL_MFA`).
+- **Observed** (api-contract-guard, develop `4f9fec13`, stand probed 2026-12-09 without a token — rid
+  `9f80f2c2-8360-4d54-845a-130592f414d2`): the stand is classic, and classic `/auth/login` gives a GLOBAL_ADMIN tokens that
+  `/readonly` and `/admin` accept. `POST /auth/web-sessions` and the MFA routes exist only in backend PR #362 (TAS-328).
+  Read in code, not probed: with `taska.rpc.context.enabled=true` a classic token gets 401 on every protected route; with
+  #362 and `TASKA_B2B_SESSIONS_ENABLED=true`, a GLOBAL_ADMIN's classic login, refresh and validation get 403
+  `PERMISSION_DENIED`, `details.code` `MFA_REQUIRED`.
+- **The UI instead:** `src/admin/adminApi.ts` is a classic `RestTaskaApi` (`tenancy: false`) on `taska.admin.accessToken` /
+  `taska.admin.refreshToken`, whatever `VITE_TASKA_TENANTS` says. It works exactly as long as the stand accepts a classic
+  GLOBAL_ADMIN session, and synthesises nothing. After TAS-561 with #362 deployed, the sign-in form prints the 403 and its
+  request id and stores nothing; without #362, sign-in answers 200 and the first read ends in «Your session expired».
+  **Compensation: none.** Not a regression: the product's companies build has no console at all (see «TAS-500»).
+- **Removal:** TAS-328 (PR #362) deployed, then the frontend half in [TAS-510](https://jira.ozero.dev/browse/TAS-510), built in
+  Taska Admin: `POST /auth/web-sessions`, the emailed-code verify and resend, `/auth/web-sessions/refresh`. Order: TAS-561 must
+  not turn on trusted mode before #362's refusal is live.
 
 ### TAS-528: the project's issue counter ships ahead of the gateway; permanent project deletion waits for TAS-459
 
@@ -5038,7 +5060,7 @@ kept below as it stood.
   value, or that a property the catalog names may be **absent from the row
   object entirely**, which is what `HIDE` does. A reader with only the contract
   would conclude that every declared column is present on every row.
-- **Compensation:** `isWithheld` in `src/screens/admin/columns.ts` recovers the
+- **Compensation:** `isWithheld` in `src/admin/columns.ts` recovers the
   treatment from the value that arrived, because that is the only place the
   distinction survives: a missing key is `HIDE`, `"***"` is `MASK_FULL`, and
   anything else on a flagged column is a partial mask and is printed. The rule
@@ -5115,7 +5137,7 @@ kept below as it stood.
   `MASK_PARTIAL` is a value, and drawing a lock over `n****a@mail.ru` threw away
   the entire reason the backend was asked for a partial mask, so it is printed
   and the lock moves to the column header. `isWithheld` in
-  `src/screens/admin/columns.ts` is where the three are told apart.
+  `src/admin/columns.ts` is where the three are told apart.
 - **The defence in depth is now explicit, and it is the reason that function is
   not a one-liner.** A sensitive value is printed only if it carries evidence of
   having been masked — a `*`. A sensitive column that arrives in clear is
@@ -6455,7 +6477,7 @@ and come back `retryable: false`; that is now the server's own statement, not
 a gap the client infers across. A row inside that gap was not read on the
 stand, so its `false` is read in code, not probed. Nothing in `src` comes out:
 TAS-263 had already deleted the client's re-derivation,
-`canRetryOutboxEvent` (`src/screens/admin/events.ts`) reads the server's flag,
+`canRetryOutboxEvent` (`src/admin/events.ts`) reads the server's flag,
 and the mock still seeds a `PROCESSING` row inside the gap so the missing
 button stays reachable.
 
@@ -6510,7 +6532,7 @@ The entry as it stood:
   refused it, reading the service instead.
 - **The UI instead, since TAS-263:** offers Retry only on a row whose
   `retryable` is `true` and whose `serviceKey` is inside the path enum
-  (`canRetryOutboxEvent`, `src/screens/admin/events.ts`). The status is not
+  (`canRetryOutboxEvent`, `src/admin/events.ts`). The status is not
   consulted. The note on a `PROCESSING` row is gone, because the list no
   longer offers a row the server would refuse when it was read. A refusal now
   means the event changed since the read; the dialog says so, prints the
@@ -6819,7 +6841,7 @@ The entry itself, in the past tense:
   plus the mock; the sentence is gone, the mock stays, and `RestTaskaApi` spoke
   the final shape before the deployment rather than after it.
 - **The uppercase status comparison is safe, and the contract is a trap about
-  it.** `actionFor` and `StatusPill` (`src/screens/admin/users.ts`) compare the
+  it.** `actionFor` and `StatusPill` (`src/admin/users.ts`) compare the
   raw table value against `ACTIVE` / `INVITED` / `BLOCKED` exactly, with no case
   folding. The vendored contract's own filter example writes the value
   lowercase — `?status.equals=active`, `docs/contract/openapi.yml:1733` — which

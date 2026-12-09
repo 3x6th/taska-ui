@@ -190,7 +190,7 @@ import {
   type PlanningDateField,
   type PlanningDrafts,
 } from "../lib/planning";
-import { shortKey } from "./admin/columns";
+import { shortKey } from "../lib/shortKey";
 import type { ScreenProps } from "./App";
 import { NotFoundScreen } from "./NotFoundScreen";
 

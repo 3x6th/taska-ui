@@ -1,28 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
+import { signInToAdmin } from "./adminApp";
 
 // The Audit section (TAS-251) against MockTaskaApi, which seeds thirty audit
 // entries at fixed instants (newest 2026-10-09T16:40:00Z, about seventeen hours
 // apart) and answers `GET /readonly/audit-entries` as backend PR #197 does:
 // paged newest first, exact filters, whole-UTC-day bounds, GLOBAL_ADMIN only.
-// Mark is the seed's only GLOBAL_ADMIN.
-
-async function signIn(page: Page, email: string) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
-}
+// Mark is the seed's only GLOBAL_ADMIN. On Taska Admin's own server since
+// TAS-526 (e2e/adminApp.ts).
 
 async function openAudit(page: Page) {
-  await signIn(page, "mark@example.com");
-  await page.goto("/admin");
+  await signInToAdmin(page);
   // Settled into Data's first table before the rail is used: a click made
   // while the catalog is still out can be undone by Data's own redirect
   // (see `openUsers` in admin-users.spec.ts).
-  await expect(page).toHaveURL(/\/admin\/data\/[^/]+\/[^/]+$/);
+  await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
   await page.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Audit" }).click();
-  await expect(page).toHaveURL(/\/admin\/audit$/);
+  await expect(page).toHaveURL(/#\/audit$/);
   await expect(page.getByRole("table", { name: "Audit entries" })).toBeVisible();
 }
 
@@ -46,7 +39,7 @@ test("pages through the log with the page in the URL, and a reload keeps it", as
   await expect(entryRows(page).first()).toContainText("2026-10-09T16:40:00Z");
 
   await page.getByRole("button", { name: "Next" }).click();
-  await expect(page).toHaveURL(/\/admin\/audit\?page=2$/);
+  await expect(page).toHaveURL(/#\/audit\?page=2$/);
   await expect(entryRows(page)).toHaveCount(10);
 
   await page.reload();
@@ -77,6 +70,9 @@ test("filters by name, keeps every filter in the URL, and a shared link arrives 
   await expect(entryRows(page).first()).toContainText("2026-10-08T06:40:00Z");
 
   const shared = page.url();
+  // Away first: under the hash router the same address again is only a jump
+  // within the page, and the point is a fresh load of a pasted link.
+  await page.goto("about:blank");
   await page.goto(shared);
   await expect(page.getByRole("button", { name: "From 2026-10-08", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "To 2026-10-08", exact: true })).toBeVisible();
@@ -88,7 +84,7 @@ test("refuses an actor id that is not a UUID and a From after To, in the popover
 
   const dialog = await applyFilter(page, "Actor id is", "mark");
   await expect(dialog.getByRole("alert")).toContainText("actor id is a UUID");
-  await expect(page).toHaveURL(/\/admin\/audit$/);
+  await expect(page).toHaveURL(/#\/audit$/);
   await page.keyboard.press("Escape");
 
   await applyFilter(page, "To", "2026-10-01");
@@ -131,9 +127,10 @@ test("opens an entry from the keyboard and shows the old and new values", async 
 });
 
 test("is not there at all for an account that is not a global admin", async ({ page }) => {
-  await signIn(page, "anna@example.com");
-  await page.goto("/admin/audit");
-  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await signInToAdmin(page, "anna@example.com", "/audit");
+  // Taska Admin's refusal, where the product's /admin answers not-found.
+  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Audit entries" })).toHaveCount(0);
 });
 
 /**
@@ -183,7 +180,7 @@ test("keeps every row 30 tall with the actor on one line, cut by width", async (
 test("filters the log by an entry's actor from the opened detail, keyboard only", async ({ page }) => {
   await openAudit(page);
   await page.getByRole("button", { name: "Next" }).click();
-  await expect(page).toHaveURL(/\/admin\/audit\?page=2$/);
+  await expect(page).toHaveURL(/#\/audit\?page=2$/);
   // Page 1's rows stay drawn until page 2 is answered; the pager reads the answer's own page.
   await expect(page.getByText("Page 2 of 2")).toBeVisible();
 
@@ -195,7 +192,7 @@ test("filters the log by an entry's actor from the opened detail, keyboard only"
   await link.focus();
   await page.keyboard.press("Enter");
 
-  await expect(page).toHaveURL(new RegExp(`/admin/audit\\?filter=actorUserId%3Aequals%3A${actorId}$`));
+  await expect(page).toHaveURL(new RegExp(`#/audit\\?filter=actorUserId%3Aequals%3A${actorId}$`));
   const chip = page.getByRole("button", { name: `Actor id is ${actorId}`, exact: true });
   await expect(chip).toBeFocused();
   await page.keyboard.press("Tab");

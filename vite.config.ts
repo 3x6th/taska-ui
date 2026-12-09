@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { loadEnv } from "vite";
+import { loadEnv, type ProxyOptions } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { callbackLanding } from "./scripts/callbackLanding";
@@ -20,13 +20,48 @@ function getGitHubPagesUrl(repository?: string) {
 // do since TAS-209 removed it.
 const API_MODES = ["", "rest", "mock"];
 
-function assertApiMode(value: string | undefined) {
+export function assertApiMode(value: string | undefined) {
   if (API_MODES.includes(value ?? "")) return;
   throw new Error(
     `VITE_TASKA_API_MODE=${JSON.stringify(value)} is not a mode this build has. ` +
       `Use "rest" (the default, also when empty) or "mock". ` +
       `"hybrid" was removed in TAS-209; set it to "rest" in .env or in the repository variable.`,
   );
+}
+
+// A checkout under .claude/worktrees is another session's copy of this
+// repository, not a source of this one. Watched, its first `npm ci` or edit
+// reloads this dev server mid-run: five e2e specs failed that way on 2026-09-16
+// while a TAS-158 worktree was being set up. Vite appends this to its own
+// ignores (.git, node_modules, test-results, cacheDir).
+//
+// Anchored to this file's directory, because chokidar matches the full path: an
+// unanchored `**/.claude/worktrees/**` also matches every file of a dev server
+// that itself runs inside a worktree, which then serves stale code after every
+// edit (release-reviewer, TAS-158). Shared with Taska Admin's dev server
+// (vite.admin.config.ts, TAS-526).
+export const worktreeWatchIgnore = `${fileURLToPath(new URL(".claude/worktrees/", import.meta.url))}**`;
+
+// Gateway CORS only allows its own frontend origin, so local dev reaches it
+// through a same-origin proxy. The target comes from VITE_TASKA_API_PROXY_TARGET
+// (see .env.example); no proxy otherwise. Taska Admin's dev server mounts the
+// same one (vite.admin.config.ts, TAS-526).
+export function apiProxy(target: string | undefined): Record<string, ProxyOptions> | undefined {
+  return target
+    ? {
+        "/api": {
+          target,
+          changeOrigin: true,
+          configure: (proxy) => {
+            // The gateway rejects foreign origins with 403; without the
+            // Origin header the proxied request is not a CORS request.
+            proxy.on("proxyReq", (proxyReq) => {
+              proxyReq.removeHeader("origin");
+            });
+          },
+        },
+      }
+    : undefined;
 }
 
 export default defineConfig(({ mode }) => {
@@ -77,35 +112,8 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       port: 5173,
-      // A checkout under .claude/worktrees is another session's copy of this
-      // repository, not a source of this one. Watched, its first `npm ci` or
-      // edit reloads this dev server mid-run: five e2e specs failed that way
-      // on 2026-09-16 while a TAS-158 worktree was being set up. Vite appends
-      // this to its own ignores (.git, node_modules, test-results, cacheDir).
-      //
-      // Anchored to this file's directory, because chokidar matches the full
-      // path: an unanchored `**/.claude/worktrees/**` also matches every file
-      // of a dev server that itself runs inside a worktree, which then serves
-      // stale code after every edit (release-reviewer, TAS-158).
-      watch: { ignored: [`${fileURLToPath(new URL(".claude/worktrees/", import.meta.url))}**`] },
-      // Gateway CORS only allows its own frontend origin, so local dev
-      // reaches it through a same-origin proxy. The target comes from
-      // VITE_TASKA_API_PROXY_TARGET (see .env.example); no proxy otherwise.
-      proxy: apiProxyTarget
-        ? {
-            "/api": {
-              target: apiProxyTarget,
-              changeOrigin: true,
-              configure: (proxy) => {
-                // The gateway rejects foreign origins with 403; without the
-                // Origin header the proxied request is not a CORS request.
-                proxy.on("proxyReq", (proxyReq) => {
-                  proxyReq.removeHeader("origin");
-                });
-              },
-            },
-          }
-        : undefined,
+      watch: { ignored: [worktreeWatchIgnore] },
+      proxy: apiProxy(apiProxyTarget),
     },
   };
 });

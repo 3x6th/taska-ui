@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { adminUrl, signInToAdmin } from "./adminApp";
 
-// Like the other suites, this runs against MockTaskaApi
-// (playwright.config.ts starts the server with VITE_TASKA_API_MODE=mock): any
+// Taska Admin's Events section (TAS-526), on the app's own server
+// (e2e/adminApp.ts). Like the other suites, this runs against MockTaskaApi: any
 // seeded user's email signs in with any password. Mark is the seed's only
 // GLOBAL_ADMIN, so he is the only one who can reach this section at all.
 //
@@ -11,13 +12,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // here rather than staged.
 
 async function openEvents(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("mark@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
-  await expect(page).toHaveURL(/\/projects$/);
-
-  await page.goto("/admin/events");
+  await signInToAdmin(page, "mark@example.com", "/events");
   await expect(page.getByRole("heading", { level: 1, name: "Events" })).toBeVisible();
 }
 
@@ -26,7 +21,7 @@ test("opens on the summary, with the counts and the oldest events", async ({ pag
 
   // The summary is the root of the section — no redirect, because it is where
   // the question "what broke" is answered.
-  await expect(page).toHaveURL(/\/admin\/events$/);
+  await expect(page).toHaveURL(/#\/events$/);
   await expect(page.getByRole("navigation", { name: "Events views" }).getByRole("link", { name: "Problems" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -73,9 +68,9 @@ test("crosses to the journal, which offers only the services that have an outbox
 
   await page.getByRole("navigation", { name: "Events views" }).getByRole("link", { name: "Outbox" }).click();
 
-  // `/admin/events/outbox` resolves into the first service with an outbox, and
+  // `…/events/outbox` resolves into the first service with an outbox, and
   // the substitution is visible in the address rather than silent.
-  await expect(page).toHaveURL(/\/admin\/events\/outbox\/auth$/);
+  await expect(page).toHaveURL(/#\/events\/outbox\/auth$/);
   const selector = page.getByRole("navigation", { name: "Outbox service" });
   // From the catalog: exactly the services whose catalog entry has the table.
   await expect(selector.getByRole("link")).toHaveText(["auth", "project", "issue"]);
@@ -85,7 +80,7 @@ test("crosses to the journal, which offers only the services that have an outbox
 
 test("narrows the journal by status, and the link carries the filter", async ({ page }) => {
   await openEvents(page);
-  await page.goto("/admin/events/outbox/auth");
+  await page.goto(adminUrl("/events/outbox/auth"));
   const rows = page.locator(".admin-table tbody tr");
   await expect(rows.first()).toBeVisible();
   const before = await rows.count();
@@ -118,16 +113,16 @@ test("narrows the journal by status, and the link carries the filter", async ({ 
 test("keeps the filter when the service changes, and resets the page", async ({ page }) => {
   await openEvents(page);
 
-  await page.goto("/admin/events/outbox/issue?page=2");
+  await page.goto(adminUrl("/events/outbox/issue?page=2"));
   await expect(page.getByText("Page 2 of 2")).toBeVisible();
   await page.getByRole("navigation", { name: "Outbox service" }).getByRole("link", { name: "auth" }).click();
-  await expect(page).toHaveURL(/\/admin\/events\/outbox\/auth$/);
+  await expect(page).toHaveURL(/#\/events\/outbox\/auth$/);
 
-  await page.goto("/admin/events/outbox/issue?filter=status%3Aequals%3AFAILED");
+  await page.goto(adminUrl("/events/outbox/issue?filter=status%3Aequals%3AFAILED"));
   await expect(page.locator(".admin-table tbody tr")).toHaveCount(2);
   await page.getByRole("navigation", { name: "Outbox service" }).getByRole("link", { name: "auth" }).click();
 
-  await expect(page).toHaveURL(/\/admin\/events\/outbox\/auth\?filter=status%3Aequals%3AFAILED/);
+  await expect(page).toHaveURL(/#\/events\/outbox\/auth\?filter=status%3Aequals%3AFAILED/);
   await expect(page.getByRole("button", { name: "Remove filter Status is FAILED" })).toBeVisible();
   await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
 });
@@ -135,11 +130,11 @@ test("keeps the filter when the service changes, and resets the page", async ({ 
 test("opens an event from the journal and comes back to the same query", async ({ page }) => {
   await openEvents(page);
 
-  await page.goto("/admin/events/outbox/auth?filter=status%3Aequals%3AFAILED");
+  await page.goto(adminUrl("/events/outbox/auth?filter=status%3Aequals%3AFAILED"));
   await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
   await page.getByRole("link", { name: /^Open row / }).first().click();
 
-  await expect(page).toHaveURL(/\/admin\/events\/outbox\/auth\/[0-9a-f-]{36}\?filter=/);
+  await expect(page).toHaveURL(/#\/events\/outbox\/auth\/[0-9a-f-]{36}\?filter=/);
   await expect(page.locator(".admin-table")).toHaveCount(0);
   // The payload is a JSON column, so a document that parses is laid out to be
   // read rather than printed on one line.
@@ -163,13 +158,13 @@ test("an event opened from the summary returns to the summary", async ({ page })
 
   await page.getByRole("link", { name: /^Open event / }).first().click();
 
-  await expect(page).toHaveURL(/\/admin\/events\/outbox\/[a-z]+\/[0-9a-f-]{36}\?from=problems$/);
+  await expect(page).toHaveURL(/#\/events\/outbox\/[a-z]+\/[0-9a-f-]{36}\?from=problems$/);
   await page.reload();
 
   const back = page.getByRole("link", { name: "Back to Problems" });
   await expect(back).toBeVisible();
   await back.click();
-  await expect(page).toHaveURL(/\/admin\/events$/);
+  await expect(page).toHaveURL(/#\/events$/);
   await expect(page.getByRole("table", { name: "Problem counts by service" })).toBeVisible();
 });
 
@@ -308,7 +303,7 @@ test("says which event was retried, so a second identical-looking retry is annou
  * PR #195 (TAS-200) the summary says so per row — `retryable: false` — so the
  * section draws no Retry button for it instead of a button and a refusal. The
  * mock seeds one row in that gap on purpose. The refusal itself, for an event
- * that changed between the read and the press, is pinned in AdminScreen.test.
+ * that changed between the read and the press, is pinned in LegacyAdminScreen.test.
  */
 test("draws no Retry button on a stuck row the server says it would not retry yet", async ({ page }) => {
   await openEvents(page);

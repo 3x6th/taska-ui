@@ -27,7 +27,7 @@
  * API layer reads it as no status at all (`toUserStatus` in RestTaskaApi). A
  * value the contract does not list can still arrive from a backend newer than
  * this build, so every reader prints an unrecognised status verbatim rather
- * than trusting the type (`userStatusLabel` in src/screens/admin/users.ts). A
+ * than trusting the type (`userStatusLabel` in src/admin/users.ts). A
  * status the gateway's mapper does not know at all no longer arrives as
  * anything: `AuthMapper.toGatewayUserStatus` throws a plain `DomainException`,
  * which `GatewayErrorHandler` turns into a 500 on every authenticated request
@@ -1917,7 +1917,7 @@ export interface AdminCatalog {
  *
  * The gateway also decides which operator a column may take from that column's
  * type and answers 400 for the rest, which is why the catalog's `type` is not
- * decoration — see `src/screens/admin/columns.ts`.
+ * decoration — see `src/admin/columns.ts`.
  */
 export type AdminFilterOperator = "equals" | "contains" | "from" | "to";
 
@@ -2015,7 +2015,7 @@ export interface AuditEntriesQuery {
  * `id` is the row's primary key (`format: uuid`, backend PR #197) and what the
  * section keys a row by. It is still `string | null` for the reason above, and
  * a row without one falls back to being named by what it says
- * (`auditEntryKeys` in src/screens/admin/audit.ts).
+ * (`auditEntryKeys` in src/admin/audit.ts).
  *
  * `oldValue` and `newValue` are JSON documents **as text**, with sensitive
  * values already masked by the server (`"***"`). They are carried exactly as

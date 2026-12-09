@@ -1105,7 +1105,17 @@ export interface RestTaskaApiOptions {
   ownershipWaitMs?: number;
   /** Where `storage` events arrive (default `window`; `null` for none). */
   events?: Pick<EventTarget, "addEventListener" | "removeEventListener"> | null;
+  /**
+   * Today's build's `localStorage` keys for its token pair (default
+   * `taska.accessToken` / `taska.refreshToken`). Taska Admin (TAS-526) keeps
+   * its own pair under its own keys, because the companies build deletes the
+   * legacy pair at sign-in (B8) and the two apps share an origin.
+   */
+  tokenKeys?: { access: string; refresh: string };
 }
+
+/** `RestTaskaApiOptions.tokenKeys`' default: the product's pair, as it always was. */
+const LEGACY_TOKEN_KEYS = { access: "taska.accessToken", refresh: "taska.refreshToken" } as const;
 
 /**
  * Today's build's session routes. The companies build never sends one (B8):
@@ -1184,6 +1194,7 @@ export class RestTaskaApi implements TaskaApi {
   private readonly sessionExpired = new SessionExpiredSignal();
 
   private readonly baseUrl: string;
+  private readonly tokenKeys: { access: string; refresh: string };
   /**
    * The companies build's session layer (TAS-500), or `null` in today's build,
    * where nothing below takes a branch on it and every request is the one it
@@ -1203,8 +1214,9 @@ export class RestTaskaApi implements TaskaApi {
           events: options.events === undefined ? window : options.events,
         })
       : null;
-    this.accessToken = this.web ? null : window.localStorage.getItem("taska.accessToken");
-    this.refreshTokenValue = this.web ? null : window.localStorage.getItem("taska.refreshToken");
+    this.tokenKeys = options.tokenKeys ?? LEGACY_TOKEN_KEYS;
+    this.accessToken = this.web ? null : window.localStorage.getItem(this.tokenKeys.access);
+    this.refreshTokenValue = this.web ? null : window.localStorage.getItem(this.tokenKeys.refresh);
   }
 
   async login(input: LoginInput): Promise<AuthTokens> {
@@ -4002,15 +4014,15 @@ export class RestTaskaApi implements TaskaApi {
   private setTokens(tokens: AuthTokens) {
     this.accessToken = tokens.accessToken;
     this.refreshTokenValue = tokens.refreshToken;
-    window.localStorage.setItem("taska.accessToken", tokens.accessToken);
-    window.localStorage.setItem("taska.refreshToken", tokens.refreshToken);
+    window.localStorage.setItem(this.tokenKeys.access, tokens.accessToken);
+    window.localStorage.setItem(this.tokenKeys.refresh, tokens.refreshToken);
   }
 
   private clearTokens() {
     this.accessToken = null;
     this.refreshTokenValue = null;
-    window.localStorage.removeItem("taska.accessToken");
-    window.localStorage.removeItem("taska.refreshToken");
+    window.localStorage.removeItem(this.tokenKeys.access);
+    window.localStorage.removeItem(this.tokenKeys.refresh);
   }
 
   /**
@@ -5700,7 +5712,7 @@ function refuseAvatar(input: CreateAvatarUploadUrlInput): void {
  * `GrpcRequestValidators.requireNonBlank` alone.
  *
  * It costs nothing. The field carries `maxLength={ADMIN_WRITE_REASON_MAX_LENGTH}`
- * (src/screens/admin/AdminUserActionModal.tsx), so the UI cannot produce an
+ * (src/admin/AdminUserActionModal.tsx), so the UI cannot produce an
  * over-long reason; the guard is for a caller that bypasses the field, and both
  * implementations owe that caller the same answer. Before this, a 600-character
  * reason threw `INVALID_ARGUMENT` against the mock and went out on the wire

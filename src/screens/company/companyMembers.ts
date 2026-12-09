@@ -5,7 +5,7 @@ import {
   type Membership,
 } from "../../api/tenantMembers";
 import { DELETED_USER, DELETED_USER_IN_SENTENCE } from "../../lib/deletedUser";
-import { shortKey } from "../admin/columns";
+import { shortKey } from "../../lib/shortKey";
 
 /*
  * Company › Members (TAS-502, DESIGN.md §4.38) as pure functions: who the
