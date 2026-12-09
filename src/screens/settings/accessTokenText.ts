@@ -2,7 +2,7 @@ import { activeTokenLimitOf, isActiveTokenLimit, isRateLimited, isSessionRequire
 import { apiErrorFacts } from "../../api/errors";
 import type { AccessToken } from "../../domain/types";
 import { formatDayWithYearIfOther } from "../../lib/format";
-import { retryAfterSeconds } from "../admin/users";
+import { retryAfterSeconds } from "../../lib/retryAfter";
 
 /**
  * The words of Settings → Access tokens (TAS-412) that depend on a value: a

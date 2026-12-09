@@ -12,7 +12,7 @@ import {
 import type { OAuthProvider } from "../domain/types";
 import { DEFAULT_SIGNED_IN_ROUTE } from "../components/RequireSession";
 import type { OAuthCallbackError } from "../lib/oauthCallback";
-import { retryAfterSeconds } from "./admin/users";
+import { retryAfterSeconds } from "../lib/retryAfter";
 
 /**
  * The words of sign-up and provider sign-in (TAS-426, DESIGN.md §4.31) that

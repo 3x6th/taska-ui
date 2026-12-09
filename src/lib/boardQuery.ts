@@ -5,6 +5,7 @@ import type { BoardColumnPageParams, BoardParams } from "../api/TaskaApi";
 import type { Board } from "../domain/types";
 import { withColumnTails, type ColumnCursor } from "./boardCards";
 import type { BoardDoneWindow } from "./readerPrefs";
+import { PROJECT_STATS_KEY } from "./projectStatsKey";
 
 /**
  * The board's four filters as they go to the server (TAS-392, DESIGN.md §5.4):
@@ -175,12 +176,7 @@ export function boardColumnPageParams(
   return { ...cursor, ...filterParams(filters, doneSince), pageSize };
 }
 
-/**
- * The cache key of `GET /project-stats` (TAS-202): the counts and faces of every
- * project card on `/projects`, one entry for the whole grid. A member write
- * invalidates it, a create invalidates it, an archive filters its entry out.
- */
-export const PROJECT_STATS_KEY = ["project-stats"] as const;
+export { PROJECT_STATS_KEY };
 
 /** The project cards' one read. */
 export function projectStatsQueryOptions() {

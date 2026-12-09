@@ -5,7 +5,7 @@ import { ErrorNote } from "../components/ErrorNote";
 import { ProviderChoices } from "../components/ProviderChoices";
 import type { LoginRedirectState } from "../components/RequireSession";
 import type { OAuthProvider } from "../domain/types";
-import { retryAfterSeconds } from "./admin/users";
+import { retryAfterSeconds } from "../lib/retryAfter";
 import { NAME_HINT, SIGNUP_CLOSED_TEXT, formatCountdown, tooManyAttemptsText } from "./authText";
 import type { SignupState } from "./useSignup";
 

@@ -7,7 +7,7 @@ import type { RetryableOutboxService } from "../../api/TaskaApi";
 import type { OutboxRetryResult, ProblematicOutboxEvent } from "../../domain/types";
 import { AdminError } from "./AdminError";
 import { AdminOutboxRetryModal, type OutboxRetryArrival } from "./AdminOutboxRetryModal";
-import { shortKey } from "./columns";
+import { shortKey } from "../../lib/shortKey";
 import { canRetryOutboxEvent, eventAge, outboxCategory, OUTBOX_PROBLEMS_KEY } from "./events";
 import { BACK_TO_PROBLEMS } from "./eventsUrlState";
 

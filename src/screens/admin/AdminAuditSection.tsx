@@ -22,7 +22,7 @@ import {
   writeAuditViewState,
   type AuditViewState,
 } from "./audit";
-import { shortKey } from "./columns";
+import { shortKey } from "../../lib/shortKey";
 import { namedFilterKey } from "./namedFilters";
 import { jiraUrl } from "./sections";
 

@@ -10,7 +10,7 @@ import { ErrorNote } from "../../components/ErrorNote";
 import { useCompanyName } from "../../hooks/useCompanies";
 import { useCompanyAddress } from "../../lib/companyAddress";
 import { refetchFailedOnFocus } from "../../lib/queryClient";
-import { shortKey } from "../admin/columns";
+import { shortKey } from "../../lib/shortKey";
 import {
   activityKey,
   activityParams,

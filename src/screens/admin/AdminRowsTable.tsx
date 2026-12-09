@@ -4,7 +4,8 @@ import { Link, useNavigate } from "react-router-dom";
 import type { AdminRow, AdminRows, AdminSortOrder, AdminTable } from "../../domain/types";
 import { useCopied } from "../../hooks/useCopied";
 import { AdminPager } from "./AdminPager";
-import { formatCell, isAlignedType, isWithheld, shortKey } from "./columns";
+import { shortKey } from "../../lib/shortKey";
+import { formatCell, isAlignedType, isWithheld } from "./columns";
 
 interface AdminRowsTableProps {
   rows: AdminRows;

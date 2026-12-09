@@ -1,4 +1,5 @@
 import { apiErrorFacts, isConflict, isMissingOrForbidden } from "../../api/errors";
+import { retryAfterSeconds } from "../../lib/retryAfter";
 import type { AdminRow, GlobalRole, InvitationResult, UserStatus } from "../../domain/types";
 
 /**
@@ -336,21 +337,6 @@ export function inviteFailure(error: unknown): InviteFailure {
   if (status !== null && status >= 500) return "server";
   if ((status !== null && status >= 400 && status < 500) || code === "INVALID_ARGUMENT") return "rejected";
   return "unreachable";
-}
-
-/**
- * The wait a 429 states, from `details.retryAfterSeconds` — a **string** on the
- * wire. The gateway sets `Retry-After` from the same value, and CORS exposes it
- * (`X-Request-Id, ETag, Retry-After`, probed from https://taska.ozero.dev on
- * 2026-10-27), but `ApiError` carries no response header beside the request
- * id, so the details are what this reads. A whole positive number, or `null`.
- * Shared by the invitation, access-token and sign-up refusals (TAS-426).
- */
-export function retryAfterSeconds(error: unknown): number | null {
-  const { details } = apiErrorFacts(error);
-  const raw = details && Object.hasOwn(details, "retryAfterSeconds") ? details.retryAfterSeconds : null;
-  if (raw === null || !/^[1-9][0-9]*$/.test(raw)) return null;
-  return Number(raw);
 }
 
 /** The 429's sentence (§5.8). No countdown: the number is the server's, at the moment it answered. */
