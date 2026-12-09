@@ -5690,3 +5690,12 @@ From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `8b1b198`):
   half of the «companies mock still refuses createProject and attachment quotas as Problem 422» line in «Left by TAS-556»
   is stale.
 - **The 403 on another company's narrow revoke carries no `details.code`** (part of NEW-1's fallback).
+
+From art-director's re-verdict (APPROVE WITH NOTES on `ed9d83b`; B1 and note 1 closed):
+
+- **The work-log Save release rests on TanStack Query's cache events** (`manual` on a write's own update, a cancelled read
+  rolled back through `setState`): a TanStack Query upgrade must keep «brings the refused version itself» and «another
+  write's own cache update is not the read» in `IssueWorklogSection.test.tsx` green — do not relax them.
+- **The mock cannot show two S9 work-log states**: the conflict sentence has no request id there, and there is no
+  work-log author-403 hook (add it with the comment 403 / 404 hooks above), so the focus-to-heading path is checked in jsdom
+  only.
