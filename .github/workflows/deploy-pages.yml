@@ -46,6 +46,15 @@ jobs:
           # Unset until mcp-server (TAS-403) has a public address; Settings →
           # Access tokens then says the MCP server is not available yet.
           VITE_TASKA_MCP_URL: ${{ vars.VITE_TASKA_MCP_URL }}
+          # The companies build (TAS-537). Unset, or anything but "true": today's
+          # build. Set it to "true" in the same window as the stand's switch to
+          # native companies (TAS-561), then re-run this workflow — before the
+          # switch that build cannot sign in (POST /auth/web-sessions is a 404).
+          VITE_TASKA_TENANTS: ${{ vars.VITE_TASKA_TENANTS }}
+          # oauth-server's origin for the companies build's «Choose a company»
+          # step for an app (TAS-544). Unset: that step and Settings → Connected
+          # apps say this version can't connect apps to a company yet.
+          VITE_TASKA_OAUTH_ORIGIN: ${{ vars.VITE_TASKA_OAUTH_ORIGIN }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
