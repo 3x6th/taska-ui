@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { adminUrl } from "./adminApp";
 
 // The members dialog (TAS-158): find a person, add them, change a role, remove.
 // People are found through the directory (`GET /users`, backend #204) since
@@ -131,11 +132,15 @@ test("a search that finds nobody tells a global admin where to invite them, and 
   const asAdmin = await openMembers(page, "mark@example.com", "Mobile");
   await search(asAdmin).fill("zoe");
   await expect(asAdmin.getByText("No one matches “zoe”.")).toBeVisible();
-  const way = asAdmin.getByRole("link", { name: "Administration › Users" });
+  // Taska Admin's Users, the console's own app since TAS-526: a page load into
+  // another app, which asks for its own sign-in.
+  const way = asAdmin.getByRole("link", { name: "Taska Admin › Users" });
   await expect(way).toBeVisible();
+  await expect(way).toHaveAttribute("href", adminUrl("/users"));
 
   await way.click();
-  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(page).toHaveURL(adminUrl("/users"));
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
 });
 
 test("a project admin who is not a global admin is told a global admin can invite", async ({ page }) => {

@@ -83,7 +83,7 @@ test("Nina, in no company, is told so; Mark, the administrator, meets the emaile
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
-test("the companies build offers no provider buttons and no Administration", async ({ page }) => {
+test("the companies build offers no provider buttons", async ({ page }) => {
   await page.goto(`${B2B}/login`);
   await page.evaluate(() =>
     window.localStorage.setItem("taska.mockAuthMethods", JSON.stringify({ signupEnabled: false, providers: ["GOOGLE", "GITHUB"] })),
@@ -92,8 +92,8 @@ test("the companies build offers no provider buttons and no Administration", asy
   await expect(page.getByLabel("Email")).toBeVisible();
   await expect(page.getByRole("link", { name: /Google|GitHub/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Google|GitHub/ })).toHaveCount(0);
-  await page.goto(`${B2B}/admin`);
-  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  // `/admin` is no page of this build: it forwards to Taska Admin (TAS-526),
+  // which e2e/admin-forward.spec.ts follows from here.
 });
 
 test("the switcher is in the shared bar at 768 and wider only, never in the board's; Switch company is in the menu everywhere", async ({

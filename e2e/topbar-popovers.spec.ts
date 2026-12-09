@@ -86,17 +86,16 @@ test.describe("the top bar's panels stay reachable at narrow and short viewports
   // nothing on the screen. §4.13 asks for the doubled padding "своего бара",
   // and this is what says which bar that is.
   //
-  // Both routes that use the shared bar, because `/admin` is the one with a
-  // second layout under the header and the one a reader reaches only as a
-  // GLOBAL_ADMIN. No webfont poll here, unlike the board case below: the width
-  // floor that a font can move only binds under 314 on this bar, far below
-  // anything measured.
-  test("on the shared bar: the notifications panel, on /projects and in /admin", async ({ page }, testInfo) => {
+  // Two routes that use the shared bar, because `/settings` is the one with a
+  // second layout under the header — an area's rail (§5.9) — since the console,
+  // which had the same, left for Taska Admin (TAS-526). No webfont poll here,
+  // unlike the board case below: the width floor that a font can move only
+  // binds under 314 on this bar, far below anything measured.
+  test("on the shared bar: the notifications panel, on /projects and in /settings", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "laptop", "runs once; sets its own viewport widths regardless of project");
 
-    // Mark rather than Anna: `/admin` is behind `globalRole = GLOBAL_ADMIN`,
-    // and he sees the same seeded inbox — `listNotifications` is the current
-    // user's and the mock seeds one for whoever is signed in.
+    // Any account sees the same seeded inbox — `listNotifications` is the
+    // current user's and the mock seeds one for whoever is signed in.
     await signIn(page, "mark@example.com");
 
     // The panel is a full 312 at 1440 and its header cannot wrap there, so the
@@ -110,7 +109,7 @@ test.describe("the top bar's panels stay reachable at narrow and short viewports
 
       for (const [route, settled] of [
         ["/projects", page.getByRole("heading", { level: 1, name: "Projects" })],
-        ["/admin/data", page.getByRole("heading", { level: 1, name: "Data" })],
+        ["/settings/profile", page.getByRole("heading", { level: 1, name: /My profile$/ })],
       ] as const) {
         await page.goto(route);
         await expect(settled).toBeVisible();
