@@ -143,6 +143,40 @@ describe("today's build is untouched", () => {
   });
 });
 
+describe("Taska Admin's own token pair (TAS-526)", () => {
+  it("reads, writes and clears only the keys it is given, and leaves the product's pair alone", async () => {
+    const { sent } = blueprintGateway((request) =>
+      request.url.endsWith("/auth/login") ? json(200, { accessToken: "a2", refreshToken: "r2", expiresIn: 3600 }) : undefined,
+    );
+    window.localStorage.setItem("taska.accessToken", "product-access");
+    window.localStorage.setItem("taska.refreshToken", "product-refresh");
+    window.localStorage.setItem("taska.admin.accessToken", "admin-access");
+    window.localStorage.setItem("taska.admin.refreshToken", "admin-refresh");
+    const keys = { access: "taska.admin.accessToken", refresh: "taska.admin.refreshToken" };
+
+    const restored = new RestTaskaApi("/api/v1", { tenancy: false, tokenKeys: keys });
+    expect(restored.hasSession()).toBe(true);
+    await restored.listProjects();
+    expect(sent[0]?.headers.Authorization).toBe("Bearer admin-access");
+
+    await restored.login({ email: "mark@example.com", password: "x" });
+    expect(window.localStorage.getItem("taska.admin.accessToken")).toBe("a2");
+    expect(window.localStorage.getItem("taska.admin.refreshToken")).toBe("r2");
+
+    await restored.logout();
+    expect(window.localStorage.getItem("taska.admin.accessToken")).toBeNull();
+    expect(window.localStorage.getItem("taska.admin.refreshToken")).toBeNull();
+    expect(window.localStorage.getItem("taska.accessToken")).toBe("product-access");
+    expect(window.localStorage.getItem("taska.refreshToken")).toBe("product-refresh");
+  });
+
+  it("keeps the product's pair by default", () => {
+    window.localStorage.setItem("taska.accessToken", "product-access");
+    expect(new RestTaskaApi("/api/v1").hasSession()).toBe(true);
+    expect(new RestTaskaApi("/api/v1", { tokenKeys: { access: "taska.admin.accessToken", refresh: "taska.admin.refreshToken" } }).hasSession()).toBe(false);
+  });
+});
+
 describe("the Problem envelope (B6)", () => {
   it("message ?? title, the request id from the header then the body then the nested error, reasons and violations", async () => {
     const answers = [
