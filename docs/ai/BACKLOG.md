@@ -5653,8 +5653,9 @@ From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `b941910`):
 From release-reviewer's verdict (APPROVE WITH NON-BLOCKING NOTES on `b941910`):
 
 - ~~**A product file can still reach `src/admin` through a dynamic `import()`**~~ — done in TAS-526's second PR:
-  `importBoundary.test.ts` walks `src/main.tsx` too, dynamic `import()` included, and a mutation proved it catches what
-  ESLint does not.
+  `importBoundary.test.ts` walks `src/main.tsx` too — dynamic `import()` with quotes, backticks or a leading comment,
+  root-relative `/src/…` and `import.meta.glob` — each proved by a mutation (release-reviewer L1). Still not followed: a
+  template with a variable, ``import(`../admin/${name}`)``, which Vite's dynamic-import-vars turns into a glob.
 
 From art-director's re-verdict (APPROVE WITH NON-BLOCKING NOTES on `af094fe`):
 
