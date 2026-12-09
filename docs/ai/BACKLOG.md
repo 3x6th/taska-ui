@@ -5625,10 +5625,68 @@ From release-reviewer's verdict (REQUEST CHANGES on H1/H1a, fixed in this story;
 - **The lost-resend note opens «The server could not be reached…»** but now also shows, with an id, after a 408 or 5xx
   when the gateway did answer (release-reviewer re-verdict L1). A neutral lead — «Taska couldn’t confirm a new code was
   sent…» — is art-director's call.
-- **A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
-  have landed; read it like the resend now does — «may or may not», the same key.
+- ~~**A 5xx on the email-change confirm says «Your email was not changed.»** (N5, predates TAS-559, TAS-527): the confirm may
+  have landed; read it like the resend now does — «may or may not», the same key.~~ Closed in TAS-562: a confirm with no answer, a 408 or any 5xx says «may or may not», the same key
+  (DESIGN §4.56 S4).
 
 From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy nit fixed in this story):
 
 - **The `.58` opacity of an unavailable button fades its focus ring to about 2.6:1 on the light page** (§4.1's shared rule;
   «Send a new code» while waiting and §4.31's Resend link alike). Keep the ring at full strength on `aria-disabled`.
+
+### Left by TAS-562 (catch-up to backend develop `55021b13`, 2026-12-09)
+
+Backend asks NEW-1…NEW-5 are [TAS-563](https://jira.ozero.dev/browse/TAS-563); BA2 (comment 16117 on TAS-536) and A158
+(TAS-482) stay open. Nothing here bites while the stand is classic.
+
+From api-contract-guard's pre-build pass (beyond its cap):
+
+- **Sentences for `REQUIRED` and `FORMAT` per field** beyond the §4.56 S2 table; the company forms still print the
+  gateway's English words (see N2 in «Left by TAS-559»).
+- **The mock's cancel-creation refuses a PAID `AUTO_CLOSED` company** (`MockTenantServer.ts` ~4294); the server accepts it
+  (`TenantCreationLifecycle.java:163-174`). The §4.37 card of a PAID `AUTO_CLOSED` company has no Cancel creation —
+  unreachable in the free-only MVP.
+- **B3's optional re-authentication deadline** on `/users/me` was never built by the backend; not re-asked.
+- ~~**The R6 order hides blockers when the policy is not ready.**~~ Decided by art-director (NB3): the order stays.
+
+From frontend-builder's build report:
+
+- **The companies mock's password change** answers a wrong current password with «The current password is not
+  correct.»; check its violation against develop `55021b13` (`MISMATCH`, «The value does not match»).
+- **The classic mock returns `version` on work-log entries and comments**, which the classic stand does not send — a
+  mock/stand parity gap, harmless while classic ignores `If-Match`.
+- **`REAUTH_REQUIRED` arriving partway through an email change** is not modelled in the companies mock; unit fakes only.
+- **After a comment's 403 `RESOURCE_AUTHOR_REQUIRED`** the client keeps «not the author» in memory (`notAuthorOf`) until
+  the panel remounts.
+
+From release-reviewer's verdict (APPROVE WITH NOTES on `8b1b198`):
+
+- **The work-log update intent's signature includes the version**, and no test pins it (the one surviving mutation).
+- **Comment 403 / 404 states are unit-tested only**: `refuseNext` does not cover comment writes and the mock UI offers Edit
+  and Delete only on one's own comments. A mock trigger like «[entry changed meanwhile]» would let e2e reach them.
+- **Classic work-log writes after a stand deploy past `55021b13`**: if classic rows then carry `version`, the classic build
+  sends `If-Match` on PUT and DELETE, which classic ignores (unmeasured; CORS for `If-Match` is exercised by comments).
+  Probe after the next deploy.
+
+From art-director's post-build verdict (REQUEST CHANGES on B1, fixed in this story; non-blocking):
+
+- **The S11(b) row links («switch to {Company}», «open {Company}») are 62–82×15 at 390**, below §1's floor; recorded in
+  DESIGN §7 beside TAS-467's «create an access token», fixed with the same downward `::before` zone, no `nowrap`.
+- **`.is-waiting` paints the exhausted state too**: rename to an unavailable-style class when the resend is next touched.
+- **No mock hooks for comment 403 / 404 or for the S5 Send-code `ACCOUNT_DELETING`**: those states are unit-only.
+- **A PROVISIONING company in R9's «only active admin» group** still links to Company › Members, where nothing can be done
+  until it is set up.
+- **At 390 the work-log conflict note can sit several rows above the reopened editor** (taste).
+
+From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `8b1b198`):
+
+- **An unopenable company's connection row says «It can be disconnected only from inside its company, which you can’t
+  open.»** — true of the narrow revoke, but the server also lets any session of the owner end the app in every company,
+  consent included, by omitting `tenantId`. Whether that row should offer the app-wide ending is art-director's call;
+  NEW-1 in TAS-563 asks for the narrow revoke from any session.
+- **The companies mock** never returns the Problem's top-level `quota` object (the client does not read it); tombstones
+  every session on the 202, so «another live session → 409 `ACCOUNT_DELETING`» cannot happen there; checks the key receipt
+  before the author (the server checks the author first). At `55021b13` `upload-url` `QUOTA_EXCEEDED` is a Problem, so
+  half of the «companies mock still refuses createProject and attachment quotas as Problem 422» line in «Left by TAS-556»
+  is stale.
+- **The 403 on another company's narrow revoke carries no `details.code`** (part of NEW-1's fallback).

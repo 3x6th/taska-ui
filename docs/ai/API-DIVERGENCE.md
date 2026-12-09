@@ -2211,7 +2211,8 @@ Everything below is the entry as it stood, in the past tense.
     `Retry-After` and `details.retryAfterSeconds`; after three resends it is 429 with `details.reason RESEND_LIMIT` and
     no `Retry-After` (`EmailChangeStore.java:615-627`); every 201 carries `resendsRemaining` (0–3). The UI draws
     waiting, waiting after an early 429, ready, exhausted and empty (§4.56 S1); a 201 with `resendsRemaining: 0` is
-    exhausted once its wait ends; there is no 60 s fallback. The count itself is not shown.
+    exhausted at once, its wait not counted; a 429 with `RESEND_LIMIT` never falls back to 60 s — only an early 429
+    that names no wait does (`accountText.ts` `DEFAULT_WAIT_S`). The count itself is not shown.
   - **B2 — violation reasons, the UI's own words:** a violation now carries `REQUIRED`, `FORMAT`, `MISMATCH` or
     `REAUTH_REQUIRED` with the gateway's English message (`GatewayErrorHandler.java:131-140`). The account forms keep
     their own sentences keyed on field and code (§4.56 S2); an unknown pair takes the form's general sentence and the
@@ -2309,8 +2310,11 @@ Everything below is the entry as it stood, in the past tense.
   (`IssueSubresourceScope.java:25-27`, 400 `IDEMPOTENCY_KEY_REQUIRED`), ignored by classic; one key per intent, the 401
   re-send keeps it. Comment edit and delete carry `If-Match: "<version>"` when the read version is ≥ 1. **At develop
   `55021b13` (TAS-558, TAS-562):** the work log does too — each row has `version` when it is above 0
-  (`IssueWorklogMapper.java:39-41`), and the client sends the header only for an integer ≥ 1, so classic rows with no
-  version send none. A mismatch is 409 `ABORTED` with `details.code VERSION_CONFLICT`, a reused key with another body
+  (`IssueWorklogMapper.java:39-41`), and the client sends the header only for an integer ≥ 1, so rows with no version
+  send none. Classic's `Worklog` has a version too (`Worklog.java:93-118`): once the stand runs develop past `55021b13`
+  its rows carry `version` and the classic build sends `If-Match`, which classic never compares
+  (`WorklogServiceImpl`) and CORS allows (`application.yml:78`). Classic probe after that deploy: a work-log edit with a
+  stale `If-Match` → 200. A mismatch is 409 `ABORTED` with `details.code VERSION_CONFLICT`, a reused key with another body
   409 `ALREADY_EXISTS` with `details.code IDEMPOTENCY_KEY_REUSED`, a duplicate link 409 with `ISSUE_LINK_EXISTS` (BA1,
   BA3 closed). The work-log page carries `maxFutureDays` and the refusal `INVALID_WORK_DATE` is named (BA5 closed); the
   client keeps its stricter no-future-dates rule and shows the server's refusal in the date field (DESIGN §4.54,
@@ -3711,7 +3715,7 @@ Everything below is the entry as it stood, in the past tense.
 
 > **At develop `51aeb232` (TAS-556): K3, K5, K6 closed.** Connected-app rows are one per (app, company) with `tenantId`; `DELETE /users/me/connected-apps/{appId}?tenantId=` revokes in that company, without it in every company — the client sends the row's `tenantId`. Left: no way to revoke only a company-less row (BA6).
 
-> **At develop `55021b13` (TAS-562): BA6 closed.** `DELETE /users/me/connected-apps/{appId}/without-tenant` ends only the app's company-less row (`revokeConnectedAppWithoutTenant`; a company-less row always uses it). New: a company row can be revoked only from that company's session (`openapi.yml:612`, `RpcMessageClaims.java:187-189`) — from `/account` or another company it is 403. The UI offers Disconnect only where the server will do it: company-less rows anywhere, company rows only in that company's Settings, none on `/account`, with a line saying where to go (DESIGN §4.56 S11). Ask: any session of the owner ends its own connection (TAS-563, NEW-1). Probe on TAS-537: without-tenant → 204 and only the company-less row leaves; `?tenantId=B` from A's session → 403, from the account session → 403, from B's session → 204; on classic, no token, after a deploy past `55021b13`, without-tenant → 401 not 404.
+> **At develop `55021b13` (TAS-562): BA6 closed.** `DELETE /users/me/connected-apps/{appId}/without-tenant` ends only the app's company-less row (`revokeConnectedAppWithoutTenant`; a company-less row always uses it). New: the narrow revoke of a company row (`?tenantId=`) is accepted only from that company's session (`openapi.yml:612`, `RpcMessageClaims.java:187-189`) — from `/account` or another company it is 403 (no `details.code`) — while the same sessions may still end the app in every company, consent included, by omitting `tenantId` (`ConnectedAppsGrpcService.java:80-111`; api-contract-guard post-build note 2). The UI does not offer that app-wide ending on a company row (BACKLOG «Left by TAS-562»). The UI offers Disconnect only where the server will do it: company-less rows anywhere, company rows only in that company's Settings, none on `/account`, with a line saying where to go (DESIGN §4.56 S11). Ask: the narrow revoke accepted from any web session of the owner, or a distinguishable 403 code (TAS-563, NEW-1, corrected 2026-12-09). Probe on TAS-537: without-tenant → 204 and only the company-less row leaves; `?tenantId=B` from A's session → 403, from the account session → 403, from B's session → 204; on classic, no token, after a deploy past `55021b13`, without-tenant → 401 not 404.
 
 - **Endpoints, at the pass's pin develop `a0499412`** (`docs/contract/b2b/b2b-openapi.yaml` — the operation and its
   schemas are identical at develop `758f8fc6` and `a0499412`; TAS-537 re-pins the copy to `a0499412`; not in that
