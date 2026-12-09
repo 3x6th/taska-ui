@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { apiErrorFacts } from "../api/errors";
-import { AuthShell } from "../components/AuthShell";
+import { AuthShell, type AuthShellEntrance } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
 import type { Theme } from "../hooks/useTheme";
 
@@ -9,12 +9,19 @@ interface CardProps {
   toggleTheme: () => void;
   onSignOut: () => void;
   signingOut: boolean;
+  /**
+   * `tk-pop` after the hidden «Loading» status; none when the card replaces a
+   * card — the sign-in card, or the other of these two — which it continues
+   * rather than enters a second time (§3, DESIGN.md §5.8 R3).
+   */
+  entrance: AuthShellEntrance;
 }
 
 /**
  * The heading takes focus when the card arrives: it replaces the sign-in form,
  * or the hidden «Loading» status, and the control that had focus has gone with
- * them. Not in the tab order.
+ * them. Not in the tab order. Once, on arrival: a card that stays on screen
+ * through «Try again» leaves focus where the reader put it.
  */
 function useArrivalFocus() {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -33,10 +40,18 @@ function useArrivalFocus() {
  * section is drawn behind it and no admin route is asked; the server would
  * refuse them anyway (`/readonly/*` and `/admin/*` are `GLOBAL_ADMIN`-only).
  */
-export function AdminRefusal({ email, theme, toggleTheme, onSignOut, signingOut, productUrl }: CardProps & { email: string | null; productUrl: string }) {
+export function AdminRefusal({
+  email,
+  theme,
+  toggleTheme,
+  onSignOut,
+  signingOut,
+  entrance,
+  productUrl,
+}: CardProps & { email: string | null; productUrl: string }) {
   const heading = useArrivalFocus();
   return (
-    <AuthShell entrance="app" theme={theme} toggleTheme={toggleTheme}>
+    <AuthShell entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
       <div className="form-stack">
         <h1 className="auth-title" ref={heading} tabIndex={-1}>
           This account can’t open Taska Admin
@@ -45,7 +60,16 @@ export function AdminRefusal({ email, theme, toggleTheme, onSignOut, signingOut,
           Taska Admin is for platform administrators.
           {email ? <> You’re signed in as {email}.</> : null}
         </p>
-        <button aria-disabled={signingOut || undefined} className="primary-button auth-submit" onClick={onSignOut} type="button">
+        {/* `aria-disabled` does not enforce by itself: a second press while
+            the first is out sends nothing, as in the bar. */}
+        <button
+          aria-disabled={signingOut || undefined}
+          className="primary-button auth-submit"
+          onClick={() => {
+            if (!signingOut) onSignOut();
+          }}
+          type="button"
+        >
           {signingOut ? "Signing out" : "Sign out"}
         </button>
         <a className="auth-ghost" href={productUrl}>
@@ -60,20 +84,35 @@ export function AdminRefusal({ email, theme, toggleTheme, onSignOut, signingOut,
  * The profile read failed, so nobody knows whether this account may open the
  * console — and the console is not drawn on a guess. «Try again» asks once
  * more; «Sign out» is the way out of a session that keeps failing.
+ *
+ * The card stays on screen through «Try again» (DESIGN.md §5.8 R3 (c)): the
+ * button says «Checking» and refuses a second press while the read is out,
+ * focus stays on it, and the last failure's words stay under the sentence. A
+ * repeated failure is said by its refusal, remounted per failed attempt
+ * (`attempt`) so `role="alert"` announces it — the way §4.27's preview «Try
+ * again» says its own.
  */
 export function AdminCheckFailed({
   error,
+  attempt,
   retrying,
   onRetry,
   theme,
   toggleTheme,
   onSignOut,
   signingOut,
-}: CardProps & { error: unknown; retrying: boolean; onRetry: () => void }) {
+  entrance,
+}: CardProps & {
+  error: unknown;
+  /** How many reads have failed — the refusal's key, so each failure is a new announcement. */
+  attempt: number;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
   const heading = useArrivalFocus();
   const { message, requestId } = apiErrorFacts(error);
   return (
-    <AuthShell entrance="app" theme={theme} toggleTheme={toggleTheme}>
+    <AuthShell entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
       <div className="form-stack">
         <h1 className="auth-title" ref={heading} tabIndex={-1}>
           Couldn’t check this account
@@ -81,7 +120,9 @@ export function AdminCheckFailed({
         <p className="auth-text">
           Taska Admin couldn’t read who is signed in, so it can’t tell whether this account may open it.
         </p>
-        <ErrorNote requestId={requestId}>{message ?? "The request failed."}</ErrorNote>
+        <ErrorNote key={attempt} live="alert" requestId={requestId}>
+          {message ?? "The request failed."}
+        </ErrorNote>
         <button
           aria-disabled={retrying || undefined}
           className="primary-button auth-submit"
@@ -92,7 +133,14 @@ export function AdminCheckFailed({
         >
           {retrying ? "Checking" : "Try again"}
         </button>
-        <button aria-disabled={signingOut || undefined} className="auth-ghost" onClick={onSignOut} type="button">
+        <button
+          aria-disabled={signingOut || undefined}
+          className="auth-ghost"
+          onClick={() => {
+            if (!signingOut) onSignOut();
+          }}
+          type="button"
+        >
           {signingOut ? "Signing out" : "Sign out"}
         </button>
       </div>

@@ -103,6 +103,63 @@ async function withSession(api: TaskaApi, email: string) {
   await api.login({ email, password: "anything" });
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/**
+ * Whether the gate's empty plane (`main[aria-busy]`) is drawn at any moment
+ * from now on — inserted nodes, so a plane that comes and goes between two
+ * assertions is still seen.
+ */
+function watchForPlane() {
+  const plane = 'main[aria-busy="true"]';
+  let seen = document.querySelector(plane) !== null;
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches(plane) || node.querySelector(plane) !== null)) seen = true;
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    for (const record of observer.takeRecords()) {
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && (node.matches(plane) || node.querySelector(plane) !== null)) seen = true;
+      }
+    }
+    observer.disconnect();
+    return seen;
+  };
+}
+
+/** Holds `logout` until `release`, counting the calls that reach it. */
+function slowLogout(api: TaskaApi) {
+  const out = deferred<void>();
+  const logout = api.logout.bind(api);
+  let calls = 0;
+  api.logout = () => {
+    calls += 1;
+    return out.promise.then(logout);
+  };
+  return { calls: () => calls, release: () => out.resolve() };
+}
+
+const cardWrap = () => document.querySelector(".auth-card-wrap");
+
 beforeEach(() => {
   window.localStorage.clear();
 });
@@ -190,7 +247,55 @@ describe("Taska Admin's gate", () => {
 
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("heading", { level: 1, name: /Users$/ })).toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 1, name: /Users$/ });
+    // The button that had focus went with the card: the console's heading
+    // takes it, as on an arrival from the sign-in card.
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
+  it("keeps «Couldn’t check» on screen through «Try again», focus on the button, and announces a repeat failure", async () => {
+    let attempts = 0;
+    const second = deferred<User>();
+    const { api, calls } = harness(() => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new ApiError("Service unavailable", "UNAVAILABLE", 503, "req-1")) : second.promise;
+    });
+    await withSession(api, "mark@example.com");
+    renderApp(api, "/users");
+
+    const heading = await screen.findByRole("heading", { name: "Couldn’t check this account" });
+    // After the hidden status, the card enters (R3).
+    expect(cardWrap()).toHaveClass("is-app-entrance");
+    const firstAlert = screen.getByRole("alert");
+    expect(firstAlert).toHaveTextContent("Service unavailable");
+    const planeSeen = watchForPlane();
+
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+
+    // In flight: the same card and the same button, still focused, with the
+    // last failure's words and id under the sentence.
+    await waitFor(() => expect(retry).toHaveTextContent("Checking"));
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Couldn’t check this account" })).toBe(heading);
+    expect(screen.getByRole("alert")).toBe(firstAlert);
+    expect(screen.getByText("req-1")).toBeInTheDocument();
+    // A second press while the read is out sends nothing.
+    fireEvent.click(retry);
+    expect(calls.filter((call) => call === "getCurrentUser")).toHaveLength(2);
+
+    second.reject(new ApiError("Still unavailable", "UNAVAILABLE", 503, "req-2"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Still unavailable"));
+    // A new refusal, mounted for this failure, so `role="alert"` says it.
+    expect(screen.getByRole("alert")).not.toBe(firstAlert);
+    expect(screen.getByText("req-2")).toBeInTheDocument();
+    expect(retry).toHaveTextContent("Try again");
+    expect(retry).not.toHaveAttribute("aria-disabled");
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "Couldn’t check this account" })).toBe(heading);
+    expect(planeSeen()).toBe(false);
   });
 
   it("shows only a status while the profile is on its way", async () => {
@@ -202,6 +307,82 @@ describe("Taska Admin's gate", () => {
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("banner")).toBeNull();
     expect(calls.filter((call) => ADMIN_READS.includes(call))).toEqual([]);
+  });
+});
+
+describe("Taska Admin's hand-over from the sign-in card", () => {
+  it("holds «Signing in» until the role is known, then replaces the card with no empty frame and no second entrance", async () => {
+    const answer = deferred<void>();
+    const { api, calls } = harness((mock) => answer.promise.then(() => mock.getCurrentUser()));
+    renderApp(api, "/users");
+    const planeSeen = watchForPlane();
+    await signIn("anna@example.com");
+
+    await waitFor(() => expect(calls).toContain("getCurrentUser"));
+    const button = screen.getByRole("button", { name: "Signing in" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    answer.resolve();
+    expect(await screen.findByRole("heading", { name: "This account can’t open Taska Admin" })).toHaveFocus();
+    expect(cardWrap()).toHaveClass("is-continued");
+    expect(planeSeen()).toBe(false);
+  });
+
+  it("draws a failed profile read after signing in as «Couldn’t check», without an entrance, and asks only once", async () => {
+    const { api, calls } = harness(() => Promise.reject(new ApiError("Service unavailable", "UNAVAILABLE", 503, "req-1")));
+    renderApp(api, "/users");
+    const planeSeen = watchForPlane();
+    await signIn("mark@example.com");
+
+    expect(await screen.findByRole("heading", { name: "Couldn’t check this account" })).toHaveFocus();
+    expect(cardWrap()).toHaveClass("is-continued");
+    expect(screen.getByRole("alert")).toHaveTextContent("Service unavailable");
+    // The sign-in's read is the answer; arriving does not ask again.
+    expect(calls.filter((call) => call === "getCurrentUser")).toHaveLength(1);
+    expect(planeSeen()).toBe(false);
+  });
+
+  it("puts focus on the area's heading on arrival from the sign-in card", async () => {
+    const { api } = harness();
+    renderApp(api, "/users");
+    await signIn("mark@example.com");
+
+    const heading = await screen.findByRole("heading", { level: 1, name: /Users$/ });
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
+  it("puts focus on the area's heading through the redirects from the app's root", async () => {
+    const { api } = harness();
+    renderApp(api, "/");
+    await signIn("mark@example.com");
+
+    await waitFor(() => expect(where()).toMatch(/^\/data\/[^/]+\/[^/]+$/));
+    expect(screen.getByRole("heading", { level: 1, name: /Data$/ })).toHaveFocus();
+  });
+
+  it("leaves focus alone on a load with a stored session", async () => {
+    const { api } = harness();
+    await withSession(api, "mark@example.com");
+    renderApp(api, "/users");
+
+    const heading = await screen.findByRole("heading", { level: 1, name: /Users$/ });
+    expect(heading).not.toHaveFocus();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("focuses once: the not-found's heading on arrival, and nothing on the next move", async () => {
+    const { api } = harness();
+    renderApp(api, "/nowhere");
+    await signIn("mark@example.com");
+
+    const notFound = await screen.findByRole("heading", { name: "Page not found" });
+    await waitFor(() => expect(notFound).toHaveFocus());
+
+    fireEvent.click(screen.getByRole("link", { name: "Go to Data" }));
+    await waitFor(() => expect(where()).toMatch(/^\/data\/[^/]+\/[^/]+$/));
+    // The frame stayed mounted; the arrival was spent on the not-found.
+    expect(screen.getByRole("heading", { level: 1, name: /Data$/ })).not.toHaveFocus();
   });
 });
 
@@ -222,6 +403,58 @@ describe("Taska Admin's session", () => {
     expect(where()).toBe("/");
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
     expect(window.localStorage.getItem(ADMIN_MOCK_SESSION_KEY)).toBeNull();
+  });
+
+  it("keeps «Sign out» in the bar while it is out, and sends one sign-out for two presses", async () => {
+    const { api } = harness();
+    await withSession(api, "mark@example.com");
+    const logout = slowLogout(api);
+    renderApp(api, "/users");
+    await screen.findByRole("heading", { level: 1, name: /Users$/ });
+    const bar = document.querySelector<HTMLElement>(".topbar")!;
+    const button = within(bar).getByRole("button", { name: "Sign out" });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+    // The label does not change in flight: a wider one would slide the bar.
+    expect(button).toHaveTextContent(/^Sign out$/);
+    fireEvent.click(button);
+    expect(logout.calls()).toBe(1);
+
+    logout.release();
+    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+  });
+
+  it("sends one sign-out for two presses on the refusal", async () => {
+    const { api } = harness();
+    await withSession(api, "anna@example.com");
+    const logout = slowLogout(api);
+    renderApp(api, "/data");
+
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(button);
+    expect(logout.calls()).toBe(1);
+
+    logout.release();
+    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+  });
+
+  it("sends one sign-out for two presses on «Couldn’t check»", async () => {
+    const { api } = harness(() => Promise.reject(new ApiError("Service unavailable", "UNAVAILABLE", 503, "req-1")));
+    await withSession(api, "mark@example.com");
+    const logout = slowLogout(api);
+    renderApp(api, "/data");
+
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(button);
+    expect(logout.calls()).toBe(1);
+
+    logout.release();
+    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
   });
 
   it("signs a refused account out from the refusal", async () => {

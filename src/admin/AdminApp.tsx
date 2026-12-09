@@ -1,7 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import type { TaskaApi } from "../api/TaskaApi";
+import type { AuthShellEntrance } from "../components/AuthShell";
+import type { User } from "../domain/types";
 import { useMutation } from "../hooks/useMutation";
 import { useTheme, type Theme } from "../hooks/useTheme";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
@@ -12,29 +14,41 @@ import { AdminNotFound, AdminSections, AdminShell } from "./AdminShell";
 import { AdminSignIn } from "./AdminSignIn";
 
 /**
+ * How this tab holds a session: none, one found in storage at load, or one
+ * opened on the sign-in card here. The last two differ only in how the gate's
+ * first screen arrives (DESIGN.md §5.8, R3).
+ */
+type Session = "none" | "stored" | "opened";
+
+/**
  * Taska Admin (TAS-526): the platform console as an app of its own — its own
  * address, sign-in, session and deploy, the product's sections and visual
  * language, and access for `GLOBAL_ADMIN` only.
  *
  * Three answers before any section is drawn. No session: the sign-in form, in
  * place of the address asked for, which is left as it is so the address comes
- * back after signing in. A session: `GET /users/me`, with nothing on screen but
- * a status for a screen reader while it answers. Then the role — the console
- * for `GLOBAL_ADMIN`, a refusal for anyone else or for a role the server did
- * not state, and «couldn't check» when the read itself failed. The gate hides
- * the console; the server is what protects it.
+ * back after signing in. A session: `GET /users/me` — read by the sign-in
+ * itself, which holds «Signing in» until it settles, or, for a session found
+ * at load, with nothing on screen but a status for a screen reader while it
+ * answers. Then the role — the console for `GLOBAL_ADMIN`, a refusal for
+ * anyone else or for a role the server did not state, and «couldn't check»
+ * when the read itself failed. The gate hides the console; the server is what
+ * protects it.
  *
  * `api` is the app's own (`createAdminApi`); the sections get it through
  * `AdminHostContext`, as the product's legacy `/admin` hands them its own.
+ * `productUrl` is the product's base, where «Taska» in the bar and «Go to
+ * Taska» on the refusal lead (`productBase`, src/admin/basePaths.ts).
  */
 export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?: string }) {
   const { theme, toggleTheme } = useTheme();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   // Synchronous, so a reload with a session never shows the form for a frame.
-  const [signedIn, setSignedIn] = useState(() => api.hasSession());
+  const [session, setSession] = useState<Session>(() => (api.hasSession() ? "stored" : "none"));
   const [expired, setExpired] = useState(false);
   const host = useMemo<AdminHost>(() => ({ api, root: "" }), [api]);
+  const me = useMemo(() => meQueryOptions(api), [api]);
 
   // A session the server rejected and could not refresh: everything read under
   // it goes, and the form says why it is back. The address stays, so signing in
@@ -44,7 +58,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
       api.onSessionExpired(() => {
         queryClient.clear();
         setExpired(true);
-        setSignedIn(false);
+        setSession("none");
       }),
     [api, queryClient],
   );
@@ -54,7 +68,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
     onSuccess: () => {
       queryClient.clear();
       setExpired(false);
-      setSignedIn(false);
+      setSession("none");
       // A deliberate sign-out starts the next session at the first section,
       // not wherever this one stopped.
       void navigate("/", { replace: true });
@@ -67,15 +81,23 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
     signingOut: signOut.isPending,
   };
 
-  if (!signedIn) {
+  if (session === "none") {
     return (
       <AdminSignIn
         api={api}
         expired={expired}
         onSignedIn={() => {
           setExpired(false);
-          setSignedIn(true);
+          setSession("opened");
         }}
+        // Into the gate's own key, so the gate opens on the answer — or on the
+        // failure, which is the gate's to draw (R3 (c)) and not the sign-in's.
+        readRole={() =>
+          queryClient.fetchQuery(me).then(
+            () => undefined,
+            () => undefined,
+          )
+        }
         theme={theme}
         toggleTheme={toggleTheme}
       />
@@ -84,58 +106,100 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
 
   return (
     <AdminHostContext.Provider value={host}>
-      <AdminGate api={api} cardProps={cardProps} productUrl={productUrl} />
+      <AdminGate cardProps={cardProps} me={me} opened={session === "opened"} productUrl={productUrl} />
     </AdminHostContext.Provider>
   );
 }
 
+/**
+ * The signed-in account, read by the sign-in and by the gate alike. Under the
+ * key the Users section reads it by, so its read costs no request.
+ */
+function meQueryOptions(api: TaskaApi) {
+  return queryOptions<User>({ queryKey: ME_QUERY_KEY, queryFn: () => api.getCurrentUser() });
+}
+
+/** What the gate draws, in the order it can come to draw it. */
+type GateScreen = "loading" | "failed" | "refused" | "console";
+
 function AdminGate({
-  api,
+  me,
+  opened,
   cardProps,
   productUrl,
 }: {
-  api: TaskaApi;
+  me: ReturnType<typeof meQueryOptions>;
+  /** The session was opened on the sign-in card, which this gate replaces. */
+  opened: boolean;
   cardProps: { theme: Theme; toggleTheme: () => void; onSignOut: () => void; signingOut: boolean };
   productUrl: string;
 }) {
-  // The same key the Users section reads the signed-in account under, so its
-  // read costs no request.
-  const meQuery = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => api.getCurrentUser() });
+  // Not again on arrival: a read the sign-in made and that failed is the
+  // answer to draw, and «Try again» is how the reader asks for another.
+  const meQuery = useQuery({ ...me, retryOnMount: false });
+  // Only ever goes up: 0 until the first read has failed, through its retry.
+  const failures = meQuery.errorUpdateCount;
+  // The last failure, kept because react-query clears `error` while a query
+  // with no data refetches — the card keeps the server's words and request id
+  // on screen through «Checking» rather than losing them for its length.
+  const [lastError, setLastError] = useState<Error | null>(null);
+  if (meQuery.error && meQuery.error !== lastError) setLastError(meQuery.error);
 
-  if (meQuery.isPending) {
-    // Nothing drawn for the eye — not even the bar, which a refusal would then
-    // replace — and a status for a screen reader, which `aria-busy` on an
-    // empty landmark would not give it.
-    return (
-      <main aria-busy="true" className="page-shell">
-        <p className="visually-hidden" role="status">
-          Loading
-        </p>
-      </main>
-    );
-  }
-
-  // Only when there is no answer at all: a background re-read that fails keeps
-  // the account already known, and the console on screen.
   const user = meQuery.data;
+  const screen: GateScreen =
+    user === undefined ? (failures === 0 ? "loading" : "failed") : user.globalRole === "GLOBAL_ADMIN" ? "console" : "refused";
+
+  // What the screen on display replaced, kept React's way for a previous
+  // value — during render, so a card knows on its first frame whether it
+  // enters. A card that replaces a card — the sign-in card, or one of the
+  // gate's — continues it and does not enter a second time (§3, R3); the
+  // console that replaces one puts focus on its heading, where the card's
+  // controls had it.
+  const [shown, setShown] = useState<{ screen: GateScreen; replaced: GateScreen | "sign-in" | null }>(() => ({
+    screen,
+    replaced: opened ? "sign-in" : null,
+  }));
+  if (shown.screen !== screen) setShown({ screen, replaced: shown.screen });
+  const replaced = shown.screen === screen ? shown.replaced : shown.screen;
+  const afterCard = replaced === "sign-in" || replaced === "failed" || replaced === "refused";
+  const entrance: AuthShellEntrance = afterCard ? "none" : "app";
+
   if (user === undefined) {
+    if (failures === 0) {
+      // The first read of a session found at load, before any failure (R3
+      // (a)): nothing drawn for the eye — not even the bar, which a refusal
+      // would then replace — and a status for a screen reader, which
+      // `aria-busy` on an empty landmark would not give it. Never after a
+      // failure: «Try again» keeps the card on screen (R3 (c)).
+      return (
+        <main aria-busy="true" className="page-shell">
+          <p className="visually-hidden" role="status">
+            Loading
+          </p>
+        </main>
+      );
+    }
     return (
       <AdminCheckFailed
         {...cardProps}
-        error={meQuery.error}
+        attempt={failures}
+        entrance={entrance}
+        error={meQuery.error ?? lastError}
         onRetry={() => void meQuery.refetch()}
         retrying={meQuery.isFetching}
       />
     );
   }
 
+  // A background re-read that fails keeps the account already known, and
+  // whatever is on screen for it.
   if (user.globalRole !== "GLOBAL_ADMIN") {
-    return <AdminRefusal {...cardProps} email={user.email || null} productUrl={productUrl} />;
+    return <AdminRefusal {...cardProps} email={user.email || null} entrance={entrance} productUrl={productUrl} />;
   }
 
   return (
     <Routes>
-      <Route element={<AdminShell {...cardProps} productUrl={productUrl} user={user} />}>
+      <Route element={<AdminShell {...cardProps} focusHeadingOnArrival={afterCard} productUrl={productUrl} user={user} />}>
         <Route element={<AdminSections />}>{adminSectionRoutes("")}</Route>
         <Route path="*" element={<AdminNotFound />} />
       </Route>

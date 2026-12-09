@@ -2302,7 +2302,9 @@ h1 {
 /* ---------- Taska Admin's own bar and not-found (TAS-526) ----------
    §4.13's bar with this app's own contents: the logo and the app's name as one
    link home, then the product, the theme, the account and Sign out. Everything
-   else is `.topbar`'s, including the 400 rule that drops the wordmark. */
+   else is `.topbar`'s, including the 400 rule that drops the wordmark — the
+   wordmark only: «Admin» never goes (R4), and the mark and it are what the
+   home link is at 320. */
 .admin-topbar-home {
   gap: 8px;
 }
@@ -2346,25 +2348,22 @@ h1 {
   white-space: nowrap;
 }
 
-/* The bar's density: 32, the logo link's height, not the page's 34. */
+/* The bar's density: 32, the logo link's height, not the page's 34. In
+   flight the label stays «Sign out» (R4) — a wider one would slide the bar —
+   and the cursor says the request is out; the handler refuses a second press. */
 .admin-topbar-signout {
   height: 32px;
-  padding: 0 12px;
+  padding: 0 13px;
+}
+
+.admin-topbar-signout[aria-disabled="true"] {
+  cursor: progress;
 }
 
 /* Below 640 the account's name is the first to go — Sign out stays, and says
    whose session it ends by being the only one. */
 @media (max-width: 639px) {
   .admin-topbar-account {
-    display: none;
-  }
-}
-
-/* With the wordmark gone at 400 (`.topbar`'s rule) the name goes too, and the
-   link keeps its name in `aria-label`: at 320 the mark, «Taska», the theme and
-   Sign out are what fits. */
-@media (max-width: 400px) {
-  .admin-topbar-name {
     display: none;
   }
 }
@@ -2379,6 +2378,18 @@ h1 {
   min-height: 0;
   overflow: auto;
   padding: 26px;
+}
+
+/* Its heading takes focus on an arrival from the sign-in card (R3): the ring
+   for the keyboard only, `.area-section-title`'s treatment. */
+.admin-notfound .notfound-title:focus {
+  outline: 0;
+}
+
+.admin-notfound .notfound-title:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 .area-section-title {

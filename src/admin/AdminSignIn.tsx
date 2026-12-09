@@ -18,11 +18,16 @@ import { signInRefusal, signInRefusalText } from "./signInText";
  * It is drawn in place of whatever address was asked for, and the address is
  * left alone: signing in renders that address, so a deep link and a session
  * that expired mid-work both come back to where they were.
+ *
+ * «Signing in» holds until the role is known (`readRole`, DESIGN.md §5.8 R2),
+ * so the card is replaced by what follows it — the console, the refusal or
+ * «couldn't check» — with no empty frame between.
  */
 export function AdminSignIn({
   api,
   expired,
   onSignedIn,
+  readRole,
   theme,
   toggleTheme,
 }: {
@@ -30,6 +35,11 @@ export function AdminSignIn({
   /** The session died under the reader, rather than never having been opened. */
   expired: boolean;
   onSignedIn: () => void;
+  /**
+   * Reads the account once the session is open, and settles either way: a
+   * failed read is the gate's to draw (R3 (c)), not a refusal of the sign-in.
+   */
+  readRole: () => Promise<void>;
   theme: Theme;
   toggleTheme: () => void;
 }) {
@@ -46,7 +56,10 @@ export function AdminSignIn({
   }, [expired]);
 
   const submit = useMutation({
-    mutationFn: () => api.login({ email, password }),
+    mutationFn: async () => {
+      await api.login({ email, password });
+      await readRole();
+    },
     onSuccess: () => onSignedIn(),
   });
 

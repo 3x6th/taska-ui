@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { NotFoundMascot } from "../components/NotFoundMascot";
 import { SectionArea } from "../components/SectionArea";
@@ -23,10 +24,27 @@ export interface AdminShellProps {
  * §4.13's recipe and not the product's `TopBar`: the product's carries the
  * issue search, the notifications bell and the profile menu, all of them about
  * projects this app has none of.
+ *
+ * Arriving from a card — the sign-in card, or a gate card whose «Try again»
+ * let the reader in — the page's heading takes focus, once (DESIGN.md §5.8
+ * R3): the control that had it went with the card. Not on a load with a stored
+ * session, where focus has not been anywhere yet, and not on any later move —
+ * the frame stays mounted across every section and the not-found, so the
+ * arrival is read at mount and never again; moves between sections focus the
+ * heading by `SectionArea`'s own rule. Here rather than in `location.state`:
+ * `#/` reaches a table through two `<Navigate replace>`, which drop it. Plain
+ * `focus()`, so the ring follows the input that signed in (§5.9).
  */
-export function AdminShell(props: AdminShellProps) {
+export function AdminShell({ focusHeadingOnArrival = false, ...props }: AdminShellProps & { focusHeadingOnArrival?: boolean }) {
+  const frame = useRef<HTMLElement>(null);
+  const [arrival] = useState(focusHeadingOnArrival);
+  useEffect(() => {
+    // The area's `h1` or the not-found's — whichever the address drew. Both
+    // are focusable from script and outside the tab order (`tabIndex` -1).
+    if (arrival) frame.current?.querySelector<HTMLElement>("h1")?.focus();
+  }, [arrival]);
   return (
-    <main className="page-shell">
+    <main className="page-shell" ref={frame}>
       <AdminTopBar {...props} />
       <Outlet />
     </main>
@@ -54,6 +72,9 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
         <span className="admin-topbar-account" title={user.email}>
           {account}
         </span>
+        {/* The label does not change in flight (R4): «Signing out» is 16
+            wider and would slide the whole bar. The cursor says the request
+            is out, and the handler refuses a second press. */}
         <button
           aria-disabled={signingOut || undefined}
           className="secondary-button admin-topbar-signout"
@@ -62,7 +83,7 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
           }}
           type="button"
         >
-          {signingOut ? "Signing out" : "Sign out"}
+          Sign out
         </button>
       </div>
     </header>
@@ -103,7 +124,11 @@ export function AdminNotFound() {
     <div className="admin-notfound">
       <div className="notfound-content">
         <NotFoundMascot />
-        <h1 className="notfound-title">Page not found</h1>
+        {/* Focusable from script only: an arrival from the sign-in card
+            puts focus here (`AdminShell`). */}
+        <h1 className="notfound-title" tabIndex={-1}>
+          Page not found
+        </h1>
         <p className="notfound-text">Taska Admin has no page at this address.</p>
         <Link className="primary-button notfound-action" to="/data">
           Go to Data

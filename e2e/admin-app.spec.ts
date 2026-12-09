@@ -3,8 +3,10 @@ import { ADMIN, openConsole, signInToAdmin } from "./adminApp";
 
 // Taska Admin as an app of its own (TAS-526): its own address, sign-in,
 // session and gate. On its own dev server (e2e/adminApp.ts), which runs with
-// the companies flag on — pinned off by the admin build, so Mark signing in
-// with a password and landing in the console is that pin holding.
+// the companies flag on. The console is classic by construction and reads
+// neither that flag nor the router mode; the build's pin is a guard for a
+// shared module that may come to, and a server with the flag on is where it
+// would show — Mark signing in with a password and landing in the console.
 
 test("asks for an email and a password, and draws nothing of the console", async ({ page }) => {
   await page.goto(ADMIN);
@@ -26,6 +28,10 @@ test("lets the platform administrator in, from the keyboard, at the first sectio
 
   await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
   await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
+  // The form that had focus has gone: the area's heading takes it, once, on
+  // arrival from the card (DESIGN.md §5.8 R3) — through both redirects into
+  // the first table.
+  await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeFocused();
   // The app's own bar: who is signed in, the way out, the product — and none
   // of the product's controls, and no rail exit to projects there are none of.
   const bar = page.locator(".topbar");
