@@ -9,7 +9,7 @@ import { AdminOutboxRetryModal, type OutboxRetryArrival } from "./AdminOutboxRet
 import { shortKey } from "../lib/shortKey";
 import { canRetryOutboxEvent, eventAge, outboxCategory, OUTBOX_PROBLEMS_KEY } from "./events";
 import { BACK_TO_PROBLEMS } from "./eventsUrlState";
-import { useAdminApi, useAdminRoot } from "./adminHost";
+import { useAdminApi } from "./adminHost";
 
 /** How long a retried row stays marked, matching the Users section (§5.8). */
 const FLASH_MS = 2000;
@@ -633,11 +633,10 @@ function EventRow({
   marked: boolean;
   onRetry: (button: HTMLButtonElement, event: RetryableEvent) => void;
 }) {
-  const root = useAdminRoot();
   const navigate = useNavigate();
   // The same card the journal opens, and it comes back here rather than to the
   // journal — where the reader came from is part of the card's address (§5.8).
-  const href = `${root}/events/outbox/${encodeURIComponent(event.serviceKey)}/${encodeURIComponent(event.id)}?from=${BACK_TO_PROBLEMS}`;
+  const href = `/events/outbox/${encodeURIComponent(event.serviceKey)}/${encodeURIComponent(event.id)}?from=${BACK_TO_PROBLEMS}`;
   const category = outboxCategory(event.status);
   // One button or none, the rule the Users section's action cell follows: the
   // server decides what may be retried and says so per row (`retryable`,

@@ -24,7 +24,7 @@ import {
 import { shortKey } from "../lib/shortKey";
 import { namedFilterKey } from "./namedFilters";
 import { jiraUrl } from "./sections";
-import { useAdminApi, useAdminRoot } from "./adminHost";
+import { useAdminApi } from "./adminHost";
 
 const PAGE_SIZE = 20;
 const COLUMNS = 7;
@@ -62,7 +62,6 @@ function withActorFilter(filters: AdminFilter[], actorUserId: string): AdminFilt
  */
 export function AdminAuditSection() {
   const api = useAdminApi();
-  const root = useAdminRoot();
   const [searchParams, setSearchParams] = useSearchParams();
   const view = readAuditViewState(searchParams);
   const query = auditQueryFor(view, PAGE_SIZE);
@@ -103,7 +102,7 @@ export function AdminAuditSection() {
   /** Where «Filter by this actor» leads: this view with the actor filter set, on page 1. */
   const actorFilterHref = (actorUserId: string) => {
     const next = writeAuditViewState({ page: 1, filters: withActorFilter(view.filters, actorUserId) }).toString();
-    return next ? `${root}/audit?${next}` : `${root}/audit`;
+    return next ? `/audit?${next}` : "/audit";
   };
   const followActorFilter = (event: MouseEvent<HTMLAnchorElement>) => {
     // A click meant for a new tab or window leaves this view as it is.
@@ -132,7 +131,7 @@ export function AdminAuditSection() {
     view.page > data.pagination.totalPages;
   if (data && pastTheEnd) {
     const next = writeAuditViewState({ ...view, page: data.pagination.totalPages }).toString();
-    return <Navigate replace to={next ? `${root}/audit?${next}` : `${root}/audit`} />;
+    return <Navigate replace to={next ? `/audit?${next}` : "/audit"} />;
   }
 
   const entries = data?.entries ?? [];

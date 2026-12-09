@@ -31,7 +31,7 @@ import {
   type UserAction,
 } from "./users";
 import { metaQueryOptionsFor } from "../lib/metaQuery";
-import { useAdminApi, useAdminRoot } from "./adminHost";
+import { useAdminApi } from "./adminHost";
 
 const PAGE_SIZE = 20;
 
@@ -63,7 +63,6 @@ const FLASH_MS = 2000;
  */
 export function AdminUsersSection() {
   const api = useAdminApi();
-  const root = useAdminRoot();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   // Page is the only view state this section has, and it lives in the URL like
@@ -266,7 +265,7 @@ export function AdminUsersSection() {
   // redirect resolves to the address it is already on and loops.
   if (rows && rows.pagination.totalPages >= 1 && page > rows.pagination.totalPages) {
     const last = rows.pagination.totalPages;
-    return <Navigate replace to={last > 1 ? `${root}/users?page=${last}` : `${root}/users`} />;
+    return <Navigate replace to={last > 1 ? `/users?page=${last}` : "/users"} />;
   }
 
   const people = (rows?.rows ?? []).map(readUserRow);

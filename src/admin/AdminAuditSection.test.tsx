@@ -55,8 +55,8 @@ const { fakeApi, useMock, setFailure, setAnswer, queries } = vi.hoisted(() => {
 });
 
 // Taska Admin's host (TAS-526): the section asks whatever client the app that
-// hosts it hands over, from the root it routes from — here the fake, from "".
-const host: AdminHost = { api: fakeApi, root: "" };
+// hosts it hands over — here the fake.
+const host: AdminHost = { api: fakeApi };
 
 function Where() {
   const location = useLocation();

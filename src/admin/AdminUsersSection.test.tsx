@@ -93,8 +93,8 @@ const { fakeApi, useMock, setExtraRows, setWriteFailure, setRowsFailure, holdRow
 });
 
 // Taska Admin's host (TAS-526): the section asks whatever client the app that
-// hosts it hands over, from the root it routes from — here the fake, from "".
-const host: AdminHost = { api: fakeApi, root: "" };
+// hosts it hands over — here the fake.
+const host: AdminHost = { api: fakeApi };
 
 /** Returns the client, so a test can stand in for the refetch a window focus would cause. */
 function renderSection(at = "/users") {
