@@ -5818,4 +5818,10 @@ From api-contract-guard's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
   unless its credential resolution refuses a deleted company's session first (unverified). Name it in the revoke docstring's
   simplification when `MockTenantServer.ts` is next touched.
 
+From release-reviewer's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
+
+- **Mock orderings with no test**, none reachable from the typed client: accept's body 400 before the no-credential 401
+  (a 401 moved before the body survives); create's body check before the receipt and its key before the body; resend's
+  404 before its gates. One transport-level test each when `MockTenantServer.ts` is next touched.
+
 From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).
