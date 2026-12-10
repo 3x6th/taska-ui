@@ -4,9 +4,8 @@
 `docs/b2b/contracts/` — the analysis package TAS-268 finished on 2026-11-03. They
 describe companies (tenants), memberships, invitations, per-tab tenant sessions,
 billing and the GLOBAL_ADMIN surface **as the backend intends to build them**.
-Pinned at develop `55021b13` (2026-12-09, re-pinned by TAS-562; the operation
-list below did not change from `270ac16d`). At that commit
-twenty-nine of its 89 operations are on the gateway and in its `openapi.yml`:
+Pinned at develop `13e240d2` (2026-12-10, re-pinned by TAS-564). At that commit
+thirty-eight of its 88 operations are on the gateway and in its `openapi.yml`:
 `listTenants`, `getTenant`, `renameTenant` (TAS-338, TAS-333), `pauseTenant`,
 `resumeTenant`, `setPlatformBlock` (TAS-480), `getTenantCapabilities`
 (TAS-497), `createTenantPersonalToken` (TAS-542) and the fifteen the gateway
@@ -16,13 +15,18 @@ added between `d2d9a55d` and `51aeb232` (TAS-536, TAS-543, TAS-327, TAS-459) —
 `transferTenantOwnership`, `listBillingPlans`, `getSubscription`,
 `getEntitlement`, `getProjectTaskQuota`, `requestPasswordRecovery`,
 `completePasswordRecovery`, `deleteProjectIrreversibly` and
-`approveTenantOAuthGrant` (TAS-543); and the six account routes added between
+`approveTenantOAuthGrant` (TAS-543); the six account routes added between
 `51aeb232` and `270ac16d` — `requestAccountEmailChange`,
 `confirmAccountEmailChange`, `resendAccountEmailChange` (TAS-479),
 `getAccountDeletionPrerequisites`, `createAccountDeletionChallenge` and
-`deleteAccount` (TAS-461). Six more company routes are in the
-gateway's `TenantManagementController` but not in its `openapi.yml`
-(`docs/ai/API-DIVERGENCE.md` «TAS-556»). The rest is not on the gateway.
+`deleteAccount` (TAS-461); and the nine added between `55021b13` and
+`13e240d2` — the invitation family `createTenantInvitation`,
+`listTenantInvitations`, `resendTenantInvitation`, `revokeTenantInvitation`,
+`previewTenantInvitation`, `acceptTenantInvitation` (TAS-335, TAS-336,
+TAS-339) and the native sign-in `startWebSession` with its administrator
+second factor `verifyAdminMfa` and `resendAdminMfa` (TAS-328). Six more company
+routes are in the gateway's `TenantManagementController` but not in its
+`openapi.yml` (`docs/ai/API-DIVERGENCE.md` «TAS-556»). The rest is not on the gateway.
 The gateway's `revokeConnectedAppWithoutTenant` (TAS-558, at `55021b13`) has no
 blueprint counterpart.
 
