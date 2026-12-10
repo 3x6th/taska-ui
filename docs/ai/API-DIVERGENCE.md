@@ -2218,6 +2218,13 @@ Everything below is the entry as it stood, in the past tense.
     TAS-561 comment 16309).
   - *Provider sign-in's `MFA_REQUIRED`.* Unreachable here: the companies build withholds `exchangeOAuthCode` (A8). When A8
     lands, `/auth/callback` sends it to the same step (BACKLOG «Left by TAS-510»).
+- **Mock:** the companies mock models `AdminMfaStore`: 600 s that a resend never extends, 5 attempts, 3 resends 60 s apart,
+  the same start key returning the same challenge. Codes go to the stand-in inbox `taska.mockMailbox.v1` as `ADMIN_LOGIN_CODE`;
+  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` stays v17. A GLOBAL_ADMIN session opened
+  without the code is refused as the gateway refuses it: 403 `MFA_REQUIRED`, legacy envelope on the `authorize()` routes and
+  `PUT /account/password`, Problem elsewhere, and renewal 401 `TOKEN_REVOKED`. The hooks in `taska.mockTenantHooks` are
+  `mfaDestinationUnverified` (the unconfirmed-address block) and `adminSessionsUncoded` (the drop). Cosmetic only: the mock
+  masks the address as `m•••@example.com` where the server sends `m**k@…`; the UI prints whatever it is sent.
 - **Classic:** on today's classic stand a GLOBAL_ADMIN's Taska Admin session has one factor. That is the backend's classic
   contract (classic issues no challenge), recorded here, not a UI compensation; it ends with TAS-561 + TAS-537.
 - **Removal of the entry:** TAS-566 answered and the stand native (TAS-561, TAS-481, TAS-537), then a stand probe of the
