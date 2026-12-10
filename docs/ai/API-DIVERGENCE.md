@@ -2185,6 +2185,71 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-564: company invitations and the native sign-in are on the gateway (develop `13e240d2`), companies build only — what the UI shows as the server says it
+
+- **Pinned:** `docs/contract/openapi.yml` and the blueprint at `13e240d2` (2026-12-10, TAS-564). The reading is
+  api-contract-guard's pre-build pass of 2026-12-10 in the backend code at that commit (invitations TAS-335/336/339,
+  PRs #367–#369; native sign-in and admin MFA TAS-328, PR #362; TAS-563 answers, PR #372); nothing below was measured on
+  a trusted stand — the stand is classic (`X-Request-Id: not-a-uuid` → 401).
+- **Stand, no token, 2026-12-10:** the four `/tenants/not-a-uuid/invitations…` routes and
+  `/auth/mfa/challenges/not-a-uuid/{verify,resend}` → 400 `INVALID_ARGUMENT`; `POST /tenant-invitations/preview`,
+  `…/accept` and `POST /auth/web-sessions` with `{}` → 400 `VALIDATION_FAILED` on `Idempotency-Key` (all nine deployed);
+  `/api/v1/no-such-route-at-all` → 404 «No static resource».
+- **Endpoints** (all in `openapi.yml` now): `GET|POST /api/v1/tenants/{tenantId}/invitations`,
+  `POST …/invitations/{invitationId}/resend`, `DELETE …/invitations/{invitationId}` (`If-Match` required: 428 / 412),
+  `POST /api/v1/tenant-invitations/preview`, `POST /api/v1/tenant-invitations/accept`, `POST /api/v1/auth/web-sessions`;
+  `verifyAdminMfa` and `resendAdminMfa` belong to TAS-510.
+- **Classic or flag:** the invitation routes and `startWebSession` are reached only with `VITE_TASKA_TENANTS`
+  (`RestTaskaApi` builds the web transport only with `tenancy`); the classic build signs in with `POST /auth/login` as
+  before. The one change in the classic build is reading `latestWorkDate` on the existing work-log list.
+- **Sign-in:** `startWebSession` sends exactly `{email, password}` with `Idempotency-Key` and parses the flat
+  `LoginResult` (session, or `MfaChallengeDto`) correctly — no change in this pass. A GLOBAL_ADMIN's challenge stays the
+  `ADMIN_MFA_REQUIRED` dead end until TAS-510; so do the lock on `/auth/web-sessions` (403 `SCOPE_DENIED` with
+  `lockedUntil`, TAS-566 B6) and the four MFA codes.
+- **What the UI says where the server leaves it to the client** (Compensation: none — each is the server's answer
+  shown as is, or our own sentence for a code it sends):
+  - **Invitation refusals** are told by `reasons` (`MEMBER_ALREADY_EXISTS`, `INVITATION_ALREADY_PENDING`,
+    `TENANT_INACTIVE`, `INVITATION_ACCEPTED`, `INVITATION_REVOKED`, `INVITATION_INPUT`,
+    `INVITATION_PROJECT_UNAVAILABLE`, `TENANT_RESTRICTED`), service values the yml does not publish, with Russian
+    `message`s. The UI has a sentence per known reason (DESIGN §4.57 R2–R4) and prints server words only in default
+    branches. Ask: TAS-567 C-1.
+  - **Restrictions** on accept arrive as 403 `READ_ONLY` with no reasons, and the preview's `acceptanceOpen` is a bare
+    boolean: the UI says «can’t take new members right now» without a cause (§4.57 R6). Ask: C-2.
+  - **The join password policy** (12–128 characters, an uppercase letter, a digit, a symbol, ≤ 72 UTF-8 bytes; auth-service
+    `application.yml:119-124`) is enforced after the gateway, and its refusal is a 400 with no field. The UI restates it
+    in the hint and words a fieldless 400 on the new-account path as the password rule (§4.57 R9) — a restated server
+    policy, like password recovery's. Ask: C-3.
+  - **Open invitations** need the whole history: the list has no state filter, so the admin's Members reads every page
+    (up to 50 × 100) and keeps PENDING and EXPIRED. Ask: C-4 (TAS-210 direction).
+  - **The resend wait** is not on the wire (the server's `last_resend_at` is not published): the UI waits for the 429 and
+    then holds Resend for its `Retry-After` (§4.57 R3). Ask: C-11.
+  - **`INVITATION_PROJECT_UNAVAILABLE`** names no project, so no row is marked (§4.57 R2). Ask: C-12.
+  - **Accept by a SUSPENDED member** answers 200 with the suspended membership and consumes the invitation: the UI shows
+    the non-ACTIVE panel, never «You joined» (§4.57 R11). Ask: C-8.
+  - **A create replay** answers PENDING, version 1, no `lastSentAt` whatever the row is now; the UI re-reads the list
+    anyway. Ask: C-7.
+  - **The invitation email** is Russian and names the company by UUID — nothing in the UI. Ask: C-5.
+  - **A deleted author** in company storage arrives named «Удалённый пользователь» for any author missing from the
+    profile read; the UI prints it as a name. Ask: C-10.
+  - **`ErrorCodeDto`** has 40 codes, `CapabilityDenialCode` and the blueprint 36 (the four MFA codes). Ask: C-9.
+- **Work log, both builds:** `latestWorkDate` = the server's today (its default JVM zone) + `maxFutureDays`
+  (`WorklogDatePolicy.java:13-15`). The UI's cap is the earlier of local today and `latestWorkDate` (§4.57 R14) — the
+  product's no-future-day rule, which the server's grace does not change; not a compensation. The server's zone is not
+  in the contract and was not probed.
+- **Mock:** `taska.mockServer.v18`, parity with the reading above (B8): list order `issuedAt` DESC, the create, resend,
+  revoke, preview and accept rules, the 60 s resend cooldown from the later of the last send and `issuedAt`, ASCII `***`
+  masks, ready-only deletion channels, Disconnect from any session.
+- **Closed by this pass:** «TAS-502» the client order by `expiresAt` (A22, its `issuedAt` half) and the INVALID_STATE words
+  read from loaded lists (A29, for invitations); «TAS-503» TAS-336's asks A128–A132, A134, A135 and A133 in part (those
+  numbers are TAS-336's series, not this file's B2B-ASKS rows of the same numbers); «TAS-509» NEW-1; «TAS-559» NEW-2;
+  the S10 note of «TAS-556» / «TAS-562» (NEW-4); NEW-3 (messages on the issue subresource routes are English); NEW-5 in
+  part (→ C-9).
+- **Still open:** TAS-336's A127 — the join link is `notification.native-delivery.invitation-join-url` with a raw path of
+  exactly `/join` (`NativeDeliveryWorker.java:388-399`), its value on the stand unknown, so a UI under a base path cannot
+  be the target; A136 (terms). BA2 (the six controller-only company routes, «TAS-556») is unchanged at `13e240d2`.
+- **Removal:** each bullet with its [TAS-567](https://jira.ozero.dev/browse/TAS-567) item; the restated password policy
+  with C-3; the full-history walk with C-4.
+
 ### TAS-559: email change and account deletion are on the gateway (develop `270ac16d`), companies build only — what the contract leaves the UI to say
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `270ac16d` (2026-12-08, TAS-559). The reading is
@@ -2229,7 +2294,9 @@ Everything below is the entry as it stood, in the past tense.
     ready answers 503 `POLICY_NOT_CONFIGURED` with `details.outcome NOT_APPLIED` (`:371-372, 745-757`). The UI says which
     channel could not send, re-reads and moves the selection to the next channel (§4.56 S6). Every deletion 503 carries
     `details.outcome`: `NOT_APPLIED` is a definite refusal, `UNKNOWN` is «may or may not», and without it the code
-    decides. Ask: list only ready channels (TAS-563, NEW-2).
+    decides. Ask: list only ready channels (TAS-563, NEW-2). **Answered at develop `13e240d2` (TAS-564):** `channels`
+    lists only ready channels and none ready means `policyReady: false` (`AccountDeletionStore.java:249-262`); the
+    «no channel» state from a 200 is gone, the 503 stays for the race (DESIGN §4.57 R13).
   - **409 `ACCOUNT_DELETING` (B6, answered):** on Delete it means the deletion was accepted — the UI goes to
     `/account-deleted` with no operation; on Send code it is a note and a re-read (§4.56 S5). Company writes involving
     an account being deleted answer the same code (`AccountAdmission.java:28-30`); their own sentence waits until the
@@ -2291,6 +2358,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-556: the gateway at develop `51aeb232` — six company routes outside `openapi.yml`, write conditions on comments and work log, tenant refusals in the old envelope
 
+> **At develop `13e240d2` (TAS-564):** the six routes (cancel creation, member role, member state, member removal, leave, quotas) are still in `TenantManagementController` only (`:139`, `:211`, `:235`, `:258`, `:268`, `:281`) and absent from `openapi.yml`; BA2 stays open.
+
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `51aeb232` (2026-12-08, TAS-556). The full reading is
   api-contract-guard's pre-build pass of 2026-12-08 (B1–B3, BA1–BA7), read in the backend code at that commit; nothing
   below was measured on a trusted stand — the stand is classic.
@@ -2322,7 +2391,8 @@ Everything below is the entry as it stood, in the past tense.
   §4.56 S10). Not-found and author refusals carry `details.code` (`RESOURCE_NOT_FOUND`, `RESOURCE_AUTHOR_REQUIRED`)
   with a Russian `message` (`TenantIssueSubresourceStore.java:218-223, 457-462`); the UI never prints that message and
   says its own sentences (§4.56 S9). Asks: English messages (TAS-563, NEW-3); the server's last allowed work date
-  (NEW-4).
+  (NEW-4). **Both answered at develop `13e240d2` (TAS-564):** the messages are English (S9's sentences stay, §4.57
+  R15), and the page carries `latestWorkDate`; the cap is the earlier of local today and it (§4.57 R14).
 - **Tenant refusals on the old data routes:** **at develop `55021b13` (TAS-558)** issue create at the lifetime limit →
   422 Problem `QUOTA_EXCEEDED` (with `quotaKind` in details); over the limit → 403 Problem `READ_ONLY`,
   `reasons: [OVER_QUOTA]` (trusted mode only). Every other content write under a restriction is unchanged: 403
@@ -2593,6 +2663,8 @@ Everything below is the entry as it stood, in the past tense.
   deadline and refused content; cancel; a replay with the same key returns the same company id.
 
 ### TAS-502: company members and invitations ship ahead of the gateway, on the B2B blueprint
+
+> **At develop `13e240d2` (TAS-564):** the four invitation routes are in the gateway contract and the client follows them — server order, `issuedAt` / `lastSentAt`, refusals by `reasons`, the resend cooldown; what the server still leaves open is «TAS-564». Bullets below about the invitation routes describe the blueprint pass and are history where they disagree.
 
 > **At develop `51aeb232` (TAS-556):** `listTenantMembers` is in the yml; role, state, removal, leave and the quota snapshot are in `TenantManagementController` only, verified against the client's transport («TAS-556», BA2).
 
@@ -3668,6 +3740,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-503: accepting a company invitation ships ahead of the gateway, on the B2B blueprint
 
+> **At develop `13e240d2` (TAS-564):** preview and accept are in the gateway contract; `acceptanceOpen`, `projectName` on granted rows, the two skip reasons, the 200 for the same account or an existing member and the new meaning of 409 are followed (DESIGN §4.57 R6–R11); TAS-336's A128–A132, A134, A135 are answered, A133 in part; A127 and A136 stay open. See «TAS-564».
+
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; both unchanged at develop `a0499412`, schemas
   included; none in `openapi.yml`): `POST /api/v1/tenant-invitations/preview` (previewTenantInvitation, x-policy
   INVITATION_BEARER_LIMITED, sent with no credential), `POST /api/v1/tenant-invitations/accept` (acceptTenantInvitation,
@@ -3743,6 +3817,8 @@ Everything below is the entry as it stood, in the past tense.
 - **Asks:** A127–A136 on TAS-336 (comment 15107; the A129 addition on a current member's 409, comment 15125).
 
 ### TAS-509: access tokens and app connections bound to one company ship ahead of the gateway, on the B2B blueprint
+
+> **At develop `13e240d2` (TAS-564): NEW-1 answered.** The narrow revoke of a company connection is accepted from any web session of its owner (`RpcMessageClaims.java:170-195` skips the tenant match for `RevokeConnectedAppRequest`; `openapi.yml` revokeConnectedApp). Disconnect is offered on every own row, on `/account` and in any company's Settings; the «where to disconnect» line is gone (DESIGN §4.57 R12). The S11 note below is history.
 
 > **At develop `51aeb232` (TAS-556): K3, K5, K6 closed.** Connected-app rows are one per (app, company) with `tenantId`; `DELETE /users/me/connected-apps/{appId}?tenantId=` revokes in that company, without it in every company — the client sends the row's `tenantId`. Left: no way to revoke only a company-less row (BA6).
 

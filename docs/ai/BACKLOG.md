@@ -5738,3 +5738,37 @@ From art-director's re-verdict (APPROVE WITH NOTES on `ed9d83b`; B1 and note 1 c
 - **The mock cannot show two S9 work-log states**: the conflict sentence has no request id there, and there is no
   work-log author-403 hook (add it with the comment 403 / 404 hooks above), so the focus-to-heading path is checked in jsdom
   only.
+
+### Left by TAS-564 (catch-up to backend develop `13e240d2`: invitations on the gateway, the TAS-563 answers, 2026-12-10)
+
+Backend asks C-1…C-12 are [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); A127,
+A136 (TAS-336 series), A158 and BA2 stay open. Nothing here bites while the stand is classic. The admin MFA screen,
+`verifyAdminMfa` / `resendAdminMfa`, the four MFA codes in `B2B_ERROR_CODES` and `isAccountLocked` on a 403 with
+`details.lockedUntil` (guard N1, N2) belong to TAS-510.
+
+From api-contract-guard's pre-build pass:
+
+- **Two series share the numbers A127–A136.** The TAS-336 asks closed in `B2B-ASKS.md` «Update at develop `13e240d2`»
+  are qualified as «TAS-336 A1xx»; the table rows A127–A132 are a different series (TAS-536 and others). Renumber one of
+  them when the table is next rewritten.
+
+From art-director's pre-build ruling:
+
+- **§4.44's examples show «n•••@…»; the server masks with ASCII «***».** §4.57 says how to read them; rewrite the examples
+  when §4.44 is next touched.
+
+From frontend-builder's build report:
+
+- **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
+  `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
+- **R4's EXPIRED 204 on revoke has no e2e.** The mock bumps an invitation's version on expiry, so a revoke from a row still
+  PENDING locally gets 412; the 204 path is unit-tested only. Whether the backend's expiry bumps the version is unverified —
+  probe on a trusted stand.
+- **Not modelled in the companies mock:** resend under a restriction (server: 403 `READ_ONLY` [`TENANT_RESTRICTED`]; the
+  mock answers with its own restriction codes), and revoke skipping the restriction and lifecycle checks.
+- **Mock interpretations of medium confidence:** a new identity on an ACCEPTED invitation gets 200 when the accepting
+  account was created by an invitation, else 409; a new identity is refused 401 whenever any account has the address, not
+  only an ACTIVE one; the 201 and the resend 200 carry the previous `lastSentAt` and the stored value updates right after
+  (asynchronous dispatch). Check each against the stand once it runs trusted.
+- **A current member's accept returning 200 with the existing membership** is not reachable in the mock (create refuses a
+  member); the screen side is unit-tested.
