@@ -538,6 +538,16 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v18";
  * (`observeMockCheckout`) — neither is on `TaskaApi`, as a provider webhook is
  * on no gateway route.
  *
+ * A GLOBAL_ADMIN's emailed code (TAS-510):
+ *
+ * - `mfaDestinationUnverified`: every administrator's address unconfirmed —
+ *   the start, the verify and the resend answer 403
+ *   `MFA_DESTINATION_UNVERIFIED`;
+ * - `adminSessionsUncoded`: every administrator's web session reads as opened
+ *   without the code — every route 403 `MFA_REQUIRED`, the renewal 401;
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `verifyAdminMfa` and
+ *   `resendAdminMfa`.
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -657,6 +667,14 @@ export interface MockTenantHooks {
    * `MFA_DESTINATION_UNVERIFIED`. Unset, every address is confirmed.
    */
   mfaDestinationUnverified?: boolean;
+  /**
+   * TAS-510: every GLOBAL_ADMIN web session reads as opened without the code
+   * — a role raised under a live session (`web_sessions.assurance` other than
+   * `ADMIN_EMAIL_MFA`): its routes answer 403 `MFA_REQUIRED` and its renewal
+   * 401, as `adminSessionUncoded` says. Unset, only a session that really was
+   * opened without the code is.
+   */
+  adminSessionsUncoded?: boolean;
 }
 
 /** A bank statement line as the admin records it (TAS-514): the server's own id for it, chosen by whoever sets the hook. */
@@ -4299,10 +4317,13 @@ export class MockTenantServer {
    * TAS-510: `POST /auth/mfa/challenges/{challengeId}/verify` — public. The
    * key canonical (400 `VALIDATION_FAILED`), the code a non-blank string of at
    * most eight characters (400 `VALIDATION_FAILED`) and then exactly eight
-   * digits (400 `INVALID_MFA_CODE`) — before the challenge is looked up. A
-   * key already answered with a status is 401 again and the code is not
-   * looked at, after a success too (no receipt, ask B4). Then the challenge
-   * (`adminChallengeOf`); not live, 401; a wrong code spends an attempt, 401.
+   * digits (400 `INVALID_MFA_CODE`) — before the challenge is looked up. Then
+   * the challenge's account and address (`adminChallengeOf`: 401, or 403
+   * `MFA_DESTINATION_UNVERIFIED`), as develop `13e240d2` locks the user
+   * before anything else (`AdminMfaStore.withChallenge`). A key already
+   * answered with a status is 401 again and the code is not looked at, after
+   * a success too (no receipt, ask B4). Not live, 401; a wrong code spends an
+   * attempt, 401.
    * The right one verifies the challenge and opens a WEB_GLOBAL session with
    * `mfaVerified`. `loseAnswer` drops the answer after all of it happened.
    */
@@ -4317,9 +4338,11 @@ export class MockTenantServer {
     if (refusal) throw refusal;
     const answer = this.write((state) =>
       this.accountsWrite((accounts) => {
+        // The account and its address first — the server locks the user
+        // (`AdminMfaStore.lockUser`) before it reads the challenge's keys.
+        const challenge = this.adminChallengeOf(accounts, challengeId);
         const spent = `verify:${key}`;
         if (accounts.adminMfaKeys[spent] !== undefined) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
-        const challenge = this.adminChallengeOf(accounts, challengeId);
         accounts.adminMfaKeys[spent] = { challengeId, at: this.now() };
         if (!this.adminChallengeLive(challenge)) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
         if (challenge.code !== digest(code)) {
@@ -4397,6 +4420,9 @@ export class MockTenantServer {
       if (!entry) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
       const session = state.sessions.find((item) => item.id === entry.sessionId);
       if (!session) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+      // TAS-510: a GLOBAL_ADMIN's family opened without the code is not renewed
+      // — checked before a replay, as `WebSessionStore.rotateLocked` does.
+      if (this.adminSessionUncoded(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
       if (entry.spentAt !== undefined) {
         if (entry.receipt && entry.receipt.key === key) {
           if (this.now() - entry.receipt.at <= SECRET_RECEIPT_MS) return entry.receipt.answer;
@@ -7985,7 +8011,8 @@ export class MockTenantServer {
   /** The bearer of an account command: either web session, alive; then a `refuseNext` hook. */
   private accountSession(state: ServerState, bearer: string, operation: string): StoredSession {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
-    const session = this.sessionOf(state, bearer);
+    // `PUT /account/password` is outside `RestErrorContract.COMPANY_PATHS` at `13e240d2`; the others are inside.
+    const session = this.sessionOf(state, bearer, operation === "changeAccountPassword" ? "legacy" : "problem");
     const refusal = this.takeRefusal(operation);
     if (refusal) throw refusal;
     return session;
@@ -8438,7 +8465,8 @@ export class MockTenantServer {
     operation = "",
   ): { userId: string; tenantId: string | null } {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
-    const session = this.sessionOf(state, bearer);
+    // The data and account routes `serve` answers are all outside the companies paths: the legacy envelope.
+    const session = this.sessionOf(state, bearer, "legacy");
     if (session.kind === "WEB_GLOBAL") {
       if (kind !== "account") throw problem(400, "TENANT_REQUIRED", "A company session is required");
       return { userId: session.userId, tenantId: null };
@@ -8731,12 +8759,39 @@ export class MockTenantServer {
     return { tenant: this.wireTenant(tenant), operation: this.wireOperation(operation, true) };
   }
 
-  private sessionOf(state: ServerState, bearer: string): StoredSession {
+  /**
+   * The bearer's live session. TAS-510: a GLOBAL_ADMIN's session — the
+   * account's, or a company's under it — opened without the emailed code is
+   * refused on every route, 403 `MFA_REQUIRED` (develop `13e240d2`,
+   * `GatewayCredentialResolver`: `global_role` GLOBAL_ADMIN and an
+   * `assurance` other than `ADMIN_EMAIL_MFA`), in the route's envelope as
+   * `GatewayErrorHandler` fills it: a `Problem` on the companies paths
+   * (`RestErrorContract.COMPANY_PATHS`), else the legacy envelope —
+   * `PERMISSION_DENIED` "MFA_REQUIRED" with `details.code` MFA_REQUIRED.
+   */
+  private sessionOf(state: ServerState, bearer: string, envelope: "problem" | "legacy" = "problem"): StoredSession {
     const access = state.access[bearer];
     if (!access || access.expiresAt <= this.now()) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
     const session = state.sessions.find((item) => item.id === access.sessionId);
     if (!session || !this.alive(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
+    if (this.adminSessionUncoded(state, session)) {
+      throw new MockProblemError(403, envelope === "legacy" ? "PERMISSION_DENIED" : "MFA_REQUIRED", "MFA_REQUIRED", [], null, [], {
+        code: "MFA_REQUIRED",
+      });
+    }
     return session;
+  }
+
+  /**
+   * TAS-510: the session — or, for a company's, the account session it was
+   * made under, whose `assurance` it shares — belongs to a GLOBAL_ADMIN and
+   * was not opened by the emailed code (`mfaVerified`), or the
+   * `adminSessionsUncoded` hook says every one reads so. Nobody else's is.
+   */
+  private adminSessionUncoded(state: ServerState, session: StoredSession): boolean {
+    if (this.accountStore.accountProfile(session.userId)?.globalRole !== "GLOBAL_ADMIN") return false;
+    const web = session.parentId === undefined ? session : state.sessions.find((item) => item.id === session.parentId);
+    return web?.mfaVerified !== true || this.hooks().adminSessionsUncoded === true;
   }
 
   private alive(state: ServerState, session: StoredSession): boolean {

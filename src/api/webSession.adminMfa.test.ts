@@ -4,12 +4,14 @@ import { MemoryStorage } from "../test/memoryStorage";
 import { ACCOUNT_REVISION_KEY, MalformedAnswerError } from "./accountCredentials";
 import { AdminMfaUnconfirmedError } from "./adminMfa";
 import {
+  ACCOUNT_REFRESH_LOCK,
   LEGACY_ACCESS_TOKEN_KEY,
   TAB_KEY,
   WEB_SESSION_KEY,
   WebSessionClient,
   createLocalLockManager,
   type B2bTransport,
+  type LockManagerLike,
   type WebSessionProfile,
 } from "./webSession";
 
@@ -59,7 +61,7 @@ function transport() {
   return { routes, transport: fake as unknown as B2bTransport };
 }
 
-function client(options: { local?: MemoryStorage; tab?: MemoryStorage; profile?: WebSessionProfile } = {}) {
+function client(options: { local?: MemoryStorage; tab?: MemoryStorage; profile?: WebSessionProfile; locks?: LockManagerLike } = {}) {
   const { routes, transport: fake } = transport();
   const local = options.local ?? new MemoryStorage();
   const tab = options.tab ?? new MemoryStorage();
@@ -67,7 +69,7 @@ function client(options: { local?: MemoryStorage; tab?: MemoryStorage; profile?:
     transport: fake,
     local,
     session: tab,
-    locks: createLocalLockManager(),
+    locks: options.locks ?? createLocalLockManager(),
     ownershipWaitMs: 25,
     events: null,
     profile: options.profile,
@@ -217,6 +219,29 @@ describe("Taska Admin's profile (§5.8 R8)", () => {
     expect(local.getItem(LAST_COMPANY_KEY)).toBe("product-company");
     expect(local.getItem(LEGACY_ACCESS_TOKEN_KEY)).toBe("product-access");
     expect(tab.getItem(TAB_KEY)).toBe("product-tab");
+  });
+
+  it("rotates its family under its own lock, never the product's", async () => {
+    const inner = createLocalLockManager();
+    const taken: string[] = [];
+    const locks: LockManagerLike = {
+      request: (name, options, callback) => {
+        taken.push(name);
+        return inner.request(name, options, callback);
+      },
+    };
+    const { web, routes } = client({ profile: ADMIN_PROFILE, locks });
+    await web.signIn({ email: "mark@example.com", password: "x" });
+    await web.verifyAdminMfa(CHALLENGE.challengeId, "12345678");
+    const refusedOnStale = async (bearer: string | null) => {
+      if (bearer === "g0-access") throw refusal(401, "AUTHENTICATION_REQUIRED");
+      return bearer;
+    };
+
+    await expect(web.call("session", refusedOnStale)).resolves.toBe("g1-access");
+    expect(routes.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(taken).toContain(ADMIN_PROFILE.refreshLock);
+    expect(taken).not.toContain(ACCOUNT_REFRESH_LOCK);
   });
 
   it("does not take the product's account record for its own", () => {

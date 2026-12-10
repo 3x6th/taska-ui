@@ -53,6 +53,7 @@ jobs:
           # Then start a new run on main (Actions → Run workflow, or
           # `gh workflow run deploy-pages.yml --ref main`): re-running an old run
           # redeploys its older commit. Check: /join/ answers 200, not 404.
+          # It also switches Taska Admin to the emailed sign-in code (TAS-510): needs TAS-481, or no GLOBAL_ADMIN can open Taska Admin.
           VITE_TASKA_TENANTS: ${{ vars.VITE_TASKA_TENANTS }}
           # oauth-server's origin for the companies build's «Choose a company»
           # step for an app (TAS-544). Set it only once oauth-server hands off to

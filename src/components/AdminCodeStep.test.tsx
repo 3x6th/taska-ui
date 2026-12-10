@@ -105,7 +105,7 @@ describe("Verify's refusals", () => {
     press("12345678");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired or run out of attempts — start over.",
+      "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired, run out of attempts or already been used — start over.",
     );
     expect(screen.getByText("rid-INVALID_MFA_CHALLENGE")).toBeInTheDocument();
     expect(code()).toHaveValue("12345678");

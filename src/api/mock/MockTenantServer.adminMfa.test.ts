@@ -25,9 +25,20 @@ const KEYS = [
 
 function server(now: () => number = Date.now) {
   const local = new MemoryStorage();
-  const tenantServer = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0, now });
-  return { local, transport: tenantServer.transport() };
+  const accountStore = new MockTaskaStore();
+  const tenantServer = new MockTenantServer({ storage: local, accountStore, latencyMs: 0, now });
+  return { local, accountStore, tenantServer, transport: tenantServer.transport() };
 }
+
+/** A role raised under a live session (TAS-510 guard finding 1): the store's account made a GLOBAL_ADMIN in place. */
+function raiseToGlobalAdmin(store: MockTaskaStore, email: string) {
+  const users = (store as unknown as { users: { email: string; globalRole?: string | null }[] }).users;
+  const user = users.find((item) => item.email === email);
+  if (!user) throw new Error(`no ${email} in the seed`);
+  user.globalRole = "GLOBAL_ADMIN";
+}
+
+const session = (answer: unknown) => answer as { accessToken: string; refreshToken: string };
 
 function app(now?: () => number) {
   const local = new MemoryStorage();
@@ -225,5 +236,64 @@ describe("a GLOBAL_ADMIN's emailed code in the companies mock (TAS-510)", () => 
     const caught = await api.signIn({ email: "omar@example.com", password: "x" }).catch((error: unknown) => error);
     expect(apiErrorFacts(caught)).toMatchObject({ status: 403, details: { lockedUntil: expect.any(String) } });
     expect(refusalCode(caught)).toBe("SCOPE_DENIED");
+  });
+
+  it("checks the account's address before the key: a spent key of an unconfirmed address is 403, not 401 (guard finding 1)", async () => {
+    const { transport, local } = server();
+    const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
+    const right = lastCode(local);
+    await expect(refusal(transport.verifyAdminMfa(challengeId, wrong(right), KEYS[1]))).resolves.toEqual({
+      status: 401,
+      code: "INVALID_MFA_CHALLENGE",
+    });
+    hooks(local, { mfaDestinationUnverified: true });
+    await expect(refusal(transport.verifyAdminMfa(challengeId, right, KEYS[1]))).resolves.toEqual({
+      status: 403,
+      code: "MFA_DESTINATION_UNVERIFIED",
+    });
+  });
+});
+
+describe("a GLOBAL_ADMIN's web session without the code (TAS-510, guard finding 1)", () => {
+  /** Anna signed in with her password — no code, as she was no administrator — and then raised to one. */
+  async function raisedUnderSession() {
+    const opened = server();
+    const answer = session(await opened.transport.startWebSession({ email: "anna@example.com", password: "x" }, KEYS[0]));
+    raiseToGlobalAdmin(opened.accountStore, "anna@example.com");
+    return { ...opened, answer };
+  }
+  const read = (tenantServer: MockTenantServer, bearer: string) =>
+    tenantServer.serve(bearer, "account", "getCurrentUser", (store) => Promise.resolve(store.currentUser().email));
+
+  it("refuses an old route with the legacy envelope: 403 PERMISSION_DENIED, details.code MFA_REQUIRED", async () => {
+    const { tenantServer, answer } = await raisedUnderSession();
+    const error = await read(tenantServer, answer.accessToken).catch((caught: unknown) => caught);
+    expect(apiErrorFacts(error)).toMatchObject({ status: 403, code: "PERMISSION_DENIED", details: { code: "MFA_REQUIRED" } });
+    expect(refusalCode(error)).toBe("MFA_REQUIRED");
+  });
+
+  it("refuses a companies route with its Problem: 403 MFA_REQUIRED", async () => {
+    const { transport, answer } = await raisedUnderSession();
+    const error = await transport.listTenants(answer.accessToken, {}, new AbortController().signal).catch((caught: unknown) => caught);
+    expect(apiErrorFacts(error)).toMatchObject({ status: 403, code: "MFA_REQUIRED", details: { code: "MFA_REQUIRED" } });
+  });
+
+  it("does not renew it: 401 TOKEN_REVOKED", async () => {
+    const { transport, answer } = await raisedUnderSession();
+    await expect(refusal(transport.refreshWebSession(answer.refreshToken, KEYS[1]))).resolves.toEqual({ status: 401, code: "TOKEN_REVOKED" });
+  });
+
+  it("leaves a session opened by the code, and everybody else's, alone — unless the hook says every administrator's reads uncoded", async () => {
+    const { transport, tenantServer, local } = server();
+    const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
+    const mark = session(await transport.verifyAdminMfa(challengeId, lastCode(local), KEYS[1]));
+    const anna = session(await transport.startWebSession({ email: "anna@example.com", password: "x" }, KEYS[2]));
+    await expect(read(tenantServer, mark.accessToken)).resolves.toBe("mark@example.com");
+    await expect(read(tenantServer, anna.accessToken)).resolves.toBe("anna@example.com");
+
+    hooks(local, { adminSessionsUncoded: true });
+    await expect(read(tenantServer, mark.accessToken).catch((caught: unknown) => refusalCode(caught))).resolves.toBe("MFA_REQUIRED");
+    await expect(read(tenantServer, anna.accessToken)).resolves.toBe("anna@example.com");
+    await expect(refusal(transport.refreshWebSession(mark.refreshToken, KEYS[3]))).resolves.toEqual({ status: 401, code: "TOKEN_REVOKED" });
   });
 });

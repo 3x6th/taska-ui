@@ -50,6 +50,24 @@ describe("createAdminApi", () => {
     expect(createAdminApi("rest", "/api/v1").getTenancy()).toEqual({ companies: false, providerSignIn: true, accessTokenCreate: true, adminConsole: true });
   });
 
+  it("off a web session, signs in on today's classic route, with no Idempotency-Key (TAS-510)", async () => {
+    const fetch = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ accessToken: "a", refreshToken: "r", expiresIn: 3600 }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const api = createAdminApi("rest", "/api/v1", false);
+    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toMatchObject({ status: "SIGNED_IN" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("/api/v1/auth/login");
+    expect(init?.method).toBe("POST");
+    const headers = new Headers(init?.headers);
+    expect(headers.has("Idempotency-Key")).toBe(false);
+    expect(window.localStorage.getItem(ADMIN_TOKEN_KEYS.access)).toBe("a");
+    expect(window.localStorage.getItem(ADMIN_WEB_SESSION.accountKey)).toBeNull();
+  });
+
   it("on a web session, signs in on the web-session route under the admin's record, never the product's (TAS-510)", async () => {
     const fetch = vi.fn(
       async () =>

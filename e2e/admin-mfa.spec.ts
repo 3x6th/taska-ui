@@ -28,7 +28,7 @@ test("the code's step is the same card: the server's mask, focus in Code, and no
   await page.getByLabel("Code").fill(right === "00000000" ? "11111111" : "00000000");
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired or run out of attempts — start over.",
+    "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired, run out of attempts or already been used — start over.",
   );
   await expect(page.getByLabel("Code")).toBeFocused();
   await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");

@@ -120,9 +120,10 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     expect(latestCode()).toBe("");
   });
 
-  it("Start over goes back to the password, the address kept", async () => {
+  it("Start over goes back to the password, the address kept — the password gone since the step arrived", async () => {
     renderApp(mockApi());
     await password("mark@example.com");
+    // Start over itself keeps whatever Password holds (§4.58): an empty field here is the arrival's doing.
     fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
     expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("mark@example.com");
@@ -138,6 +139,30 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
     expect(screen.getByLabelText("Email")).toHaveValue("mark@example.com");
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+  });
+
+  it("drops a session the role read refuses with MFA_REQUIRED during the sign-in, and never opens the gate for it", async () => {
+    // The mock's legacy envelope on `GET /users/me`: 403 PERMISSION_DENIED, `details.code` MFA_REQUIRED.
+    local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ adminSessionsUncoded: true }));
+    const api = mockApi();
+    const gate: Element[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('main[aria-busy="true"]') || node.querySelector('main[aria-busy="true"]'))) gate.push(node);
+        }
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    renderApp(api);
+    await password("mark@example.com");
+    await code();
+    expect(await screen.findByText("Your session expired. Sign in to continue.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    await waitFor(() => expect(api.hasSession()).toBe(false));
+    observer.disconnect();
+    expect(gate).toEqual([]);
   });
 
   it("drops a session without the code when the role read says so, and asks for the sign-in again", async () => {

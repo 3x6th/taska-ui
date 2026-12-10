@@ -36,6 +36,7 @@ import {
   isWholeCode,
   normalizeCode,
 } from "../lib/codeText";
+import { focusNonControl } from "../lib/inputModality";
 import { formatCountdown, tooManyAttemptsText } from "../lib/waitText";
 import { ErrorNote } from "./ErrorNote";
 import { RequestId } from "./RequestId";
@@ -355,7 +356,8 @@ function AdminCodeNote({
 export function AdminCodeUnverified({ requestId, onBack }: { requestId: string | null; onBack: () => void }) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    titleRef.current?.focus();
+    // §7 exception 4: the ring only after the keyboard.
+    focusNonControl(titleRef.current);
   }, []);
   return (
     <div className="form-stack auth-code-step">
@@ -364,7 +366,7 @@ export function AdminCodeUnverified({ requestId, onBack }: { requestId: string |
       </h1>
       <p className="auth-text">{ADMIN_CODE_UNVERIFIED_TEXT}</p>
       {requestId ? (
-        <p className="auth-code-request">
+        <p className="error-note-detail auth-code-request">
           <RequestId value={requestId} />
         </p>
       ) : null}

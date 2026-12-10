@@ -14447,11 +14447,10 @@ a.settings-account-trigger {
 }
 
 /* The request id under «This account can't get a sign-in code» (§4.58, §5.6):
-   the id line's meta, on its own row of the card's stack. */
+   `.error-note-detail`'s id line — IBM Plex Mono 11/400, `--fg-2`, .02em — on
+   its own row of the card's stack, pulled up as the sentence above it is. */
 .auth-code-request {
   margin: -5px 0 0;
-  color: var(--fg-2);
-  font-size: 11px;
 }
 
 /* An account with no password (§4.55 R5): the first paragraph of step 1,
@@ -14806,8 +14805,11 @@ a.settings-account-trigger {
   font-weight: 400;
 }
 
-/* In flight the page's ghosts refuse: the progress cursor, nothing dimmed (§4.1). */
-.deletion-body .auth-ghost[aria-disabled="true"] {
+/* In flight the page's ghosts refuse: the progress cursor, nothing dimmed (§4.1)
+   — and Start over on the administrator's code step while Verify or Send a new
+   code is out (§4.58). */
+.deletion-body .auth-ghost[aria-disabled="true"],
+.auth-code-step .auth-ghost[aria-disabled="true"] {
   cursor: progress;
 }
 

@@ -32,9 +32,11 @@ const B2B_PORT = PORT + 2;
 // (`vite.admin.config.ts`) at its own base, `/admin/` under the first server's
 // `/`, routed by the hash. Only the console's specs address it
 // (`e2e/adminApp.ts`). It gets the first server's environment and the
-// companies flag on top. The console reads neither that flag nor the router
-// mode — it is classic by construction (`src/admin/adminApi.ts`) — and its
-// build pins both as a guard; the flag on here is where a shared module that
+// companies flag on top, so since TAS-510 the console runs on a web session
+// (DESIGN.md §5.8 R8): its build derives `TASKA_ADMIN_WEB_SESSION` from the
+// flag for `createAdminApi` alone, and Mark signs in with his password and the
+// code the mock mails him. Shared modules still read neither the flag nor the
+// router mode — the build pins both — and the flag on here is where one that
 // started reading it would show.
 const ADMIN_PORT = PORT + 3;
 // Where the product's servers find it (TAS-526): the console's old `/admin`

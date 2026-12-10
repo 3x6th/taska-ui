@@ -25,7 +25,7 @@ export const ADMIN_CODE_START_OVER_LABEL = "Start over";
 
 /** 401 `INVALID_MFA_CHALLENGE`: one answer for a wrong, expired, used, exhausted or stale challenge (ask B1) — one sentence naming them all. */
 export const ADMIN_CODE_WRONG_TEXT =
-  "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired or run out of attempts — start over.";
+  "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired, run out of attempts or already been used — start over.";
 /** A 401 to the same code sent again after an answer that never came (`AdminMfaUnconfirmedError`, ask B4). */
 export const ADMIN_CODE_UNCONFIRMED_TEXT = "Taska couldn’t confirm this sign-in. Start over to get a new code.";
 /** Verify got no answer, a 408 or a 5xx: the next Verify of the same code goes with the same key. */

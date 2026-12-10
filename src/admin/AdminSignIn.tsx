@@ -95,15 +95,23 @@ export function AdminSignIn({
       if (outcome.proceed) onSignedIn();
     },
     onError: (error) => {
-      // 403 `MFA_DESTINATION_UNVERIFIED` on the password: the block, not a sentence (§4.58).
-      if (isMfaDestinationUnverified(error)) setStep({ kind: "unverified", requestId: apiErrorFacts(error).requestId });
+      // 403 `MFA_DESTINATION_UNVERIFIED` on the password: the block, not a
+      // sentence (§4.58) — and the password goes with the form, as on the step.
+      if (isMfaDestinationUnverified(error)) {
+        setPassword("");
+        setShowPassword(false);
+        setStep({ kind: "unverified", requestId: apiErrorFacts(error).requestId });
+      }
     },
   });
 
-  /** Start over, Back to sign in (§4.58): the password again, the address kept, focus in Password. */
+  /**
+   * Start over, Back to sign in (§4.58): the password again, the address kept,
+   * focus in Password. The password is already gone — on the step's arrival,
+   * not here.
+   */
   const startOver = () => {
     setStep(null);
-    setPassword("");
     submit.reset();
     setBackToPassword({});
   };
