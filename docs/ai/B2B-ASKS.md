@@ -70,6 +70,20 @@ controller-only company routes, unchanged), **N4**. New asks C-1…C-13 are in
 [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); `API-DIVERGENCE.md` «TAS-564»
 says what each costs the UI. The table rows below keep their `a0499412` verdicts; the paragraphs above override them.
 
+**Update at develop `13e240d2` (TAS-531, 2026-12-10).** Read in code by api-contract-guard's pre-build pass, not
+measured (the stand is classic; the deletion route is deployed and answers 400 / 401 without a token). TAS-459 is Done
+(PR #345, `63ba491`). **Answered:** **A113** — `version` is a decimal string on every tenant project answer (list, get,
+context, PATCH; `ProjectMapper.java:61`); **A112**, with deviations — `POST /tenants/{tenantId}/projects/{projectId}/deletion`
+(`deleteProjectIrreversibly`, in `openapi.yml` at `55021b13`) takes `Idempotency-Key`, a strong quoted `If-Match` (absent
+→ 428) and `{confirmed, confirmedProjectKey}` (compared exactly; mismatch → 422 `CONFIRMATION_REQUIRED`), answers 202
+`PROJECT_DELETE` read with `getTenantOperation`; the project leaves every read from the 202 while its quota is held until
+`SUCCEEDED`; archived projects are deletable. The deviations and gaps are the new asks **A190–A194** in
+[TAS-565](https://jira.ozero.dev/browse/TAS-565): a deletion only progresses for companies in an operator setting that
+is empty by default (A190, blocks the stand); 409 `PROJECT_DELETING`, 409 `ISSUE_TYPE_OPERATION_PENDING` and 404
+`OPERATION_NOT_FOUND` are outside `ErrorCodeDto` (A191); no read rediscovers an in-flight deletion (A192); archived
+projects aren't listable on the gateway (A193); the yml says less than the code — `If-Match` optional, only `RUNNING`,
+`SUCCEEDED`, `MANUAL_REVIEW` ever sent (A194). `API-DIVERGENCE.md` «TAS-531» says what each costs the UI.
+
 Verdicts:
 
 - **ANSWERED** — merged code or the contract settles the ask; the row says which way and whether only at gRPC level.

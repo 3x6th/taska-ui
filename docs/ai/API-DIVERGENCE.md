@@ -2329,6 +2329,46 @@ Everything below is the entry as it stood, in the past tense.
 - **Removal:** each bullet with its [TAS-567](https://jira.ozero.dev/browse/TAS-567) item; the restated password policy
   with C-3; the full-history walk with C-4.
 
+### TAS-531: permanent project deletion is on the gateway (develop `13e240d2`), companies build only — completion needs an operator setting, the yml says less than the code
+
+- **Endpoints:** `POST /api/v1/tenants/{tenantId}/projects/{projectId}/deletion` (`deleteProjectIrreversibly`) and
+  `GET /api/v1/tenants/{tenantId}/operations/{operationId}` (`getTenantOperation`) in `openapi.yml` at `55021b13`,
+  unchanged at `13e240d2`. Backend TAS-459 (PR #345, `63ba491`). `version` on the project (A113) is read from the
+  `GET /projects` row and the context's `project`. The reading is api-contract-guard's pre-build pass of 2026-12-10 in
+  the backend code at `13e240d2` (`docs/ai/reviews/TAS-531-*`, git-ignored); nothing below ran on a trusted stand.
+- **Stand, 2026-12-10 12:02 UTC, no token — deployed, classic envelope:** `POST …/tenants/not-a-uuid/projects/not-a-uuid/deletion`
+  → 400 `INVALID_ARGUMENT` `4c0b7a6f-ecb1-431c-989e-6de62cf9b8a7` (the body's `requestId` is null, the header carries
+  it); valid UUIDs, headers and body → 401 `21ade4a7-8b52-4e35-b2b5-b5773013c576`; the operation read → 400
+  `317dc13b-89c6-4f2d-9094-c03da715c1da` / 401 `abaec9c6-3c8c-48aa-89c1-ed9283b7347f`; a made-up path → 404 «No static
+  resource» `cf56b6c1-8301-45d4-97ae-00e11a25744d`. With a token on the classic stand the route would answer 503
+  `UNAVAILABLE` (no verified tenant context, `ProjectDeletionClient.java:35`) — moot after TAS-561.
+- **Found in develop's code, recorded, not compensated** (asks in [TAS-565](https://jira.ozero.dev/browse/TAS-565)):
+  - A deletion only progresses for companies listed in the operator setting `taska.projects.deletion-tenants`, empty
+    by default (`ProjectDeletionRecovery.java:37,65-67`); for every other company it stays `RUNNING` forever, the
+    project hidden and its slot held (**A190**, blocks turning the flag on for the stand). The UI polls for a bounded
+    window, then offers «Check again», and promises no timing.
+  - Only `RUNNING` (with a `failureCode` while a dependency is retried), `SUCCEEDED` and `MANUAL_REVIEW` are sent —
+    never `PENDING` or `FAILED`, though the contract lists both; the UI keeps a branch for each (A194).
+  - 409 `PROJECT_DELETING` (another key while one runs), 409 `ISSUE_TYPE_OPERATION_PENDING` and 404
+    `OPERATION_NOT_FOUND` (the operation read) are outside `ErrorCodeDto`; the client adds none of them to its list,
+    branches on the status and shows the server's words (**A191**).
+  - `If-Match` is `required: false` in the yml but its absence is 428 (A194); the client always sends the project's
+    `version` and offers no deletion when the read carried none.
+  - From the 202 the project is left out of `GET /projects` and every read of it answers 404, while the PROJECT and
+    STORAGE usage stay held until `SUCCEEDED` (A194). The UI lets the server's list drop the row (it re-reads list and
+    stats after the 202, never removes the row itself) and re-reads the company's quotas at `SUCCEEDED`; it never
+    decrements a quota locally.
+  - No read rediscovers an in-flight deletion after a reload or for another admin (**A192**): the UI keeps the
+    operation in the deleting tab's memory only; Plan can show a used project slot with no project to explain it.
+  - Archived projects are deletable but not listable on the gateway (**A193**): the only door to them is the archived
+    board, reached by its address.
+- **Compensation: none.** Behind `VITE_TASKA_TENANTS`. One POST per confirmed intent (the same `Idempotency-Key`,
+  `If-Match` and body only after an answer whose outcome is unknown); the operation polled by the initiator only.
+- **Mock answers where the contract is silent** (`MockTenantServer.ts`, `taska.mockServer.v19`): it follows develop —
+  hidden from the 202, the three states, 409 `PROJECT_DELETING`, 404 `OPERATION_NOT_FOUND`, the recovery profile
+  (only `PROJECT_ADMIN` refused under `PAYMENT_EXPIRED` / `OVER_QUOTA`, everyone under the platform, dispute,
+  first-payment and owner-pause restrictions); hooks for a stalled, a retrying and a manual-review deletion.
+
 ### TAS-559: email change and account deletion are on the gateway (develop `270ac16d`), companies build only — what the contract leaves the UI to say
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `270ac16d` (2026-12-08, TAS-559). The reading is
@@ -3054,7 +3094,7 @@ Everything below is the entry as it stood, in the past tense.
   `openapi.yml`): `GET /api/v1/tenants/{tenantId}/projects/{projectId}/task-quota` (getProjectTaskQuota, TENANT_PROJECT_ACL,
   `QuotaUsage` of kind TASK_LIFETIME), new; createIssue refusals as TAS-512's. Not called: permanent deletion — the blueprint
   has no operation (TAS-459 `operations: []`) and `DELETE /projects/{projectId}` is archive; split to **TAS-531** (blocked by
-  TAS-459; asks A112, A113 on TAS-459, comments 14531, 14533).
+  TAS-459; asks A112, A113 on TAS-459, comments 14531, 14533) — built there on 2026-12-10, entry «TAS-531».
 - **Backend at `43d6c89d`:** issue-service implements the read and the counter (TAS-460, `issue-service/TASK-QUOTAS.md`) in
   the `tenant-storage` profile only; no gateway route. No deletion RPC; a DB trigger closes physical deletion until TAS-459.
 - **Observed (2026-11-11, no token):** task-quota 404 «No static resource» `4d7cce1c-d1d2-4001-b9f0-2eeaa8be9cc1`; guessed
