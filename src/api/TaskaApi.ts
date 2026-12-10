@@ -1486,9 +1486,10 @@ export interface TaskaApi {
    * not `null` — since develop `51aeb232` the gateway binds it and revokes only
    * that (app, company) connection; `null` revokes the app in every company.
    * 204 whether anything matched; a company id that is not a UUID is 400.
-   * Since develop `55021b13` a `tenantId` that is not the calling session's
-   * own company — any, from an account session — is 403 `PERMISSION_DENIED`
-   * (the contract's «сессия той же компании»).
+   * Since develop `13e240d2` (TAS-564 B9) any active web session of the
+   * owner — an account session or any company's — revokes the connection of
+   * any of their companies; membership in that company is not required (the
+   * contract's «из любой действующей веб-сессии»).
    *
    * `revokeConnectedAppWithoutTenant(appId)` (TAS-562, develop `55021b13`):
    * `DELETE /users/me/connected-apps/{appId}/without-tenant` — only the app's

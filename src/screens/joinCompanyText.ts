@@ -85,8 +85,10 @@ export const isRetryablePreviewRefusal = (kind: PreviewRefusalKind) => RETRYABLE
  * a 404 `RESOURCE_NOT_FOUND` are a dead link — unknown, replaced by a resend,
  * revoked; 409 `INVALID_STATE` accepted; 422 `INVITATION_EXPIRED`; 400
  * `VALIDATION_FAILED` the token's shape; 403 `READ_ONLY` /
- * `CAPABILITY_DISABLED` a company not taking members (the mock never refuses a
- * preview so, ask A133); a 429; no answer, a 408, a 5xx, a 2xx other than 200,
+ * `CAPABILITY_DISABLED` a company not taking members (neither develop
+ * `13e240d2` nor the mock refuses a preview so — TAS-336 A133, answered at
+ * `13e240d2` for the preview, which says `acceptanceOpen` instead); a 429; no
+ * answer, a 408, a 5xx, a 2xx other than 200,
  * or a tab whose context moved meanwhile — not checked; anything else, an
  * unusable 200 included, could not be opened. A 404 that is not
  * `RESOURCE_NOT_FOUND` — the stand's static-resource answer for a route it

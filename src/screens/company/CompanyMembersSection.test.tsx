@@ -765,14 +765,20 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
         return Promise.reject(problem(429, "RATE_LIMITED", { details: { retryAfterSeconds: "1" } }));
       },
     });
-    renderSection();
+    const harness = renderSection();
     const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+    await waitFor(() => expect(state.calls).toContain("quotas"));
+    const reads = state.calls.length;
     fireEvent.click(resend);
     await waitFor(() => expect(resend).toHaveAttribute("aria-disabled", "true"));
     expect(resend).toHaveClass("is-waiting");
     expect(resend).toHaveFocus();
     expect(within(pendingRow()).getByText("An email to lena@example.com was queued moments ago. Try again in 1 second.")).toBeInTheDocument();
-    // The refusal's re-read does not end the hold; neither press sends.
+    // A 429 changed nothing: no list is read again (api-contract-guard N-1) …
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(state.calls.length).toBe(reads);
+    // … and a re-read from elsewhere does not end the hold; neither press sends.
+    await act(() => harness.client.invalidateQueries());
     await waitFor(() => expect(state.calls.filter((call) => call === "invitations").length).toBeGreaterThan(1));
     fireEvent.click(resend);
     fireEvent.keyDown(resend, { key: "Enter" });
@@ -862,6 +868,44 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     const note = (await within(pendingRow()).findByText("Invitations can’t be changed right now.")).closest(".error-note") as HTMLElement;
     expect(note).toHaveTextContent("rid-POLICY_NOT_CONFIGURED");
     expect(note).not.toHaveTextContent("server words");
+  });
+
+  it("N-1 + N1: Resend's 503 POLICY_NOT_CONFIGURED and 429 read no list again; the 503's next press is a new key, another 5xx's the same and a re-read", async () => {
+    const keys: string[] = [];
+    const answers = [
+      () => Promise.reject(problem(503, "POLICY_NOT_CONFIGURED")),
+      () => Promise.reject(problem(503, "DEPENDENCY_UNAVAILABLE")),
+      () => Promise.reject(problem(429, "RATE_LIMITED")),
+    ];
+    Object.assign(fakeApi, {
+      resendTenantInvitation: (_tenant: string, _id: string, key: string) => {
+        keys.push(key);
+        return (answers.shift() ?? (() => Promise.reject(problem(429, "RATE_LIMITED"))))();
+      },
+    });
+    renderSection();
+    const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+    await waitFor(() => expect(state.calls).toContain("quotas"));
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    let reads = state.calls.length;
+    fireEvent.click(resend);
+    await within(pendingRow()).findByText("Invitations can’t be changed right now.");
+    await settle();
+    expect(state.calls.length).toBe(reads);
+    await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(resend);
+    await within(pendingRow()).findByText(/^Taska couldn’t confirm the change\./);
+    await waitFor(() => expect(state.calls.length).toBe(reads + 3));
+    await settle();
+    reads = state.calls.length;
+    await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(resend);
+    await within(pendingRow()).findByText(/was queued moments ago/);
+    await settle();
+    expect(state.calls.length).toBe(reads);
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys[2]).toBe(keys[1]);
   });
 
   it("R2: INVITATION_INPUT marks Email and points it at the note until edited; sent by Enter in Email, the value is selected", async () => {

@@ -131,7 +131,8 @@ export function acceptTenantInvitationBody(input: AcceptTenantInvitationInput): 
 }
 
 /**
- * A 2xx other than the schema's one 200 (ask A135: accept lists no 202): the
+ * A 2xx other than the schema's one 200 (TAS-336 A135, answered at
+ * `13e240d2`: accept lists no 202): the
  * answer does not say the invitation was spent, so it is «not confirmed», and
  * the reader's Try again sends the same key and body. Its message is empty on
  * purpose — no client words are printed as the server's — and it has no
@@ -152,7 +153,8 @@ export class UnconfirmedInvitationAnswerError extends Error {
 
 /**
  * A 200 whose body is not usable: a preview without a boolean
- * `requiresAccount` (ask A128), or an acceptance that is not an object.
+ * `requiresAccount` (TAS-336 A128, answered at `13e240d2`), or an acceptance
+ * that is not an object.
  * Empty message, no `status`, for the same reason as above; the answer's
  * request id as `requestId`.
  */

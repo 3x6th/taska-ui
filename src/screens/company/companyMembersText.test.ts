@@ -214,6 +214,16 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(memberRefusalWords("revoke", refusal(409, "INVALID_STATE", { reasons: ["SOMETHING_NEW"] }), who).text).toBe(
       "The invitation to kai@example.com was not revoked.",
     );
+    // Resend under any restriction (develop `13e240d2`, TAS-564 P1): 403 READ_ONLY [TENANT_RESTRICTED] names no known
+    // restriction — the general sentence, never a pause's; 409 [TENANT_INACTIVE] is «any other 409».
+    expect(memberRefusalWords("resend", refusal(403, "READ_ONLY", { reasons: ["TENANT_RESTRICTED"] }), who)).toEqual({
+      text: "Invitations can’t be changed right now.",
+      words: null,
+    });
+    expect(memberRefusalWords("resend", refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), who)).toEqual({
+      text: "The invitation email to kai@example.com was not sent again.",
+      words: null,
+    });
     // 503 POLICY_NOT_CONFIGURED: definite, never «couldn’t confirm», no server words.
     expect(memberRefusalWords("resend", refusal(503, "POLICY_NOT_CONFIGURED"), who)).toEqual({
       text: "Invitations can’t be changed right now.",
@@ -318,6 +328,14 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       text: "Taska didn’t accept this email or one of the chosen projects.",
       words: null,
     });
+    // INVITATION_INPUT is the address only when it names no field (TAS-564 P3): with a violation, the general sentence.
+    const gatewayField = { violations: [{ field: "projectGrants", code: "FORMAT", message: "Invalid format" }] };
+    for (const error of [
+      refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], ...gatewayField }),
+      refusal(400, "VALIDATION_FAILED", gatewayField),
+    ]) {
+      expect(inviteRefusalWords(error, known)).toEqual({ text: "Taska didn’t accept this email or one of the chosen projects.", words: null });
+    }
     expect(inviteRefusalWords(refusal(403, "SCOPE_DENIED"), known)).toEqual({ text: "Only company admins can invite people.", words: null });
     expect(leaveRefusalWords(refusal(409, "LAST_ADMIN"), "Globex").text).toBe("You’re the only active admin, so you didn’t leave Globex.");
     expect(leaveRefusalWords(refusal(409, "OWNER_MEMBERSHIP_PROTECTED"), "Globex").text).toBe("You own Globex, so you didn’t leave it.");
@@ -351,6 +369,12 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       email: false,
     });
     expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED"))).toEqual({ reread: null, projects: false, email: false });
+    // With a violation it is not the address (TAS-564 P3): Email is not marked.
+    expect(
+      inviteRefusalFollowUp(
+        refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], violations: [{ field: "role", code: "FORMAT", message: "Invalid format" }] }),
+      ),
+    ).toEqual({ reread: null, projects: false, email: false });
   });
 
   it("resend's status keeps the expiry as sent", () => {

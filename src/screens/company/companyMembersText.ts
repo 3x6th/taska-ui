@@ -325,7 +325,15 @@ export function resendWaitSeconds(error: unknown): number | null {
 export const INVITE_MEMBER_EXISTS_REASON = "MEMBER_ALREADY_EXISTS";
 export const INVITE_PENDING_REASON = "INVITATION_ALREADY_PENDING";
 export const INVITE_TENANT_INACTIVE_REASON = "TENANT_INACTIVE";
-/** The create's 400 reasons (develop `13e240d2`): the address refused with no field, a granted project not the company's. */
+/**
+ * The create's 400 reasons (develop `13e240d2`). `INVITATION_INPUT` names no
+ * field; reading it as the address is an inference (TAS-564 P3): through the
+ * gateway — whose strict body refuses a bad role or grant on a field of its
+ * own first — it means an address tenant-service refuses or one project
+ * granted twice, and this dialog cannot send the second, so the client puts
+ * it under Email. A field for it is backend ask C-13 (TAS-567).
+ * `INVITATION_PROJECT_UNAVAILABLE`: a granted project not the company's.
+ */
 export const INVITE_INPUT_REASON = "INVITATION_INPUT";
 export const INVITE_PROJECT_UNAVAILABLE_REASON = "INVITATION_PROJECT_UNAVAILABLE";
 

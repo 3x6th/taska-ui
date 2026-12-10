@@ -98,12 +98,12 @@ export interface Invitation {
   email: string | null;
   role: MembershipRole | null;
   state: InvitationState | null;
-  /** When it was issued (develop `13e240d2`); the list is ordered by it, newest first. `null` when not sent. */
+  /** When it was issued (develop `13e240d2`); the list is ordered by it, newest first. `null` when the answer carries no text for it. */
   issuedAt: string | null;
   /**
    * When an email for it was last confirmed sent (`max(dispatch.sent_at)`),
-   * `null` until the first dispatch — absent on the wire. Kept, not drawn
-   * (TAS-564: whether it is shown is the art-director's §4.57).
+   * `null` until the first dispatch — absent on the wire. Drawn as the row's
+   * «Last sent» when present (DESIGN.md §4.57 R1).
    */
   lastSentAt: string | null;
   expiresAt: string | null;

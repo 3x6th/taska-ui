@@ -197,24 +197,28 @@ export function IssueWorklogSection({
   const hasMore = worklogsQuery.hasNextPage;
 
   const [draft, setDraft] = useState<WorklogDraft>(() => emptyDraft(today));
+  // The add form's draft as last rendered, for a refusal that has to know whether its draft went back in
+  // the boxes, and for the cap's follow below — declared first, so both read this render's draft.
+  const draftNow = useRef(draft);
+  useEffect(() => {
+    draftNow.current = draft;
+  });
+  // The server refused the add form's date (§4.54), until the reader changes the date or sends again —
+  // or the day moves with the cap.
+  const [addDateRefused, setAddDateRefused] = useState(false);
   // A new entry's day is the cap (§4.57 R14): when a read lowers or lifts it, an add form whose day is
-  // still the one it was given follows; a day the reader chose stays.
+  // still the one it was given follows; a day the reader chose stays. A refusal of the day it leaves
+  // goes with it (release-reviewer N3): the box no longer holds the day Taska refused.
   const givenDay = useRef(today);
   useEffect(() => {
     if (givenDay.current === cap.day) return;
     const before = givenDay.current;
     givenDay.current = cap.day;
     setDraft((current) => (current.workDate === before ? { ...current, workDate: cap.day } : current));
+    if (draftNow.current.workDate === before) setAddDateRefused(false);
   }, [cap.day]);
   const [addAttempted, setAddAttempted] = useState(false);
   const [editing, setEditing] = useState<WorklogEditing | null>(null);
-  // The server refused the add form's date (§4.54), until the reader changes the date or sends again.
-  const [addDateRefused, setAddDateRefused] = useState(false);
-  // The add form's draft as last rendered, for a refusal that has to know whether its draft went back in the boxes.
-  const draftNow = useRef(draft);
-  useEffect(() => {
-    draftNow.current = draft;
-  });
   const refusalCompany = useAddressedCompanyName();
   const sentAdd = useRef<SentIntent | null>(null);
   const sentUpdate = useRef<SentIntent | null>(null);

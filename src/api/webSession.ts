@@ -421,7 +421,7 @@ export interface B2bTransport {
   /*
    * Accepting a company invitation (TAS-503): both public (`security: []`),
    * both with an `Idempotency-Key`. The status comes back beside the body,
-   * because only a 200 is an answer (ask A135).
+   * because only a 200 is an answer (TAS-336 A135, answered at `13e240d2`).
    */
 
   /** `POST /tenant-invitations/preview` `{token}`, never with a credential. */

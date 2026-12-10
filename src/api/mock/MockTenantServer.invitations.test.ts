@@ -325,6 +325,43 @@ describe("a new identity (Q4, Q8)", () => {
   });
 });
 
+describe("an accepted invitation and a new identity (develop 13e240d2, TAS-564 P4)", () => {
+  it("answers 200 only when this invitation was accepted through its own registration — after the password policy", async () => {
+    const api = browser().open();
+    const first = await api.acceptTenantInvitation(newIdentity(T.kai), key());
+    await expect(api.acceptTenantInvitation(newIdentity(T.kai), key())).resolves.toMatchObject({ membership: { userId: first.membership?.userId } });
+    // auth-service's policy still runs on the replayed registration (the password itself the mock cannot check).
+    const weak = await caught(api.acceptTenantInvitation(newIdentity(T.kai, "Kai", "abcdefghijkl"), key()));
+    expect([facts(weak), refusalViolations(weak), refusalReasons(weak)]).toEqual([{ status: 400, code: "VALIDATION_FAILED" }, [], []]);
+  });
+
+  it("is 409 for one an account session accepted — even when that account was made by another invitation", async () => {
+    const { local, open } = browser();
+    // Lena's account, made by Umbrella's invitation.
+    const joined = await open().acceptTenantInvitation(newIdentity(T.lena, "Lena Petrova"), key());
+    // Anna invites the same address to Northwind (Kai's seat freed); Lena accepts it signed in.
+    const anna = open();
+    await anna.signIn({ email: "anna@example.com", password: "x" });
+    await anna.enterCompany(NW);
+    await anna.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key());
+    const invited = await anna.createTenantInvitation(NW, { email: "lena@example.com", role: "MEMBER", projectGrants: [] }, key());
+    const token = state(local).invitations.find((item) => item.id === invited.id)?.token as string;
+    const lena = open();
+    await lena.signIn({ email: "lena@example.com", password: "x" });
+    await expect(lena.acceptTenantInvitation({ kind: "existing", token }, key())).resolves.toMatchObject({
+      membership: { tenantId: NW, userId: joined.membership?.userId },
+    });
+    // A new identity on that link: 409 — before the policy, as `beginRegistration` refuses it first.
+    const stranger = open();
+    for (const password of [GOOD_PASSWORD, "abcdefghijkl"]) {
+      expect(facts(await caught(stranger.acceptTenantInvitation(newIdentity(token, "Lena", password), key())))).toEqual({
+        status: 409,
+        code: "INVALID_STATE",
+      });
+    }
+  });
+});
+
 describe("the company's restrictions (access-control §3, INVITE_ACCEPT)", () => {
   it("a pause and a block refuse 403 READ_ONLY with no reasons (acceptance_open, develop 13e240d2); the invitation stays pending", async () => {
     const { local, open } = browser();
@@ -336,6 +373,28 @@ describe("the company's restrictions (access-control §3, INVITE_ACCEPT)", () =>
     // Still pending: each link previews as it did, closed.
     for (const token of [T.ines, T.hana]) await expect(api.previewTenantInvitation(token)).resolves.toMatchObject({ requiresAccount: false, acceptanceOpen: false });
     expect(state(local).accounts).toEqual([]);
+  });
+
+  // develop `13e240d2` (TAS-564 P2): tenant-service's `requireAcceptable` before the identity is resolved;
+  // for a new identity `beginRegistration` before auth-service's policy, and the policy before the address.
+  it("a closed company answers before the identity: Anna on Nina's link of paused Globex is 403, not 422", async () => {
+    const { api, local } = await signedIn("anna@example.com");
+    hooks(local, { restrict: { [GX]: ["OWNER_PAUSE"] } });
+    const refused = await caught(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, key()));
+    expect([facts(refused), refusalReasons(refused)]).toEqual([{ status: 403, code: "READ_ONLY" }, []]);
+  });
+
+  it("a new identity: the closed company before the password policy, the policy before the address's account", async () => {
+    const api = browser().open();
+    const paused = await caught(api.acceptTenantInvitation(newIdentity(T.ines, "Ines", "abcdefghijkl"), key()));
+    expect([facts(paused), refusalReasons(paused)]).toEqual([{ status: 403, code: "READ_ONLY" }, []]);
+    // Nina's address has an account: a password the policy refuses answers first, then the account.
+    const weak = await caught(api.acceptTenantInvitation(newIdentity(T.nina, "Nina", "abcdefghijkl"), key()));
+    expect([facts(weak), refusalViolations(weak), refusalReasons(weak)]).toEqual([{ status: 400, code: "VALIDATION_FAILED" }, [], []]);
+    expect(facts(await caught(api.acceptTenantInvitation(newIdentity(T.nina, "Nina"), key())))).toEqual({
+      status: 401,
+      code: "AUTHENTICATION_REQUIRED",
+    });
   });
 
   it("a dispute and a first payment pending do not close acceptance (TAS-564 B8)", async () => {

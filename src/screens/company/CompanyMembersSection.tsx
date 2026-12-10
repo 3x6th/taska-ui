@@ -1185,12 +1185,14 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
   const words = { name: email, self: false, email, company: ctx.company };
 
   const refused = (action: MemberAction, error: unknown, focus: RefObject<HTMLElement | null>) => {
+    const code = refusalCode(error);
     // A 503 `POLICY_NOT_CONFIGURED` is a definite answer (§4.57 R3): the next press is a new intent.
-    if (intent.current && isIndefinite(error) && refusalCode(error) !== "POLICY_NOT_CONFIGURED") intent.current = { ...intent.current, open: true };
+    if (intent.current && isIndefinite(error) && code !== "POLICY_NOT_CONFIGURED") intent.current = { ...intent.current, open: true };
     ctx.ask(null);
     focus.current?.focus();
     ctx.refuse(rowKey, memberRefusalWords(action, error, words), error);
-    void ctx.reread({ members: true, invitations: true, quotas: true });
+    // A 429 and a 503 `POLICY_NOT_CONFIGURED` changed nothing: no list is read again (api-contract-guard N-1).
+    if (code !== "RATE_LIMITED" && code !== "POLICY_NOT_CONFIGURED") void ctx.reread({ members: true, invitations: true, quotas: true });
   };
 
   const queryClient = useQueryClient();

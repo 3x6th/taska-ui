@@ -98,12 +98,14 @@ const preview = (token: string) => taskaApi.previewTenantInvitation(token);
  * only): `/join` in the sign-in card's shell, under neither guard. The link's
  * token and the preview's answer are held in memory (src/lib/companyInviteLink.ts),
  * so `/join` → `/login` → `/join` sends no second preview and a sign-out's
- * cache clear keeps them. By `requiresAccount` (ask A128): an account exists —
+ * cache clear keeps them. By `requiresAccount` (TAS-336 A128, answered at
+ * `13e240d2`): an account exists —
  * Join with the account session, or sign in first; none does — the new
  * account's form, sent with no credential, which neither carries nor signs out
  * a session already on the browser. Success only from a 200, with the granted
- * projects counted by role and the skipped ones by reason; every refusal is
- * the server's, worded by its code (api-contract-guard Q3), never a success.
+ * projects named (§4.57 R7) and the skipped ones counted by reason; every
+ * refusal is the server's, worded by its code (api-contract-guard Q3), never a
+ * success.
  */
 export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const navigate = useNavigate();

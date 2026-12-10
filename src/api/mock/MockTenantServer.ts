@@ -112,7 +112,9 @@ import {
  * cooldown's clock, never on the wire), whose stored emails are canonical
  * (trimmed, lowercased) and whose grants keep the project's name and the
  * membership version they were accepted on — an older record has none of
- * them. (The account
+ * them — and whether a new identity accepted it through its own
+ * registration (`acceptedViaRegistration`, added within v18: absent reads as
+ * no, which is what every seeded acceptance is). (The account
  * routes' own record, `taska.mockAccounts.v1`, gains the resend's and the
  * deletion's receipts additively: a record without them reads them as empty.)
  * (Before the train TAS-544's own branch
@@ -1051,8 +1053,10 @@ interface StoredMembership {
  * stand-in mail last went out, absent until the first one did. Never on the
  * wire: `token` — the link's secret, kept in clear only because the mock has
  * no mailbox — `lastResendAt` (the resend cooldown's clock), `acceptedBy`,
- * `acceptedAt`, `acceptedMembershipVersion`, and each grant's `outcome`,
- * `outcomeReason` and `projectName` (target-data-model
+ * `acceptedAt`, `acceptedMembershipVersion`, `acceptedViaRegistration`
+ * (accepted by a new identity, through the invitation's own registration —
+ * `acceptance_registration_id`; absent for any other acceptance), and each
+ * grant's `outcome`, `outcomeReason` and `projectName` (target-data-model
  * `invitation_project_grants`).
  */
 interface StoredInvitation {
@@ -1078,6 +1082,7 @@ interface StoredInvitation {
   acceptedBy?: string;
   acceptedAt?: string;
   acceptedMembershipVersion?: number;
+  acceptedViaRegistration?: boolean;
 }
 
 /** An account a company invitation created (TAS-503). Its password is never kept — the mock's sign-in takes any. */
@@ -1924,6 +1929,44 @@ const accountViolation = (field: string, violation = "INVALID_VALUE") => {
   const message = code === "INVALID_VALUE" ? "Invalid value" : VIOLATION_MESSAGES[code];
   return new MockProblemError(400, "VALIDATION_FAILED", "VALIDATION_FAILED", [], null, [{ field, code, message }]);
 };
+
+/**
+ * The gateway's strict body for `POST /tenants/{t}/invitations` at develop
+ * `13e240d2` (`TenantManagementController.createInvitation`,
+ * `TenantRestInput`), checked before tenant-service sees the request — its
+ * refusal as `accountViolation` (one field, no reasons), or `null` for a body
+ * it passes on. In its order: a field missing is `REQUIRED`; `role` blank
+ * `REQUIRED`, else anything but MEMBER or TENANT_ADMIN `FORMAT`;
+ * `projectGrants` not a list or over 100 `FORMAT`; for each grant, not an
+ * object of two fields `FORMAT` on `projectGrants`, its `projectId` blank
+ * `REQUIRED`, else not a canonical UUID `FORMAT` (on `projectId`), its `role`
+ * blank `REQUIRED` (on `role`), else anything but ADMIN, MEMBER or VIEWER
+ * `FORMAT` on `projectGrants.role`; then `email` blank `REQUIRED`, over 254
+ * `FORMAT`. What passes is checked by the service (`INVITATION_INPUT`).
+ */
+function invitationBodyViolation(input: unknown): MockProblemError | null {
+  const body = isPlainRecord(input) ? input : {};
+  const missing = ["email", "role", "projectGrants"].find((field) => !Object.hasOwn(body, field));
+  if (missing !== undefined) return accountViolation(missing, "REQUIRED");
+  // `TenantRestInput.text`: absent, null or blank is REQUIRED; not a string, or longer than `max`, FORMAT.
+  const text = (owner: Record<string, unknown>, field: string, max: number) => {
+    const value = owner[field];
+    if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return accountViolation(field, "REQUIRED");
+    return typeof value !== "string" || value.length > max ? accountViolation(field, "FORMAT") : null;
+  };
+  const role = text(body, "role", 32) ?? (isKnownMembershipRole(body.role) ? null : accountViolation("role", "FORMAT"));
+  if (role !== null) return role;
+  const grants = body.projectGrants;
+  if (!Array.isArray(grants) || grants.length > 100) return accountViolation("projectGrants", "FORMAT");
+  for (const grant of grants as unknown[]) {
+    if (!isPlainRecord(grant) || Object.keys(grant).length !== 2) return accountViolation("projectGrants", "FORMAT");
+    const project = text(grant, "projectId", 36) ?? (UUID_PATTERN.test(grant.projectId as string) ? null : accountViolation("projectId", "FORMAT"));
+    if (project !== null) return project;
+    const grantRole = text(grant, "role", 32) ?? (isKnownProjectGrantRole(grant.role) ? null : accountViolation("projectGrants.role", "FORMAT"));
+    if (grantRole !== null) return grantRole;
+  }
+  return text(body, "email", 254);
+}
 
 /** A deletion command's 503 (develop `55021b13`, `AccountDeletionStore`): `details.outcome` says whether anything was done. */
 const deletionUnavailable = (code: "POLICY_NOT_CONFIGURED" | "DEPENDENCY_UNAVAILABLE") =>
@@ -4634,20 +4677,30 @@ export class MockTenantServer {
   }
 
   /**
-   * `POST …/invitations`, in develop `13e240d2`'s order (`TenantInvitations`,
-   * TAS-564 B8): the input — an address that fails the rule, a role, a
-   * duplicate project, more than 100 grants — is 400 `VALIDATION_FAILED` with
-   * no violations and reasons [`INVITATION_INPUT`]; a grant naming a project
-   * that is not this company's open one is 400 on `projectGrants.projectId`
-   * [`INVITATION_PROJECT_UNAVAILABLE`]; a company that is not ACTIVE 409
-   * `INVALID_STATE` [`TENANT_INACTIVE`]; any restriction 403 `READ_ONLY`
-   * [`TENANT_RESTRICTED`]; the address of a current member (ACTIVE or
-   * SUSPENDED, by account) 409 [`MEMBER_ALREADY_EXISTS`], checked before one
-   * with a pending invitation 409 [`INVITATION_ALREADY_PENDING`]. Then the
-   * seat: `used + reserved + 1 ≤ limit`, else 422 `QUOTA_EXCEEDED`. The
-   * address is stored and answered canonical — trimmed, lowercased. Seven days
-   * on the lifecycle clock. The 201 has no `lastSentAt`: the stand-in mail
-   * goes out right after it.
+   * `POST …/invitations`, in develop `13e240d2`'s order (TAS-564 B8, P3).
+   * First the gateway's strict body (`invitationBodyViolation`): a role, the
+   * grants' count and shape, a grant's project id or role, a blank or
+   * over-long address — each a 400 `VALIDATION_FAILED` on one field, no
+   * reasons. Then tenant-service's own input check (`TenantInvitations`'
+   * `validate`): an address its validator refuses, or one project granted
+   * twice — 400 `VALIDATION_FAILED` with no violations and reasons
+   * [`INVITATION_INPUT`], checked before the key's receipt. Then a grant
+   * naming a project that is not this company's open one is 400 on
+   * `projectGrants.projectId` [`INVITATION_PROJECT_UNAVAILABLE`]; a company
+   * that is not ACTIVE 409 `INVALID_STATE` [`TENANT_INACTIVE`]; any
+   * restriction 403 `READ_ONLY` [`TENANT_RESTRICTED`]; the address of a
+   * current member (ACTIVE or SUSPENDED, by account) 409
+   * [`MEMBER_ALREADY_EXISTS`], checked before one with a pending invitation
+   * 409 [`INVITATION_ALREADY_PENDING`]. Then the seat: `used + reserved + 1 ≤
+   * limit`, else 422 `QUOTA_EXCEEDED`. The address is stored and answered
+   * canonical — trimmed, lowercased. Seven days on the lifecycle clock. The
+   * 201 has no `lastSentAt`: the stand-in mail goes out right after it.
+   *
+   * One simplification: the mock authorizes before it reads the body — its
+   * one `authorizeMembers` stands for the gateway's credential checks and the
+   * service's admin check alike — so a non-admin's malformed request is 403
+   * here, where tenant-service runs `validate` before its admin check.
+   * Unreachable from the UI, which offers Invite to admins only.
    */
   private async createTenantInvitation(
     bearer: string | null,
@@ -4659,22 +4712,21 @@ export class MockTenantServer {
     return this.write((state) => {
       // The lifecycle and the restrictions are checked after the input, with their own reasons (below).
       const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "createTenantInvitation", "ADMIN_READ");
+      // The gateway reads the key before the body.
+      this.checkKey(key);
+      const bodyRefusal = invitationBodyViolation(input);
+      if (bodyRefusal !== null) throw bodyRefusal;
+      const grants = input.projectGrants;
+      const email = input.email.trim().toLowerCase();
+      if (invitationEmailProblem(trimInvitationEmail(input.email)) !== null || new Set(grants.map((grant) => grant.projectId)).size !== grants.length) {
+        throw new MockProblemError(400, "VALIDATION_FAILED", "Некорректный запрос приглашения", ["INVITATION_INPUT"]);
+      }
       const receipt = this.memberReceipt(state, session.userId, "createTenantInvitation", key, {
         email: input.email,
         role: input.role,
         projectGrants: input.projectGrants,
       });
       if (receipt.replay !== undefined) return receipt.replay;
-      const grants = Array.isArray(input.projectGrants) ? input.projectGrants : [];
-      const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-      const inputRefused =
-        typeof input.email !== "string" ||
-        invitationEmailProblem(trimInvitationEmail(input.email)) !== null ||
-        !isKnownMembershipRole(input.role) ||
-        grants.length > 100 ||
-        new Set(grants.map((grant) => grant.projectId)).size !== grants.length ||
-        grants.some((grant) => typeof grant.projectId !== "string" || !isKnownProjectGrantRole(grant.role));
-      if (inputRefused) throw new MockProblemError(400, "VALIDATION_FAILED", "Некорректный запрос приглашения", ["INVITATION_INPUT"]);
       const store = this.tenantStore(tenantId);
       this.applyMemberChanges(tenantId, this.memberChangesOf(state, tenantId));
       if (grants.some((grant) => !store.hasOpenProject(grant.projectId))) {
@@ -4732,7 +4784,13 @@ export class MockTenantServer {
   }
 
   /**
-   * `POST …/invitations/{id}/resend` (develop `13e240d2`, TAS-564 B8): PENDING
+   * `POST …/invitations/{id}/resend` (develop `13e240d2`, TAS-564 B8, P1): the
+   * caller an active company admin, checked as for the list (`ADMIN_READ`;
+   * `TenantInvitations.mutate` checks no company state), the key's receipt,
+   * the invitation (404); then, as the create does (`rotate`'s
+   * `admin(…, true)`), a company that is not ACTIVE 409 `INVALID_STATE`
+   * [`TENANT_INACTIVE`] and any restriction 403 `READ_ONLY`
+   * [`TENANT_RESTRICTED`] — never the restriction's own code. Then PENDING
    * only — REVOKED 404 `RESOURCE_NOT_FOUND` [`INVITATION_REVOKED`], ACCEPTED
    * 409 `INVALID_STATE` [`INVITATION_ACCEPTED`], EXPIRED 422; then 60 s from
    * the later of the last resend and the issue — right after the create too —
@@ -4746,10 +4804,12 @@ export class MockTenantServer {
   private async resendTenantInvitation(bearer: string | null, tenantId: string, invitationId: string, key: string): Promise<unknown> {
     await this.delay("resendTenantInvitation");
     return this.write((state) => {
-      const { session } = this.authorizeMembers(state, bearer, tenantId, "resendTenantInvitation", "NORMAL");
+      const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "resendTenantInvitation", "ADMIN_READ");
       const receipt = this.memberReceipt(state, session.userId, "resendTenantInvitation", key, { invitationId });
       if (receipt.replay !== undefined) return receipt.replay;
       const invitation = this.targetInvitation(state, tenantId, invitationId);
+      if (tenant.lifecycle !== "ACTIVE") throw problem(409, "INVALID_STATE", "The tenant is not active", ["TENANT_INACTIVE"]);
+      if (this.restrictionsOf(tenant).length > 0) throw problem(403, "READ_ONLY", "The tenant is read-only", ["TENANT_RESTRICTED"]);
       if (invitation.state === "EXPIRED") throw problem(422, "INVITATION_EXPIRED", "The invitation has expired");
       if (invitation.state === "REVOKED") throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found", ["INVITATION_REVOKED"]);
       if (invitation.state !== "PENDING") throw problem(409, "INVALID_STATE", "The invitation is no longer pending", ["INVITATION_ACCEPTED"]);
@@ -4775,7 +4835,11 @@ export class MockTenantServer {
 
   /**
    * `DELETE …/invitations/{id}` with `If-Match` (develop `13e240d2`, TAS-564
-   * B8): the version first — missing 428, stale 412 — then ACCEPTED 409
+   * B8, P1): the caller an active company admin, checked as for the list
+   * (`ADMIN_READ`), and no restriction or lifecycle of the company —
+   * `TenantInvitations.mutate` and `revoke` check neither, so a paused,
+   * blocked or suspended company's admin still revokes and frees the seat.
+   * Then the version — missing 428, stale 412 — then ACCEPTED 409
    * `INVALID_STATE` [`INVITATION_ACCEPTED`]; a REVOKED or EXPIRED one with
    * the current version is a 204 that changes nothing. A PENDING one is
    * revoked and its seat released. 204.
@@ -4789,7 +4853,7 @@ export class MockTenantServer {
   ): Promise<void> {
     await this.delay("revokeTenantInvitation");
     this.write((state) => {
-      const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "revokeTenantInvitation", "RECOVERY");
+      const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "revokeTenantInvitation", "ADMIN_READ");
       const receipt = this.memberReceipt(state, session.userId, "revokeTenantInvitation", key, { invitationId, version });
       if (receipt.replay !== undefined) return;
       const invitation = this.targetInvitation(state, tenantId, invitationId);
@@ -4884,18 +4948,34 @@ export class MockTenantServer {
    * - accept: the key → the body → the bearer (401 when one was sent and is
    *   not valid) → the token → the receipt → `refuseNext` → the state. An
    *   ACCEPTED invitation answers its own account 200 with the membership as
-   *   it is now, under any key (an existing identity signed in with it; a new
-   *   identity whose account this invitation created) — anyone else 409
-   *   `INVALID_STATE`. Otherwise: expired 422, then the identity (existing:
-   *   no credential 401 `AUTHENTICATION_REQUIRED`, another address 422
-   *   `INVITATION_EMAIL_MISMATCH` — either web-session kind is taken; new: an
-   *   account for the address 401, no silent merge, then the account's
-   *   password policy, a 400 `VALIDATION_FAILED` that names no field) → the
-   *   company (deleted 404; closed — not ACTIVE, paused or blocked — 403
-   *   `READ_ONLY` with no reasons) → the effect. A current member (ACTIVE or
-   *   SUSPENDED) keeps the membership it has, answered as it is, and the seat
-   *   the invitation held is released; its grants apply only to an ACTIVE one
-   *   — a SUSPENDED one's are skipped `PROJECT_UNAVAILABLE`.
+   *   it is now, under any key — an existing identity signed in with the
+   *   account that accepted it; a new identity only when this invitation was
+   *   accepted through its own registration (`acceptedViaRegistration`,
+   *   `beginRegistration`'s `acceptance_registration_id`), and then after the
+   *   password policy (400, below) — anyone else 409 `INVALID_STATE`.
+   *   Otherwise, as tenant-service's `requireAcceptable` runs before the
+   *   identity is resolved (TAS-564 P2): expired 422 → the company (deleted 404;
+   *   closed — not ACTIVE, paused or blocked — 403 `READ_ONLY` with no
+   *   reasons) → the identity. Existing: no credential 401
+   *   `AUTHENTICATION_REQUIRED`, another address 422
+   *   `INVITATION_EMAIL_MISMATCH` — either web-session kind is taken. New:
+   *   auth-service's password policy first, a 400 `VALIDATION_FAILED` that
+   *   names no field, then an account for the address 401. The server has
+   *   one exception to that 401 (`InvitationRegistrationRpc`'s
+   *   `resumePendingAccount`): an account an invitation created, still
+   *   INVITED and not activated, is resumed when its own password is given.
+   *   The UI never sends the new-identity form for an address with an
+   *   account (`requiresAccount`), and the mock's invitation-made accounts
+   *   are ACTIVE, so the mock does not model it. → the effect. A
+   *   current member (ACTIVE or SUSPENDED) keeps the membership it has,
+   *   answered as it is, and the seat the invitation held is released; its
+   *   grants apply only to an ACTIVE one — a SUSPENDED one's are skipped
+   *   `PROJECT_UNAVAILABLE`.
+   *
+   *   The mock keeps no passwords, so it cannot verify one: a new identity's
+   *   retry on an invitation its registration accepted is 200 with any
+   *   password the policy takes, where auth-service's
+   *   `verifyRegisteredPassword` answers 401 to one that is not the account's.
    */
 
   /** `POST /tenant-invitations/preview`. */
@@ -4952,20 +5032,28 @@ export class MockTenantServer {
       if (refusal) throw refusal;
       if (invitation.state === "ACCEPTED") {
         // The account that accepted it gets its membership as it is now, under any key; anyone else 409.
+        if (identity === null && session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
         const own =
           identity === null
             ? session !== null &&
               session.userId === invitation.acceptedBy &&
               sameInvitationEmail(this.accountStore.accountProfile(session.userId)?.email ?? null, invitation.email)
-            : state.accounts.some((account) => account.id === invitation.acceptedBy);
-        if (identity === null && session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+            : invitation.acceptedViaRegistration === true;
         const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
         const membership = state.memberships.find((item) => item.tenantId === invitation.tenantId && item.userId === invitation.acceptedBy);
         if (!own || !tenant || !membership) throw problem(409, "INVALID_STATE", "The invitation was already accepted");
+        // A new identity on its own registration: auth-service's policy, then (not modelled) its password.
+        if (identity !== null) this.refuseByPasswordPolicy(identity.password);
         return this.acceptanceAnswer(state, tenant, membership, invitation);
       }
       this.checkInvitationState(invitation);
-      // (8) the identity.
+      // (8) the company: `requireAcceptable`, before the identity is resolved (TAS-564 P2).
+      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
+        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+      }
+      if (!this.acceptanceOpen(tenant)) throw problem(403, "READ_ONLY", "The tenant is not accepting members");
+      // (9) the identity.
       if (identity === null) {
         if (session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
         const email = this.accountStore.accountProfile(session.userId)?.email ?? null;
@@ -4973,19 +5061,12 @@ export class MockTenantServer {
           throw problem(422, "INVITATION_EMAIL_MISMATCH", "The invitation is for another email address");
         }
       } else {
+        // auth-service's `register`: the policy, then the address.
+        this.refuseByPasswordPolicy(identity.password);
         if (this.accountStore.accountIdByEmail(invitation.email) !== null) {
           throw problem(401, "AUTHENTICATION_REQUIRED", "Sign in to accept this invitation");
         }
-        // auth-service's policy after the gateway's 12–128 (TAS-564 B6): its refusal names no field.
-        const policy = passwordPolicyRefusal(identity.password);
-        if (policy !== null) throw new MockProblemError(400, "VALIDATION_FAILED", policy);
       }
-      // (9) the company.
-      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
-      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
-        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
-      }
-      if (!this.acceptanceOpen(tenant)) throw problem(403, "READ_ONLY", "The tenant is not accepting members");
       // (10) the effect.
       const at = new Date(this.lifecycleNow()).toISOString();
       let userId: string;
@@ -5022,6 +5103,8 @@ export class MockTenantServer {
       invitation.acceptedBy = userId;
       invitation.acceptedAt = at;
       invitation.acceptedMembershipVersion = membership.version;
+      // Through its own registration (`acceptance_registration_id`): only then may a new identity replay it (P4).
+      if (identity !== null) invitation.acceptedViaRegistration = true;
       const active = this.membershipState(state, tenant.id, userId) === "ACTIVE";
       // The grants, re-checked against the company as it is now.
       const store = this.tenantStore(tenant.id);
@@ -5109,6 +5192,12 @@ export class MockTenantServer {
       ]);
     }
     return token;
+  }
+
+  /** auth-service's password policy after the gateway's 12–128 (TAS-564 B6): its refusal is a 400 that names no field. */
+  private refuseByPasswordPolicy(password: string): void {
+    const policy = passwordPolicyRefusal(password);
+    if (policy !== null) throw new MockProblemError(400, "VALIDATION_FAILED", policy);
   }
 
   /**
@@ -6901,11 +6990,11 @@ export class MockTenantServer {
   }
 
   /**
-   * `Invitation` — without `issuedAt`, and since TAS-503 without the link's
-   * `token`, `acceptedBy`, `acceptedAt` and the grants' outcomes, none of
-   * which is on the wire.
+   * An `Invitation` on the wire: `issuedAt` always, `lastSentAt` once the
+   * stand-in mail went out (TAS-564 B8); never the link's `token`, the
+   * cooldown's clock, how and by whom it was accepted, or the grants'
+   * outcomes (TAS-503) — none of which is on the wire.
    */
-  /** An `Invitation` on the wire: `issuedAt` always, `lastSentAt` once the stand-in mail went out (TAS-564 B8). */
   private wireInvitation(invitation: StoredInvitation): unknown {
     const {
       token: _token,
@@ -6914,6 +7003,7 @@ export class MockTenantServer {
       acceptedBy: _by,
       acceptedAt: _at,
       acceptedMembershipVersion: _accepted,
+      acceptedViaRegistration: _registered,
       version,
       projectGrants,
       ...rest

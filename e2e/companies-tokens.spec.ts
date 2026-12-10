@@ -7,9 +7,9 @@ import { ANNA, B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signI
  * tab's company and named in another tab (AC1), a FREE company's refusal with
  * Revoke still there (AC2), the lost answer's replay, the value gone with the
  * dialog (AC4), Disconnect of one company's connection (TAS-556, K6 closed at
- * develop `51aeb232`) — only from that company's own session since develop
- * `55021b13` (DESIGN.md §4.56 S11), another company's row linking there — and
- * `/account` from the picker.
+ * develop `51aeb232`) — from any web session of the owner since develop
+ * `13e240d2` (TAS-564 B9, DESIGN.md §4.57 R12), another company's row
+ * included — and `/account` from the picker.
  *
  * On the mock by default Northwind and Globex are FREE, so they refuse a new
  * token (`FREE_PERSONAL_API_TOKENS` off); Initech is paid — and paused, which

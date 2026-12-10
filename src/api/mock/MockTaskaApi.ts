@@ -4574,16 +4574,16 @@ export class MockTaskaStore {
     this.users.push({ ...account, status: "ACTIVE", globalRole: "USER", createdVia: "INVITATION" });
   }
 
-  /**
-   * Where a company invitation's project grant stands at acceptance (TAS-503,
-   * api-contract-guard Q8): not in this store, archived, or open. Never called
-   * in today's build.
-   */
   /** A project's name, archived ones included — or `null` (TAS-564: what an accepted invitation's grant names). Never called in today's build. */
   projectName(projectId: string): string | null {
     return this.projects.find((item) => item.id === projectId)?.name ?? null;
   }
 
+  /**
+   * Where a company invitation's project grant stands at acceptance (TAS-503,
+   * api-contract-guard Q8): not in this store, archived, or open. Never called
+   * in today's build.
+   */
   projectAvailability(projectId: string): "missing" | "archived" | "open" {
     const project = this.projects.find((item) => item.id === projectId);
     if (!project) return "missing";
