@@ -2256,18 +2256,20 @@ Everything below is the entry as it stood, in the past tense.
   - no password verification on a replayed new-identity accept (the mock keeps no passwords);
   - auth-service's `resumePendingAccount` (an INVITED, invitation-created, unactivated account resumed with its own
     password) is not modelled — the UI never sends the new-identity form for an address that needs an account;
-  - create authorizes before it reads the body, where the server validates first (a non-admin has no Invite);
+  - create authorizes before it reads the body, where the server validates first (a non-admin has no Invite); and revoke
+    authorizes before `If-Match` (a non-admin's revoke with no `If-Match` is 403 here, 428 there);
   - `lastSentAt` is set right after the 201 or resend 200; on the server «right after» can mean «never» (a failed
     delivery);
   - expiry happens at the clock instant, version bumped; the server's worker bumps it when it runs. So a version read
     while PENDING and sent after expiry is 204 on the server until the worker runs and 412 here; a version from a list
     read in between is 412 on the server once the worker has run and 204 here (R4's EXPIRED 204 is unit-tested only);
   - not modelled, unreachable from the typed client: `If-Match: "0"` on revoke (the service's 400 [`INVITATION_INPUT`];
-    the mock answers 412), registration fields beside a valid bearer on accept (the gateway's unknown-field 400; the mock
-    takes the new-identity path), and the token's shape (the server's `InvitationTokenAddress.parse` 400 before the 401;
+    the mock answers 412), registration fields beside a valid bearer on accept (the gateway's 400 `VALIDATION_FAILED` on
+    `body`, FORMAT: with a bearer only `token` is allowed, and the object-size check refuses before any field is named;
+    the mock takes the new-identity path), and the token's shape (the server's `InvitationTokenAddress.parse` 400 before the 401;
     the mock checks only 32–512 characters);
-  - a PROVISIONING company answers 409 with no reasons on all four admin invitation routes; the server checks no
-    lifecycle there (list 200 empty, create 409 [`TENANT_INACTIVE`], resend and revoke 404) — unreachable, such a
+  - a PROVISIONING company answers 409 with no reasons on all four admin invitation routes; the server's admin check
+    reads no lifecycle (list 200 empty, create 409 [`TENANT_INACTIVE`], resend and revoke 404) — unreachable, such a
     company renders its setup screen.
 - **Closed by this pass:** «TAS-502» the client order by `expiresAt` (A22, its `issuedAt` half) and the INVALID_STATE words
   read from loaded lists (A29, for invitations); «TAS-503» TAS-336's asks A128–A132, A134, A135 and A133 in part (those

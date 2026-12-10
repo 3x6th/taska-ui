@@ -5808,4 +5808,14 @@ From art-director's re-check (APPROVE WITH NOTES on `55483d3`):
   pause (TAS-567 C-2). When a reason lands, R6 gets «{Company} is being deleted, so it can’t take new members.», and the
   `JoinCompanyScreen.tsx` comment «a pause or a block» names deletion too.
 
+From api-contract-guard's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
+
+- **Revoke's refusals carry less detail on the mock than on the gateway** (unreachable; the UI reads codes): the stale 412
+  has no [`VERSION_CONFLICT`] (`TenantInvitations.java:201`); the key and `If-Match` 400s have no violation on
+  `Idempotency-Key` / `If-Match` (FORMAT, `TenantRestInput.java:98-111, 127-131`); a 19-digit `If-Match` above
+  `Long.MAX_VALUE` passes the mock's regex where the gateway answers 400.
+- **A DELETED company's revoke with no `If-Match`** is 404 on the mock; the gateway answers 428 before `SeatQuotaStore.lock`
+  unless its credential resolution refuses a deleted company's session first (unverified). Name it in the revoke docstring's
+  simplification when `MockTenantServer.ts` is next touched.
+
 From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).
