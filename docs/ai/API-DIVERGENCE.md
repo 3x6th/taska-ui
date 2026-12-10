@@ -2291,7 +2291,7 @@ Everything below is the entry as it stood, in the past tense.
   (`WorklogDatePolicy.java:13-15`). The UI's cap is the earlier of local today and `latestWorkDate` (§4.57 R14) — the
   product's no-future-day rule, which the server's grace does not change; not a compensation. The server's zone is not
   in the contract and was not probed.
-- **Mock:** `taska.mockServer.v18`, parity with the reading above (B8, and api-contract-guard's P1–P4 fixed in round 2):
+- **Mock:** `taska.mockServer.v18` (v20 since TAS-531 joined it with v19), parity with the reading above (B8, and api-contract-guard's P1–P4 fixed in round 2):
   list order `issuedAt` DESC; create's gateway body violations before the service's fieldless [`INVITATION_INPUT`];
   resend's lifecycle and restriction gates and revoke's absence of them, revoke's `If-Match` checked at the gateway
   before tenant-service, [`INVITATION_NOT_FOUND`] on resend and revoke's 404; accept's order (a bearer that is not valid 401 before the
@@ -2364,7 +2364,7 @@ Everything below is the entry as it stood, in the past tense.
     board, reached by its address.
 - **Compensation: none.** Behind `VITE_TASKA_TENANTS`. One POST per confirmed intent (the same `Idempotency-Key`,
   `If-Match` and body only after an answer whose outcome is unknown); the operation polled by the initiator only.
-- **Mock answers where the contract is silent** (`MockTenantServer.ts`, `taska.mockServer.v19`): it follows develop —
+- **Mock answers where the contract is silent** (`MockTenantServer.ts`, `taska.mockServer.v20` — TAS-564's v18 and TAS-531's v19 joined): it follows develop —
   hidden from the 202, the three states, 409 `PROJECT_DELETING`, 404 `OPERATION_NOT_FOUND`, the recovery profile
   (only `PROJECT_ADMIN` refused under `PAYMENT_EXPIRED` / `OVER_QUOTA`, everyone under the platform, dispute,
   first-payment and owner-pause restrictions); hooks for a stalled, a retrying and a manual-review deletion.
