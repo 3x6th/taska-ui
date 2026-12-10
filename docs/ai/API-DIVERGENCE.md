@@ -2224,6 +2224,14 @@ Everything below is the entry as it stood, in the past tense.
   - **The resend wait** is not on the wire (the server's `last_resend_at` is not published): the UI waits for the 429 and
     then holds Resend for its `Retry-After` (§4.57 R3). Ask: C-11.
   - **`INVITATION_PROJECT_UNAVAILABLE`** names no project, so no row is marked (§4.57 R2). Ask: C-12.
+  - **`INVITATION_INPUT` is placed under Email by inference.** Through the gateway it means an invalid address or a
+    duplicate project (`TenantInvitations.java:328, 341`); the gateway's strict body refuses everything else first, with a
+    field (`TenantManagementController.java:162-191`). The dialog cannot send a duplicate, so the client marks Email. Ask:
+    C-13 (a field on the address case).
+  - **Restrictions on the invitation routes differ by operation**, and the yml does not say so: create and resend refuse
+    any restriction with 403 `READ_ONLY` [`TENANT_RESTRICTED`] (`:166, :321`); revoke refuses none, and no lifecycle
+    either (`:135, :199`) — a paused company's admin can still free a seat. The UI follows the server: Revoke is offered
+    under a restriction. Ask: C-2 (documentation).
   - **Accept by a SUSPENDED member** answers 200 with the suspended membership and consumes the invitation: the UI shows
     the non-ACTIVE panel, never «You joined» (§4.57 R11). Ask: C-8.
   - **A create replay** answers PENDING, version 1, no `lastSentAt` whatever the row is now; the UI re-reads the list
@@ -2236,9 +2244,21 @@ Everything below is the entry as it stood, in the past tense.
   (`WorklogDatePolicy.java:13-15`). The UI's cap is the earlier of local today and `latestWorkDate` (§4.57 R14) — the
   product's no-future-day rule, which the server's grace does not change; not a compensation. The server's zone is not
   in the contract and was not probed.
-- **Mock:** `taska.mockServer.v18`, parity with the reading above (B8): list order `issuedAt` DESC, the create, resend,
-  revoke, preview and accept rules, the 60 s resend cooldown from the later of the last send and `issuedAt`, ASCII `***`
-  masks, ready-only deletion channels, Disconnect from any session.
+- **Mock:** `taska.mockServer.v18`, parity with the reading above (B8, and api-contract-guard's P1–P4 fixed in round 2):
+  list order `issuedAt` DESC; create's gateway body violations before the service's fieldless [`INVITATION_INPUT`];
+  resend's lifecycle and restriction gates and revoke's absence of them; accept's order (the company's closure before
+  the identity, a DELETED company 404 before the invitation's state, a DELETING one closed; on a new identity the
+  password policy before account-exists); ACCEPTED plus a new identity answered 200
+  only when this invitation created the account; the 60 s resend cooldown from the later of the last send and
+  `issuedAt`; ASCII `***` masks; ready-only deletion channels; Disconnect from any session. Deliberate simplifications:
+  - no password verification on a replayed new-identity accept (the mock keeps no passwords);
+  - auth-service's `resumePendingAccount` (an INVITED, invitation-created, unactivated account resumed with its own
+    password) is not modelled — the UI never sends the new-identity form for an address that needs an account;
+  - create authorizes before it reads the body, where the server validates first (a non-admin has no Invite);
+  - `lastSentAt` is set right after the 201 or resend 200; on the server «right after» can mean «never» (a failed
+    delivery);
+  - expiry happens at the clock instant, version bumped; the server's worker runs later, so a revoke between the list's
+    EXPIRED and the worker answers 204 there and 412 here (R4's 204 is unit-tested only).
 - **Closed by this pass:** «TAS-502» the client order by `expiresAt` (A22, its `issuedAt` half) and the INVALID_STATE words
   read from loaded lists (A29, for invitations); «TAS-503» TAS-336's asks A128–A132, A134, A135 and A133 in part (those
   numbers are TAS-336's series, not this file's B2B-ASKS rows of the same numbers); «TAS-509» NEW-1; «TAS-559» NEW-2;

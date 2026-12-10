@@ -5741,7 +5741,7 @@ From art-director's re-verdict (APPROVE WITH NOTES on `ed9d83b`; B1 and note 1 c
 
 ### Left by TAS-564 (catch-up to backend develop `13e240d2`: invitations on the gateway, the TAS-563 answers, 2026-12-10)
 
-Backend asks C-1…C-12 are [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); A127,
+Backend asks C-1…C-13 are [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); A127,
 A136 (TAS-336 series), A158 and BA2 stay open. Nothing here bites while the stand is classic. The admin MFA screen,
 `verifyAdminMfa` / `resendAdminMfa`, the four MFA codes in `B2B_ERROR_CODES` and `isAccountLocked` on a 403 with
 `details.lockedUntil` (guard N1, N2) belong to TAS-510.
@@ -5761,14 +5761,40 @@ From frontend-builder's build report:
 
 - **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
   `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
-- **R4's EXPIRED 204 on revoke has no e2e.** The mock bumps an invitation's version on expiry, so a revoke from a row still
-  PENDING locally gets 412; the 204 path is unit-tested only. Whether the backend's expiry bumps the version is unverified —
-  probe on a trusted stand.
-- **Not modelled in the companies mock:** resend under a restriction (server: 403 `READ_ONLY` [`TENANT_RESTRICTED`]; the
-  mock answers with its own restriction codes), and revoke skipping the restriction and lifecycle checks.
-- **Mock interpretations of medium confidence:** a new identity on an ACCEPTED invitation gets 200 when the accepting
-  account was created by an invitation, else 409; a new identity is refused 401 whenever any account has the address, not
-  only an ACTIVE one; the 201 and the resend 200 carry the previous `lastSentAt` and the stored value updates right after
-  (asynchronous dispatch). Check each against the stand once it runs trusted.
+- **R4's EXPIRED 204 on revoke has no e2e.** The backend's expiry worker bumps the version
+  (`PendingInvitations.java:9-32`, guard post-build), but only when it runs: between the list's EXPIRED and the worker a
+  revoke answers 204 there; the mock expires at the clock instant and answers 412. A mock hook for that window would let
+  e2e reach R4's EXPIRED status. The worker's cadence is unknown.
+- **The mock's deliberate simplifications** are listed in API-DIVERGENCE «TAS-564» (no password verification on a replay,
+  no `resumePendingAccount`, create authorizing before the body, `lastSentAt` set right after the answer). Check each
+  against the stand once it runs trusted.
 - **A current member's accept returning 200 with the existing membership** is not reachable in the mock (create refuses a
   member); the screen side is unit-tested.
+
+From api-contract-guard's post-build verdict (CHANGES REQUIRED on `54aebb7`; P1–P4 fixed in round 2, P5 in the docs):
+
+- **`worklogDayCap` reads only the first page's `latestWorkDate`.** With `maxFutureDays: 0` a tab left open over the
+  server's midnight keeps yesterday's cap until a re-read; the default of 1 hides it, and refetch on focus plus the
+  refusal's re-read cover it.
+- **The server's zone behind `latestWorkDate`** is unknown; with `maxFutureDays: 0`, MSK readers between 00:00 and 03:00
+  would meet the R14 sentence.
+
+From frontend-builder's round-2 report:
+
+- **Bare ask numbers still collide with the B2B-ASKS table:** A129 at `joinCompanyText.ts:20` and `TaskaApi.ts:2055`,
+  A127 at `companyInviteLink.ts:9`, A136 at `tenantInvitations.ts:125`. Qualify them as «TAS-336 A1xx» when those files are
+  next touched.
+- **`accountViolation` in the companies mock** now also builds the invitation create's gateway violations; its name and doc
+  still speak of the account routes. Rename when the mock is next split.
+- **`acceptedViaRegistration` was added inside `taska.mockServer.v18`**: absent reads as «no», which every seeded acceptance
+  is, so no bump.
+
+From art-director's build review (REQUEST CHANGES on `54aebb7`; B1, B2 fixed in round 3):
+
+- **Connected apps rows split a label from its date** («Token last issued» / «Dec 10») at 320 and 390, in company Settings
+  and on `/account` — the older §5.9 recipe, not TAS-564. Apply `.company-member-seg` there.
+- **States the mock cannot reach**, unit-tested only: R11 (a 200 whose membership is not ACTIVE), R4's EXPIRED 204, R14's
+  server-cap sentence, R2's field-bound `INVITATION_PROJECT_UNAVAILABLE` (`refuseNext` has no `field`), R7's cap above 5
+  projects. Hooks: a membership state on accept, a `worklogMaxFutureDays` that accepts −1, `field` on `refuseNext`.
+
+From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).

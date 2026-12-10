@@ -66,7 +66,7 @@ the subresource refusals), **NEW-4** (`latestWorkDate`); **A22** in its `issuedA
 blueprint's 36, `ErrorCodeDto` has four more (C-9); **A23** — codes yes, `message` Russian (C-1). TAS-336's own ask
 series A127–A136 (comments on TAS-336, not the A127–A132 rows of this table): A128–A132, A134, A135 answered, A133 in
 part, A127 (the join URL on the stand) and A136 (terms) open. **Open:** **A158** (TAS-482), **BA2** (the six
-controller-only company routes, unchanged), **N4**. New asks C-1…C-12 are in
+controller-only company routes, unchanged), **N4**. New asks C-1…C-13 are in
 [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); `API-DIVERGENCE.md` «TAS-564»
 says what each costs the UI. The table rows below keep their `a0499412` verdicts; the paragraphs above override them.
 
