@@ -252,8 +252,8 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
   });
 
   it("a channel that can't carry a code yet is named in the note (§4.56 S6)", () => {
-    expect(deletionChannelNotReadyText("EMAIL")).toBe("The code was not sent: Taska can’t send codes by email yet.");
-    expect(deletionChannelNotReadyText("TELEGRAM")).toBe("The code was not sent: Taska can’t send codes to Telegram yet.");
+    expect(deletionChannelNotReadyText("EMAIL")).toBe("The code was not sent: Taska can’t send codes by email right now.");
+    expect(deletionChannelNotReadyText("TELEGRAM")).toBe("The code was not sent: Taska can’t send codes to Telegram right now.");
   });
 
   it("where the code goes with one channel, never Telegram's mask; a count with nobody named", () => {

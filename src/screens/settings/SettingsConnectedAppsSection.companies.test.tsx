@@ -9,12 +9,12 @@ import { SettingsConnectedAppsSection } from "./SettingsConnectedAppsSection";
  * Settings → Connected apps in the companies build (TAS-509; DESIGN.md §5.9
  * «Connected apps — сборка B2B», art-director's addendum rulings 1 and 2,
  * api-contract-guard ruling 4 and B2): a row per app and company, and Connect
- * an AI app as one line. Disconnect on a row of the tab's company ends that
- * company's connection alone, sent with `?tenantId=` (TAS-556); another
- * company's row has none — its last line switches to that company, since the
- * server ends a company's connection only from its own session (§4.56 S11,
- * develop `55021b13`). A row that names no company goes by `…/without-tenant`
- * and ends the app's company-less connections alone.
+ * an AI app as one line. Disconnect on a company's row ends that company's
+ * connection alone, sent with `?tenantId=` (TAS-556) — on every company's row,
+ * the tab's or another's, since the server takes it from any web session
+ * (develop `13e240d2`, TAS-564 B9, §4.57 R12). A row that names no company
+ * goes by `…/without-tenant` and ends the app's company-less connections
+ * alone.
  */
 
 const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
@@ -74,27 +74,27 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Connected apps, companies build", () => {
-  it("draws a row per app and company, each with its company line; Disconnect on the company-less row and the tab's company's, a link on another's (§4.56 S11)", async () => {
+  it("draws a row per app and company, each with its company line, and Disconnect on every row — another company's too (§4.57 R12)", async () => {
     draw();
     await screen.findAllByRole("listitem");
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech", "Claude Company: Northwind"]);
     expect(screen.getByText("Each app you connect works only in the company you chose for it, with the access you gave it.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Disconnect ChatGPT" })).not.toHaveAttribute("aria-describedby");
     expect(screen.getByRole("button", { name: "Disconnect Claude from Northwind" })).not.toHaveAttribute("aria-describedby");
-    // Initech is not the tab's company: no Disconnect, the last line switches to it.
+    // Initech is not the tab's company: Disconnect all the same, and no «To disconnect it…» line (S11(b) removed).
     const initech = within(list()).getByText("Company: Initech").closest("li") as HTMLElement;
-    expect(within(initech).queryByRole("button")).toBeNull();
-    expect(initech.querySelector(".token-row-text > :last-child")).toHaveTextContent("To disconnect it, switch to Initech.");
-    expect(within(initech).getByRole("link", { name: "switch to Initech" })).toHaveAttribute("href", `/c/${INITECH}/settings/connected-apps`);
+    expect(within(initech).getByRole("button", { name: "Disconnect Claude from Initech" })).toBeVisible();
+    expect(within(initech).queryByRole("link")).toBeNull();
+    expect(list()).not.toHaveTextContent(/To disconnect it|disconnected only from inside/);
   });
 
-  it("a row of a company the reader can't open, or whose name didn't load, says why, with no link and no stop", async () => {
+  it("a row of a company the reader can't open has Disconnect too, with no link", async () => {
     apps = { available: true, items: [row(CLAUDE, "Claude", GONE)] };
     draw();
     const item = (await screen.findAllByRole("listitem"))[0];
-    expect(within(item).getByText("It can be disconnected only from inside its company, which you can’t open.")).toBeVisible();
+    expect(within(item).getByRole("button", { name: "Disconnect Claude from a company you can’t open" })).toBeVisible();
     expect(within(item).queryByRole("link")).toBeNull();
-    expect(within(item).queryByRole("button")).toBeNull();
+    expect(item).not.toHaveTextContent("It can be disconnected only from inside its company");
   });
 
   it("a row that names no company beside the app's company rows asks about that connection alone", async () => {
@@ -176,8 +176,8 @@ describe("Connected apps, companies build", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect app" }));
     await waitFor(() => expect(api.revokeConnectedApp).toHaveBeenCalledWith(CLAUDE, NORTHWIND));
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech"]);
-    // No row after the pressed one is left: the last one before it with a stop — Initech's link (§4.56 S11(d)).
-    await waitFor(() => expect(screen.getByRole("link", { name: "switch to Initech" })).toHaveFocus());
+    // No row after the pressed one is left: the last one before it — Initech's Disconnect (§5.9, §4.57 R12).
+    await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect Claude from Initech" })).toHaveFocus());
     apps = { ...apps, items: apps.items.slice(0, 2) };
     finish();
     await waitFor(() => expect(said()).toContain("Claude was disconnected from Northwind."));
@@ -194,7 +194,7 @@ describe("Connected apps, companies build", () => {
     await waitFor(() => expect(api.revokeConnectedAppWithoutTenant).toHaveBeenCalledWith(CLAUDE));
     expect(api.revokeConnectedApp).not.toHaveBeenCalled();
     expect(names()).toEqual(["ChatGPT Company: Not stated", "Claude Company: Initech", "Claude Company: Northwind"]);
-    // No row after it: the last one before it with a stop — Northwind's Disconnect.
+    // No row after it: the last one before it — Northwind's Disconnect.
     await waitFor(() => expect(screen.getByRole("button", { name: "Disconnect Claude from Northwind" })).toHaveFocus());
     apps = { ...apps, items: apps.items.slice(0, 3) };
     finish();

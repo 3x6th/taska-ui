@@ -74,12 +74,15 @@ describe("the fixtures (§7)", () => {
     expect(row(rows, OMAR).version).toBe("2");
     expect(row(rows, anna)).toMatchObject({ email: "anna@example.com", tenantId: NW, version: "1", avatarPath: null });
     expect(await seats(api)).toEqual({ used: 4n, reserved: 1n, limit: 5n });
+    // The server's order: `issuedAt` newest first (develop `13e240d2`, TAS-564 B1); `lastSentAt` once dispatched.
     const sent = await invitations(api);
     expect(sent.map((item) => [item.email, item.state, item.role, item.createdBy])).toEqual([
-      ["zoe@example.com", "EXPIRED", "TENANT_ADMIN", anna],
       ["kai@example.com", "PENDING", "MEMBER", anna],
+      ["zoe@example.com", "EXPIRED", "TENANT_ADMIN", anna],
     ]);
-    expect(sent[1].projectGrants).toEqual([{ projectId: MOCK_PROJECT_IDS.web, role: "MEMBER" }]);
+    expect(Date.parse(sent[0].issuedAt ?? "")).toBeGreaterThan(Date.parse(sent[1].issuedAt ?? ""));
+    expect(sent[0].lastSentAt).toBe(sent[0].issuedAt);
+    expect(sent[0].projectGrants).toEqual([{ projectId: MOCK_PROJECT_IDS.web, role: "MEMBER" }]);
   });
 
   it("the store's raw answers carry decimal strings, no avatarPath and no bookkeeping of the mock's", async () => {
@@ -158,7 +161,7 @@ describe("the fixtures (§7)", () => {
 
 describe("seats: an invitation holds one, resend takes none, revoke and expiry free it", () => {
   it("a full company refuses 422; revoking Kai frees the seat; the new invitation holds it; resend keeps the count and the expiry", async () => {
-    const { api } = await inCompany("anna@example.com", NW);
+    const { api, local } = await inCompany("anna@example.com", NW);
     const input = { email: "lin@example.com", role: "MEMBER" as const, projectGrants: [] };
     expect(facts(await caught(api.createTenantInvitation(NW, input, key())))).toEqual({ status: 422, code: "QUOTA_EXCEEDED" });
     await api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key());
@@ -167,15 +170,30 @@ describe("seats: an invitation holds one, resend takes none, revoke and expiry f
     expect(created).toMatchObject({ email: "lin@example.com", state: "PENDING", createdBy: anna, version: "1" });
     expect(Date.parse(created.expiresAt ?? "") - Date.now()).toBeGreaterThan(6.9 * 24 * 3600_000);
     expect(await seats(api)).toEqual({ used: 4n, reserved: 1n, limit: 5n });
+    // Resend right after the create: the 60 s cooldown from the last send (develop `13e240d2`, TAS-564 B8) —
+    // a 429 that names its wait, nothing changed.
+    const early = await caught(api.resendTenantInvitation(NW, created.id, key()));
+    expect(facts(early)).toEqual({ status: 429, code: "RATE_LIMITED" });
+    expect(apiErrorFacts(early).details).toEqual({ retryAfterSeconds: expect.stringMatching(/^(5[0-9]|6[01])$/) });
+    hooks(local, { clockOffsetMs: 61_000 });
     const resent = await api.resendTenantInvitation(NW, created.id, key());
     expect(resent).toMatchObject({ version: "2", expiresAt: created.expiresAt });
     expect(await seats(api)).toEqual({ used: 4n, reserved: 1n, limit: 5n });
-    // A revoked invitation is no longer PENDING.
-    expect(facts(await caught(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "2", key())))).toEqual({ status: 409, code: "INVALID_STATE" });
+    // And again: the cooldown counts from that resend.
+    expect(facts(await caught(api.resendTenantInvitation(NW, created.id, key())))).toEqual({ status: 429, code: "RATE_LIMITED" });
+    // Revoking one already revoked is the 204 no-op; resending it, 404 [INVITATION_REVOKED].
+    await expect(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "2", key())).resolves.toBeUndefined();
+    expect(await seats(api)).toEqual({ used: 4n, reserved: 1n, limit: 5n });
+    const revoked = await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, key()));
+    expect([facts(revoked), refusalReasons(revoked)]).toEqual([{ status: 404, code: "RESOURCE_NOT_FOUND" }, ["INVITATION_REVOKED"]]);
     expect(facts(await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.zoe, key())))).toEqual({
       status: 422,
       code: "INVITATION_EXPIRED",
     });
+    // An expired one revoked: the same 204 no-op.
+    const zoe = (await invitations(api)).find((item) => item.id === MOCK_INVITATION_IDS.zoe);
+    await expect(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.zoe, zoe?.version ?? "", key())).resolves.toBeUndefined();
+    expect((await invitations(api)).find((item) => item.id === MOCK_INVITATION_IDS.zoe)?.state).toBe("EXPIRED");
   });
 
   it("an invitation expires on the lifecycle clock and releases its seat", async () => {
@@ -191,20 +209,20 @@ describe("seats: an invitation holds one, resend takes none, revoke and expiry f
     const foreign = await caught(
       api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [{ projectId: MOCK_PROJECT_IDS.ops, role: "MEMBER" }] }, key()),
     );
+    // develop `13e240d2` (TAS-564 B2): the field without an index, and the reason the sentence is chosen by.
     expect(facts(foreign)).toEqual({ status: 400, code: "VALIDATION_FAILED" });
-    expect(refusalViolations(foreign).map((item) => item.field)).toEqual(["projectGrants[0].projectId"]);
-    expect(refusalViolations(await caught(api.createTenantInvitation(NW, { email: "no-at-sign", role: "MEMBER", projectGrants: [] }, key()))).map((item) => item.field)).toEqual(["email"]);
-    expect(facts(await caught(api.createTenantInvitation(NW, { email: "Sofia@Example.com", role: "MEMBER", projectGrants: [] }, key())))).toEqual({
-      status: 409,
-      code: "INVALID_STATE",
-    });
+    expect(refusalViolations(foreign).map((item) => item.field)).toEqual(["projectGrants.projectId"]);
+    expect(refusalReasons(foreign)).toEqual(["INVITATION_PROJECT_UNAVAILABLE"]);
+    // A bad address: no field, the reason only (develop `13e240d2`).
+    const bad = await caught(api.createTenantInvitation(NW, { email: "no-at-sign", role: "MEMBER", projectGrants: [] }, key()));
+    expect([facts(bad), refusalViolations(bad), refusalReasons(bad)]).toEqual([{ status: 400, code: "VALIDATION_FAILED" }, [], ["INVITATION_INPUT"]]);
+    const member = await caught(api.createTenantInvitation(NW, { email: "Sofia@Example.com", role: "MEMBER", projectGrants: [] }, key()));
+    expect([facts(member), refusalReasons(member)]).toEqual([{ status: 409, code: "INVALID_STATE" }, ["MEMBER_ALREADY_EXISTS"]]);
     await api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [] }, key());
     // Northwind is full again — free a seat, then the duplicate is the refusal.
     await api.removeTenantMember(NW, OMAR, "2", key());
-    expect(facts(await caught(api.createTenantInvitation(NW, { email: "LIN@example.com", role: "MEMBER", projectGrants: [] }, key())))).toEqual({
-      status: 409,
-      code: "INVALID_STATE",
-    });
+    const pending = await caught(api.createTenantInvitation(NW, { email: "LIN@example.com", role: "MEMBER", projectGrants: [] }, key()));
+    expect([facts(pending), refusalReasons(pending)]).toEqual([{ status: 409, code: "INVALID_STATE" }, ["INVITATION_ALREADY_PENDING"]]);
   });
 });
 

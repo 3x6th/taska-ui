@@ -97,9 +97,9 @@ describe("the routes (B1)", () => {
     await expect(new MockTaskaApi().listTenantActivity(NW, { limit: 50 })).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("the shared record is v17", async () => {
+  it("the shared record is v18", async () => {
     const { local } = await inCompany("anna@example.com", NW);
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v17");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v18");
     expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(17);
   });
 });
@@ -250,13 +250,16 @@ describe("the keyset cursor (B4, B8)", () => {
 
 describe("a record for each write that takes effect (B8)", () => {
   it("invite, resend, revoke — and none for a replay or a refusal", async () => {
-    const { api } = await inCompany("tom@example.com", UM);
+    const { api, hooks } = await inCompany("tom@example.com", UM);
     const sent = key();
     const invitation = await api.createTenantInvitation(UM, { email: "lin@example.com", role: "TENANT_ADMIN", projectGrants: [] }, sent);
     // The same key again: the receipt's answer, no second record.
     await api.createTenantInvitation(UM, { email: "lin@example.com", role: "TENANT_ADMIN", projectGrants: [] }, sent);
     // A refusal: a second pending invitation to the same address — nothing written.
     await caught(api.createTenantInvitation(UM, { email: "lin@example.com", role: "MEMBER", projectGrants: [] }, key()));
+    // A resend inside the 60 s cooldown (TAS-564 B8) is a refusal too — nothing written; past it, one record.
+    await caught(api.resendTenantInvitation(UM, invitation.id, key()));
+    hooks({ clockOffsetMs: 61_000 });
     await api.resendTenantInvitation(UM, invitation.id, key());
     const pending = (await readAllPages((params) => api.listTenantInvitations(UM, params))).find((row) => row.id === invitation.id);
     await api.revokeTenantInvitation(UM, invitation.id, pending?.version ?? "", key());

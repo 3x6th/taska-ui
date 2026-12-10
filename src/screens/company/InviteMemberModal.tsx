@@ -1,16 +1,14 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { taskaApi } from "../../api/client";
-import { apiErrorFacts } from "../../api/errors";
+import { apiErrorFacts, refusalCode } from "../../api/errors";
 import {
   INVITATION_EMAIL_MAX,
   PROJECT_GRANT_ROLES,
   invitationEmailProblem,
-  sameInvitationEmail,
   trimInvitationEmail,
   type CreateInvitationInput,
   type Invitation,
-  type Membership,
   type KnownMembershipRole,
   type KnownProjectGrantRole,
   type Seats,
@@ -20,8 +18,7 @@ import { Modal } from "../../components/Modal";
 import { useMutation } from "../../hooks/useMutation";
 import { keyBadgeStyle } from "../../lib/format";
 import { isIndefinite, keyFor, type SentIntent } from "../../lib/intentKey";
-import { COMPANY_INVITATIONS_KEY, COMPANY_MEMBERS_KEY } from "./companyMembersQuery";
-import { inviteHeadText, inviteRefusalWords } from "./companyMembersText";
+import { inviteHeadText, inviteRefusalFollowUp, inviteRefusalWords } from "./companyMembersText";
 import { QUOTA_WRITE_META } from "./companyPlan";
 
 /** What the modal opens with: empty for «Invite a member», the expired row's for «Invite again» (§4.38). */
@@ -57,6 +54,7 @@ export function InviteMemberModal({
   draft,
   onClose,
   onInvited,
+  onReread,
 }: {
   companyId: string;
   company: string | null;
@@ -64,9 +62,15 @@ export function InviteMemberModal({
   draft: InviteDraft | null;
   onClose: () => void;
   onInvited: (invitation: Invitation) => void;
+  /** The section's lists read again after a refusal that says they moved (§4.57 R2). */
+  onReread: (what: { members?: boolean; invitations?: boolean; quotas?: boolean }) => void;
 }) {
   const formId = useId();
-  const queryClient = useQueryClient();
+  const emailRef = useRef<HTMLInputElement>(null);
+  /** The address refused with no field (§4.57 R2): Email is marked and described by the note until edited. */
+  const [emailRefused, setEmailRefused] = useState(false);
+  /** Whether the send came from Enter in Email, whose value a refused address then selects. */
+  const sentFromEmail = useRef(false);
   const [email, setEmail] = useState(draft?.email ?? "");
   const [role, setRole] = useState<KnownMembershipRole>(draft?.role ?? "MEMBER");
   /** The chosen projects and their roles — remembered while the role is Admin, until the dialog closes. */
@@ -87,7 +91,15 @@ export function InviteMemberModal({
       onInvited(invitation);
     },
     onError: (error) => {
-      if (intent.current && isIndefinite(error)) intent.current = { ...intent.current, open: true };
+      // A 503 `POLICY_NOT_CONFIGURED` is a definite refusal (§4.57 R2): the next press is a new intent.
+      if (intent.current && isIndefinite(error) && refusalCode(error) !== "POLICY_NOT_CONFIGURED") intent.current = { ...intent.current, open: true };
+      const follow = inviteRefusalFollowUp(error);
+      if (follow.reread !== null) onReread(follow.reread);
+      if (follow.projects) void projects.refetch();
+      if (follow.email) {
+        setEmailRefused(true);
+        if (sentFromEmail.current && document.activeElement === emailRef.current) emailRef.current?.select();
+      }
     },
     // A refused invitation re-reads the company's plan reads, the snapshot with them (TAS-512, B4):
     // the seats a `QUOTA_EXCEEDED` makes the section read again are that one read — the gate's
@@ -109,6 +121,8 @@ export function InviteMemberModal({
     const signature = JSON.stringify(input);
     const key = keyFor(intent.current, signature);
     intent.current = { signature, key, open: false };
+    sentFromEmail.current = document.activeElement === emailRef.current;
+    setEmailRefused(false);
     setAttempt((value) => value + 1);
     write.mutate({ input, key });
   };
@@ -129,7 +143,7 @@ export function InviteMemberModal({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // What the page has read about the address sent, to word an INVALID_STATE (art-director N-c).
+  // The address sent, which an INVALID_STATE's sentence names (its reasons say why, TAS-564 B2).
   const sentEmail = write.variables?.input.email ?? trimmed;
   // A refusal that appears is brought into view (at 320 with a few projects it lands below the fold).
   const refusalBox = useRef<HTMLDivElement>(null);
@@ -141,12 +155,6 @@ export function InviteMemberModal({
     ? inviteRefusalWords(write.error, {
         email: sentEmail,
         company,
-        member: (queryClient.getQueryData<Membership[]>(COMPANY_MEMBERS_KEY) ?? []).some(
-          (row) => (row.state === "ACTIVE" || row.state === "SUSPENDED") && sameInvitationEmail(row.email, sentEmail),
-        ),
-        pending: (queryClient.getQueryData<Invitation[]>(COMPANY_INVITATIONS_KEY) ?? []).some(
-          (row) => row.state === "PENDING" && sameInvitationEmail(row.email, sentEmail),
-        ),
         // A QUOTA_EXCEEDED quotes the seat limit only from the snapshot already read (§4.38, TAS-512).
         seats,
       })
@@ -169,12 +177,17 @@ export function InviteMemberModal({
           <label htmlFor={`${formId}-email`}>Email</label>
           {/* A value, not text-work (§4.11): Esc still closes. */}
           <input
-            aria-describedby={`${formId}-email-hint`}
+            aria-describedby={emailRefused && refusal ? `${formId}-email-hint ${formId}-refusal` : `${formId}-email-hint`}
+            aria-invalid={(emailRefused && refusal !== null) || undefined}
             autoComplete="off"
             autoFocus
             id={`${formId}-email`}
             maxLength={INVITATION_EMAIL_MAX}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setEmailRefused(false);
+            }}
+            ref={emailRef}
             readOnly={sending}
             spellCheck={false}
             type="email"
@@ -282,6 +295,7 @@ export function InviteMemberModal({
 
         {refusal ? (
           <ErrorNote
+            id={`${formId}-refusal`}
             key={attempt}
             live="alert"
             ref={refusalBox}

@@ -971,10 +971,17 @@ describe("an app's connection approved for one company on the wire (TAS-544, api
 /* ------------------------------------ accepting a company invitation (TAS-503) */
 
 const JOIN_TOKEN = "mock-join-kai-00000000000000000000000000000";
-const previewWire = { tenantName: "Northwind", invitedEmailMasked: "k•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: false };
+// develop `13e240d2` (TAS-564 B3, B4, B8): the server's mask, `acceptanceOpen`, and the granted projects' names.
+const previewWire = {
+  tenantName: "Northwind",
+  invitedEmailMasked: "k***@example.com",
+  expiresAt: "2026-11-27T14:32:00Z",
+  requiresAccount: false,
+  acceptanceOpen: true,
+};
 const acceptanceWire = {
   membership: { id: "m-9", tenantId: NORTHWIND, userId: MEMBER, role: "MEMBER", state: "ACTIVE", isOwner: false, email: "kai@example.com", version: "1" },
-  grantedProjects: [{ projectId: PROJECT_ID, role: "MEMBER" }, { projectId: "p-2", role: "OWNERISH" }, { projectId: "p-3" }],
+  grantedProjects: [{ projectId: PROJECT_ID, projectName: "Website", role: "MEMBER" }, { projectId: "p-2", role: "OWNERISH" }, { projectId: "p-3" }],
   skippedProjects: [{ projectId: "p-4", reason: "PROJECT_REMOVED" }, { projectId: "p-5", reason: "SOMETHING_NEW" }],
 };
 
@@ -1110,8 +1117,8 @@ describe("accepting a company invitation on the wire (TAS-503, api-contract-guar
     const answer = await accept();
     expect(answer).toEqual(toTenantInvitationAcceptance(acceptanceWire));
     expect(answer.grantedProjects).toEqual([
-      { projectId: PROJECT_ID, role: "MEMBER" },
-      { projectId: "p-2", role: "OWNERISH" },
+      { projectId: PROJECT_ID, projectName: "Website", role: "MEMBER" },
+      { projectId: "p-2", projectName: null, role: "OWNERISH" },
     ]);
     expect(answer.skippedProjects?.map((skip) => skip.reason)).toEqual(["PROJECT_REMOVED", "SOMETHING_NEW"]);
     wire = { membership: acceptanceWire.membership };

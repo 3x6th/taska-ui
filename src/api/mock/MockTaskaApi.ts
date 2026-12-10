@@ -1117,7 +1117,7 @@ const mockInviteToken = (): string => {
  * in for Java's `isUpperCase` and `isDigit`; they agree on every character a
  * person types.
  */
-function passwordPolicyRefusal(password: unknown): string | null {
+export function passwordPolicyRefusal(password: unknown): string | null {
   if (typeof password !== "string" || password.trim() === "") return "Password is required";
   const length = [...password].length;
   if (length < 8 || length > 128) return "Password must be at least 8 characters and not exceed 128 characters";
@@ -4579,6 +4579,11 @@ export class MockTaskaStore {
    * api-contract-guard Q8): not in this store, archived, or open. Never called
    * in today's build.
    */
+  /** A project's name, archived ones included — or `null` (TAS-564: what an accepted invitation's grant names). Never called in today's build. */
+  projectName(projectId: string): string | null {
+    return this.projects.find((item) => item.id === projectId)?.name ?? null;
+  }
+
   projectAvailability(projectId: string): "missing" | "archived" | "open" {
     const project = this.projects.find((item) => item.id === projectId);
     if (!project) return "missing";
@@ -8113,6 +8118,7 @@ export class MockTaskaStore {
       totalCount: all.length,
       hasMore: page * pageSize + items.length < all.length,
       maxFutureDays: WORKLOG_MAX_FUTURE_DAYS,
+      latestWorkDate: this.latestWorkDate(),
     };
   }
 
@@ -9998,19 +10004,26 @@ export class MockTaskaStore {
     }
   }
 
-  /** The service's `workDate.isAfter(LocalDate.now().plusDays(maxFutureDays))`, against the mock's own today. */
+  /**
+   * The list's `latestWorkDate` (develop `13e240d2`, `WorklogDatePolicy`): the
+   * service's today plus `maxFutureDays`, inclusive — the one day both the
+   * list states and the writes refuse past. The trusted profile's today is the
+   * UTC calendar's (the server's day, not the reader's); the classic mock's is
+   * the reader's own, as it has always been.
+   */
+  private latestWorkDate(): string {
+    return this.nativeProfile
+      ? utcAddDays(new Date().toISOString().slice(0, 10), WORKLOG_MAX_FUTURE_DAYS)
+      : addDays(localDateOnly(), WORKLOG_MAX_FUTURE_DAYS);
+  }
+
+  /** The service's `workDate.isAfter(latestWorkDate)` — the same day the list states. */
   private refuseFutureWorkDate(workDate: string): void {
-    // The trusted profile (TAS-556): the server's own day, `details.code` and
-    // no prose (`TenantIssueSubresourceApi.write`, develop `51aeb232`).
-    if (this.nativeProfile) {
-      if (workDate > utcAddDays(new Date().toISOString().slice(0, 10), WORKLOG_MAX_FUTURE_DAYS)) {
-        throw new MockApiError("INVALID_ARGUMENT", "INVALID_WORK_DATE", { code: "INVALID_WORK_DATE" });
-      }
-      return;
-    }
-    if (workDate > addDays(localDateOnly(), WORKLOG_MAX_FUTURE_DAYS)) {
-      throw new MockApiError("INVALID_ARGUMENT", "WorkDate is too far in the future");
-    }
+    if (workDate <= this.latestWorkDate()) return;
+    // The trusted profile (TAS-556): `details.code` and no prose
+    // (`TenantIssueSubresourceApi.write`, develop `51aeb232`).
+    if (this.nativeProfile) throw new MockApiError("INVALID_ARGUMENT", "INVALID_WORK_DATE", { code: "INVALID_WORK_DATE" });
+    throw new MockApiError("INVALID_ARGUMENT", "WorkDate is too far in the future");
   }
 
   /**

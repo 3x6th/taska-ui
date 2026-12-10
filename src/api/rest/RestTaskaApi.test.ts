@@ -5567,7 +5567,18 @@ describe("RestTaskaApi worklogs", () => {
       totalCount: 1,
       hasMore: false,
       maxFutureDays: null,
+      latestWorkDate: null,
     });
+  });
+
+  // develop 13e240d2 (TAS-564 B11): the last day the server takes, both builds — only a yyyy-MM-dd day that exists.
+  it("keeps the page's latestWorkDate only as a day that exists, else null", async () => {
+    stubFetch({ items: [], page: 0, pageSize: 20, maxFutureDays: 1, latestWorkDate: "2026-12-11" });
+    expect((await new RestTaskaApi().listIssueWorklogs(PROJECT, ISSUE)).latestWorkDate).toBe("2026-12-11");
+    for (const latestWorkDate of ["2026-02-30", "2026-12-11T00:00:00Z", "", 20261211, null]) {
+      stubFetch({ items: [], page: 0, pageSize: 20, latestWorkDate });
+      expect((await new RestTaskaApi().listIssueWorklogs(PROJECT, ISSUE)).latestWorkDate, String(latestWorkDate)).toBeNull();
+    }
   });
 
   // develop 55021b13 (TAS-562 BLK-7, N-3): an entry's version when above 0, and the page's maxFutureDays.

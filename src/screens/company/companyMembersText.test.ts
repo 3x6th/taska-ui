@@ -4,6 +4,7 @@ import {
   demoteQuestion,
   expiredLine,
   inviteHeadText,
+  inviteRefusalFollowUp,
   inviteRefusalWords,
   invitationsPhrase,
   leadText,
@@ -11,8 +12,12 @@ import {
   leaveRefusalWords,
   memberRefusalWords,
   pendingLine,
+  pendingLineSegments,
   removeQuestion,
+  resendWaitSeconds,
   resentStatus,
+  revokedExpiredStatus,
+  revokedStatus,
   roleWord,
   seatLineText,
   suspendQuestion,
@@ -33,6 +38,8 @@ const invitation = (overrides: Partial<Invitation> = {}): Invitation => ({
   email: "kai@example.com",
   role: "MEMBER",
   state: "PENDING",
+  issuedAt: "2026-11-05T10:30:00Z",
+  lastSentAt: null,
   expiresAt: "2026-11-12T10:30:00Z",
   createdBy: "anna",
   projectGrants: [],
@@ -83,6 +90,26 @@ describe("the rows' second lines", () => {
     expect(pendingLine(invitation(), null, false, NOW)).toMatch(/^Expires Nov 12, \d\d:30$/);
     expect(pendingLine(invitation({ projectGrants: [{ projectId: "p", role: "MEMBER" }, { projectId: "q", role: "VIEWER" }] }), "Priya Nair", false, NOW)).toMatch(/ · 2 projects$/);
     expect(pendingLine(invitation(), "you", true, NOW)).toBe("Expired · releasing its seat");
+  });
+
+  // §4.57 R1: «Last sent» only when `lastSentAt` parses; each date-time its own segment, for a `<time>` that never wraps.
+  it("pending: «Last sent» between who invited and the expiry, only when the server sent a date-time", () => {
+    const sent = invitation({ lastSentAt: "2026-11-05T09:15:00Z", projectGrants: [{ projectId: "p", role: "MEMBER" }, { projectId: "q", role: "VIEWER" }] });
+    expect(pendingLine(sent, "you", false, NOW)).toMatch(/^Invited by you · Last sent Nov 5, \d\d:15 · Expires Nov 12, \d\d:30 · 2 projects$/);
+    const segments = pendingLineSegments(sent, "you", false, NOW);
+    expect(segments.map((segment) => [segment.text, segment.time?.dateTime ?? null])).toEqual([
+      ["Invited by you", null],
+      ["Last sent ", "2026-11-05T09:15:00Z"],
+      ["Expires ", "2026-11-12T10:30:00Z"],
+      ["2 projects", null],
+    ]);
+    // Absent or not a date-time: left out — never «Not sent» or «queued».
+    expect(pendingLine(invitation({ lastSentAt: null }), "you", false, NOW)).toMatch(/^Invited by you · Expires Nov 12, \d\d:30$/);
+    expect(pendingLine(invitation({ lastSentAt: "soon" }), "you", false, NOW)).not.toMatch(/Last sent|Not sent|queued/);
+    // Another year adds the year (§4.37).
+    expect(pendingLine(invitation({ lastSentAt: "2025-12-30T09:15:00Z" }), null, false, NOW)).toMatch(/^Last sent Dec 30, 2025, \d\d:15 · /);
+    // Past the expiry: unchanged, no Last sent.
+    expect(pendingLine(sent, "you", true, NOW)).toBe("Expired · releasing its seat");
   });
 
   it("expired: the day, and who invited", () => {
@@ -166,6 +193,52 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     );
   });
 
+  // §4.57 R3, R4: resend's and revoke's refusals by their reasons (develop `13e240d2`).
+  it("resend and revoke: revoked, accepted, not configured — by reason; the rest unchanged", () => {
+    expect(memberRefusalWords("resend", refusal(404, "RESOURCE_NOT_FOUND", { reasons: ["INVITATION_REVOKED"] }), who)).toEqual({
+      text: "The invitation to kai@example.com was revoked, so nothing was sent.",
+      words: null,
+    });
+    expect(memberRefusalWords("resend", refusal(404, "RESOURCE_NOT_FOUND", { reasons: ["SOMETHING_NEW"] }), who).text).toBe(
+      "This invitation no longer exists.",
+    );
+    expect(memberRefusalWords("resend", refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ACCEPTED"] }), who)).toEqual({
+      text: "kai@example.com has already accepted this invitation, so nothing was sent.",
+      words: null,
+    });
+    expect(memberRefusalWords("revoke", refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ACCEPTED"] }), who)).toEqual({
+      text: "kai@example.com has already accepted this invitation, so it was not revoked.",
+      words: null,
+    });
+    expect(memberRefusalWords("resend", refusal(409, "INVALID_STATE"), who).text).toBe("The invitation email to kai@example.com was not sent again.");
+    expect(memberRefusalWords("revoke", refusal(409, "INVALID_STATE", { reasons: ["SOMETHING_NEW"] }), who).text).toBe(
+      "The invitation to kai@example.com was not revoked.",
+    );
+    // 503 POLICY_NOT_CONFIGURED: definite, never «couldn’t confirm», no server words.
+    expect(memberRefusalWords("resend", refusal(503, "POLICY_NOT_CONFIGURED"), who)).toEqual({
+      text: "Invitations can’t be changed right now.",
+      words: null,
+    });
+    // 428 is «anything else»: the action's sentence and the server's words.
+    expect(memberRefusalWords("revoke", refusal(428, "PRECONDITION_REQUIRED"), who)).toEqual({
+      text: "The invitation to kai@example.com was not revoked.",
+      words: "server words",
+    });
+    expect(revokedStatus("kai@example.com")).toBe("The invitation to kai@example.com was revoked. Its seat is free.");
+    expect(revokedExpiredStatus("kai@example.com")).toBe("The invitation to kai@example.com had already expired. Its seat is free.");
+  });
+
+  it("a 429's wait: Retry-After, else details.retryAfterSeconds, else none", () => {
+    expect(resendWaitSeconds(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 30, details: { retryAfterSeconds: "45" } }))).toBe(30);
+    expect(resendWaitSeconds(refusal(429, "RATE_LIMITED", { details: { retryAfterSeconds: "45" } }))).toBe(45);
+    expect(resendWaitSeconds(refusal(429, "RATE_LIMITED", { details: { retryAfterSeconds: "0" } }))).toBeNull();
+    expect(resendWaitSeconds(refusal(429, "RATE_LIMITED", { details: { retryAfterSeconds: "soon" } }))).toBeNull();
+    expect(resendWaitSeconds(refusal(429, "RATE_LIMITED"))).toBeNull();
+    expect(memberRefusalWords("resend", refusal(429, "RATE_LIMITED", { details: { retryAfterSeconds: "45" } }), who).text).toBe(
+      "An email to kai@example.com was queued moments ago. Try again in 45 seconds.",
+    );
+  });
+
   it("the server's words only for a code outside the table and an answer that never came", () => {
     // INVALID_STATE never prints the server's words (§4.33: they may say «tenant»; art-director N-c).
     expect(memberRefusalWords("suspend", refusal(409, "INVALID_STATE"), who)).toEqual({ text: "Priya Nair was not suspended.", words: null });
@@ -190,7 +263,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     );
     expect(inviteRefusalWords(refusal(403, "READ_ONLY")).text).toBe("Invitations can’t be sent right now.");
     // TAS-512: the reason's clause; the seat limit quoted only from the snapshot read.
-    const sent = { email: "lin@example.com", company: "Northwind", member: false, pending: false };
+    const sent = { email: "lin@example.com", company: "Northwind" };
     expect(inviteRefusalWords(refusal(403, "READ_ONLY", { reasons: ["PAYMENT_DISPUTE"] }), sent).text).toBe(
       "A payment for Northwind is disputed, so invitations can’t be sent.",
     );
@@ -203,13 +276,49 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       words: "server words",
     });
     expect(inviteRefusalWords(refusal(409, "INVALID_STATE"))).toEqual({ text: "This invitation was not created.", words: null });
-    const known = { email: "sofia@example.com", company: "Northwind", member: true, pending: false };
-    expect(inviteRefusalWords(refusal(409, "INVALID_STATE"), known).text).toBe(
-      "sofia@example.com is already a member of Northwind, so no invitation was created.",
-    );
-    expect(inviteRefusalWords(refusal(409, "INVALID_STATE"), { ...known, email: "kai@example.com", member: false, pending: true }).text).toBe(
+    // TAS-564 B2: an INVALID_STATE is worded by its own reasons, an open set — never by the lists the page read.
+    const known = { email: "sofia@example.com", company: "Northwind" };
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE", { reasons: ["MEMBER_ALREADY_EXISTS"] }), known)).toEqual({
+      text: "sofia@example.com is already a member of Northwind, so no invitation was created.",
+      words: null,
+    });
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ALREADY_PENDING"] }), { ...known, email: "kai@example.com" }).text).toBe(
       "kai@example.com already has a pending invitation to Northwind, so no new one was created.",
     );
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), known).text).toBe(
+      "Northwind can’t take new members right now, so no invitation was created.",
+    );
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), { ...known, company: null }).text).toBe(
+      "This company can’t take new members right now, so no invitation was created.",
+    );
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE", { reasons: ["SOMETHING_NEW"] }), known)).toEqual({
+      text: "This invitation was not created.",
+      words: null,
+    });
+    expect(inviteRefusalWords(refusal(409, "INVALID_STATE"), known).text).toBe("This invitation was not created.");
+    // 403 READ_ONLY [TENANT_RESTRICTED]: no known restriction to name.
+    expect(inviteRefusalWords(refusal(403, "READ_ONLY", { reasons: ["TENANT_RESTRICTED"] }), known)).toEqual({
+      text: "Invitations can’t be sent right now.",
+      words: null,
+    });
+    // 503 POLICY_NOT_CONFIGURED: the invitations are not configured — definite, not «couldn’t confirm».
+    expect(inviteRefusalWords(refusal(503, "POLICY_NOT_CONFIGURED"), known)).toEqual({ text: "Invitations can’t be sent right now.", words: null });
+    // §4.57 R2: the 400s by reason, and SCOPE_DENIED.
+    expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] }), known)).toEqual({
+      text: "Taska didn’t accept this email address.",
+      words: null,
+    });
+    expect(
+      inviteRefusalWords(
+        refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"], violations: [{ field: "projectGrants.projectId", message: "x" }] }),
+        known,
+      ),
+    ).toEqual({ text: "One of the chosen projects isn’t available, so no invitation was created.", words: null });
+    expect(inviteRefusalWords(refusal(400, "SOMETHING_NEW"), known)).toEqual({
+      text: "Taska didn’t accept this email or one of the chosen projects.",
+      words: null,
+    });
+    expect(inviteRefusalWords(refusal(403, "SCOPE_DENIED"), known)).toEqual({ text: "Only company admins can invite people.", words: null });
     expect(leaveRefusalWords(refusal(409, "LAST_ADMIN"), "Globex").text).toBe("You’re the only active admin, so you didn’t leave Globex.");
     expect(leaveRefusalWords(refusal(409, "OWNER_MEMBERSHIP_PROTECTED"), "Globex").text).toBe("You own Globex, so you didn’t leave it.");
     // An answer that never came is not «you didn't leave»: the leave may have been applied (B-1).
@@ -227,6 +336,21 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(leaveRefusalWords(refusal(401, "TOKEN_REVOKED"), "Globex").text).toBe(
       "Taska couldn’t confirm that you left Globex. Press Leave company again to check.",
     );
+  });
+
+  it("what an invite refusal re-reads or marks (§4.57 R2)", () => {
+    const lists = { members: true, invitations: true, quotas: true };
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["MEMBER_ALREADY_EXISTS"] }))).toEqual({ reread: lists, projects: false, email: false });
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ALREADY_PENDING"] }))).toEqual({ reread: lists, projects: false, email: false });
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }))).toEqual({ reread: null, projects: false, email: false });
+    expect(inviteRefusalFollowUp(refusal(403, "SCOPE_DENIED"))).toEqual({ reread: { members: true }, projects: false, email: false });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] }))).toEqual({ reread: null, projects: false, email: true });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"] }))).toEqual({
+      reread: null,
+      projects: true,
+      email: false,
+    });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED"))).toEqual({ reread: null, projects: false, email: false });
   });
 
   it("resend's status keeps the expiry as sent", () => {

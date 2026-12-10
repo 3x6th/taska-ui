@@ -6,7 +6,7 @@ import {
   type SkippedProject,
   type TenantInvitationPreview,
 } from "../api/tenantInvitations";
-import { isDisplayNameInvalid } from "../api/errors";
+import { DISPLAY_NAME_INVALID_REASON, isDisplayNameInvalid } from "../api/errors";
 import { tooManyAttemptsText } from "./authText";
 
 /*
@@ -23,7 +23,14 @@ import { tooManyAttemptsText } from "./authText";
 
 export const CHECKING_TEXT = "Checking your invitation";
 export const JOIN_HINT = "Not your email address? Ask the person who invited you to invite the right one.";
-export const JOIN_PASSWORD_HINT = "At least 12 characters.";
+/**
+ * Under New password (TAS-564 B6, DESIGN.md §4.57 R9): the gateway's 12 and
+ * the account policy auth-service applies after it (develop `13e240d2`,
+ * `PasswordValidator` — an uppercase letter, a digit, a symbol), in the
+ * recovery hint's words (`NEW_PASSWORD_HINT`). The client checks only the 12;
+ * the server decides the rest. The 72-byte cap is not stated, as in recovery.
+ */
+export const JOIN_PASSWORD_HINT = "At least 12 characters, with an uppercase letter, a digit and a symbol.";
 export const TERMS_LABEL = "I agree to Taska’s terms of service.";
 export const TERMS_REQUIRED_TEXT = "Agree to the terms to create your account.";
 /** The document title until the preview has named the company. */
@@ -175,6 +182,15 @@ export function previewRefusalCard(error: unknown, signedIn: boolean): RefusalCa
   }
 }
 
+/**
+ * A preview whose `acceptanceOpen` is `false` (TAS-564 B3, DESIGN.md §4.57
+ * R6): the company is paused or blocked, so Join would be refused — said
+ * before the form, under the invitation's title and facts, the token kept.
+ * An answer, not a failure: no request id.
+ */
+export const previewClosedText = (company: string) =>
+  `${company} can’t take new members right now. Your invitation isn’t used up — open it again from your email later.`;
+
 /** A preview that answered 200 without what a working state needs — the table's «непригодный ответ». */
 export const UNUSABLE_PREVIEW_CARD: RefusalCard = {
   title: INVITATION_TITLE,
@@ -204,18 +220,19 @@ export type FinalRefusal = "dead" | "accepted" | "expired";
  *
  * - `final` — the link is spent or dead (404 `RESOURCE_NOT_FOUND`, 409
  *   `INVALID_STATE`, 422 `INVITATION_EXPIRED`): the form goes, the token is
- *   forgotten. A 409 `INVALID_STATE` is read as «already accepted» whatever
- *   caused it; the card's words also cover a current member («or you’re
- *   already in {Company}»). A company that is not ACTIVE cannot meet a
- *   PENDING invitation by the blueprint's lifecycle — invitations exist only
- *   at an ACTIVE company (D208), and ACTIVE leaves only for DELETING, which
- *   revokes them (state-machines.md:16, :130) — so that cause is unreachable
- *   (ask A129);
+ *   forgotten. Since develop `13e240d2` (TAS-564 B7) a 409 `INVALID_STATE` on
+ *   accept means the invitation was accepted **with another account** (or
+ *   this one is signed in with another address): the same account accepting
+ *   again gets its membership as a 200, under any key, and so does a current
+ *   member — so the card no longer covers «you may be the one who accepted»;
  * - `mismatch` — 422 `INVITATION_EMAIL_MISMATCH`, signed in as another address;
  * - `not-allowed` — another 403 to a signed-in account;
  * - `closed` — 403 `READ_ONLY` / `CAPABILITY_DISABLED`: a pause, a block, a
  *   dispute; the form stays;
- * - `name`, `password`, `details` — a 400;
+ * - `name`, `password`, `details` — a 400. `password` on a new identity: a
+ *   violation on `password`, or a `VALIDATION_FAILED` that names no field and
+ *   is not a name's — auth-service's password policy refuses with no field
+ *   (develop `13e240d2`, TAS-564 B6, §4.57 R9); `details` everything else;
  * - `account-exists` — a new identity's 401: an account has the address;
  * - `rate-limited`, `unconfirmed` — the key is kept for the reader's retry.
  *   `unconfirmed` includes an existing identity's 401 that the session layer
@@ -235,7 +252,7 @@ export type AcceptOutcome =
   | { kind: "not-allowed" }
   | { kind: "closed"; reasons: readonly string[] }
   | { kind: "name" }
-  | { kind: "password"; text: string }
+  | { kind: "password" }
   | { kind: "details" }
   | { kind: "account-exists" }
   | { kind: "rate-limited"; wait: number | null }
@@ -249,7 +266,7 @@ export const keepsAttempt = (outcome: AcceptOutcome) => outcome.kind === "unconf
 export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): AcceptOutcome {
   if (isWorkspaceClosed(error)) return kind === "existing" ? { kind: "account-changed" } : { kind: "unconfirmed" };
   if (isUnconfirmedInvitationAnswer(error) || isUnusableInvitationAnswer(error)) return { kind: "unconfirmed" };
-  const { status, message } = apiErrorFacts(error);
+  const { status } = apiErrorFacts(error);
   const code = refusalCode(error);
   if (status === null || status === 408 || status >= 500 || code === "DEPENDENCY_UNAVAILABLE") return { kind: "unconfirmed" };
   if (status === 429 || code === "RATE_LIMITED") return { kind: "rate-limited", wait: refusalRetryAfter(error) };
@@ -264,13 +281,25 @@ export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): Accep
   if (status === 403 && kind === "existing") return { kind: "not-allowed" };
   if (status === 400) {
     const violations = refusalViolations(error);
-    if (isDisplayNameInvalid(error) || violations.some((item) => item.field === "displayName")) return { kind: "name" };
-    const password = violations.find((item) => item.field === "password");
-    if (password) return { kind: "password", text: password.message || message || "Taska didn’t accept this password." };
+    if (
+      isDisplayNameInvalid(error) ||
+      refusalReasons(error).includes(DISPLAY_NAME_INVALID_REASON) ||
+      violations.some((item) => item.field === "displayName")
+    ) {
+      return { kind: "name" };
+    }
+    if (violations.some((item) => item.field === "password")) return { kind: "password" };
+    if (kind === "new" && code === "VALIDATION_FAILED" && violations.length === 0) return { kind: "password" };
     return { kind: "details" };
   }
   return { kind: "refused", unknown: code === null };
 }
+
+/**
+ * §4.57 R9: the new account's password refused — by its field or by the
+ * policy's fieldless 400 — in §4.56 S2's FORMAT words, pointing at the hint.
+ */
+export const JOIN_PASSWORD_REFUSED_TEXT = "That password doesn’t meet the rule under New password.";
 
 /** The sentence an outcome that keeps the form says under the primary (§4.44 «Прочие отказы, оставляющие форму»). */
 export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind: "existing" | "new"): string {
@@ -278,7 +307,7 @@ export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind:
     case "name":
       return "Taska didn’t accept this name.";
     case "password":
-      return outcome.text;
+      return JOIN_PASSWORD_REFUSED_TEXT;
     case "details":
       return "Taska didn’t accept these details.";
     case "rate-limited":
@@ -301,8 +330,7 @@ export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind:
 }
 
 /** Whether the refusal's `ErrorNote` carries the request id (§4.44's table: the name and the password rows, and a 429, do not). */
-export const refusalShowsRequestId = (outcome: AcceptOutcome) =>
-  !(outcome.kind === "name" || outcome.kind === "password" || outcome.kind === "rate-limited");
+export const refusalShowsRequestId = (outcome: AcceptOutcome) => !(outcome.kind === "name" || outcome.kind === "rate-limited");
 
 /** Whether it carries the server's words: only an answer that was not confirmed, and an unknown code. */
 export function refusalServerWords(outcome: AcceptOutcome, error: unknown): string | null {
@@ -322,26 +350,33 @@ export const notAllowedText = (company: string) =>
 
 /**
  * The first half of a company-not-accepting sentence, by its reasons when the
- * refusal carried them (the server may give none to someone not yet a member):
- * the block before the pause (§4.35), then a dispute; anything else, no
- * reasons included, the general one. The screen adds «Your invitation isn’t
- * used up — it still expires {date}.».
+ * refusal carried them (at develop `13e240d2` it carries none, so the general
+ * one shows): the block before the pause (§4.35); anything else, no reasons
+ * included, the general one. A dispute no longer blocks joining (§4.57 R6).
+ * The screen adds «Your invitation isn’t used up — it still expires {date}.».
  */
 export function closedLead(reasons: readonly string[], company: string): string {
   if (reasons.includes("PLATFORM_BLOCK")) return `Taska has blocked ${company}, so no one can join it right now.`;
   if (reasons.includes("OWNER_PAUSE")) return `${company} is paused, so no one can join it right now.`;
-  if (reasons.includes("PAYMENT_DISPUTE")) return `A payment for ${company} is disputed, so no one can join it right now.`;
   return `${company} can’t take new members right now, so you didn’t join.`;
 }
 
 export const CLOSED_TAIL_BEFORE_DATE = "Your invitation isn’t used up — it still expires";
 
 /**
+ * TAS-564 B7, DESIGN.md §4.57 R10: the accept's 409 `INVALID_STATE` at
+ * develop `13e240d2` — the invitation was accepted from another account, or
+ * this one is signed in with another address. Never the reader's own earlier
+ * accept: that is answered 200, whatever the key.
+ */
+export const acceptedElsewhereText = (company: string) =>
+  `You didn’t join ${company}: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open ${company}.`;
+
+/**
  * §4.44 «Окончательный отказ на accept»: the preview's card for that answer,
  * now with the company. Expired and dead open with «You didn’t join
- * {Company}.»; «already accepted» does not — a 409 also comes back to someone
- * who did join (the answer was lost and a sign-in sent a new key; accepted in
- * another tab), and must not tell them they didn't (art-director B1).
+ * {Company}.»; «already accepted» says whose it was (TAS-564 B7) — another
+ * account's, since the reader's own earlier accept is a 200.
  */
 export function finalRefusalCard(refusal: FinalRefusal, company: string, signedIn: boolean): RefusalCard {
   const lead = `You didn’t join ${company}.`;
@@ -354,20 +389,32 @@ export function finalRefusalCard(refusal: FinalRefusal, company: string, signedI
         retry: false,
       };
     case "accepted":
-      return {
-        title: "This invitation was already accepted",
-        text: signedIn
-          ? `If you accepted it, or you’re already in ${company}, the company is in your list.`
-          : `If you accepted it, or you’re already in ${company}, sign in to open the company.`,
-        note: null,
-        retry: false,
-      };
+      return { title: "This invitation was already accepted", text: acceptedElsewhereText(company), note: null, retry: false };
     case "expired":
       return { title: "This invitation has expired", text: `${lead} ${INVITE_AGAIN}`, note: null, retry: false };
   }
 }
 
 /* ------------------------------------------------------------------ success */
+
+/**
+ * Whether a 200 is a company the reader is in now (TAS-564 B7): only a
+ * membership `ACTIVE`. The server answers a current member's membership as it
+ * is — SUSPENDED included — and an unknown state or a membership it did not
+ * send is no company to open (§4.35's MEMBERSHIP_INACTIVE would answer it).
+ */
+export const joinedActive = (state: string | null | undefined) => state === "ACTIVE";
+
+/**
+ * TAS-564 B7, DESIGN.md §4.57 R11: a 200 whose membership is not ACTIVE — no
+ * «You joined», no role, no projects, no Open company; the card's one way out.
+ */
+export const inactiveJoinTitle = (state: string | null, company: string) =>
+  state === "SUSPENDED" ? `Your membership in ${company} is suspended` : `Your membership in ${company} isn’t active`;
+export const inactiveJoinText = (state: string | null) =>
+  state === "SUSPENDED"
+    ? "This invitation is now used up, and you stay suspended. Only one of the company’s admins can reactivate you."
+    : "This invitation is now used up. Ask one of the company’s admins about your membership.";
 
 /** The company role, in §4.38's words. `null` — no line. */
 export function joinedRoleText(role: string | null): string | null {
@@ -390,14 +437,78 @@ function counted(keys: readonly string[], order: readonly string[]): Array<[stri
   return [...known, ...unknown];
 }
 
+const roleAs = (key: string) => {
+  const word = PROJECT_ROLE_WORD[key];
+  return word ? `as ${word === "Admin" ? "an" : "a"} ${word}` : `as ${key}`;
+};
+
 /**
- * The granted projects as a count by role (§4.44; no names and no read, ask
- * A132), for a Member: one role — «You were added to 1 project as a Viewer.»;
- * several — «You were added to 5 projects: 1 as Admin, 3 as Member, 1 as
- * Viewer.», Admin, Member, Viewer, then roles this build does not know by
- * their code. Both lists empty — «You’re not in any projects yet…»; nothing
- * granted but something skipped — no line. Either list not a list — no line at
- * all (never «no projects»), and none for an Admin, who is in every project.
+ * The granted projects by name (TAS-564 B4, DESIGN.md §4.57 R7): the intro,
+ * then one row per project — the name, and its role when the roles differ or
+ * one is not known (`role` `null` when the intro says it). At most five rows;
+ * past five, four and «and {n−4} more» (`more`).
+ */
+export interface GrantedByName {
+  intro: string;
+  rows: ReadonlyArray<{ key: string; name: string; role: string | null }>;
+  more: number;
+}
+
+/** §4.57 R7: past five, the first four and then «and {n} more». */
+export const GRANTED_SHOWN_MAX = 5;
+export const grantedMoreText = (count: number) => `and ${count} more`;
+
+const roleRank = (role: string) => {
+  const at = (PROJECT_ROLE_ORDER as readonly string[]).indexOf(role);
+  return at === -1 ? PROJECT_ROLE_ORDER.length : at;
+};
+const byName = new Intl.Collator(undefined, { sensitivity: "base" });
+
+/**
+ * The granted projects (§4.44, §4.57 R7), for a Member — by name when every
+ * granted row names its project: `null` otherwise, and the count line
+ * (`grantedLineText`) is drawn instead. Ordered by role (Admin, Member,
+ * Viewer, then roles this build does not know), then by name, then by id.
+ */
+export function grantedByName(
+  role: string | null,
+  granted: readonly GrantedProject[] | null,
+  skipped: readonly SkippedProject[] | null,
+): GrantedByName | null {
+  if (granted === null || skipped === null || role === "TENANT_ADMIN" || granted.length === 0) return null;
+  if (!granted.every((grant) => grant.projectName !== null && grant.projectName.trim() !== "")) return null;
+  const sorted = [...granted].sort(
+    (a, b) =>
+      roleRank(a.role) - roleRank(b.role) ||
+      byName.compare(a.projectName ?? "", b.projectName ?? "") ||
+      ((a.projectId ?? "") < (b.projectId ?? "") ? -1 : (a.projectId ?? "") > (b.projectId ?? "") ? 1 : 0),
+  );
+  const roles = new Set(granted.map((grant) => grant.role));
+  const one = roles.size === 1 && PROJECT_ROLE_WORD[granted[0].role] !== undefined;
+  const intro = one
+    ? `You were added to ${projects(granted.length)} ${roleAs(granted[0].role)}:`
+    : `You were added to ${projects(granted.length)}:`;
+  const shown = sorted.length > GRANTED_SHOWN_MAX ? sorted.slice(0, GRANTED_SHOWN_MAX - 1) : sorted;
+  return {
+    intro,
+    rows: shown.map((grant, index) => ({
+      key: `${grant.projectId ?? ""}:${index}`,
+      name: grant.projectName ?? "",
+      role: one ? null : (PROJECT_ROLE_WORD[grant.role] ?? grant.role),
+    })),
+    more: sorted.length - shown.length,
+  };
+}
+
+/**
+ * The granted projects counted by role (§4.44), for a Member, when any
+ * granted row came without a name (`grantedByName` is `null`): one role —
+ * «You were added to 1 project as a Viewer.»; several — «You were added to 5
+ * projects: 1 as Admin, 3 as Member, 1 as Viewer.», Admin, Member, Viewer,
+ * then roles this build does not know by their code. Both lists empty —
+ * «You’re not in any projects yet…»; nothing granted but something skipped —
+ * no line. Either list not a list — no line at all (never «no projects»), and
+ * none for an Admin, who is in every project.
  */
 export function grantedLineText(
   role: string | null,
@@ -412,15 +523,13 @@ export function grantedLineText(
   );
   if (groups.length === 1) {
     const [key] = groups[0];
-    const word = PROJECT_ROLE_WORD[key];
-    const as = word ? `as ${word === "Admin" ? "an" : "a"} ${word}` : `as ${key}`;
-    return `You were added to ${projects(granted.length)} ${as}.`;
+    return `You were added to ${projects(granted.length)} ${roleAs(key)}.`;
   }
   const parts = groups.map(([key, count]) => `${count} as ${PROJECT_ROLE_WORD[key] ?? key}`);
   return `You were added to ${projects(granted.length)}: ${parts.join(", ")}.`;
 }
 
-const REASON_ORDER = ["PROJECT_REMOVED", "PROJECT_UNAVAILABLE", "SENDER_PERMISSION_LOST"] as const;
+const REASON_ORDER = ["PROJECT_REMOVED", "PROJECT_UNAVAILABLE"] as const;
 
 function skippedReasonText(reason: string, count: number): string {
   switch (reason) {
@@ -430,8 +539,6 @@ function skippedReasonText(reason: string, count: number): string {
       return count === 1
         ? "1 project from the invitation isn’t available right now."
         : `${count} projects from the invitation aren’t available right now.`;
-    case "SENDER_PERMISSION_LOST":
-      return `The person who invited you can no longer add people to ${projects(count)}.`;
     default:
       return count === 1
         ? `1 project from the invitation wasn’t added (${reason}).`

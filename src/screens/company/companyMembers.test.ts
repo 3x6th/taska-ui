@@ -38,6 +38,8 @@ const invitation = (id: string, overrides: Partial<Invitation> = {}): Invitation
   email: `${id}@example.com`,
   role: "MEMBER",
   state: "PENDING",
+  issuedAt: "2026-11-05T10:00:00Z",
+  lastSentAt: null,
   expiresAt: "2026-11-12T10:00:00Z",
   createdBy: "anna",
   projectGrants: [],
@@ -101,20 +103,22 @@ describe("the reader's own row decides what is offered (B8)", () => {
 });
 
 describe("the groups (B2)", () => {
-  it("pending newest first, members by name with the reader's row not lifted, expired freshest first; the rest not drawn", () => {
+  // TAS-564 B1: the invitations in the server's order (issuedAt, id descending), as the pages came — never sorted again.
+  it("invitations in the wire's order, members by name with the reader's row not lifted; the rest not drawn", () => {
     const groups = groupRows(
       [member("zoe", { displayName: "Zoë" }), member("adam", { displayName: "adam" }), member("me", { displayName: "Mia" }), member("gone", { state: "REMOVED" })],
       [
-        invitation("a", { expiresAt: "2026-11-10T10:00:00Z" }),
-        invitation("b", { expiresAt: "2026-11-12T10:00:00Z" }),
-        invitation("c", { state: "EXPIRED", expiresAt: "2026-10-01T10:00:00Z" }),
-        invitation("d", { state: "EXPIRED", expiresAt: "2026-11-01T10:00:00Z" }),
+        // Issued newest first; an expiry that disagrees with that order does not reorder them.
+        invitation("a", { issuedAt: "2026-11-06T10:00:00Z", expiresAt: "2026-11-10T10:00:00Z" }),
         invitation("e", { state: "REVOKED" }),
+        invitation("d", { state: "EXPIRED", issuedAt: "2026-11-05T10:00:00Z", expiresAt: "2026-10-01T10:00:00Z" }),
+        invitation("b", { issuedAt: "2026-11-04T10:00:00Z", expiresAt: "2026-11-12T10:00:00Z", email: "aaron@example.com" }),
         invitation("f", { state: "ACCEPTED" }),
+        invitation("c", { state: "EXPIRED", issuedAt: "2026-10-01T10:00:00Z", expiresAt: "2026-11-01T10:00:00Z" }),
         invitation("g", { state: "FUTURE" }),
       ],
     );
-    expect(groups.pending.map((row) => row.id)).toEqual(["b", "a"]);
+    expect(groups.pending.map((row) => row.id)).toEqual(["a", "b"]);
     expect(groups.members.map((row) => row.userId)).toEqual(["adam", "me", "zoe"]);
     expect(groups.expired.map((row) => row.id)).toEqual(["d", "c"]);
   });

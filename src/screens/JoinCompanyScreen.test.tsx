@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   const state = {
     signedIn: false,
     requiresAccount: true,
+    acceptanceOpen: true as boolean | null,
     previews: 0,
     preview: null as null | (() => Promise<unknown>),
     accepts: [] as Array<{ input: { kind: string; token: string; displayName?: string; password?: string }; key: string }>,
@@ -38,6 +39,7 @@ const { fakeApi, state } = vi.hoisted(() => {
             invitedEmailMasked: "k•••@example.com",
             expiresAt: "2026-11-27T14:32:00Z",
             requiresAccount: state.requiresAccount,
+            acceptanceOpen: state.acceptanceOpen,
           });
     },
     acceptTenantInvitation: (input: { kind: string; token: string }, key: string) => {
@@ -58,7 +60,7 @@ const TOKEN = "mock-join-kai-00000000000000000000000000000";
 const props = { theme: "light" as const, toggleTheme: () => {}, onLogout: () => {}, logoutPending: false };
 const acceptance = (extra: Record<string, unknown> = {}) => ({
   membership: { id: "m", tenantId: "n", userId: "u", role: "MEMBER", state: "ACTIVE", isOwner: false, displayName: "Kai", email: "kai@example.com", avatarPath: null, version: "1" },
-  grantedProjects: [{ projectId: "w", role: "MEMBER" }],
+  grantedProjects: [{ projectId: "w", projectName: null, role: "MEMBER" }],
   skippedProjects: [],
   ...extra,
 });
@@ -106,6 +108,7 @@ beforeEach(() => {
   holdCompanyInviteToken(TOKEN);
   state.signedIn = false;
   state.requiresAccount = true;
+  state.acceptanceOpen = true;
   state.previews = 0;
   state.preview = null;
   state.accepts = [];
@@ -169,6 +172,40 @@ describe("arriving", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(state.previews).toBe(0);
     expect(wrap()).not.toHaveClass("is-held");
+  });
+});
+
+describe("a company not taking members (TAS-564 B3, §4.57 R6)", () => {
+  it("acceptanceOpen false: the title and facts, the closed sentence, one exit — no form, no note; the token kept, nothing sent, focus unmoved", async () => {
+    state.signedIn = true;
+    state.acceptanceOpen = false;
+    renderJoin();
+    await waitFor(() => expect(heading()).toHaveTextContent("You’re invited to join Northwind"));
+    expect(heading()).not.toHaveFocus();
+    const texts = [...document.querySelectorAll(".join-company .auth-text")].map((node) => node.textContent);
+    expect(texts[0]).toMatch(/^This invitation is for k•••@example\.com and expires .+\.$/);
+    expect(texts[1]).toBe("Northwind can’t take new members right now. Your invitation isn’t used up — open it again from your email later.");
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["All companies", expect.any(String)]);
+    expect(document.querySelector(".join-company .auth-ghost")).toHaveTextContent("All companies");
+    expect(document.querySelector(".join-session, .auth-hint, .error-note, [role=alert]")).toBeNull();
+    expect(heldCompanyInvite().token).toBe(TOKEN);
+    expect(state.accepts).toEqual([]);
+  });
+
+  it("checked before requiresAccount: a new account's form is not drawn either, and the exit is Sign in without a session", async () => {
+    state.requiresAccount = false;
+    state.acceptanceOpen = false;
+    renderJoin();
+    await waitFor(() => expect(heading()).toHaveTextContent("You’re invited to join Northwind"));
+    expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
+    expect(document.querySelector(".join-company .auth-ghost")).toHaveTextContent("Sign in");
+  });
+
+  it("acceptanceOpen not a boolean: the form, as before the field", async () => {
+    state.signedIn = true;
+    state.acceptanceOpen = null;
+    renderJoin();
+    expect(await screen.findByRole("button", { name: "Join company" })).toBeInTheDocument();
   });
 });
 
@@ -285,6 +322,60 @@ describe("an existing account, signed in", () => {
     expect(go).toHaveBeenCalledWith("/c/n/projects", { replace: true, state: { continuedShell: true } });
   });
 
+  it("by name when the answer names the projects: the intro, then a list labelled by it (TAS-564 B4, §4.57 R7)", async () => {
+    state.accept = () =>
+      Promise.resolve(
+        acceptance({
+          grantedProjects: [
+            { projectId: "w", projectName: "Website", role: "MEMBER" },
+            { projectId: "m", projectName: "Mobile", role: "VIEWER" },
+          ],
+        }),
+      );
+    renderJoin();
+    await screen.findByText("You’re signed in as anna@example.com.");
+    press("Join company");
+    await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
+    const list = screen.getByRole("list", { name: "You were added to 2 projects:" });
+    expect([...list.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["Website · Member", "Mobile · Viewer"]);
+    expect(within(list).getByText("Website")).toHaveAttribute("title", "Website");
+    expect(list).toHaveClass("join-granted");
+  });
+
+  it("a 200 with a SUSPENDED membership: its own title and sentence, no role, projects or Open company — the card's one exit (TAS-564 B7, §4.57 R11)", async () => {
+    const answer = acceptance();
+    state.accept = () => Promise.resolve({ ...answer, membership: { ...answer.membership, state: "SUSPENDED" } });
+    renderJoin();
+    await screen.findByText("You’re signed in as anna@example.com.");
+    press("Join company");
+    await waitFor(() => expect(heading()).toHaveTextContent("Your membership in Northwind is suspended"));
+    expect(heading()).toHaveFocus();
+    expect(
+      screen.getByText("This invitation is now used up, and you stay suspended. Only one of the company’s admins can reactivate you."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You joined|You’re a Member|You were added/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open company" })).not.toBeInTheDocument();
+    expect(document.querySelector(".join-company .auth-ghost")).toHaveTextContent("All companies");
+    expect(document.querySelector(".join-company .primary-button")).toBeNull();
+    expect(heldCompanyInvite()).toMatchObject({ token: null, joined: { kind: "existing" } });
+    fireEvent.click(screen.getByRole("button", { name: "All companies" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/companies"));
+  });
+
+  it("a 409 is another account's acceptance: the card says so (TAS-564 B7, §4.57 R10)", async () => {
+    state.accept = () => Promise.reject(new MockProblemError(409, "INVALID_STATE", "Accepted"));
+    renderJoin();
+    await screen.findByText("You’re signed in as anna@example.com.");
+    press("Join company");
+    await waitFor(() => expect(heading()).toHaveTextContent("This invitation was already accepted"));
+    expect(
+      screen.getByText(
+        "You didn’t join Northwind: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open Northwind.",
+      ),
+    ).toBeInTheDocument();
+    expect(heldCompanyInvite().token).toBeNull();
+  });
+
   it("a final refusal: the form goes, the expiry's card with the company, focus on its heading, the token forgotten", async () => {
     state.accept = () => Promise.reject(new MockProblemError(422, "INVITATION_EXPIRED", "Expired"));
     renderJoin();
@@ -308,6 +399,53 @@ describe("a new account", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: name } });
     fireEvent.change(screen.getByLabelText("New password"), { target: { value: password } });
   };
+
+  it("the hint restates the whole password policy (TAS-564 B6)", async () => {
+    renderJoin();
+    await screen.findByRole("button", { name: "Create account and join" });
+    expect(screen.getByLabelText("New password")).toHaveAccessibleDescription(
+      "At least 12 characters, with an uppercase letter, a digit and a symbol.",
+    );
+  });
+
+  it("a fieldless 400 is the password's: the R9 sentence with the id, the field marked and focused, a new key next time (TAS-564 B6, §4.57 R9)", async () => {
+    const policy = new MockProblemError(400, "VALIDATION_FAILED", "Пароль должен содержать цифру");
+    const answers = [() => Promise.reject(policy), () => Promise.resolve(acceptance())];
+    state.accept = () => (answers.shift() as () => Promise<unknown>)();
+    renderJoin();
+    await screen.findByRole("button", { name: "Create account and join" });
+    fill("Kai", "a long enough password");
+    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    press("Create account and join");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("That password doesn’t meet the rule under New password.");
+    expect(alert.closest(".error-note")).toHaveTextContent(policy.requestId);
+    await waitFor(() => expect(screen.getByLabelText("New password")).toHaveFocus());
+    expect(screen.getByLabelText("New password")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText("Пароль должен содержать цифру")).not.toBeInTheDocument();
+    fill("Kai", "A long enough password 1!");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    press("Create account and join");
+    await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
+    expect(state.accepts[1].key).not.toBe(state.accepts[0].key);
+  });
+
+  it("a new account whose membership is not ACTIVE: the other title and sentence, and Sign in to /login with no company to open (TAS-564 B7, §4.57 R11)", async () => {
+    const answer = acceptance();
+    state.accept = () => Promise.resolve({ ...answer, membership: { ...answer.membership, state: "REMOVED" } });
+    renderJoin();
+    await screen.findByRole("button", { name: "Create account and join" });
+    fill("Kai", "a long enough password");
+    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    press("Create account and join");
+    await waitFor(() => expect(heading()).toHaveTextContent("Your membership in Northwind isn’t active"));
+    expect(screen.getByText("This invitation is now used up. Ask one of the company’s admins about your membership.")).toBeInTheDocument();
+    expect(screen.queryByText(/Your account is ready/)).not.toBeInTheDocument();
+    expect(document.querySelector(".join-company .auth-ghost")).toHaveTextContent("Sign in");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/login"));
+    expect(screen.getByTestId("state")).toHaveTextContent("null");
+  });
 
   it("checks Name, then New password, then the terms — focus on the first, nothing sent", async () => {
     renderJoin();

@@ -246,6 +246,7 @@ import type {
   WorkflowTransition,
   IssueHistoryEvent,
 } from "../../domain/types";
+import { isDateOnly } from "../../domain/types";
 
 // `InvitationResponseDto` (backend #204). All four are required by the contract
 // and read as `unknown` anyway, like every other body here: `inviteUser` is the
@@ -999,7 +1000,11 @@ type RestWorklog = Omit<IssueWorklog, "comment" | "updatedAt" | "author" | "vers
   version?: unknown;
 };
 
-/** `ListIssueWorklogsResponseDto` (backend TAS-421; `maxFutureDays` since develop `55021b13`), every field read as optional. */
+/**
+ * `ListIssueWorklogsResponseDto` (backend TAS-421; `maxFutureDays` since
+ * develop `55021b13`, `latestWorkDate` since `13e240d2`), every field read as
+ * optional.
+ */
 interface RestWorklogsListResponse {
   items?: RestWorklog[];
   page?: unknown;
@@ -1007,6 +1012,7 @@ interface RestWorklogsListResponse {
   totalCount?: unknown;
   hasMore?: unknown;
   maxFutureDays?: unknown;
+  latestWorkDate?: unknown;
 }
 
 interface RestCommentsListResponse {
@@ -3239,7 +3245,9 @@ export class RestTaskaApi implements TaskaApi {
    * One page of the work log (backend TAS-421). `totalCount`, `hasMore` and
    * `maxFutureDays` (develop `55021b13`) are read only as the number and the
    * boolean the contract states; anything else is `null`, which the section
-   * never reads as a complete list.
+   * never reads as a complete list. `latestWorkDate` (develop `13e240d2`,
+   * TAS-564 — both builds: an optional field of a route the classic stand
+   * already serves) only as a `yyyy-MM-dd` day that exists, else `null`.
    */
   async listIssueWorklogs(projectId: string, issueId: string, params: ListWorklogsParams = {}): Promise<IssueWorklogPage> {
     const search = new URLSearchParams();
@@ -3256,6 +3264,7 @@ export class RestTaskaApi implements TaskaApi {
       totalCount: whole(response?.totalCount) ? response.totalCount : null,
       hasMore: typeof response?.hasMore === "boolean" ? response.hasMore : null,
       maxFutureDays: whole(response?.maxFutureDays) ? response.maxFutureDays : null,
+      latestWorkDate: typeof response?.latestWorkDate === "string" && isDateOnly(response.latestWorkDate) ? response.latestWorkDate : null,
     };
   }
 

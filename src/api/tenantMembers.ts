@@ -3,8 +3,9 @@ import { refusalCode } from "./errors";
 /**
  * A company's members, its invitations and its seats (TAS-502) — the
  * blueprint's `Membership`, `Invitation` and `QuotaSnapshot`
- * (`docs/contract/b2b/b2b-openapi.yaml` at develop `51aeb232`). The stand runs
- * the classic profile and does not serve them for real
+ * (`docs/contract/b2b/b2b-openapi.yaml` at develop `51aeb232`; the invitation's
+ * `issuedAt` and `lastSentAt` at `13e240d2`, TAS-564). The stand runs the
+ * classic profile and does not serve them for real
  * (docs/ai/API-DIVERGENCE.md «TAS-502»). Reached only in the B2B build.
  *
  * Every enum is read as a known value or the server's own string (TAS-173):
@@ -85,13 +86,26 @@ export interface ProjectGrant {
   role: ProjectGrantRole;
 }
 
-/** One invitation, as `GET /tenants/{t}/invitations` lists it. `expiresAt` is a snapshot, shown as sent. */
+/**
+ * One invitation, as `GET /tenants/{t}/invitations` lists it (develop
+ * `13e240d2`, `TenantInvitationDto`). `expiresAt` is a snapshot, shown as
+ * sent. `email` is the server's canonical address — trimmed and lowercased at
+ * creation — never what was typed.
+ */
 export interface Invitation {
   id: string;
   tenantId: string | null;
   email: string | null;
   role: MembershipRole | null;
   state: InvitationState | null;
+  /** When it was issued (develop `13e240d2`); the list is ordered by it, newest first. `null` when not sent. */
+  issuedAt: string | null;
+  /**
+   * When an email for it was last confirmed sent (`max(dispatch.sent_at)`),
+   * `null` until the first dispatch — absent on the wire. Kept, not drawn
+   * (TAS-564: whether it is shown is the art-director's §4.57).
+   */
+  lastSentAt: string | null;
   expiresAt: string | null;
   createdBy: string | null;
   projectGrants: ProjectGrant[];
@@ -243,6 +257,8 @@ export function toInvitation(wire: unknown): Invitation | null {
     email: text(row.email),
     role: text(row.role),
     state: text(row.state),
+    issuedAt: text(row.issuedAt),
+    lastSentAt: text(row.lastSentAt),
     expiresAt: text(row.expiresAt),
     createdBy: text(row.createdBy),
     projectGrants: Array.isArray(row.projectGrants)

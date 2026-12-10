@@ -182,13 +182,18 @@ export interface DeletionBlockers<Row> {
  * never computes `allowed`:
  *
  * - `deleting` — `reason` is `ACCOUNT_DELETING`, whatever else the answer holds;
- * - `not-ready` — `policyReady` false (the server sends `true` today);
+ * - `not-ready` — `policyReady` false; and, failing closed, allowed with
+ *   neither EMAIL nor TELEGRAM listed. Since develop `13e240d2` (TAS-564 B10,
+ *   §4.55 R6 as amended by §4.57 R13) the read lists only the channels that
+ *   can carry a code and answers `policyReady: false` when none can, so a
+ *   200 never reaches «no channel»; a channel that stops being ready between
+ *   the read and Send code is the challenge's 503 `POLICY_NOT_CONFIGURED`
+ *   (§4.56 S6), which the screen still handles;
  * - `blocked` — either count above zero, with the companies it named;
  * - `refused` — `allowed` false with nothing to name (`INVALID_STATE`, and an
  *   `OWNER_MEMBERSHIP_PROTECTED` or `LAST_ADMIN` beside zero counts); and,
  *   failing closed, both counts zero while any sample is not empty — a sample
  *   the counts deny is no answer to go on with;
- * - `no-channel` — allowed, but neither EMAIL nor TELEGRAM is offered;
  * - `allowed` — only `allowed: true`, `policyReady: true` and both counts
  *   `"0"`, with the channels offered, EMAIL first.
  */
@@ -197,7 +202,6 @@ export type DeletionVerdict =
   | { kind: "not-ready" }
   | { kind: "blocked"; owned: DeletionBlockers<OwnedTenant>; lastAdmin: DeletionBlockers<AdminTenant> }
   | { kind: "refused" }
-  | { kind: "no-channel" }
   | { kind: "allowed"; channels: readonly OfferedChannel[] };
 
 export function deletionVerdict(prerequisites: DeletionPrerequisites): DeletionVerdict {
@@ -221,7 +225,7 @@ export function deletionVerdict(prerequisites: DeletionPrerequisites): DeletionV
     const found = prerequisites.channels.find((item) => item.channel === name);
     return found === undefined ? [] : [{ channel: name, maskedDestination: found.maskedDestination }];
   });
-  return channels.length === 0 ? { kind: "no-channel" } : { kind: "allowed", channels };
+  return channels.length === 0 ? { kind: "not-ready" } : { kind: "allowed", channels };
 }
 
 /**

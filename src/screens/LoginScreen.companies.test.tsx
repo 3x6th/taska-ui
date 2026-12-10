@@ -161,7 +161,13 @@ describe("the way to a password reset (TAS-527, art-director B2)", () => {
 /* ------------------------------------------- a company invitation (TAS-503) */
 
 const JOIN_TOKEN = "mock-join-tom-00000000000000000000000000000";
-const joinPreview = { tenantName: "Globex", invitedEmailMasked: "t•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+const joinPreview = {
+  tenantName: "Globex",
+  invitedEmailMasked: "t•••@example.com",
+  expiresAt: "2026-11-27T14:32:00Z",
+  requiresAccount: true,
+  acceptanceOpen: true,
+};
 
 function Join() {
   const location = useLocation();

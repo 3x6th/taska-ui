@@ -1788,9 +1788,19 @@ export interface IssueWorklogPage {
    * How many days past the server's today a work date may be (develop
    * `55021b13`, `maxFutureDays`; the contract's default 1), or `null` when the
    * answer did not state a whole number ≥ 0. Carried, not drawn: the date
-   * box's limit is the reader's today, a product rule (DESIGN.md §4.56 S10).
+   * box's cap reads `latestWorkDate`.
    */
   maxFutureDays: number | null;
+  /**
+   * The last work date the server takes, inclusive, by the Issue Service's own
+   * calendar (develop `13e240d2`, `latestWorkDate` — its today plus
+   * `maxFutureDays`; TAS-564), or `null` when the answer did not state a
+   * `yyyy-MM-dd` day. Both builds: the date box's cap — its `max`, a new
+   * entry's day and the draft's check — is the earlier of it and the reader's
+   * today (`worklogDayCap`, DESIGN.md §4.57 R14). An add or a change past it is
+   * refused 400 with `INVALID_WORK_DATE`.
+   */
+  latestWorkDate: DateOnly | null;
 }
 
 export interface IssueComment {

@@ -123,6 +123,8 @@ const lena: Invitation = {
   email: "lena@example.com",
   role: "MEMBER",
   state: "PENDING",
+  issuedAt: "2099-11-05T10:00:00Z",
+  lastSentAt: null,
   expiresAt: "2099-11-12T10:00:00Z",
   createdBy: "priya",
   projectGrants: [],
@@ -284,7 +286,10 @@ describe("a deleted account's row", () => {
     expect(suspended.querySelector(".company-member-line")).toHaveTextContent(/^Suspended$/);
     expect(within(suspended).getByText("Admin")).toBeInTheDocument();
 
-    expect(await screen.findByText(/^Invited by a deleted user · Expires /)).toBeInTheDocument();
+    // The line's date-times are <time> elements (§4.57 R1): matched on the whole line.
+    expect(
+      await screen.findByText((_, node) => node?.classList.contains("company-member-line") === true && /^Invited by a deleted user · Expires /.test(node.textContent ?? "")),
+    ).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("zz-gone@example.com");
   });
 });
@@ -669,8 +674,11 @@ describe("small rules (fix round 2)", () => {
   it("the invite modal brings a refusal that appears into view", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     Object.assign(fakeApi, {
+      // TAS-564 B2: the sentence is the refusal's own reason, not a lookup in the lists the page read.
       createTenantInvitation: () =>
-        Promise.reject(Object.assign(new Error("w"), { status: 409, code: "INVALID_STATE", requestId: "rid", details: null, reasons: [] })),
+        Promise.reject(
+          Object.assign(new Error("w"), { status: 409, code: "INVALID_STATE", requestId: "rid", details: null, reasons: ["MEMBER_ALREADY_EXISTS"] }),
+        ),
     });
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
@@ -727,5 +735,221 @@ describe("a refused invitation reads the seats once (TAS-512, api-contract-guard
     await waitFor(() => expect(state.quotasAt.length).toBe(before + 1));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(state.quotasAt.length).toBe(before + 1);
+  });
+});
+
+describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
+  const problem = (status: number, code: string, extra: Record<string, unknown> = {}) =>
+    Object.assign(new Error("server words"), { status, code, requestId: `rid-${code}`, details: null, reasons: [], ...extra });
+  const pendingRow = () => screen.getByText("lena@example.com").closest("li") as HTMLElement;
+
+  it("R1: «Last sent» between who invited and the expiry, each date-time a <time>; absent — left out", async () => {
+    state.invitations = [{ ...lena, lastSentAt: "2099-11-06T09:15:00Z" }];
+    renderSection();
+    const line = (await screen.findByText(/^Invited by Priya Nair/)).closest(".company-member-line") as HTMLElement;
+    expect(line.textContent).toMatch(/^Invited by Priya Nair · Last sent Nov 6, 2099, \d\d:15 · Expires Nov 12, 2099, \d\d:00$/);
+    expect([...line.querySelectorAll("time")].map((node) => node.getAttribute("dateTime"))).toEqual(["2099-11-06T09:15:00Z", "2099-11-12T10:00:00Z"]);
+  });
+
+  it("R1: no lastSentAt, no «Last sent» — never «Not sent»", async () => {
+    renderSection();
+    const line = (await screen.findByText(/^Invited by Priya Nair/)).closest(".company-member-line") as HTMLElement;
+    expect(line.textContent).not.toMatch(/sent|queued/i);
+  });
+
+  it("R3: a 429 with a wait holds Resend — aria-disabled, .is-waiting, focus kept, a press sends nothing — then gives it back", async () => {
+    const resends: string[] = [];
+    Object.assign(fakeApi, {
+      resendTenantInvitation: (_tenant: string, id: string) => {
+        resends.push(id);
+        return Promise.reject(problem(429, "RATE_LIMITED", { details: { retryAfterSeconds: "1" } }));
+      },
+    });
+    renderSection();
+    const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+    fireEvent.click(resend);
+    await waitFor(() => expect(resend).toHaveAttribute("aria-disabled", "true"));
+    expect(resend).toHaveClass("is-waiting");
+    expect(resend).toHaveFocus();
+    expect(within(pendingRow()).getByText("An email to lena@example.com was queued moments ago. Try again in 1 second.")).toBeInTheDocument();
+    // The refusal's re-read does not end the hold; neither press sends.
+    await waitFor(() => expect(state.calls.filter((call) => call === "invitations").length).toBeGreaterThan(1));
+    fireEvent.click(resend);
+    fireEvent.keyDown(resend, { key: "Enter" });
+    expect(resends).toEqual(["inv-lena"]);
+    expect(screen.getByRole("button", { name: "Revoke the invitation to lena@example.com" })).not.toHaveAttribute("aria-disabled");
+    await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"), { timeout: 2500 });
+    expect(resend).not.toHaveClass("is-waiting");
+    fireEvent.click(resend);
+    await waitFor(() => expect(resends).toEqual(["inv-lena", "inv-lena"]));
+  });
+
+  it("R3: a 429 that names no wait holds nothing", async () => {
+    Object.assign(fakeApi, { resendTenantInvitation: () => Promise.reject(problem(429, "RATE_LIMITED")) });
+    renderSection();
+    const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+    fireEvent.click(resend);
+    await within(pendingRow()).findByText(/was queued moments ago/);
+    await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"));
+    expect(resend).not.toHaveClass("is-waiting");
+  });
+
+  it("R4: a 204 on one the re-read brings back EXPIRED says it had already expired — and only that", async () => {
+    Object.assign(fakeApi, {
+      revokeTenantInvitation: () => {
+        state.invitations = [{ ...lena, state: "EXPIRED" }];
+        return Promise.resolve(null);
+      },
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke the invitation to lena@example.com" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(status()).toBe("The invitation to lena@example.com had already expired. Its seat is free."));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(status()).toBe("The invitation to lena@example.com had already expired. Its seat is free.");
+  });
+
+  it("R4: a 204 whose re-read no longer lists it: «was revoked»", async () => {
+    Object.assign(fakeApi, {
+      revokeTenantInvitation: () => {
+        state.invitations = [];
+        return Promise.resolve(null);
+      },
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke the invitation to lena@example.com" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(status()).toBe("The invitation to lena@example.com was revoked. Its seat is free."));
+  });
+
+  it("R4 + R5: a 409 [INVITATION_ACCEPTED] whose row the re-read takes away: the note moves above the groups, not live, until the next action", async () => {
+    Object.assign(fakeApi, {
+      revokeTenantInvitation: () => {
+        state.invitations = [];
+        return Promise.reject(problem(409, "INVALID_STATE", { reasons: ["INVITATION_ACCEPTED"] }));
+      },
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke the invitation to lena@example.com" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    const sentence = "lena@example.com has already accepted this invitation, so it was not revoked.";
+    await waitFor(() => expect(screen.queryByText("lena@example.com")).not.toBeInTheDocument());
+    const note = (await screen.findByText(sentence, { selector: ".error-note-sentence" })).closest(".error-note") as HTMLElement;
+    expect(note.closest("li")).toBeNull();
+    expect(note.closest(".company-members-refresh-failure")).not.toBeNull();
+    expect(note).toHaveTextContent("rid-INVALID_STATE");
+    expect(note.querySelector(".error-note-sentence")).not.toHaveAttribute("role");
+    // Above the groups.
+    const firstGroup = document.querySelector(".company-group") as HTMLElement;
+    expect(note.compareDocumentPosition(firstGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The next action clears it.
+    fireEvent.click(screen.getByRole("button", { name: "Invite a member" }));
+    await waitFor(() => expect(screen.queryByText(sentence, { selector: ".error-note-sentence" })).not.toBeInTheDocument());
+  });
+
+  it("R3: Resend's 404 [INVITATION_REVOKED] and 503 POLICY_NOT_CONFIGURED, under the row while it stays", async () => {
+    const answers = [
+      () => Promise.reject(problem(404, "RESOURCE_NOT_FOUND", { reasons: ["INVITATION_REVOKED"] })),
+      () => Promise.reject(problem(503, "POLICY_NOT_CONFIGURED")),
+    ];
+    Object.assign(fakeApi, { resendTenantInvitation: () => (answers.shift() ?? (() => Promise.resolve({})))() });
+    renderSection();
+    const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+    fireEvent.click(resend);
+    expect(await within(pendingRow()).findByText("The invitation to lena@example.com was revoked, so nothing was sent.")).toBeInTheDocument();
+    await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(resend);
+    const note = (await within(pendingRow()).findByText("Invitations can’t be changed right now.")).closest(".error-note") as HTMLElement;
+    expect(note).toHaveTextContent("rid-POLICY_NOT_CONFIGURED");
+    expect(note).not.toHaveTextContent("server words");
+  });
+
+  it("R2: INVITATION_INPUT marks Email and points it at the note until edited; sent by Enter in Email, the value is selected", async () => {
+    const select = vi.spyOn(HTMLInputElement.prototype, "select");
+    Object.assign(fakeApi, {
+      createTenantInvitation: () => Promise.reject(problem(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] })),
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite a member" });
+    const email = within(dialog).getByLabelText("Email");
+    fireEvent.change(email, { target: { value: "lin@example" } });
+    email.focus();
+    select.mockClear();
+    fireEvent.submit(email.closest("form") as HTMLFormElement);
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Taska didn’t accept this email address.");
+    expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(email.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+    expect(select).toHaveBeenCalled();
+    expect(select.mock.contexts).toContain(email);
+    fireEvent.change(email, { target: { value: "lin@example.com" } });
+    expect(email).not.toHaveAttribute("aria-invalid");
+    expect(email.getAttribute("aria-describedby")?.split(" ")).not.toContain(alert.id);
+    select.mockRestore();
+  });
+
+  it("R2: 503 POLICY_NOT_CONFIGURED is definite — its sentence with the id, no server words, and a new key next press; a lost answer keeps it", async () => {
+    const keys: string[] = [];
+    const answers = [
+      () => Promise.reject(problem(503, "POLICY_NOT_CONFIGURED")),
+      () => Promise.reject(problem(503, "DEPENDENCY_UNAVAILABLE")),
+      () => Promise.reject(problem(422, "QUOTA_EXCEEDED")),
+    ];
+    Object.assign(fakeApi, {
+      createTenantInvitation: (_tenant: string, _input: unknown, key: string) => {
+        keys.push(key);
+        return (answers.shift() ?? (() => Promise.reject(problem(422, "QUOTA_EXCEEDED"))))();
+      },
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite a member" });
+    fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "lin@example.com" } });
+    const send = within(dialog).getByRole("button", { name: "Send invitation" });
+    fireEvent.click(send);
+    const note = (await within(dialog).findByRole("alert")).closest(".error-note") as HTMLElement;
+    expect(note).toHaveTextContent("Invitations can’t be sent right now.");
+    expect(note).toHaveTextContent("rid-POLICY_NOT_CONFIGURED");
+    expect(note).not.toHaveTextContent("server words");
+    await waitFor(() => expect(send).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(send);
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent(/couldn’t confirm the invitation was created/));
+    await waitFor(() => expect(send).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(send);
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys[2]).toBe(keys[1]);
+  });
+
+  it("R2: SCOPE_DENIED re-reads the members; INVITATION_PROJECT_UNAVAILABLE re-reads the dialog's projects", async () => {
+    let projectReads = 0;
+    const answers = [
+      () => Promise.reject(problem(403, "SCOPE_DENIED")),
+      () => Promise.reject(problem(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"] })),
+    ];
+    Object.assign(fakeApi, {
+      listProjects: async () => {
+        projectReads += 1;
+        return [];
+      },
+      createTenantInvitation: () => (answers.shift() ?? (() => Promise.reject(problem(400, "VALIDATION_FAILED"))))(),
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite a member" });
+    fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "lin@example.com" } });
+    await waitFor(() => expect(projectReads).toBe(1));
+    const membersBefore = state.calls.filter((call) => call === "members").length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Only company admins can invite people.");
+    await waitFor(() => expect(state.calls.filter((call) => call === "members").length).toBe(membersBefore + 1));
+    expect(projectReads).toBe(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("One of the chosen projects isn’t available, so no invitation was created."),
+    );
+    await waitFor(() => expect(projectReads).toBe(2));
+    Object.assign(fakeApi, { listProjects: async () => [] });
   });
 });

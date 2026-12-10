@@ -46,7 +46,6 @@ import {
   DELETION_DATA_LINES,
   DELETION_DATA_TITLE,
   DELETION_DELETING_TEXT,
-  DELETION_NO_CHANNEL_TEXT,
   DELETION_NOT_ACCEPTED_TEXT,
   DELETION_NOT_READY_TEXT,
   DELETION_READ_FAILED_TEXT,
@@ -319,11 +318,11 @@ export function AccountDeletion({
         return;
       }
       if (isPolicyNotConfigured(error)) {
-        // §4.56 S6: the channel pressed cannot carry a code yet. The note names
-        // it; the choice moves to the first other channel offered — a new
-        // intent, a new key — and one read decides the rest (R6): nothing
-        // ready is «not ready», else the choice again. The refused channel
-        // stays while the server offers it; nothing else is remembered.
+        // §4.56 S6: the channel pressed cannot carry a code right now. The note
+        // names it; the choice moves to the first other channel offered — a new
+        // intent, a new key — and one read decides the rest (R6, §4.57 R13):
+        // the server lists only ready channels, so the refused one normally
+        // leaves the choice, and nothing ready is «not ready».
         send.reset();
         const other = offered.find((item) => item.channel !== input.channel);
         if (other !== undefined) setChannel(other.channel);
@@ -570,11 +569,11 @@ export function AccountDeletion({
     );
   } else if (verdict === null) {
     content = null;
-  } else if (verdict.kind === "deleting" || verdict.kind === "no-channel") {
-    // §4.55 R6 (1), R10: nothing to do here — the panel's Cancel, the page's way back.
+  } else if (verdict.kind === "deleting") {
+    // §4.55 R6 (1): nothing to do here — the panel's Cancel, the page's way back.
     content = (
       <>
-        <p className="deletion-lead">{verdict.kind === "deleting" ? DELETION_DELETING_TEXT : DELETION_NO_CHANNEL_TEXT}</p>
+        <p className="deletion-lead">{DELETION_DELETING_TEXT}</p>
         {page ? back : <div className="settings-account-actions">{cancelButton}</div>}
       </>
     );
@@ -840,8 +839,6 @@ function verdictStatus(verdict: DeletionVerdict): string {
       return DELETION_BLOCKED_TEXT;
     case "refused":
       return DELETION_REFUSED_TEXT;
-    case "no-channel":
-      return DELETION_NO_CHANNEL_TEXT;
     case "allowed":
       return DELETION_ALLOWED_STATUS;
   }

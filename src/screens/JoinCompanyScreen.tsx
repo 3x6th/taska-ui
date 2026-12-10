@@ -47,15 +47,21 @@ import {
   closedLead,
   codePoints,
   finalRefusalCard,
+  grantedByName,
+  grantedMoreText,
   grantedLineText,
+  inactiveJoinText,
+  inactiveJoinTitle,
   invitedTitle,
   isRetryablePreviewRefusal,
+  joinedActive,
   joinedRoleText,
   joinedTitle,
   keepsAttempt,
   mismatchText,
   noTokenCard,
   notAllowedText,
+  previewClosedText,
   previewRefusalCard,
   previewRefusalKind,
   refusalServerWords,
@@ -197,7 +203,9 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
             ? "refused"
             : !usablePreview(answer)
               ? "unusable"
-              : "working";
+              : answer.acceptanceOpen === false
+                ? "closed"
+                : "working";
 
   useEffect(() => {
     if (focusRequest === null || focused.current === focusRequest.seq) return;
@@ -368,6 +376,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
         onAllCompanies={() => navigate(COMPANIES_ROUTE)}
         onOpen={(tenantId) => address?.go(companyRoute(tenantId), { replace: true, state: { continuedShell: true } })}
         onSignIn={(joined) => void signInToNewAccount(joined)}
+        exit={ghostOut}
       />
     );
   } else if (view === "final" && finalRefusal) {
@@ -408,6 +417,20 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
     });
   } else if (view === "unusable") {
     body = refusalView(UNUSABLE_PREVIEW_CARD);
+  } else if (view === "closed" && answer !== null && usablePreview(answer)) {
+    // `acceptanceOpen: false` (TAS-564 B3, §4.57 R6): a pause or a block, said before the form — Join
+    // would be refused. An answer, not a failure: no session line, no form, no note, no id. The token
+    // and the preview stay held, so Back and forward draw the same card; nothing is sent.
+    body = (
+      <div className="form-stack join-company">
+        <h1 className="auth-title" ref={headingRef} tabIndex={-1}>
+          {invitedTitle(answer.tenantName)}
+        </h1>
+        <Facts expiresAt={answer.expiresAt} masked={answer.invitedEmailMasked} />
+        <p className="auth-text">{previewClosedText(answer.tenantName)}</p>
+        {ghostOut}
+      </div>
+    );
   } else if (answer !== null && usablePreview(answer) && held.token !== null) {
     const token = held.token;
     const tenantName = answer.tenantName;
@@ -683,6 +706,7 @@ function JoinedView({
   onOpen,
   onAllCompanies,
   onSignIn,
+  exit,
 }: {
   joined: JoinedCompany;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -690,12 +714,30 @@ function JoinedView({
   onOpen: (tenantId: string) => void;
   onAllCompanies: () => void;
   onSignIn: (joined: JoinedCompany) => void;
+  /** The refusal cards' one way out (`.auth-ghost`), for a membership that is not ACTIVE. */
+  exit: ReactNode;
 }) {
+  const grantedId = useId();
   const { acceptance } = joined;
   const company = joined.tenantName ?? "the company";
+  const state = acceptance.membership?.state ?? null;
+  // A 200 is not always a company to open (TAS-564 B7, §4.57 R11): a current member's membership comes
+  // back as it is. No «You joined», role, projects or Open company — the card's one way out.
+  if (!joinedActive(state)) {
+    return (
+      <div className="form-stack join-company">
+        <h1 className="auth-title" ref={headingRef} tabIndex={-1}>
+          {inactiveJoinTitle(state, company)}
+        </h1>
+        <p className="auth-text">{inactiveJoinText(state)}</p>
+        {exit}
+      </div>
+    );
+  }
   const role = acceptance.membership?.role ?? null;
   const roleText = joinedRoleText(role);
-  const granted = grantedLineText(role, acceptance.grantedProjects, acceptance.skippedProjects);
+  const named = grantedByName(role, acceptance.grantedProjects, acceptance.skippedProjects);
+  const granted = named === null ? grantedLineText(role, acceptance.grantedProjects, acceptance.skippedProjects) : null;
   const skipped = skippedLinesText(role, acceptance.grantedProjects, acceptance.skippedProjects);
   const tenantId = acceptance.membership?.tenantId ?? null;
   return (
@@ -704,6 +746,25 @@ function JoinedView({
         {joinedTitle(company)}
       </h1>
       {roleText ? <p className="auth-text">{roleText}</p> : null}
+      {named ? (
+        // §4.57 R7: the intro and its list, one child of the stack.
+        <div>
+          <p className="join-projects" id={grantedId}>
+            {named.intro}
+          </p>
+          <ul aria-labelledby={grantedId} className="join-granted">
+            {named.rows.map((row) => (
+              <li key={row.key}>
+                <span className="join-granted-name" title={row.name}>
+                  {row.name}
+                </span>
+                {row.role !== null ? <span className="join-granted-role">{` · ${row.role}`}</span> : null}
+              </li>
+            ))}
+            {named.more > 0 ? <li className="join-granted-more">{grantedMoreText(named.more)}</li> : null}
+          </ul>
+        </div>
+      ) : null}
       {granted ? <p className="join-projects">{granted}</p> : null}
       {skipped.length > 0 ? (
         <ul className="join-skipped">

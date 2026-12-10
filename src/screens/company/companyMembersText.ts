@@ -1,4 +1,4 @@
-import { apiErrorFacts, refusalCode, refusalRetryAfter } from "../../api/errors";
+import { apiErrorFacts, refusalCode, refusalReasons, refusalRetryAfter, refusalViolations } from "../../api/errors";
 import { freeSeats, type Invitation, type Membership, type Seats } from "../../api/tenantMembers";
 import { reasonedRefusal } from "../../lib/companyRestrictions";
 import { formatWait } from "../authText";
@@ -78,24 +78,45 @@ export function formatDay(iso: string, now: Date = new Date()): string {
 
 /* ----------------------------------------------------------- the rows */
 
-const projectsTail = (count: number) => (count === 0 ? "" : count === 1 ? " · 1 project" : ` · ${count} projects`);
+/** One segment of a row's second line: words, and a date-time drawn as `<time dateTime>` after them. */
+export interface LineSegment {
+  text: string;
+  time: { dateTime: string; text: string } | null;
+}
+
+const parses = (iso: string | null): iso is string => iso !== null && !Number.isNaN(Date.parse(iso));
 
 /**
- * A pending invitation's second line: «Invited by {name} · Expires {when}» —
- * «Invited by you» for the reader's own, no «Invited by» when `createdBy` is
- * not in the list — and the projects it grants. Once the local clock has
- * passed `expiresAt` and the server still says PENDING: «Expired · releasing
- * its seat» (EXPIRED is never set by the client).
+ * A pending invitation's second line (§4.38, §4.57 R1): «Invited by {name} ·
+ * Last sent {when} · Expires {when}» and « · {n} projects» — «Invited by you»
+ * for the reader's own, no «Invited by» when `createdBy` is not in the list,
+ * no «Last sent» unless `lastSentAt` parses (absent is no confirmed dispatch
+ * yet, never «Not sent»). `issuedAt` is not printed: the list's order says
+ * it. Once the local clock has passed `expiresAt` and the server still says
+ * PENDING: «Expired · releasing its seat» (EXPIRED is never set by the client).
+ * Segments, so each date-time is a `<time>` that never wraps inside.
  */
-export function pendingLine(invitation: Invitation, invitedBy: string | null, passed: boolean, now: Date = new Date()): string {
-  if (passed) return "Expired · releasing its seat";
-  const parts: string[] = [];
-  if (invitedBy !== null) parts.push(`Invited by ${invitedBy}`);
-  if (invitation.expiresAt !== null && !Number.isNaN(Date.parse(invitation.expiresAt))) {
-    parts.push(`Expires ${formatWhen(invitation.expiresAt, now)}`);
+export function pendingLineSegments(invitation: Invitation, invitedBy: string | null, passed: boolean, now: Date = new Date()): LineSegment[] {
+  if (passed) return [{ text: "Expired · releasing its seat", time: null }];
+  const parts: LineSegment[] = [];
+  if (invitedBy !== null) parts.push({ text: `Invited by ${invitedBy}`, time: null });
+  if (parses(invitation.lastSentAt)) {
+    parts.push({ text: "Last sent ", time: { dateTime: invitation.lastSentAt, text: formatWhen(invitation.lastSentAt, now) } });
   }
-  return `${parts.join(" · ")}${projectsTail(invitation.projectGrants.length)}`;
+  if (parses(invitation.expiresAt)) {
+    parts.push({ text: "Expires ", time: { dateTime: invitation.expiresAt, text: formatWhen(invitation.expiresAt, now) } });
+  }
+  const count = invitation.projectGrants.length;
+  if (count > 0) parts.push({ text: count === 1 ? "1 project" : `${count} projects`, time: null });
+  return parts;
 }
+
+/** The line as one string — what a reader hears. */
+export const lineText = (segments: readonly LineSegment[]) =>
+  segments.map((segment) => `${segment.text}${segment.time?.text ?? ""}`).join(" · ");
+
+export const pendingLine = (invitation: Invitation, invitedBy: string | null, passed: boolean, now: Date = new Date()) =>
+  lineText(pendingLineSegments(invitation, invitedBy, passed, now));
 
 /** An expired invitation's second line: «Expired {Mon D}» and « · invited by …». */
 export function expiredLine(invitation: Invitation, invitedBy: string | null, now: Date = new Date()): string {
@@ -156,6 +177,8 @@ export const reactivatedStatus = (name: string) => `${name} is active again, as 
 export const removedStatus = (name: string, company: string | null) =>
   `${name} was removed from ${companyInside(company)}. Their seat is free.`;
 export const revokedStatus = (email: string) => `The invitation to ${email} was revoked. Its seat is free.`;
+/** §4.57 R4: a 204 is also the no-op on one that had expired — said when the re-read brings it back EXPIRED. */
+export const revokedExpiredStatus = (email: string) => `The invitation to ${email} had already expired. Its seat is free.`;
 export const resentStatus = (email: string, expiresAt: string | null, now: Date = new Date()) =>
   expiresAt !== null && !Number.isNaN(Date.parse(expiresAt))
     ? `Another invitation email to ${email} is queued. The earlier link stops working; it still expires ${formatWhen(expiresAt, now)}.`
@@ -213,6 +236,9 @@ export function memberRefusalWords(
   const { status, message } = apiErrorFacts(error);
   const invitation = action === "revoke" || action === "resend";
   const { name, self, email, company } = subject;
+  const reasons = refusalReasons(error);
+  // 503 `POLICY_NOT_CONFIGURED` is a definite answer (§4.57 R3): the cell for no known reason, no server words.
+  if (invitation && code === "POLICY_NOT_CONFIGURED") return { text: "Invitations can’t be changed right now.", words: null };
   if (isUnanswered(status) && code !== "RATE_LIMITED") {
     return { text: "Taska couldn’t confirm the change. The list shows what Taska has now.", words: message };
   }
@@ -239,6 +265,10 @@ export function memberRefusalWords(
         words: null,
       };
     case "RESOURCE_NOT_FOUND":
+      // §4.57 R3: a Resend's 404 says which, by its reason (develop `13e240d2`).
+      if (action === "resend" && reasons.includes(INVITATION_REVOKED_REASON)) {
+        return { text: `The invitation to ${email} was revoked, so nothing was sent.`, words: null };
+      }
       return { text: invitation ? "This invitation no longer exists." : `${name} is no longer in ${companyInside(company)}.`, words: null };
     case "INVITATION_EXPIRED":
       if (action === "resend") return { text: `The invitation to ${email} has expired, so nothing was sent. Invite them again.`, words: null };
@@ -257,10 +287,17 @@ export function memberRefusalWords(
     // The action's own sentence only: the server's words for it may say
     // «tenant» (§4.33; art-director N-c). The request id still goes under it.
     case "INVALID_STATE":
+      // §4.57 R3, R4: an invitation already accepted, by its reason.
+      if (invitation && reasons.includes(INVITATION_ACCEPTED_REASON)) {
+        return {
+          text: action === "resend" ? `${email} has already accepted this invitation, so nothing was sent.` : `${email} has already accepted this invitation, so it was not revoked.`,
+          words: null,
+        };
+      }
       return { text: otherwise(action, name, email), words: null };
     case "RATE_LIMITED":
       if (invitation) {
-        return { text: `An email to ${email} was queued moments ago. Try again in ${formatWait(refusalRetryAfter(error))}.`, words: null };
+        return { text: `An email to ${email} was queued moments ago. Try again in ${formatWait(resendWaitSeconds(error))}.`, words: null };
       }
       break;
     default:
@@ -269,25 +306,69 @@ export function memberRefusalWords(
   return { text: otherwise(action, name, email), words: message };
 }
 
+/** Resend's and revoke's reasons (develop `13e240d2`); the set stays open. */
+export const INVITATION_REVOKED_REASON = "INVITATION_REVOKED";
+export const INVITATION_ACCEPTED_REASON = "INVITATION_ACCEPTED";
+
+/**
+ * How long a 429 asks to wait (§4.57 R3): `Retry-After`, else the Problem's
+ * `details.retryAfterSeconds`, in whole seconds ≥ 1; `null` when it names none.
+ */
+export function resendWaitSeconds(error: unknown): number | null {
+  const header = refusalRetryAfter(error);
+  if (header !== null) return header;
+  const raw = apiErrorFacts(error).details?.retryAfterSeconds;
+  return raw !== undefined && /^[1-9][0-9]{0,8}$/.test(raw.trim()) ? Number(raw.trim()) : null;
+}
+
+/** The create's `INVALID_STATE` reasons a sentence is chosen by (develop `13e240d2`, `TenantInvitations`); the set stays open. */
+export const INVITE_MEMBER_EXISTS_REASON = "MEMBER_ALREADY_EXISTS";
+export const INVITE_PENDING_REASON = "INVITATION_ALREADY_PENDING";
+export const INVITE_TENANT_INACTIVE_REASON = "TENANT_INACTIVE";
+/** The create's 400 reasons (develop `13e240d2`): the address refused with no field, a granted project not the company's. */
+export const INVITE_INPUT_REASON = "INVITATION_INPUT";
+export const INVITE_PROJECT_UNAVAILABLE_REASON = "INVITATION_PROJECT_UNAVAILABLE";
+
+export const INVITE_NOT_CREATED_TEXT = "This invitation was not created.";
+/** 503 `POLICY_NOT_CONFIGURED` (develop `13e240d2`: the platform's INVITATIONS flag unset) — a definite refusal, not a lost answer. */
+export const INVITE_UNAVAILABLE_TEXT = "Invitations can’t be sent right now.";
+export const inviteMemberExistsText = (email: string, company: string | null) =>
+  `${email} is already a member of ${companyInside(company)}, so no invitation was created.`;
+export const invitePendingText = (email: string, company: string | null) =>
+  `${email} already has a pending invitation to ${companyInside(company)}, so no new one was created.`;
+/** §4.57 R2: `TENANT_INACTIVE` — the company is not ACTIVE. */
+export const inviteTenantInactiveText = (company: string | null) =>
+  `${company ?? "This company"} can’t take new members right now, so no invitation was created.`;
+export const INVITE_EMAIL_REFUSED_TEXT = "Taska didn’t accept this email address.";
+export const INVITE_PROJECT_UNAVAILABLE_TEXT = "One of the chosen projects isn’t available, so no invitation was created.";
+export const INVITE_SCOPE_DENIED_TEXT = "Only company admins can invite people.";
+
 /**
  * The invite modal's refusals (§4.38 «Приглашение»). An `INVALID_STATE` is
- * said from what the page has read — the address is a member's, or already has
- * a pending invitation — and otherwise as «not created»; never in the server's
- * words, which may say «tenant» (§4.33, art-director N-c).
+ * said from the refusal's own `reasons` (develop `13e240d2`, TAS-564 B2) — the
+ * address is a member's (matched by the server by account), it already has a
+ * pending invitation, or the company is not active — read as an open set, and
+ * otherwise as «not created»; never in the server's words, which may say
+ * «tenant» (§4.33, art-director N-c) and are Russian. A 503
+ * `POLICY_NOT_CONFIGURED` is the platform's invitations not configured: a
+ * definite refusal, said with the request id, never «couldn’t confirm».
  */
 export function inviteRefusalWords(
   error: unknown,
-  known: { email: string; company: string | null; member: boolean; pending: boolean; seats?: Seats | null } | null = null,
+  known: { email: string; company: string | null; seats?: Seats | null } | null = null,
 ): RefusalWords {
   const code = refusalCode(error);
   const { status, message } = apiErrorFacts(error);
   if (code === "INVALID_STATE") {
-    if (known?.member) return { text: `${known.email} is already a member of ${companyInside(known.company)}, so no invitation was created.`, words: null };
-    if (known?.pending) {
-      return { text: `${known.email} already has a pending invitation to ${companyInside(known.company)}, so no new one was created.`, words: null };
-    }
-    return { text: "This invitation was not created.", words: null };
+    const reasons = refusalReasons(error);
+    const email = known?.email ?? null;
+    const company = known?.company ?? null;
+    if (email !== null && reasons.includes(INVITE_MEMBER_EXISTS_REASON)) return { text: inviteMemberExistsText(email, company), words: null };
+    if (email !== null && reasons.includes(INVITE_PENDING_REASON)) return { text: invitePendingText(email, company), words: null };
+    if (reasons.includes(INVITE_TENANT_INACTIVE_REASON)) return { text: inviteTenantInactiveText(company), words: null };
+    return { text: INVITE_NOT_CREATED_TEXT, words: null };
   }
+  if (code === "POLICY_NOT_CONFIGURED") return { text: INVITE_UNAVAILABLE_TEXT, words: null };
   if (code === "QUOTA_EXCEEDED") {
     // The limit only from the snapshot the page already read (§4.38, TAS-512) — never from the server's words.
     const limit = known?.seats?.limit ?? null;
@@ -296,17 +377,51 @@ export function inviteRefusalWords(
       words: null,
     };
   }
-  if (code === "VALIDATION_FAILED") return { text: "Taska didn’t accept this email or one of the chosen projects.", words: null };
+  if (code === "VALIDATION_FAILED" || status === 400) {
+    const reasons = refusalReasons(error);
+    if (reasons.includes(INVITE_INPUT_REASON) && refusalViolations(error).length === 0) return { text: INVITE_EMAIL_REFUSED_TEXT, words: null };
+    if (reasons.includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return { text: INVITE_PROJECT_UNAVAILABLE_TEXT, words: null };
+    return { text: "Taska didn’t accept this email or one of the chosen projects.", words: null };
+  }
+  if (code === "SCOPE_DENIED") return { text: INVITE_SCOPE_DENIED_TEXT, words: null };
   if (code === "RATE_LIMITED") {
     return { text: `Too many invitations were sent just now. Try again in ${formatWait(refusalRetryAfter(error))}.`, words: null };
   }
   if (code === "READ_ONLY" || code === "CAPABILITY_DISABLED") {
-    return { text: reasonedRefusal(error, known?.company ?? null, "invitations can’t be sent.") ?? "Invitations can’t be sent right now.", words: null };
+    return { text: reasonedRefusal(error, known?.company ?? null, "invitations can’t be sent.") ?? INVITE_UNAVAILABLE_TEXT, words: null };
   }
   if (isUnanswered(status)) {
     return { text: "Taska couldn’t confirm the invitation was created. Try again — it won’t create a second one.", words: message };
   }
-  return { text: "This invitation was not created.", words: message };
+  return { text: INVITE_NOT_CREATED_TEXT, words: message };
+}
+
+/** What an invite refusal makes the dialog do besides saying it (§4.57 R2). */
+export interface InviteRefusalFollowUp {
+  /** The section's lists read again. */
+  reread: { members?: boolean; invitations?: boolean; quotas?: boolean } | null;
+  /** The dialog's own projects read again. */
+  projects: boolean;
+  /** Email marked invalid and described by the note, until edited. */
+  email: boolean;
+}
+
+export function inviteRefusalFollowUp(error: unknown): InviteRefusalFollowUp {
+  const code = refusalCode(error);
+  const { status } = apiErrorFacts(error);
+  const reasons = refusalReasons(error);
+  const none: InviteRefusalFollowUp = { reread: null, projects: false, email: false };
+  if (code === "INVALID_STATE" && (reasons.includes(INVITE_MEMBER_EXISTS_REASON) || reasons.includes(INVITE_PENDING_REASON))) {
+    // So the member or the pending row appears behind the dialog, with the seats.
+    return { ...none, reread: { members: true, invitations: true, quotas: true } };
+  }
+  if (code === "SCOPE_DENIED") return { ...none, reread: { members: true } };
+  if (code === "VALIDATION_FAILED" || status === 400) {
+    if (reasons.includes(INVITE_INPUT_REASON) && refusalViolations(error).length === 0) return { ...none, email: true };
+    // The server does not say which project: none is marked, the list is read again.
+    if (reasons.includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return { ...none, projects: true };
+  }
+  return none;
 }
 
 /**

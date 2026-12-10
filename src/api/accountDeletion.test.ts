@@ -180,8 +180,9 @@ describe("deletionVerdict — §4.55 R6's order, first match wins, and never on 
         { channel: "TELEGRAM", maskedDestination: "Telegram (привязан)" },
       ],
     });
-    expect(deletionVerdict(prerequisites({ channels: [] }))).toEqual({ kind: "no-channel" });
-    expect(deletionVerdict(prerequisites({ channels: [{ channel: "PIGEON", maskedDestination: null }] }))).toEqual({ kind: "no-channel" });
+    // TAS-564 B10 / §4.57 R13: the read lists only ready channels, so none listed is «not ready» — failing closed.
+    expect(deletionVerdict(prerequisites({ channels: [] }))).toEqual({ kind: "not-ready" });
+    expect(deletionVerdict(prerequisites({ channels: [{ channel: "PIGEON", maskedDestination: null }] }))).toEqual({ kind: "not-ready" });
   });
 });
 

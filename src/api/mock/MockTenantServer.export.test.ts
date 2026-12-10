@@ -12,7 +12,7 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  * docs/ai/API-DIVERGENCE.md «TAS-505»): the order of checks, the receipts,
  * the platform's flag, the content gate, the access, the lifecycle clock and
  * the archive itself — and the store staying additive on the shared record
- * (`taska.mockServer.v17` since TAS-559, v16 since TAS-556, v15 since TAS-516, v14 since TAS-514, v13 since TAS-515, v12 since TAS-513, v11 since TAS-544, v10 since TAS-509, v9 since TAS-503, v8 since TAS-529, v7 since TAS-508; Export bumps nothing).
+ * (`taska.mockServer.v18` since TAS-564, v17 since TAS-559, v16 since TAS-556, v15 since TAS-516, v14 since TAS-514, v13 since TAS-515, v12 since TAS-513, v11 since TAS-544, v10 since TAS-509, v9 since TAS-503, v8 since TAS-529, v7 since TAS-508; Export bumps nothing).
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
@@ -82,8 +82,8 @@ describe("the routes", () => {
     await expect(api.downloadTenantExport(NW, NO_SUCH)).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("stays additive on taska.mockServer.v17: a record without the exports reads them as none, and takes one", async () => {
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v17");
+  it("stays additive on taska.mockServer.v18: a record without the exports reads them as none, and takes one", async () => {
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v18");
     const { api, local } = await inCompany("anna@example.com", NW);
     edit(local, (state) => {
       delete (state as Record<string, unknown>).exports;

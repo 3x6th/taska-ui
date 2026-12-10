@@ -444,9 +444,6 @@ export const deletionCodeTargetText = (channel: { channel: "EMAIL" | "TELEGRAM";
 /** §4.55 R10 — two channels: the radio group's legend and titles. */
 export const DELETION_CHANNEL_LEGEND = "Send the code to";
 export const DELETION_CHANNEL_TITLES = { EMAIL: "Email", TELEGRAM: "Telegram" } as const;
-/** §4.55 R10 — none offered. */
-export const DELETION_NO_CHANNEL_TEXT =
-  "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it.";
 /** §4.55 R11 — the code step's hint for a code sent to Telegram (it has no spam folder). */
 export const TELEGRAM_CODE_HINT = "Didn’t get it? Start over to send a new code.";
 
@@ -460,14 +457,14 @@ export const DELETION_CODE_UNREADABLE_TEXT =
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Send code. */
 export const DELETION_CODE_CHANGED_TEXT = "No code was sent: something changed since Taska checked your companies.";
 /**
- * §4.56 S6: 503 `POLICY_NOT_CONFIGURED` on Send code — the channel pressed
- * cannot carry a code yet (develop `55021b13`: one channel may be ready and
- * another not); the note names it.
+ * §4.56 S6 (§4.57 R13): 503 `POLICY_NOT_CONFIGURED` on Send code — the
+ * channel pressed was offered a moment before and cannot carry a code right
+ * now (one channel may be ready and another not); the note names it.
  */
 export const deletionChannelNotReadyText = (channel: "EMAIL" | "TELEGRAM") =>
   channel === "TELEGRAM"
-    ? "The code was not sent: Taska can’t send codes to Telegram yet."
-    : "The code was not sent: Taska can’t send codes by email yet.";
+    ? "The code was not sent: Taska can’t send codes to Telegram right now."
+    : "The code was not sent: Taska can’t send codes by email right now.";
 
 /* R8 — the code step. */
 export const DELETION_ACKNOWLEDGEMENT =

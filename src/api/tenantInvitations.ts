@@ -5,10 +5,11 @@ import { toMembership, type Membership, type ProjectGrantRole } from "./tenantMe
  * Accepting a company invitation (TAS-503) — the blueprint's
  * `InvitationTokenRequest`, `InvitationPreview`, `AcceptInvitationRequest`,
  * `InvitationAcceptance` and `SkippedProjectGrant`
- * (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; both operations
- * and every schema they use unchanged at develop `a0499412`). Neither route is
- * on the stand — both answer the static-resource 404 — and develop has no code
- * for them (docs/ai/API-DIVERGENCE.md «TAS-503»). Reached only in the B2B build.
+ * (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`; the gateway's
+ * own at develop `13e240d2`, which implements both routes — TAS-564 adds
+ * `acceptanceOpen`, `projectName` and the two skip reasons). Neither route is
+ * on the stand, which runs the classic profile (docs/ai/API-DIVERGENCE.md
+ * «TAS-503»). Reached only in the B2B build.
  *
  * Named apart from the platform invitation's `InvitationPreview` and
  * `acceptInvitation` (TAS-208, DESIGN.md §4.27): another route, another screen
@@ -19,7 +20,13 @@ import { toMembership, type Membership, type ProjectGrantRole } from "./tenantMe
 export const INVITATION_TOKEN_MIN = 32;
 export const INVITATION_TOKEN_MAX = 512;
 
-/** `AcceptInvitationRequest.password`'s bounds — the blueprint's minimum, not the platform's 8 (§4.27). In code points. */
+/**
+ * `AcceptInvitationRequest.password`'s bounds — the blueprint's minimum, not the platform's 8 (§4.27). In code points.
+ * The gateway checks only these (field `password`); auth-service then applies the account policy
+ * (`PasswordValidator` at develop `13e240d2`: an uppercase letter, a digit, a symbol, at most 72 UTF-8 bytes) and
+ * refuses with a 400 that names no field (TAS-564 B6) — the client restates that policy in the hint, as the
+ * recovery does (`NEW_PASSWORD_HINT`), and never checks it itself.
+ */
 export const JOIN_PASSWORD_MIN = 12;
 export const JOIN_PASSWORD_MAX = 128;
 
@@ -30,28 +37,42 @@ export const JOIN_DISPLAY_NAME_MAX = 128;
  * `InvitationPreview` as this build reads it. `requiresAccount` is the one
  * field read strictly — **`true`: an account already exists for the invited
  * address** (sign in with it); **`false`: none does** (the new-identity form).
- * That reading is api-contract-guard's from the schema's own description
- * («Existing identity requires authenticated web session…»), about 75% sure,
- * and is ask A128. Any other value makes the preview unusable
+ * The contract says so at develop `13e240d2` (an INVITED or LOCKED account
+ * included). Any other value makes the preview unusable
  * (`UnusableInvitationAnswerError`): the client never guesses a branch. The
  * other three are kept as sent, `null` when they are not text — the mask is
  * printed exactly as it came and compared with nothing; the expiry is shown and
  * never decided on by the client.
+ *
+ * `acceptanceOpen` (develop `13e240d2`, TAS-564 B3): whether the company takes
+ * members now — ACTIVE, with no owner's pause or platform block; a dispute or
+ * an ended paid period does not close it. `false` draws the closed card before
+ * the form; anything but a boolean is `null`, and the screen does what it did
+ * before the field existed (the form, and the refusal on Join).
  */
 export interface TenantInvitationPreview {
   tenantName: string | null;
   invitedEmailMasked: string | null;
   expiresAt: string | null;
   requiresAccount: boolean;
+  acceptanceOpen: boolean | null;
 }
 
-/** `SkippedProjectGrant.reason`. Kept open (TAS-173): a reason this build does not know is labelled from its code. */
-export const SKIPPED_GRANT_REASONS = ["PROJECT_REMOVED", "PROJECT_UNAVAILABLE", "SENDER_PERMISSION_LOST"] as const;
+/**
+ * `SkippedProjectGrant.reason` — the two develop `13e240d2` names (TAS-564 B5):
+ * `PROJECT_REMOVED`, and `PROJECT_UNAVAILABLE` (archived, closed to new
+ * members, a project role no longer available, or a membership that is not
+ * ACTIVE). Kept open (TAS-173): a reason this build does not know is labelled
+ * from its code.
+ */
+export const SKIPPED_GRANT_REASONS = ["PROJECT_REMOVED", "PROJECT_UNAVAILABLE"] as const;
 export type KnownSkippedGrantReason = (typeof SKIPPED_GRANT_REASONS)[number];
 export type SkippedGrantReason = KnownSkippedGrantReason | (string & {});
 
+/** `GrantedInvitationProject` (develop `13e240d2`): the project's name since TAS-564 B4 — `null` when it did not come as text. */
 export interface GrantedProject {
   projectId: string | null;
+  projectName: string | null;
   role: ProjectGrantRole;
 }
 
@@ -65,8 +86,14 @@ export interface SkippedProject {
  * list `null` when it did not come as a list — which draws no project lines at
  * all, never «no projects» (api-contract-guard Q6). A row without a role or a
  * reason is not a grant and is left out; an unknown role or reason is kept.
- * The answer carries **no project names and no session** (ask A132): the
- * screen counts by role and by reason and reads nothing more.
+ * Each granted row names its project (develop `13e240d2`, TAS-564 B4) — the
+ * screen names them, and counts by role when any name is missing; the skipped
+ * ones are counted by reason. The answer carries **no session**, and the
+ * screen reads nothing more.
+ *
+ * A 200 is not always «joined» (TAS-564 B7): the same account accepting again
+ * gets its membership, and a current member gets the one it has — which may
+ * be SUSPENDED. Only `membership.state` `ACTIVE` is a company to open.
  */
 export interface TenantInvitationAcceptance {
   membership: Membership | null;
@@ -154,6 +181,7 @@ export function toTenantInvitationPreview(wire: unknown): TenantInvitationPrevie
     invitedEmailMasked: text(row.invitedEmailMasked),
     expiresAt: text(row.expiresAt),
     requiresAccount: row.requiresAccount,
+    acceptanceOpen: typeof row.acceptanceOpen === "boolean" ? row.acceptanceOpen : null,
   };
 }
 
@@ -161,7 +189,7 @@ function toGranted(wire: unknown): GrantedProject | null {
   if (typeof wire !== "object" || wire === null) return null;
   const row = wire as Record<string, unknown>;
   const role = text(row.role);
-  return role === null ? null : { projectId: text(row.projectId), role };
+  return role === null ? null : { projectId: text(row.projectId), projectName: text(row.projectName), role };
 }
 
 function toSkipped(wire: unknown): SkippedProject | null {

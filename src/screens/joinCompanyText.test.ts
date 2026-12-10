@@ -10,11 +10,16 @@ import {
   accountReadyText,
   closedLead,
   finalRefusalCard,
+  grantedByName,
   grantedLineText,
+  inactiveJoinText,
+  inactiveJoinTitle,
+  joinedActive,
   joinedRoleText,
   keepsAttempt,
   mismatchText,
   noTokenCard,
+  previewClosedText,
   previewRefusalCard,
   previewRefusalKind,
   refusalServerWords,
@@ -86,7 +91,13 @@ describe("the preview's refusals", () => {
   });
 
   it("a preview without its company, mask or a readable expiry is not drawn as a working state", () => {
-    const whole = { tenantName: "Globex", invitedEmailMasked: "n•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+    const whole = {
+      tenantName: "Globex",
+      invitedEmailMasked: "n***@example.com",
+      expiresAt: "2026-11-27T14:32:00Z",
+      requiresAccount: true,
+      acceptanceOpen: null,
+    };
     expect(usablePreview(whole)).toBe(true);
     expect(usablePreview({ ...whole, tenantName: null })).toBe(false);
     expect(usablePreview({ ...whole, expiresAt: "soon" })).toBe(false);
@@ -113,8 +124,15 @@ describe("the accept's outcomes", () => {
     expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { violations: [{ field: "displayName", message: "x" }] }), "new")).toEqual({ kind: "name" });
     expect(
       acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { violations: [{ field: "password", message: "Password must be 12 to 128 characters." }] }), "new"),
-    ).toEqual({ kind: "password", text: "Password must be 12 to 128 characters." });
-    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "new")).toEqual({ kind: "details" });
+    ).toEqual({ kind: "password" });
+    // TAS-564 B6, §4.57 R9: a new identity's fieldless VALIDATION_FAILED is auth-service's password policy — not an
+    // existing one's, not one that names another field, not a name's.
+    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "new")).toEqual({ kind: "password" });
+    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "existing")).toEqual({ kind: "details" });
+    expect(
+      acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { violations: [{ field: "termsAccepted", message: "x" }] }), "new"),
+    ).toEqual({ kind: "details" });
+    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { reasons: ["DISPLAY_NAME_INVALID"] }), "new")).toEqual({ kind: "name" });
     expect(acceptOutcomeOf(problem(409, "IDEMPOTENCY_CONFLICT"), "new")).toEqual({ kind: "refused", unknown: false });
     expect(acceptOutcomeOf(problem(422, "QUOTA_EXCEEDED"), "existing")).toEqual({ kind: "refused", unknown: false });
     expect(acceptOutcomeOf(new ApiError("Teapot", "TEAPOT", 418), "existing")).toEqual({ kind: "refused", unknown: true });
@@ -123,7 +141,9 @@ describe("the accept's outcomes", () => {
   it("keeps the key only for an answer that was not one", () => {
     expect(keepsAttempt({ kind: "unconfirmed" })).toBe(true);
     expect(keepsAttempt({ kind: "rate-limited", wait: 3 })).toBe(true);
-    for (const kind of ["mismatch", "not-allowed", "details", "account-exists", "account-changed"] as const) expect(keepsAttempt({ kind })).toBe(false);
+    for (const kind of ["mismatch", "not-allowed", "details", "password", "account-exists", "account-changed"] as const) {
+      expect(keepsAttempt({ kind })).toBe(false);
+    }
   });
 
   it("says §4.44's sentences", () => {
@@ -146,6 +166,11 @@ describe("the accept's outcomes", () => {
     );
     expect(refusalShowsRequestId({ kind: "name" })).toBe(false);
     expect(refusalShowsRequestId({ kind: "details" })).toBe(true);
+    expect(acceptRefusalText({ kind: "details" }, "Globex", "existing")).toBe("Taska didn’t accept these details.");
+    // §4.57 R9: the password's refusal points at the hint, with the id and no server words.
+    expect(acceptRefusalText({ kind: "password" }, "Globex", "new")).toBe("That password doesn’t meet the rule under New password.");
+    expect(refusalShowsRequestId({ kind: "password" })).toBe(true);
+    expect(refusalServerWords({ kind: "password" }, problem(400, "VALIDATION_FAILED"))).toBeNull();
     expect(refusalServerWords({ kind: "refused", unknown: false }, problem(409, "IDEMPOTENCY_CONFLICT"))).toBeNull();
     expect(refusalServerWords({ kind: "refused", unknown: true }, new ApiError("Teapot", "TEAPOT", 418))).toBe("Teapot");
     // The unrenewable 401's words are shown, as createTenant's are.
@@ -155,21 +180,20 @@ describe("the accept's outcomes", () => {
   it("a company not taking members: by its reasons, the block before the pause, else the general sentence", () => {
     expect(closedLead(["OWNER_PAUSE", "PLATFORM_BLOCK"], "Hooli")).toBe("Taska has blocked Hooli, so no one can join it right now.");
     expect(closedLead(["OWNER_PAUSE"], "Initech")).toBe("Initech is paused, so no one can join it right now.");
-    expect(closedLead(["PAYMENT_DISPUTE"], "Umbrella")).toBe("A payment for Umbrella is disputed, so no one can join it right now.");
+    // §4.57 R6: a dispute no longer blocks joining — its reason, should one come, is the general line.
+    expect(closedLead(["PAYMENT_DISPUTE"], "Umbrella")).toBe("Umbrella can’t take new members right now, so you didn’t join.");
     expect(closedLead(["PENDING_FIRST_PAYMENT"], "Stark")).toBe("Stark can’t take new members right now, so you didn’t join.");
     expect(closedLead([], "Stark")).toBe("Stark can’t take new members right now, so you didn’t join.");
   });
 
   it("a final refusal is the preview's card for that answer, with the company", () => {
     expect(finalRefusalCard("expired", "Northwind", true).text).toBe("You didn’t join Northwind. Ask the person who invited you to invite you again.");
-    // Already accepted drops the lead: a 409 also comes back to someone who did join (art-director B1).
+    // TAS-564 B7: the accept's 409 is another account's acceptance — the reader's own is a 200, whatever the key.
     expect(finalRefusalCard("accepted", "Northwind", true)).toMatchObject({
       title: "This invitation was already accepted",
-      text: "If you accepted it, or you’re already in Northwind, the company is in your list.",
+      text: "You didn’t join Northwind: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open Northwind.",
     });
-    expect(finalRefusalCard("accepted", "Northwind", false).text).toBe(
-      "If you accepted it, or you’re already in Northwind, sign in to open the company.",
-    );
+    expect(finalRefusalCard("accepted", "Northwind", false).text).toBe(finalRefusalCard("accepted", "Northwind", true).text);
     expect(finalRefusalCard("dead", "Northwind", true).text).toMatch(/^You didn’t join Northwind\. It was revoked/);
     expect(finalRefusalCard("dead", "Northwind", false).title).toBe("This invitation link doesn’t work");
   });
@@ -183,8 +207,58 @@ describe("the success", () => {
     expect(joinedRoleText(null)).toBeNull();
   });
 
-  it("counts the granted projects by role, and draws nothing for a list that did not come", () => {
-    const grant = (role: string) => ({ projectId: null, role });
+  // TAS-564 B4, §4.57 R7: by name when every granted row names its project.
+  it("names the granted projects: one known role in the intro, else each row's role; by role, then name, then id", () => {
+    const grant = (role: string, projectName: string, projectId = `p-${projectName}`) => ({ projectId, projectName, role });
+    expect(grantedByName("MEMBER", [grant("VIEWER", "Website")], [])).toEqual({
+      intro: "You were added to 1 project as a Viewer:",
+      rows: [{ key: "p-Website:0", name: "Website", role: null }],
+      more: 0,
+    });
+    expect(grantedByName("MEMBER", [grant("ADMIN", "Ops")], [])?.intro).toBe("You were added to 1 project as an Admin:");
+    const one = grantedByName("MEMBER", [grant("MEMBER", "ops"), grant("MEMBER", "Website"), grant("MEMBER", "Mobile")], []);
+    expect(one?.intro).toBe("You were added to 3 projects as a Member:");
+    expect(one?.rows.map((row) => [row.name, row.role])).toEqual([
+      ["Mobile", null],
+      ["ops", null],
+      ["Website", null],
+    ]);
+    const mixed = grantedByName("MEMBER", [grant("VIEWER", "Zed"), grant("ODD", "Lab"), grant("MEMBER", "Website"), grant("ADMIN", "Ops")], []);
+    expect(mixed?.intro).toBe("You were added to 4 projects:");
+    expect(mixed?.rows.map((row) => [row.name, row.role])).toEqual([
+      ["Ops", "Admin"],
+      ["Website", "Member"],
+      ["Zed", "Viewer"],
+      ["Lab", "ODD"],
+    ]);
+    // One role this build does not know is never put in the intro.
+    expect(grantedByName("MEMBER", [grant("ODD", "Lab"), grant("ODD", "Kiln")], [])).toMatchObject({
+      intro: "You were added to 2 projects:",
+      rows: [{ name: "Kiln", role: "ODD" }, { name: "Lab", role: "ODD" }],
+    });
+    // Same name: by id.
+    expect(grantedByName("MEMBER", [grant("MEMBER", "Web", "b"), grant("MEMBER", "web", "a")], [])?.rows.map((row) => row.key)).toEqual([
+      "a:0",
+      "b:1",
+    ]);
+    // One name missing (or blank): no names at all — the count line instead.
+    expect(grantedByName("MEMBER", [grant("MEMBER", "Website"), { projectId: "x", projectName: null, role: "MEMBER" }], [])).toBeNull();
+    expect(grantedByName("MEMBER", [grant("MEMBER", "  ")], [])).toBeNull();
+    expect(grantedByName("TENANT_ADMIN", [grant("ADMIN", "Ops")], [])).toBeNull();
+    expect(grantedByName("MEMBER", [], [])).toBeNull();
+    expect(grantedByName("MEMBER", null, [])).toBeNull();
+  });
+
+  it("shows up to five by name; past five, four and «and {n−4} more»", () => {
+    const grant = (name: string) => ({ projectId: `p-${name}`, projectName: name, role: "MEMBER" });
+    const five = grantedByName("MEMBER", ["A", "B", "C", "D", "E"].map(grant), []);
+    expect([five?.rows.length, five?.more]).toEqual([5, 0]);
+    const six = grantedByName("MEMBER", ["A", "B", "C", "D", "E", "F"].map(grant), []);
+    expect([six?.rows.map((row) => row.name), six?.more]).toEqual([["A", "B", "C", "D"], 2]);
+  });
+
+  it("counts the granted projects by role when names are missing, and draws nothing for a list that did not come", () => {
+    const grant = (role: string) => ({ projectId: null, projectName: null, role });
     expect(grantedLineText("MEMBER", [grant("VIEWER")], [])).toBe("You were added to 1 project as a Viewer.");
     expect(grantedLineText("MEMBER", [grant("MEMBER"), grant("MEMBER")], [])).toBe("You were added to 2 projects as a Member.");
     expect(grantedLineText("MEMBER", [grant("ADMIN")], [])).toBe("You were added to 1 project as an Admin.");
@@ -207,8 +281,9 @@ describe("the success", () => {
       "1 project from the invitation wasn’t added (NEW_REASON).",
       "You weren’t added to those projects. A company admin can add you later.",
     ]);
+    // TAS-564 B5: SENDER_PERMISSION_LOST is no longer one of the server's — labelled from its code, as any other.
     expect(skippedLinesText("MEMBER", [], [skip("SENDER_PERMISSION_LOST")])).toEqual([
-      "The person who invited you can no longer add people to 1 project.",
+      "1 project from the invitation wasn’t added (SENDER_PERMISSION_LOST).",
       "You weren’t added to that project. A company admin can add you later.",
     ]);
     expect(skippedLinesText("MEMBER", [], [skip("X"), skip("X")])[0]).toBe("2 projects from the invitation weren’t added (X).");
@@ -218,7 +293,26 @@ describe("the success", () => {
     // A role this build does not know keeps both, as a Member does; no role at all too.
     expect(skippedLinesText("AUDITOR", [], [skip("PROJECT_REMOVED")])).toHaveLength(2);
     expect(skippedLinesText(null, [], [skip("PROJECT_REMOVED")])).toHaveLength(2);
-    expect(grantedLineText("AUDITOR", [{ projectId: null, role: "VIEWER" }], [])).toBe("You were added to 1 project as a Viewer.");
+    expect(grantedLineText("AUDITOR", [{ projectId: null, projectName: null, role: "VIEWER" }], [])).toBe("You were added to 1 project as a Viewer.");
+  });
+
+  // TAS-564 B7, §4.57 R11: a 200 is a company to open only with an ACTIVE membership.
+  it("is not «joined» for a membership that is not ACTIVE", () => {
+    expect(joinedActive("ACTIVE")).toBe(true);
+    for (const state of ["SUSPENDED", "REMOVED", "FROZEN", null, undefined]) expect(joinedActive(state), String(state)).toBe(false);
+    expect(inactiveJoinTitle("SUSPENDED", "Umbrella")).toBe("Your membership in Umbrella is suspended");
+    expect(inactiveJoinText("SUSPENDED")).toBe(
+      "This invitation is now used up, and you stay suspended. Only one of the company’s admins can reactivate you.",
+    );
+    expect(inactiveJoinTitle(null, "Umbrella")).toBe("Your membership in Umbrella isn’t active");
+    expect(inactiveJoinText("REMOVED")).toBe("This invitation is now used up. Ask one of the company’s admins about your membership.");
+  });
+
+  // TAS-564 B3, §4.57 R6: a preview that says the company takes nobody now.
+  it("says a closed company before the form", () => {
+    expect(previewClosedText("Initech")).toBe(
+      "Initech can’t take new members right now. Your invitation isn’t used up — open it again from your email later.",
+    );
   });
 
   it("says where a new account goes next, and reads that back from router state", () => {

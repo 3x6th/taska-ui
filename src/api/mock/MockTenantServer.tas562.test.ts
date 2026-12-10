@@ -4,6 +4,7 @@ import { apiErrorFacts, refusalDetailsCode } from "../errors";
 import { createLocalLockManager } from "../webSession";
 import { MOCK_PROJECT_IDS, MOCK_PROJECT_TRIGGERS, MockTaskaApi } from "./MockTaskaApi";
 import { MOCK_APP_IDS, MOCK_TENANT_IDS } from "./MockTenantServer";
+import { addDays, localDateOnly } from "../../lib/worklog";
 import { createCompaniesMockApi } from "./mockCompanies";
 
 /*
@@ -58,6 +59,14 @@ describe("the work log's version (BLK-7)", () => {
     const page = await api.listIssueWorklogs(WEB, issue.id);
     expect(page.items.find((item) => item.id === added.id)?.version).toBe(1);
     expect(page.maxFutureDays).toBe(1);
+    // TAS-564 B11: the last day the service takes — its (UTC) today plus maxFutureDays — and a write past it is refused.
+    const tomorrow = new Date(Date.parse(`${today()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    expect(page.latestWorkDate).toBe(tomorrow);
+    await expect(api.addIssueWorklog(WEB, issue.id, { spentMinutes: 5, workDate: tomorrow }, key())).resolves.toMatchObject({ workDate: tomorrow });
+    const dayAfter = new Date(Date.parse(`${tomorrow}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    expect(stored(await caught(api.addIssueWorklog(WEB, issue.id, { spentMinutes: 5, workDate: dayAfter }, key())))).toMatchObject({
+      detailsCode: "INVALID_WORK_DATE",
+    });
     const edited = await api.updateIssueWorklog(WEB, issue.id, added.id, { spentMinutes: 45 }, 1, key());
     expect(edited.version).toBe(2);
     expect(stored(await caught(api.updateIssueWorklog(WEB, issue.id, added.id, { spentMinutes: 50 }, 1, key())))).toEqual({
@@ -124,6 +133,21 @@ describe("the work log's version (BLK-7)", () => {
     await expect(api.deleteIssueWorklog(WEB, issue.id, added.id, 3, key())).resolves.toBeUndefined();
   });
 
+  // TAS-564 B11, both builds: today's mock states its latestWorkDate too — the reader's today plus one — and refuses past it.
+  it("today's mock states its latestWorkDate and refuses a day after it", async () => {
+    window.localStorage.clear();
+    const classic = new MockTaskaApi();
+    await classic.login({ email: "anna@example.com", password: "x" });
+    const project = (await classic.listProjects()).find((item) => item.projectKey === "WEB")!;
+    const [issue] = (await classic.listIssues(project.id)).items;
+    const latest = addDays(localDateOnly(), 1);
+    expect((await classic.listIssueWorklogs(project.id, issue.id)).latestWorkDate).toBe(latest);
+    await expect(classic.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: latest }, "k-a")).resolves.toMatchObject({ workDate: latest });
+    await expect(classic.addIssueWorklog(project.id, issue.id, { spentMinutes: 5, workDate: addDays(latest, 1) }, "k-b")).rejects.toMatchObject({
+      code: "INVALID_ARGUMENT",
+    });
+  });
+
   it("today's mock ignores the version, as the classic profile does", async () => {
     window.localStorage.clear();
     const classic = new MockTaskaApi();
@@ -162,22 +186,17 @@ describe("comment refusals by details.code (BLK-6)", () => {
   });
 });
 
-describe("Disconnect by the session's company, or without one (BLK-1, §4.56 S11)", () => {
-  it("another company's connection is 403 PERMISSION_DENIED from this company's session, and stays", async () => {
+describe("Disconnect a company's connection from any web session, or without one (TAS-564 B9)", () => {
+  it("another company's connection goes from this company's session too — that one alone", async () => {
     const api = await inNorthwind();
-    const refused = await caught(api.revokeConnectedApp(MOCK_APP_IDS.claude, IN));
-    expect(apiErrorFacts(refused)).toMatchObject({ status: 403, code: "PERMISSION_DENIED" });
+    await api.revokeConnectedApp(MOCK_APP_IDS.claude, IN);
     expect((await api.listConnectedApps()).items.map((item) => [item.name, item.tenantId])).toEqual([
       ["ChatGPT", null],
-      ["Claude", IN],
       ["Claude", NW],
     ]);
-    // Its own company's goes; by id without case.
+    // Its own company's goes too; by id without case.
     await api.revokeConnectedApp(MOCK_APP_IDS.claude, NW.toUpperCase());
-    expect((await api.listConnectedApps()).items.map((item) => [item.name, item.tenantId])).toEqual([
-      ["ChatGPT", null],
-      ["Claude", IN],
-    ]);
+    expect((await api.listConnectedApps()).items.map((item) => [item.name, item.tenantId])).toEqual([["ChatGPT", null]]);
   });
 
   it("…/without-tenant ends the app's company-less connections alone — its company rows stay — from any session", async () => {
@@ -192,7 +211,7 @@ describe("Disconnect by the session's company, or without one (BLK-1, §4.56 S11
     expect((await api.listConnectedApps()).items.map((item) => item.name)).toEqual(["Claude", "Claude"]);
   });
 
-  it("outside every company no company's connection can be ended", async () => {
+  it("outside every company a company's connection is ended with the account session (develop 13e240d2)", async () => {
     const outside = createCompaniesMockApi({
       local: new MemoryStorage(),
       session: new MemoryStorage(),
@@ -202,7 +221,11 @@ describe("Disconnect by the session's company, or without one (BLK-1, §4.56 S11
       ownershipWaitMs: 25,
     });
     await outside.signIn({ email: "anna@example.com", password: "x" });
-    expect(apiErrorFacts(await caught(outside.revokeConnectedApp(MOCK_APP_IDS.claude, NW)))).toMatchObject({ status: 403, code: "PERMISSION_DENIED" });
+    await expect(outside.revokeConnectedApp(MOCK_APP_IDS.claude, NW)).resolves.toBeUndefined();
+    expect((await outside.listConnectedApps()).items.map((item) => [item.name, item.tenantId])).toEqual([
+      ["ChatGPT", null],
+      ["Claude", IN],
+    ]);
     await expect(outside.revokeConnectedAppWithoutTenant(MOCK_APP_IDS.chatgpt)).resolves.toBeUndefined();
   });
 

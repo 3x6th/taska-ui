@@ -19,7 +19,13 @@ import {
 
 describe("the preview", () => {
   it("reads requiresAccount as a strict boolean — anything else is no preview", () => {
-    const wire = { tenantName: "Northwind", invitedEmailMasked: "k•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+    const wire = {
+      tenantName: "Northwind",
+      invitedEmailMasked: "k***@example.com",
+      expiresAt: "2026-11-27T14:32:00Z",
+      requiresAccount: true,
+      acceptanceOpen: true,
+    };
     expect(toTenantInvitationPreview(wire)).toEqual(wire);
     expect(toTenantInvitationPreview({ ...wire, requiresAccount: false })?.requiresAccount).toBe(false);
     for (const value of ["true", 1, null, undefined]) {
@@ -35,8 +41,18 @@ describe("the preview", () => {
       invitedEmailMasked: null,
       expiresAt: null,
       requiresAccount: false,
+      acceptanceOpen: null,
     });
     expect(toTenantInvitationPreview({ invitedEmailMasked: "  a•••@x  ", requiresAccount: true })?.invitedEmailMasked).toBe("  a•••@x  ");
+  });
+
+  // TAS-564 B3: a boolean as sent; anything else is null — the screen then does what it did before the field.
+  it("reads acceptanceOpen as a boolean, else null", () => {
+    const wire = { tenantName: "Northwind", invitedEmailMasked: "k***@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+    expect(toTenantInvitationPreview({ ...wire, acceptanceOpen: false })?.acceptanceOpen).toBe(false);
+    for (const value of ["false", 0, null, undefined]) {
+      expect(toTenantInvitationPreview({ ...wire, acceptanceOpen: value })?.acceptanceOpen, String(value)).toBeNull();
+    }
   });
 });
 
@@ -44,13 +60,14 @@ describe("the acceptance", () => {
   it("narrows the membership, keeps unknown roles and reasons, leaves out rows without one, and nulls a list that is not a list", () => {
     const answer = toTenantInvitationAcceptance({
       membership: { userId: "u", tenantId: "t", role: "MEMBER", state: "ACTIVE", email: "kai@example.com", version: "1" },
-      grantedProjects: [{ projectId: "a", role: "VIEWER" }, { projectId: "b", role: "OWNER" }, { projectId: "c" }, "x"],
+      grantedProjects: [{ projectId: "a", projectName: "Website", role: "VIEWER" }, { projectId: "b", projectName: 7, role: "OWNER" }, { projectId: "c" }, "x"],
       skippedProjects: [{ projectId: "d", reason: "PROJECT_REMOVED" }, { reason: "NEW" }, { projectId: "e" }],
     });
     expect(answer?.membership).toMatchObject({ userId: "u", tenantId: "t", email: "kai@example.com" });
+    // TAS-564 B4: the project's name as text, else null.
     expect(answer?.grantedProjects).toEqual([
-      { projectId: "a", role: "VIEWER" },
-      { projectId: "b", role: "OWNER" },
+      { projectId: "a", projectName: "Website", role: "VIEWER" },
+      { projectId: "b", projectName: null, role: "OWNER" },
     ]);
     expect(answer?.skippedProjects).toEqual([
       { projectId: "d", reason: "PROJECT_REMOVED" },
