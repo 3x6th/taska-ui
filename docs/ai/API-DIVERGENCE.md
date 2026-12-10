@@ -2220,7 +2220,8 @@ Everything below is the entry as it stood, in the past tense.
     lands, `/auth/callback` sends it to the same step (BACKLOG «Left by TAS-510»).
 - **Mock:** the companies mock models `AdminMfaStore`: 600 s that a resend never extends, 5 attempts, 3 resends 60 s apart,
   the same start key returning the same challenge. Codes go to the stand-in inbox `taska.mockMailbox.v1` as `ADMIN_LOGIN_CODE`;
-  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` stays v17. A GLOBAL_ADMIN session opened
+  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` gets no bump of its own (v18 since TAS-564).
+  A GLOBAL_ADMIN session opened
   without the code is refused as the gateway refuses it: 403 `MFA_REQUIRED`, legacy envelope on the `authorize()` routes and
   `PUT /account/password`, Problem elsewhere, and renewal 401 `TOKEN_REVOKED`. The hooks in `taska.mockTenantHooks` are
   `mfaDestinationUnverified` (the unconfirmed-address block) and `adminSessionsUncoded` (the drop). Cosmetic only: the mock
@@ -2245,12 +2246,13 @@ Everything below is the entry as it stood, in the past tense.
   `POST /api/v1/tenant-invitations/preview`, `POST /api/v1/tenant-invitations/accept`, `POST /api/v1/auth/web-sessions`;
   `verifyAdminMfa` and `resendAdminMfa` belong to TAS-510.
 - **Classic or flag:** the invitation routes and `startWebSession` are reached only with `VITE_TASKA_TENANTS`
-  (`RestTaskaApi` builds the web transport only with `tenancy`); the classic build signs in with `POST /auth/login` as
+  (`RestTaskaApi` builds the web transport only with `tenancy` — and, since TAS-510, for Taska Admin's own session profile
+  in its flag-on build); the classic build signs in with `POST /auth/login` as
   before. The one change in the classic build is reading `latestWorkDate` on the existing work-log list.
 - **Sign-in:** `startWebSession` sends exactly `{email, password}` with `Idempotency-Key` and parses the flat
-  `LoginResult` (session, or `MfaChallengeDto`) correctly — no change in this pass. A GLOBAL_ADMIN's challenge stays the
-  `ADMIN_MFA_REQUIRED` dead end until TAS-510; so do the lock on `/auth/web-sessions` (403 `SCOPE_DENIED` with
-  `lockedUntil`, TAS-566 B6) and the four MFA codes.
+  `LoginResult` (session, or `MfaChallengeDto`) correctly — no change in this pass. Since TAS-510 a GLOBAL_ADMIN's
+  challenge leads to the code step (DESIGN §4.58) instead of the `ADMIN_MFA_REQUIRED` dead end, and the lock on
+  `/auth/web-sessions` (403 `SCOPE_DENIED` with `lockedUntil`, TAS-566 B6) and the four MFA codes are read — see «TAS-510».
 - **What the UI says where the server leaves it to the client** (Compensation: none — each is the server's answer
   shown as is, or our own sentence for a code it sends):
   - **Invitation refusals** are told by `reasons` (`MEMBER_ALREADY_EXISTS`, `INVITATION_ALREADY_PENDING`,

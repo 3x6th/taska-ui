@@ -5760,8 +5760,8 @@ From art-director's pre-build ruling:
 
 From frontend-builder's build report:
 
-- **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
-  `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
+- ~~**`maskEmail` in `MockTenantServer.ts` is unused**~~ — TAS-510 uses it for the admin challenge's mask; the
+  `eslint-disable-next-line` went with its rebase.
 - **R4's EXPIRED 204 on revoke has no e2e.** The backend's expiry worker bumps the version
   (`PendingInvitations.java:9-32`) only when it runs; the mock bumps it at the clock instant. A version read while PENDING
   and sent after expiry is 204 on the server until the worker runs and 412 on the mock; a version from a list read in
