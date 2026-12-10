@@ -316,10 +316,13 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   third mock server runs on `PORT+2` with `VITE_TASKA_TENANTS` on, for the company
   specs only (the B2B build, ahead of the gateway). Since TAS-526 a fourth runs
   on `PORT+3`: Taska Admin's own dev server (`vite.admin.config.ts`) at
-  `/admin/`, started with `VITE_TASKA_TENANTS=true`. The console is classic by
-  construction (`src/admin/adminApi.ts`) and reads neither that flag nor the
-  router mode; the admin config's pins of both are a guard for a shared module
-  that might one day read them, and the flag-on server is where that would show.
+  `/admin/`, started with `VITE_TASKA_TENANTS=true`. Since TAS-510 that server
+  signs in with a web session and a GLOBAL_ADMIN's emailed code (§5.8 R8); the
+  specs read the code from the mock's stand-in inbox (`e2e/adminApp.ts`). The
+  console still reads neither the flag nor the router mode itself. Its config
+  derives one switch of its own, `TASKA_ADMIN_WEB_SESSION`, from the flag and
+  then pins both to off and hash. The pins guard any shared module that might
+  one day read them, and the flag-on server is where that would show.
   The product's three servers get `VITE_TASKA_ADMIN_ORIGIN` pointing at it, so
   the old `/admin` addresses forward across ports as they do on Pages. The suite therefore
   binds `PORT` through `PORT+3`: a parallel run in a worktree must pick a
@@ -333,7 +336,10 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   console shares `api`, `components`, `hooks`, `lib`, `domain` and the styles,
   never the product's screens or `src/api/client.ts`: it builds its own client
   on its own session keys (`src/admin/adminApi.ts`), always hash-routed and
-  with the companies flag pinned off whatever the environment says. The product
+  with the companies flag pinned off whatever the environment says. The only
+  thing the flag decides for it is the kind of session (TAS-510, §5.8 R8):
+  classic `/auth/login`, or a web session on its own keys and lock with the
+  emailed code. The product
   does not import `src/admin`. Both directions are enforced by
   `no-restricted-imports` in `eslint.config.js` and by
   `src/admin/importBoundary.test.ts`, which walks both apps' import graphs from

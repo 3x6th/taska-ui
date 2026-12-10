@@ -2198,7 +2198,8 @@ Everything below is the entry as it stood, in the past tense.
   the companies flag on (DESIGN §5.8 R8); the code step is DESIGN §4.58. Mock-backed until TAS-561 and TAS-481.
 - **What the server does not say, and what the UI says instead — Compensation: none for each:**
   - *One 401 for every failed code.* Wrong, expired, used, out of attempts, stale and unknown challenge are all 401
-    `INVALID_MFA_CHALLENGE`, with no attempts left. The UI says one sentence naming every cause and always offers Start over;
+    `INVALID_MFA_CHALLENGE`, with no attempts left. The UI says one sentence naming every cause («…may have expired, run out
+    of attempts or already been used — start over.»; a stale challenge reads as expired) and always offers Start over;
     it never reads the local clock against `expiresAt` to call a 401 "expired". Removal: TAS-566 B1.
   - *No resends count.* `MfaChallenge` has no `resendsRemaining`; the client does not count, so the "no more codes" state
     never shows. Removal: TAS-566 B2.
@@ -2622,7 +2623,10 @@ Everything below is the entry as it stood, in the past tense.
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
 - **Turning the flag on** needs TAS-315, TAS-338, TAS-316 and TAS-340 deployed — and, since TAS-537, everything
-  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541). There is no enabling PR any more: since
+  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541) — and, since TAS-510,
+  [TAS-481](https://jira.ozero.dev/browse/TAS-481): the flag also switches Taska Admin to a web session with an emailed
+  code, and until something sets a confirmed address every GLOBAL_ADMIN gets 403 `MFA_DESTINATION_UNVERIFIED` in both
+  apps, so no one can open Taska Admin (see «TAS-510»). There is no enabling PR any more: since
   TAS-537 (`3dfd83c`) the switch is the repository variable `VITE_TASKA_TENANTS=true` plus a new run of
   `deploy-pages.yml` on main, in the stand's switch window (TAS-561). The stand probe follows at once and is recorded
   on TAS-537 and in `JIRA-WORKFLOW.md`; a failed probe unsets the variable and runs the workflow again, alongside the
