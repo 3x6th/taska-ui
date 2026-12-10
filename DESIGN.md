@@ -4750,7 +4750,9 @@ TAS-516 — споры и история возвратов, только чте
   диалоге только для чтения (архив пришёл под открытым диалогом) зоны нет целиком.
 - **Архивная доска** (§5.7). Строка архива становится рядом `div.board-archive-row` (`display:flex; flex-wrap:wrap;
   align-items:center; gap:6px 12px; margin:12px 18px 0`), `p.board-archive-line` теряет свои поля и держит
-  `align-self:flex-start`; за ней — secondary compact «Delete project» (29). Только ADMIN в сборке компаний; иначе
+  `align-self:auto` (по центру ряда); за ней — secondary compact «Delete project» (29). Ряд — `position:relative;
+  z-index:1`, иначе фон `.columns-area` срезает низ кольца фокуса кнопки; поповеры (20) и модалки/панели (30) — выше.
+  Фокус при открытии — на `h2` шага (R3, R8), не в поле. Только ADMIN в сборке компаний; иначе
   строка прежняя. Кнопка открывает модалку §4.11 «Delete project» сразу с шагом R3 (без вида правки); Cancel, `Esc`, ✕ и
   скрим закрывают её, фокус — на кнопку. Это исключение из правила §5.7 «записи не предлагаются»: удаление — судьба
   проекта, а не запись в его содержимое; архивный проект занимает место в Usage (§4.40), и бесплатной компании без
@@ -4781,7 +4783,7 @@ TAS-516 — споры и история возвратов, только чте
 4. **Слот отказа** (R9).
 5. **Ряд** `.modal-actions`, справа, gap 8: secondary «Cancel»; «Delete project» — рецепт ответа §4.22 на secondary 34
    (≤820 — 44), как «Transfer ownership» §4.39: текст `--fg`, рамка `color-mix(in oklab, var(--danger) 45%,
-   transparent)`, hover — рамка `--danger` и заливка 10%; `aria-describedby` — первый абзац последствий. Никогда
+   transparent)`, hover — рамка `--danger` и заливка 10%; `aria-describedby` — оба абзаца последствий. Никогда
    primary, заливка или текст `--danger`; акцента в шаге нет, кроме фокуса поля.
 
 До совпадения ответ «стойко недоступен» (§4.1: `aria-disabled`, `.58`, `not-allowed`, остаётся в Tab): нажатие, Enter в
@@ -4798,9 +4800,9 @@ TAS-516 — споры и история возвратов, только чте
 
 **R5. Строка удаления на `/projects`.** Единственное место, где видно идущее удаление; источник — состояние вкладки
 (R7), а не список: список проект уже не несёт. Между `.projects-heading` и сеткой (или «No projects yet.»):
-`div.projects-deletions` (`display:flex; flex-direction:column; gap:8; margin:0 0 14px`), строки в порядке начала
+`div.projects-deletions` (`display:flex; flex-direction:column; gap:8; margin-block:0 14px`; боковые поля — от `.projects-page > *`), строки в порядке начала
 удаления; `.projects-deletion` — `display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px`. Текст — `p` с
-`tabIndex=-1` (цель фокуса, не остановка Tab), `align-self:flex-start`, 12.5 / lh 1.45, рецепт строки архива §5.7;
+`tabIndex=-1` (цель фокуса, не остановка Tab), `align-self:auto` (по центру ряда), 12.5 / lh 1.45, рецепт строки архива §5.7;
 без подложки, рамки, полосы, иконки и анимации; не живая область. Факт 600 `--fg` «{KEY} is being deleted.», следствие
 400 `--fg-2` « It's already hidden from everyone, and it still counts in {Company}'s usage until the deletion is done.»
 (без имени компании — «the company's usage»). Сроков не обещает (A190): ни «a few minutes», ни «taking a while».
@@ -4859,13 +4861,13 @@ id — вне live. Ветвление — по статусу и по кода�
 
 | Ответ | Слова | После |
 | --- | --- | --- |
-| нет статуса, 408, 5xx, 503, 504 | «Taska couldn't confirm that the deletion started. Press Delete project again to check — it won't start a second one.» + слова сервера, если был статус, + id | R4: тот же ключ |
+| нет статуса, 408, 5xx, 503, 504 | «Taska couldn't confirm that the deletion started. Press Delete project again to check — it won't start a second one.» + слова сервера, если был статус, + id | R4: тот же ключ; если перечитанный список уже без строки и шаг ушёл в вид правки «unlisted» — вместо этой фразы «Taska couldn’t confirm that the deletion of {KEY} started. A project leaves Projects as soon as its deletion starts, so it may already be under way.» (деталь и id остаются, не живая область, фокус на заметку); строки удаления на `/projects` нет до A192 |
 | 429 | «Too many attempts. Try again in {wait}.» | R4: тот же ключ |
 | 403 `READ_ONLY` / `CAPABILITY_DISABLED` | оборот §4.35 по причине + «, so {KEY} was not deleted.»; без знакомой причины — «{KEY} can't be deleted right now.» + id | перечитать состояние компании (`refreshAfterRefusal`) |
 | 403 `SCOPE_DENIED` | «{KEY} was not deleted: only admins of this project or of {Company} can delete it.» + id | перечитать проект (строку списка на `/projects`, контекст на доске); зона следует роли |
 | 403 `MEMBERSHIP_INACTIVE`, `TENANT_*` | своих слов нет | существующий путь закрытия компании (§4.35, §5.1) |
 | 403 прочее | «{KEY} was not deleted.» + слова сервера + id | — |
-| 404 | «{KEY} no longer exists, or you no longer have access to it.» + id | ответ уходит, Cancel становится «Close», фокус на заметку; без повтора; список перечитывается |
+| 404 | «{KEY} no longer exists, or you no longer have access to it.» + id | ответ уходит, Cancel становится «Close» и закрывает диалог (обе двери), фокус на заметку; без повтора; список перечитывается |
 | 409 `IDEMPOTENCY_CONFLICT` | «Taska didn't accept this request, so nothing new was started.» + слова сервера + id | перечитать `["projects"]`; следующее нажатие — новый ключ |
 | 409 прочие | «{KEY} can't be deleted right now: another change to it is still in progress.» + слова сервера + id | перечитать `["projects"]`, без автоповтора, ответ остаётся, новый ключ; строка ушла из списка — шаг в вид правки «unlisted» §4.11, заметка остаётся |
 | 412 | «{KEY} was changed elsewhere after this window opened, so it was not deleted. Press Delete project again to delete it as it is now.» + id | набранное остаётся; версия перечитывается (строка списка или контекст); ответ «в полёте», пока она не пришла; новый ключ |

@@ -82,7 +82,10 @@ context, PATCH; `ProjectMapper.java:61`); **A112**, with deviations — `POST /t
 is empty by default (A190, blocks the stand); 409 `PROJECT_DELETING`, 409 `ISSUE_TYPE_OPERATION_PENDING` and 404
 `OPERATION_NOT_FOUND` are outside `ErrorCodeDto` (A191); no read rediscovers an in-flight deletion (A192); archived
 projects aren't listable on the gateway (A193); the yml says less than the code — `If-Match` optional, only `RUNNING`,
-`SUCCEEDED`, `MANUAL_REVIEW` ever sent (A194). `API-DIVERGENCE.md` «TAS-531» says what each costs the UI.
+`SUCCEEDED`, `MANUAL_REVIEW` ever sent (A194). `API-DIVERGENCE.md` «TAS-531» says what each costs the UI. The build
+review sharpened two: A192's `deletions[]` must carry `operationId` — it is the only way a tab that lost the 202
+finds the deletion again (develop's same-key replay already returns it); A194 should state the order for a new key on
+a project being deleted — 403, 412, 422, then 409 `PROJECT_DELETING` (`ProjectDeletions.java:103-127`).
 
 Verdicts:
 
