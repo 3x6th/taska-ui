@@ -3512,6 +3512,7 @@ time…»). Не «can no longer be opened»: позднее подтвержд�
 первую группу выбора, и её адрес открывает app shell.
 
 ### 4.38 Участники компании (TAS-502)
+**С develop `13e240d2` (TAS-564):** порядок групп, вторая строка приглашения, отказы Invite, Resend и Revoke и отказ ушедшей строки — §4.57 R1–R5; где абзацы ниже с ними расходятся, верен §4.57.
 Удалённый пользователь (TAS-529) — см. §4.4 «Удалённый пользователь».
 Только сборка B2B. Решение art-director 2026-11-04 до сборки, сведённое с api-contract-guard (`docs/ai/API-DIVERGENCE.md` «TAS-502»): контролы зависят от роли читателя в его собственной строке списка (`role`, `isOwner`), а не от capabilities — их реестра контракт пока не даёт (ask A21); правила владельца и мест — ответы сервера, клиент их не считает. Записи не оптимистичны — исключение из §6 «мутации оптимистичные» по критерию приёмки истории.
 
@@ -3962,6 +3963,7 @@ Member → Admin, Reactivate и Resend не спрашивают. Пока от�
 **Ключ создания** — §5.5 (обе сборки).
 
 ### 4.44 Приглашение в компанию (TAS-503)
+**С develop `13e240d2` (TAS-564):** компания, которая сейчас не принимает, подсказка и отказ пароля, карточка 409, 200 с членством не ACTIVE, проекты по имени и причины пропуска — §4.57 R6–R11; где абзацы ниже с ними расходятся, верен §4.57. Маски сервера — ASCII «***».
 Только сборка B2B. Решение art-director 2026-11-20 до сборки и после неё (ревью `565028f`), сведённое с api-contract-guard
 (`docs/ai/API-DIVERGENCE.md` «TAS-503»); где оркестратор свёл их расхождения — сказано на месте
 («Свод»). Платформенное приглашение §4.27 (`/invite`, «Accept invite», «Activate») — другой экран и
@@ -4221,11 +4223,11 @@ center`, `/invite` прокручивается на 148. Заголовок и 
 ### 4.45 Токены и подключения вне компании (TAS-509)
 
 Решение art-director 2026-11-20, сведённое с api-contract-guard (B3, API-DIVERGENCE «TAS-509»). Только
-сборка B2B. **Зачем.** Отзыв токена и отключение приложения без компании остаются доступны и без открытой компании (строку компании сервер отзывает только из сессии этой компании — §4.56 S11, аск NEW-1 в TAS-563):
+сборка B2B. **Зачем.** Отзыв токена и отключение приложения без компании остаются доступны и без открытой компании (с develop `13e240d2` строку компании сервер отзывает из любой веб-сессии владельца, Disconnect — на каждой строке, §4.57 R12; прежнее правило — §4.56 S11):
 потеря членства закрывает компанию (§4.35), Settings живут только под `/c/:companyId`, и читатель, у
 которого не осталось ни одной открытой компании, иначе не увидел бы токены и подключения потерянной и не отозвал бы
 её токены (на сервере они живут до TAS-323). Оба списка и отзыв токена принимают сессию аккаунта; отключение — только
-строки без компании (`…/without-tenant`, §4.56 S11).
+строки без компании (`…/without-tenant`, §4.56 S11); с develop `13e240d2` — любая своя строка (§4.57 R12).
 Самая маленькая честная поверхность: оболочка выбора компании и строки двух списков §5.9 как есть — без
 новой оболочки, топбара и рельса; выпуска здесь нет.
 
@@ -4253,7 +4255,7 @@ B1). Settings внутри компании не повторяют: там де
 
 **Анатомия.** `h1.auth-title` «Tokens and apps» 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access
 tokens and connected apps in every company. You can revoke tokens here. To create a token or to disconnect
-an app from a company, open the company.» (§4.56 S11(c), TAS-562) Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
+an app from a company, open the company.» (§4.56 S11(c), TAS-562; с develop `13e240d2` лид — §4.57 R12) Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
 `h2` «Access tokens» — 14 под лидом, `h2` «Connected apps» — 22 под первой секцией; строки — 4 под своим
 `h2`. Счёт у `h2` — только когда список прочитан и не пуст. Строки — компоненты §5.9 без изменений, на `--surface`: имя, строка компании, мета, даты; Revoke и
 Disconnect 32 (44 при ≤820); полоса §4.22; `ErrorNote`; скрытый status секции; вопросы и отключение на
@@ -4746,7 +4748,7 @@ deleted: it was changed elsewhere after the list was loaded. The list now shows 
 тем же рецептом, что прочие отказы комментария.
 
 **Дата записи учёта времени.** Отказ сервера `INVALID_WORK_DATE` (сервер разрешает до «сегодня + maxFutureDays»;
-с `55021b13` значение приходит в странице и `max` не двигает — §4.56 S10) — в слоте подсказки поля даты, `aria-invalid`, фокус в поле: «Taska didn’t accept
+с `55021b13` значение приходит в странице и `max` не двигает — §4.56 S10; с `13e240d2` потолок — более ранняя из местного «сегодня» и `latestWorkDate`, §4.57 R14) — в слоте подсказки поля даты, `aria-invalid`, фокус в поле: «Taska didn’t accept
 this date. Choose an earlier day.»; общей заметки нет. Правило клиента (будущие даты нельзя) остаётся — оно
 строже.
 
@@ -4863,7 +4865,7 @@ email right away.» + id; помечать нечего. Возраст сесс
 - любой счётчик > 0 — «заблокировано» (ниже);
 - `allowed` false — «отказ» §4.47 (и `INVALID_STATE`, и `OWNER_MEMBERSHIP_PROTECTED` / `LAST_ADMIN` при нулевых счётчиках —
   fail closed);
-- можно, но `channels` пуст — «нет канала» (ниже);
+- можно, но `channels` пуст — «нет канала» (ниже; с develop `13e240d2` недостижимо, §4.57 R13);
 - можно — последствия, выбор канала, Send code.
 
 `reason` словами не печатается нигде, кроме первого случая.
@@ -4991,7 +4993,7 @@ R6 «Your account is already being deleted.»; панель — только Can
 не повторяет. Правило «404 после неизвестного исхода» (§4.55) остаётся: B9 отвечен частично (другой код того же bearer и
 другая живая сессия аккаунта — 409), 404 непроверяемому bearer — по замыслу сервера.
 
-**S6. 503 `POLICY_NOT_CONFIGURED` для одного канала (`outcome` `NOT_APPLIED` или нет).** Send code — заметка наверху
+**S6. 503 `POLICY_NOT_CONFIGURED` для одного канала (`outcome` `NOT_APPLIED` или нет).** *(С develop `13e240d2` неготовых каналов в списке нет — остаётся гонка; слова «right now» — §4.57 R13.)* Send code — заметка наверху
 (фокус, не живая, id, без слов) с каналом нажатия: EMAIL — «The code was not sent: Taska can’t send codes by email yet.»;
 TELEGRAM — «The code was not sent: Taska can’t send codes to Telegram yet.» Затем одно перечитывание решает по R6: ничего не
 готово — `policyReady: false` и «не готово» §4.47 («Taska can’t delete accounts yet.»); иначе снова выбор канала. Отказавший
@@ -5045,11 +5047,11 @@ account was not deleted.» + id, затем перечитывание (вмес
 принесло перечитывание; уже открытый редактор остаётся только для чтения (таблица выше). Новое открытие панели читает
 авторство заново; ничего не сохраняется.
 
-**S10. Дата учёта времени (N-3).** Правило клиента — не позже местного «сегодня» (`max` поля даты); `maxFutureDays`
+**S10. Дата учёта времени (N-3).** *(Заменено §4.57 R14, TAS-564.)* Правило клиента — не позже местного «сегодня» (`max` поля даты); `maxFutureDays`
 страницы читается и `max` не двигает: запас сервера — не разрешение записывать работу, которой ещё не было.
 `INVALID_WORK_DATE` — по-прежнему в слоте поля (§4.54).
 
-**S11. Connected apps — сборка компаний (заменяет в §5.9 «Отключение» вопрос «every company» и его объём).**
+**S11. Connected apps — сборка компаний (заменяет в §5.9 «Отключение» вопрос «every company» и его объём).** *(Кто получает Disconnect, (b), (c) и (d) заменены §4.57 R12, TAS-564; (a) остаётся.)*
 Кто получает Disconnect: строки без компании — везде; строки с компанией — только в Settings этой же компании (сравнение
 `row.tenantId` с id компании вкладки, без учёта регистра, по id, не по имени); на `/account` ни одна строка компании
 Disconnect не получает, даже если вкладка держит сессию компании (§4.45): какой сессией вкладка ходит, читатель не видит.
@@ -5098,6 +5100,172 @@ R10 → S8; «503 … кроме `POLICY_NOT_CONFIGURED`» и `notReady` → S6;
 (`ACCOUNT_DELETING`). §4.45: лид и «Зачем» → S11(c). §5.9 «Отключение»: вопрос «every company», его доступное имя, status и
 `ErrorNote`, фокус → S11.
 
+
+### 4.57 Приглашения по гейтвею и ответы TAS-563, develop `13e240d2` (TAS-564)
+Решение art-director до сборки (R1–R15, `docs/ai/reviews/TAS-564/art-director-prebuild.md`), сведённое с pre-build
+api-contract-guard (B1–B11; `docs/ai/reviews/TAS-564/api-contract-guard-prebuild.md`, API-DIVERGENCE «TAS-564»). Приглашения
+(TAS-335/336/339) теперь в гейтвее, и часть правил §4.38 и §4.44 стояла на blueprint, который сервер не повторил; бэк ответил на
+NEW-1…NEW-5 (TAS-563). Всё, кроме R14 (учёт времени, обе сборки), — только сборка компаний. Новых токенов, движения и паттернов
+нет; рецепты — существующие.
+
+**Свод.** R14 расходится с B11 guard'а намеренно: guard предлагал потолок `latestWorkDate`, решение — более ранняя из двух
+дат (местное «сегодня» и `latestWorkDate`). Запас сервера по-прежнему не предлагается (правило S10); `latestWorkDate` только
+опускает потолок, когда местные часы впереди сервера. Контракту это не противоречит: клиент предлагает меньше, чем сервер принял бы.
+
+**R1. Строки приглашений: порядок, почта и «Last sent» (B1).**
+- «Pending invitations» и «Expired invitations» держат порядок сервера через страницы (`issuedAt`, свежие сверху); своей
+  сортировки у клиента нет. Строка 201 по-прежнему встаёт первой в Pending в том же кадре.
+- Везде — `invitation.email` ровно как прислал сервер (строка, строка 201 и её status «{email} is invited. …», вопросы,
+  статусы и доступные имена строки, черновик «Invite again»). Набранное читателем не показывается.
+- Вторая строка PENDING: «Invited by {name} · Last sent {when} · Expires {when}», затем « · {n} projects». Сегмент «Last sent
+  {when}» — только когда `lastSentAt` разбирается как дата-время; иначе сегмента нет (никогда «Not sent» или «queued»:
+  отсутствие значит только «отправка не подтверждена»). `{when}` — `formatWhen` (§4.37, «Dec 10, 14:32»; другой год — с годом),
+  местное время, без относительного времени и отсчёта.
+- Датированный сегмент — подпись и `<time dateTime>` — один `.company-member-seg` с `white-space:nowrap`; « · » снаружи
+  (build review TAS-564, B1): перенос падает между сегментами, не между «Last sent» и датой и не внутри «Dec 10, 14:32»;
+  остальное — `overflow-wrap:anywhere`. Строка может начаться с « · » в двух окнах ширины по ~7 px (замер art-director
+  140–460 px) — принято, починка в BACKLOG «Left by TAS-564». Две строки на любой ширине приняты (1280: 378 px в колонке
+  292); строка растёт за `min-height:48`, ничего не обрезается.
+- `issuedAt` не печатается (его показывает порядок). Строка EXPIRED и «Expired · releasing its seat» — без изменений, без
+  Last sent. После Resend (200) строка держит прежний «Last sent», пока перечитывание не принесёт новый; status и так говорит
+  «queued».
+
+**R2. Отказы модалки Invite по причине (B2).** Слот прежний: `ErrorNote` в конце тела, `live="alert"`, перемонтируется на
+каждой попытке, ввод сохраняется. Причина — из `reasons`, открытым множеством; сверка со списками в кэше удалена.
+
+| Ответ | Фраза | Ещё |
+| --- | --- | --- |
+| 409 `INVALID_STATE` [`MEMBER_ALREADY_EXISTS`] | «{email} is already a member of {Company}, so no invitation was created.» + id | перечитать участников, приглашения и места |
+| 409 `INVALID_STATE` [`INVITATION_ALREADY_PENDING`] | «{email} already has a pending invitation to {Company}, so no new one was created.» + id | те же перечитывания: строка появится за диалогом |
+| 409 `INVALID_STATE` [`TENANT_INACTIVE`] | «{Company} can’t take new members right now, so no invitation was created.» + id | — |
+| 409 `INVALID_STATE` с другой причиной или без | «This invitation was not created.» + id, без слов сервера | — |
+| 400 `VALIDATION_FAILED` [`INVITATION_INPUT`], без поля | «Taska didn’t accept this email address.» + id | Email — `aria-invalid` и `aria-describedby` на заметку до правки; отправка Enter'ом из Email выделяет значение (прецедент §4.55 R2), иначе фокус на месте |
+| 400, поле `projectGrants.projectId` [`INVITATION_PROJECT_UNAVAILABLE`] | «One of the chosen projects isn’t available, so no invitation was created.» + id | перечитать проекты диалога; строку не метим — сервер не говорит какую |
+| 400, прочее | «Taska didn’t accept this email or one of the chosen projects.» + id (прежнее) | — |
+| 403 `SCOPE_DENIED` | «Only company admins can invite people.» + id | перечитать участников |
+| 403 `READ_ONLY` / `CAPABILITY_DISABLED` | прежнее: известная причина §4.35 — её клауза + «, so invitations can’t be sent.»; иначе «Invitations can’t be sent right now.» + id. `TENANT_RESTRICTED` и `INVITATIONS` — общая фраза | — |
+| 503 `POLICY_NOT_CONFIGURED` | «Invitations can’t be sent right now.» + id, без слов сервера | определённый отказ; следующее нажатие — новый ключ |
+| 422 `QUOTA_EXCEEDED`, 429 | прежнее | — |
+
+`{email}` здесь — адрес как отправлен (обрезанный): у отказа канонического адреса нет. Ряд «couldn’t confirm…» — 5xx, 408 и
+сеть, кроме 503 `POLICY_NOT_CONFIGURED`.
+
+**R3. Resend: ждём 429, потом держим кнопку.** Заранее после 201 и 200 не ждём: 60 с в контракте нет (там только «на 429 —
+Retry-After»), а сервер меряет от своей последней отправки, которой на проводе нет. На 429 `RATE_LIMITED` — `ErrorNote` под
+строкой, слова прежние: «An email to {email} was queued moments ago. Try again in {wait}.» (`{wait}` по §4.31, статичный).
+Если 429 называет ожидание (`Retry-After`, иначе `details.retryAfterSeconds`), Resend на это время — `aria-disabled` +
+`.is-waiting`: вид §4.1 «недоступна после нажатия» (opacity .58, `not-allowed`, наведение держит `--fg-2` без фона;
+прецеденты §4.46 Export, §4.56 S1), остаётся в Tab, фокус на ней, нажатие и Enter ничего не шлют, по окончании возвращается
+молча, отсчёта в строке нет. Удержание — по id приглашения, переживает перечитывания, кончается с размонтированием; без
+числа — не держим. Revoke доступна всё время.
+
+Прочие отказы Resend: 404 [`INVITATION_REVOKED`] — «The invitation to {email} was revoked, so nothing was sent.» + id; прочий
+404 — «This invitation no longer exists.» (прежнее); 409 `INVALID_STATE` [`INVITATION_ACCEPTED`] — «{email} has already
+accepted this invitation, so nothing was sent.» + id; 409 `INVALID_STATE` [`TENANT_INACTIVE`] — «{Company} can’t take
+new members right now, so the invitation email to {email} was not sent again.» + id (как у создания, R2; утверждено
+art-director на 55483d3); прочий 409 `INVALID_STATE` — прежнее; 422 — прежнее; 503
+`POLICY_NOT_CONFIGURED` — «Invitations can’t be changed right now.» + id, без слов сервера, определённый. Фокус — на Resend;
+если строка ушла — R5.
+
+**R4. Revoke.** 412 (`VERSION_CONFLICT` или без кода) — прежняя клетка «This invitation changed elsewhere, so nothing changed.
+The list now shows the latest.» + id, полоса закрывается, фокус на корзине. 409 `INVALID_STATE` [`INVITATION_ACCEPTED`] —
+«{email} has already accepted this invitation, so it was not revoked.» + id; строка уходит на перечитывании (R5), человек
+появляется в Members. Прочий 409 — прежнее «The invitation to {email} was not revoked.» + id. 428 — «прочее» со словами
+сервера + id (недостижимо: `If-Match` уходит всегда). 204 — успех, но status выбирается после перечитывания: строка вернулась
+EXPIRED — «The invitation to {email} had already expired. Its seat is free.», иначе «The invitation to {email} was revoked. Its
+seat is free.» (204 — и no-op сервера на уже истёкшем или отозванном).
+
+**R5. Отказ, чья строка ушла из списка.** Любой отказ строки (участника или приглашения), после перечитывания которого строки
+нет: тот же `ErrorNote` (фраза + id, не живой) переезжает в слот над группами — туда, где «Members could not be refreshed…»;
+если там уже есть заметка, встаёт под ней. Держится до следующего действия (один отказ на раздел). Фокус — по прежнему
+правилу ухода строки. Без анимации.
+
+**R6. `/join`: компания сейчас не принимает (B3).** Триггер — пригодный 200 preview с `acceptanceOpen === false` (строго
+boolean), проверяется до `requiresAccount`; `true`, нет поля или не boolean — сегодняшние состояния. Карточка (`.form-stack`,
+gap 13): `h1.auth-title` «You’re invited to join {Company}» (`tabIndex=-1`); строка фактов прежняя «This invitation is for
+{mask} and expires {date}.» (срок она уже называет — не повторяем); `p.auth-text` 13/400 `--fg` «{Company} can’t take new
+members right now. Your invitation isn’t used up — open it again from your email later.»; один `.auth-ghost`, как у отказов
+preview: «All companies» с сессией, иначе «Sign in». Ни строки сессии, ни формы, ни primary, ни `.auth-hint`, ни `ErrorNote` и
+id: это ответ, не сбой. Токен и preview остаются в памяти (Назад и Вперёд показывают ту же карточку), ничего не отправляется,
+«Check again» нет. При входе ничего не живое, фокус не двигается; Tab — выход → тема; заголовок «{Company} — Taska». 403 на
+приёме (компанию приостановили между preview и нажатием) — §4.44 «Компания не принимает» без изменений; причин на
+`13e240d2` нет, поэтому общая строка. Пункт `PAYMENT_DISPUTE` в §4.44 снят: спор не мешает вступить. Пункты паузы и блокировки
+остаются на случай C-2 (TAS-567).
+
+**R7. Добавленные проекты по имени (B4).** Там же, где сегодня строка счёта (не для Admin). Имена — только если у каждой
+добавленной строки непустой `projectName`; хоть одного нет — весь набор возвращается к сегодняшней фразе со счётом.
+- Ввод (`p.join-projects`, 13/400 `--fg`): одна известная роль у всех — «You were added to 1 project as a Viewer:» / «You were
+  added to {n} projects as a Member:» («an Admin» для Admin), строки — только имя; несколько ролей или неизвестная —
+  «You were added to {n} projects:», строки — имя + « · {Role}» (неизвестная роль — кодом).
+- Список `ul.join-granted` по рецепту `.join-skipped`: колонка flex, gap 4, без маркеров, вровень слева, lh 1.5,
+  `aria-labelledby` на ввод. Ввод и список — один ребёнок стека, список на 6 ниже ввода.
+- Строка: `li` `display:flex; min-width:0`; имя 12.5/500 `--fg`, одна строка с многоточием, полное имя в `title` (прецеденты
+  §4.38 и §4.55 R8; имя до 255 символов); роль 12.5/400 `--fg-2`, `flex:none`, не обрезается.
+- Порядок: роль (Admin, Member, Viewer, неизвестная), затем имя (`localeCompare`, sensitivity base), затем `projectId`.
+- До 5 проектов — все; больше 5 — первые 4 и «and {n−4} more» (12.5/400 `--fg-2`), поэтому «and 1 more» не бывает.
+
+**R8. Причины пропуска (B5).** Строки `PROJECT_REMOVED` и `PROJECT_UNAVAILABLE` прежние; неизвестная — прежнее
+«…wasn’t added ({REASON}).». Строка `SENDER_PERMISSION_LOST` удалена. Порядок: removed, unavailable, неизвестные. Пропущенные —
+по-прежнему счётом, без имён.
+
+**R9. Пароль на `/join` (B6).** Подсказка `.auth-field-hint`: «At least 12 characters, with an uppercase letter, a digit and a
+symbol.» (слова восстановления с 12 вместо 8; две строки приняты; предел 72 байт не называется — паритет с восстановлением,
+C-3). Локальная проверка — только минимум контракта, 12 кодовых точек; классы символов клиент не проверяет (их нет в
+`openapi.yml`). Путь нового аккаунта: нарушение на поле `password` или безымянный 400 `VALIDATION_FAILED` без
+`DISPLAY_NAME_INVALID` — `ErrorNote` под primary (`live="alert"`) «That password doesn’t meet the rule under New password.»
+(слова S2 FORMAT) + id, без слов сервера; New password — `aria-invalid`, рамка `--danger`, фокус; значение сохраняется, правка
+снимает пометку. Путь существующего аккаунта: безымянный 400 — прежнее «Taska didn’t accept these details.» + id.
+
+**R10. 409 на приёме (B7).** Конечная карточка, одна на оба пути, с сессией и без: `h1` «This invitation was already accepted»;
+текст «You didn’t join {Company}: this invitation was accepted from a different Taska account. If that account is yours, sign in
+with it to open {Company}.» Механика прежняя: один ghost-выход, фокус на `h1`, не живая, токен забывается. Карточка 409 при
+входе (preview) — без изменений. Обоснование «409 приходит и тому, кто уже вступил» снято: тот же аккаунт теперь получает 200.
+
+**R11. 200 с членством не ACTIVE (B7).** Триггер — `membership.state` не ровно `"ACTIVE"`, в том числе если поля нет. Ни «You
+joined», ни строки роли, добавленных и пропущенных, ни Open company.
+- SUSPENDED: `h1` «Your membership in {Company} is suspended»; `p.auth-text` «This invitation is now used up, and you stay
+  suspended. Only one of the company’s admins can reactivate you.»
+- Иное или нет: `h1` «Your membership in {Company} isn’t active»; `p.auth-text` «This invitation is now used up. Ask one of the
+  company’s admins about your membership.»
+- Выход — один `.auth-ghost` карточки отказа («All companies», без сессии — «Sign in»); фокус на `h1`, не живая. Как у успеха:
+  результат держится для Назад и Вперёд, список компаний перечитывается. Расход приглашения — C-8 (TAS-567).
+
+**R12. Disconnect на каждой строке (B9, NEW-1).** Каждая своя строка предлагает Disconnect — в Settings любой компании и на
+`/account`. Объёмы `lone`, `unbound`, `company`, их вопросы, доступные имена, статусы, `ErrorNote` и оптимистичное удаление —
+как в S11(a) и §5.9; объём `company` теперь бывает и на `/account`, и в Settings другой компании, `{item}` — по §5.9. S11(b)
+(строка «To disconnect it, open/switch to…» и её ссылки) снят. Лид `/account` (как до S11): «Your access tokens and connected
+apps in every company. You can revoke and disconnect them here; to create a token, open a company.» Фокус после Disconnect —
+правило §5.9: первая оставшаяся строка после, иначе последняя до, иначе лид (Settings) или `h2` (`/account`). Tab на
+`/account`: Revoke… → Disconnect… → All companies → тема. Остальное (раздел токенов, анатомия строки, повтор
+`WorkspaceClosedError` §4.45, личный раздел classic) не меняется.
+
+**R13. Каналы удаления аккаунта (B10, NEW-2).** Строка «нет канала» §4.55 R6 и её фраза «Your account has no verified email or
+connected Telegram…» сняты: сервер ставит `policyReady: false`, когда готового канала нет. Пустой `channels` при
+`policyReady: true` читается как «не готово» (закрываемся). Заметки S6: «The code was not sent: Taska can’t send codes by email
+right now.» / «…to Telegram right now.» («right now» вместо «yet»: канал только что предлагался). После заметки решает одно
+перечитывание: отказанный канал обычно уходит из выбора — сервер перечисляет только готовые. Фраза «остаётся в списке… (NEW-2)»
+снята.
+
+**R14. Потолок даты учёта времени (B11, NEW-4; обе сборки).** Потолок — более ранняя из двух дат: местное «сегодня» и
+`latestWorkDate` (если это корректная YYYY-MM-DD; сравнение строками ISO); без `latestWorkDate` — местное «сегодня». `max`
+поля даты и день новой записи по умолчанию — потолок. Проверка черновика (дата позже потолка; исключение для неизменённого
+сохранённого дня остаётся): потолок — местное «сегодня» — прежнее «Work cannot be logged for a day that has not come yet.»;
+потолок — `latestWorkDate` — «Taska accepts work up to {Dec 10} right now. Choose that day or an earlier one.» (дата —
+`formatWorkDate`). `INVALID_WORK_DATE` от сервера — слова прежние, дата не называется; список перечитывается один раз, чтобы
+потолок пошёл за сервером.
+
+**R15. NEW-3.** S9 стоит: коды его таблицы сохраняют свои фразы (они говорят о состоянии редактора, чего общее сообщение
+сервера не может). Коды вне таблицы и так печатают слова сервера по §5.6; на маршрутах компаний они теперь английские.
+
+**Маски в примерах.** Сервер маскирует ASCII «***» (`n***@…`), не «•••»; примеры §4.44 читать с этой поправкой.
+
+**Заменяет.** §4.38: порядок групп («expiresAt по убыванию, затем почта», «свежие сверху»), вторая строка PENDING и почта в
+201 → R1; пункт «Отказы» и «Повтор» приглашения → R2; отказы Resend и Revoke в таблице строк → R3, R4. §4.44: подсказка «At
+least 12 characters.», «Отказ сервера по паролю — его фраза» и строка таблицы «400 по паролю» → R9; пункт `PAYMENT_DISPUTE` → R6;
+обоснование 409 и карточка «Уже принята» → R10; «Успех — только из 200» (теперь ещё и ACTIVE) → R11; «Имён проектов нет… A132»
+→ R7; `SENDER_PERMISSION_LOST` → R8. §4.45: «Зачем», лид и «отключение — только строки без компании» → R12. §4.54: «`max` не
+двигает» → R14. §4.55 R6: «нет канала» → R13. §4.56: S6 (неготовые каналы в списке) → R13; S10 → R14; S11 (кто получает
+Disconnect, (b), (c), (d)) → R12. §5.9 «Отключение»: указатель на S11 → R12.
 
 ## 5. Patterns
 
@@ -6874,7 +7042,7 @@ instead.», где «create an access token» — ссылка роутера н
 «Access: …» / даты. Лид: «Each app you connect works only in the company you chose for it, with the access
 you gave it.»
 
-Отключение — **с develop `55021b13` (TAS-562) вопрос «every company» и его объём сняты, кто получает Disconnect и слова — §4.56 S11**; ниже — прежний текст для строк компании (TAS-556, develop `51aeb232`, K6 закрыт: гейтвей принимает компанию строки в `DELETE` как
+Отключение — **с develop `55021b13` (TAS-562) вопрос «every company» и его объём сняты, кто получает Disconnect и слова — §4.56 S11, с develop `13e240d2` (TAS-564) Disconnect на каждой своей строке — §4.57 R12**; ниже — прежний текст для строк компании (TAS-556, develop `51aeb232`, K6 закрыт: гейтвей принимает компанию строки в `DELETE` как
 `?tenantId=`). Строка с `tenantId` отключается **только в своей компании**: запрос с её `tenantId`,
 остальные строки приложения остаются. Строка без компании может уйти только без `tenantId`, а такой
 запрос снимает приложение во всех компаниях (BA6, TAS-558) — поэтому её вопрос называет «every company».
@@ -7379,7 +7547,8 @@ e2e). Другое значение останавливает dev-сервер,
 - **Открыто в TAS-544** (решение art-director 2026-11-30, до сборки): ghost «Cancel» на `/connect` (§4.51) — 60.9×32
   на 390; тот же долг, псевдоэлемент и правило пары, что у Cancel формы §4.36 (TAS-501). Строки-радио — не меньше 44 на
   любой ширине, цель — весь `label`, долга нет.
-- **Открыто в TAS-467** (решение art-director 2026-11-20): ссылка «enter your invitation token» в подсказке Create account (§4.31) — 133.8×28 зоной `::before` вниз от текста на любой ширине: пол §1 держит, 44 на тач-ширинах нет. Ссылка стоит внутри предложения 11.5/1.45: зона ±14.5 легла бы на первую строку подсказки, вниз до 44 — на разделитель «or». Тот же долг и ниже пола — у «create an access token» в Connected apps (§5.9): 116.8×15, без зоны, раньше не записывался; чинится тем же `::before` вниз. **Добавлено в TAS-526:** «Taska Admin › Users» в подсказке Members (§4.22) — 101.7×15 на любой ширине, без зоны (тот же бокс был у прежней «Administration › Users»); чинится тем же `::before` вниз. **Добавлено в TAS-562:** ссылки строки §4.56 S11(b) («switch to {Company}», «open {Company}») — 62–82×15 на 390, без зоны (решение «без `::before`» повторило этот долг); чинятся вместе с ним тем же `::before` вниз, без `white-space: nowrap` — длинные имена компаний переполнили бы строку.
+- **Открыто в TAS-467** (решение art-director 2026-11-20): ссылка «enter your invitation token» в подсказке Create account (§4.31) — 133.8×28 зоной `::before` вниз от текста на любой ширине: пол §1 держит, 44 на тач-ширинах нет. Ссылка стоит внутри предложения 11.5/1.45: зона ±14.5 легла бы на первую строку подсказки, вниз до 44 — на разделитель «or». Тот же долг и ниже пола — у «create an access token» в Connected apps (§5.9): 116.8×15, без зоны, раньше не записывался; чинится тем же `::before` вниз. **Добавлено в TAS-526:** «Taska Admin › Users» в подсказке Members (§4.22) — 101.7×15 на любой ширине, без зоны (тот же бокс был у прежней «Administration › Users»); чинится тем же `::before` вниз. **Добавлено в TAS-562:** ссылки строки §4.56 S11(b) («switch to {Company}», «open {Company}») — 62–82×15 на 390, без зоны (решение «без `::before`» повторило этот долг); чинятся вместе с ним тем же `::before` вниз, без `white-space: nowrap` — длинные имена компаний переполнили бы строку. **Снято в TAS-564:** строки S11(b) больше нет (§4.57 R12).
+- **Открыто в TAS-564** (build review art-director 2026-12-10 на 54aebb7): новых долгов нет. Карточки §4.57 R6 (компания не принимает), R10 (приглашение уже принято) и R11 (членство не ACTIVE) добавили по ghost-выходу `.auth-ghost` — 100×32 на 390: тот же долг, псевдоэлемент и правило пары, что у «Use a different email» (TAS-426), «Log out» (TAS-500) и «All companies» (TAS-501). Resend, Reactivate, Suspend, «Invite again», корзины Members ниже 820 — 44; select роли — 29, долг TAS-502.
 - **Открыто в TAS-503** (решение art-director 2026-11-20, до сборки): на `/join` (§4.44) primary 39, ghost «Log out and switch account», «All companies» и «Sign in» — 32, кнопка-глаз — 28 на 390; тот же долг, псевдоэлемент и правило пары, что у TAS-426, TAS-500 и TAS-501. Строка условий нового аккаунта — 44 при ≤ 820 (цель — весь `label`, не квадрат 14), долга нет.
 - **Открыто в TAS-526** (решение art-director 2026-12-09, после сборки): ниже 768 в Taska Admin primary карточек 39, ghost-кнопки и ссылки карточек 32; в шапке «Taska», переключатель темы и «Sign out» — 32, как в шапке продукта. Тот же долг и то же правило пар с псевдоэлементом, что у TAS-503.
 - Поповер уведомлений: `aria-expanded` на триггере, счётчик непрочитанных в `aria-label`.

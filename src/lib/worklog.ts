@@ -15,10 +15,11 @@ export const WORKLOG_DURATION_HINT = "e.g. 1h 30m, 90m, 1.5h";
 /**
  * The date box's own slot when the server refused the day (DESIGN.md §4.54,
  * TAS-556): 400 `INVALID_ARGUMENT` with `details.code` `INVALID_WORK_DATE` —
- * past the server's today plus `maxFutureDays`, which the list states since
- * develop `55021b13` (`IssueWorklogPage.maxFutureDays`, carried and not drawn,
- * §4.56 S10). The client's rule (no future day) is stricter, so this is a
- * reader whose today is not the server's.
+ * past the server's `latestWorkDate`, which the list states since develop
+ * `13e240d2` and the draft's cap follows when it is the earlier day
+ * (`worklogDayCap`). So this is a list read before the server's day moved, or
+ * one that did not state it; the write's settling reads the list again, and
+ * the cap follows (§4.57 R14). The day is not named.
  */
 export const WORKLOG_DATE_REFUSED = "Taska didn’t accept this date. Choose an earlier day.";
 
@@ -199,22 +200,41 @@ export function draftOf(worklog: IssueWorklog): WorklogDraft {
 }
 
 /**
- * What is wrong with a draft, box by box, judged against the reader's `today`.
- *
- * The future is refused from tomorrow on, though the server takes
- * `maxFutureDays` past *its* today (the list's, 1 by default): work that has
- * not been done yet is not work to log, and the days of grace exist for clocks
- * and zones that disagree with the server's, not as a feature to offer — a
- * product rule, so the server's number moves nothing here (DESIGN.md §4.56
- * S10). There is no lower bound, on the server or here.
+ * The last day a draft may name — the date box's `max`, a new entry's day and
+ * the draft's check (TAS-564; DESIGN.md §4.57 R14, which keeps §4.56 S10's
+ * rule over api-contract-guard B11): the earlier of the reader's `today` and
+ * the server's `latestWorkDate` from the first page read (develop `13e240d2`;
+ * its today plus `maxFutureDays`, by its own calendar), compared as
+ * `yyyy-MM-dd`. No day still in the reader's future is offered: the server's
+ * grace days only ever lower the cap. `byServer` — the cap is the server's
+ * day, before the reader's today. Both builds.
+ */
+export interface WorklogDayCap {
+  day: DateOnly;
+  byServer: boolean;
+}
+
+export function worklogDayCap(pages: readonly IssueWorklogPage[], today: DateOnly): WorklogDayCap {
+  const latest = pages[0]?.latestWorkDate ?? null;
+  return latest !== null && isDateOnly(latest) && latest < today ? { day: latest, byServer: true } : { day: today, byServer: false };
+}
+
+/** §4.57 R14: the date box's sentence when the cap is the server's `latestWorkDate`, the day as the row prints it. */
+export const worklogServerCapText = (day: DateOnly, now: Date = new Date()) =>
+  `Taska accepts work up to ${formatWorkDate(day, now)} right now. Choose that day or an earlier one.`;
+
+/**
+ * What is wrong with a draft, box by box, judged against `cap` — the last
+ * day a draft may name (`worklogDayCap`). Compared as `yyyy-MM-dd` strings,
+ * which order as the days do. There is no lower bound, on the server or here.
  *
  * `storedWorkDate` is the day of the entry being edited. A day left as it was
- * is not checked against the future: the server may have accepted it for its
- * own today plus one, and a comment-only edit of that entry must stay possible.
+ * is not checked against the cap: the server accepted it once, and a
+ * comment-only edit of that entry must stay possible.
  */
 export function worklogDraftProblems(
   draft: WorklogDraft,
-  today: DateOnly,
+  cap: WorklogDayCap,
   storedWorkDate?: DateOnly,
 ): WorklogDraftProblems {
   const problems: WorklogDraftProblems = {};
@@ -227,7 +247,9 @@ export function worklogDraftProblems(
   else if (minutes > WORKLOG_MAX_MINUTES) problems.duration = "That is more time than one entry can hold.";
 
   if (!isDateOnly(draft.workDate)) problems.workDate = "Pick the day the work was done.";
-  else if (draft.workDate > today && draft.workDate !== storedWorkDate) problems.workDate = "Work cannot be logged for a day that has not come yet.";
+  else if (draft.workDate > cap.day && draft.workDate !== storedWorkDate) {
+    problems.workDate = cap.byServer ? worklogServerCapText(cap.day) : "Work cannot be logged for a day that has not come yet.";
+  }
 
   if (draft.comment.trim().length > WORKLOG_COMMENT_MAX_LENGTH) {
     problems.comment = `A comment can be at most ${WORKLOG_COMMENT_MAX_LENGTH} characters.`;

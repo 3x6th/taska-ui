@@ -11,7 +11,6 @@ import {
   TOKEN_UNKNOWN_TEXT,
   TOKEN_UNSHOWABLE_TEXT,
   companyLineText,
-  disconnectElsewhere,
   disconnectLabel,
   disconnectQuestion,
   disconnectRefusalText,
@@ -19,7 +18,6 @@ import {
   disconnectRefusedStatus,
   disconnectScope,
   disconnectedStatus,
-  offersDisconnect,
   rowCompany,
   tenantTokenRefusal,
 } from "./integrationText";
@@ -106,43 +104,6 @@ describe("Disconnect (addendum ruling 2; DESIGN.md §4.56 S11, TAS-562)", () => 
       expect(disconnectEnds(scope, app(null), app(INITECH))).toBe(false);
       expect(disconnectEnds(scope, app(null), { ...app(null), appId: "another" })).toBe(false);
     }
-  });
-
-  it("offers Disconnect on a company-less row everywhere, and on a company's row only in that company's own Settings", () => {
-    expect(offersDisconnect(app(null), "settings", NORTHWIND)).toBe(true);
-    expect(offersDisconnect(app(null), "account", null)).toBe(true);
-    expect(offersDisconnect(app(null), "account", NORTHWIND)).toBe(true);
-    expect(offersDisconnect(app(NORTHWIND), "settings", NORTHWIND)).toBe(true);
-    // By id, without case.
-    expect(offersDisconnect(app(NORTHWIND), "settings", NORTHWIND.toUpperCase())).toBe(true);
-    expect(offersDisconnect(app(NORTHWIND), "settings", INITECH)).toBe(false);
-    expect(offersDisconnect(app(NORTHWIND), "settings", null)).toBe(false);
-    // `/account` never, whatever session the tab holds.
-    expect(offersDisconnect(app(NORTHWIND), "account", NORTHWIND)).toBe(false);
-    expect(offersDisconnect(app(NORTHWIND), "account", null)).toBe(false);
-  });
-
-  it("says where a row this page can't end is ended (S11(b))", () => {
-    expect(disconnectElsewhere(rowCompany(NORTHWIND, tenants), "settings")).toEqual({
-      before: "To disconnect it, ",
-      link: "switch to Northwind",
-      after: ".",
-    });
-    expect(disconnectElsewhere(rowCompany(NORTHWIND, tenants), "account")).toEqual({
-      before: "To disconnect it, ",
-      link: "open Northwind",
-      after: ".",
-    });
-    expect(disconnectElsewhere(rowCompany(GONE, tenants), "account")).toEqual({
-      before: "It can be disconnected only from inside its company, which you can’t open.",
-      link: null,
-      after: "",
-    });
-    expect(disconnectElsewhere(rowCompany(NORTHWIND, null), "settings")).toEqual({
-      before: "It can be disconnected only from inside its company.",
-      link: null,
-      after: "",
-    });
   });
 
   it("names the trigger, the status and the refusal by what the request ends", () => {

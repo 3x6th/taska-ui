@@ -24,18 +24,16 @@ const ignore = () => {};
  * DESIGN.md §4.45 «Токены и подключения вне компании» (TAS-509, the companies
  * build only; art-director's addendum ruling 4, api-contract-guard B3):
  * `/account` in the picker's shell — the reader's access tokens and connected
- * apps in every company, with Revoke, Disconnect for a connection that names
- * no company, and nothing to create. A company's connection is disconnected
- * only from that company's own session (develop `55021b13`, §4.56 S11), so
- * here its row says which company to open instead. A membership lost closes
- * its company (§4.35) and Settings live only under a company, so without this
- * card a reader with no company left could not see the tokens and connections
- * they made, revoke those tokens, or end a connection that names no company. A
- * company's connection is only listed here: it ends from that company's own
- * session, which such a reader can no longer open. Both lists, the token
- * `DELETE` and the company-less Disconnect accept the account session — which
- * is what a tab without a company sends (`WebSessionClient.call`); a tab still
- * holding one sends its own, which the routes accept as well.
+ * apps in every company, with Revoke and Disconnect, and nothing to create.
+ * Since develop `13e240d2` a company's connection is disconnected from any web
+ * session of the account (TAS-564 B9, §4.57 R12), so every row here has
+ * Disconnect. A membership lost closes its company (§4.35) and Settings live
+ * only under a company, so without this card a reader with no company left
+ * could not see the tokens and connections they made, or revoke and
+ * disconnect them. Both lists, the token `DELETE` and both Disconnects accept
+ * the account session — which is what a tab without a company sends
+ * (`WebSessionClient.call`); a tab still holding one sends its own, which the
+ * routes accept as well.
  *
  * The rows are Settings' own (`AccessTokens`, `CompanyConnectedApps`) in their
  * `account` placement: the company line, the confirmation strip, the refusal
@@ -69,8 +67,8 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
           Tokens and apps
         </h1>
         <p className="account-lead">
-          Your access tokens and connected apps in every company. You can revoke tokens here. To create a token or to
-          disconnect an app from a company, open the company.
+          Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a
+          token, open a company.
         </p>
 
         {user === null && me.isError ? (

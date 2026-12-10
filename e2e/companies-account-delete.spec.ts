@@ -276,25 +276,36 @@ test("two channels: Email with its mask, Telegram with none; a code sent to Tele
   await expect(page.getByRole("heading", { level: 1, name: "Your account is being deleted" })).toBeVisible();
 });
 
-test("a channel that can't carry a code yet (§4.56 S6): the note names it, the choice moves to the other, and the code goes there", async ({ page }) => {
+test("only ready channels are offered (TAS-564 B10, §4.57 R13): email not ready leaves Telegram alone, with no choice", async ({ page }) => {
   await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["EMAIL"] });
+  await expect(page.getByText("We’ll send a code to your Telegram.")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await setHooks(page, null);
+});
+
+test("a channel that stops being ready after the read (§4.56 S6, §4.57 R13): the note names it «right now», the re-read leaves the other, and the code goes there", async ({ page }) => {
+  await ninaOnDeletePage(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"] });
   const channels = page.getByRole("group", { name: "Send the code to" });
   await expect(channels.getByRole("radio", { name: "Email" })).toBeChecked();
+  // Email stops being ready between the read and the press.
+  await setHooks(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["EMAIL"] });
   await page.getByRole("button", { name: "Send code" }).click();
   const note = page.locator(".deletion-note");
-  await expect(note).toContainText("The code was not sent: Taska can’t send codes by email yet.");
+  await expect(note).toContainText("The code was not sent: Taska can’t send codes by email right now.");
   await expect(note).toBeFocused();
-  // The read again keeps both offered; the choice is the other one now.
-  await expect(channels.getByRole("radio", { name: "Telegram" })).toBeChecked();
-  await expect(channels.getByRole("radio", { name: "Email" })).toBeVisible();
+  // The read again lists only the ready channel: no choice left, the code goes to Telegram.
+  await expect(page.getByText("We’ll send a code to your Telegram.")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
   await sendCode(page);
   await expect(page.getByText(/^We sent a code to your Telegram\. It works until /)).toBeVisible();
   expect((await deletionMail(page)).at(-1)?.channel).toBe("TELEGRAM");
+  await setHooks(page, null);
 });
 
 test.describe("an account the server will not send a code for (§4.55 R9, R10): the reason, and only the way back", () => {
   for (const [title, hooks, lead] of [
-    ["no verified email and no Telegram", { accountDeletionChannels: [] }, "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it."],
+    // No channel ready is the server's «not ready» since develop 13e240d2 (TAS-564 B10): «no channel» is gone (§4.57 R13).
+    ["no verified email and no Telegram", { accountDeletionChannels: [] }, "Taska can’t delete accounts yet."],
     ["already being deleted", { accountDeletionAllowed: false }, "Your account is already being deleted."],
   ] as const) {
     test(title, async ({ page }) => {

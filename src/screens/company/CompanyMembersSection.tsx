@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2, UserPlus } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { taskaApi } from "../../api/client";
-import { apiErrorFacts, isWorkspaceClosed } from "../../api/errors";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors";
 import {
   isKnownMembershipRole,
   isSendableVersion,
@@ -64,18 +64,21 @@ import {
   memberRefusalWords,
   operationDetail,
   ownerCannotLeaveText,
-  pendingLine,
+  pendingLineSegments,
   reactivatedStatus,
   removeQuestion,
   removedStatus,
+  resendWaitSeconds,
   resentStatus,
   revokeQuestion,
+  revokedExpiredStatus,
   revokedStatus,
   roleChangedStatus,
   roleWord,
   seatLineText,
   suspendQuestion,
   suspendedStatus,
+  type LineSegment,
   type MemberAction,
   type RefusalWords,
 } from "./companyMembersText";
@@ -149,6 +152,11 @@ interface Section {
   focusAfterLeaving: (rowKey: string) => void;
   openInvite: (draft: InviteDraft) => void;
   now: number;
+  /** Resend held after a 429 that named a wait (§4.57 R3), by invitation id. */
+  resendHeld: (invitationId: string) => boolean;
+  holdResend: (invitationId: string, seconds: number) => void;
+  /** An invitation this section revoked: its EXPIRED on the re-read is the revoke's to say (§4.57 R4). */
+  hush: (invitationId: string) => void;
 }
 
 /**
@@ -192,6 +200,31 @@ function CompanyMembers({ companyId }: { companyId: string }) {
   const [asking, setAsking] = useState<Asking | null>(null);
   const [inviting, setInviting] = useState<{ draft: InviteDraft | null } | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  // Resend held after a 429 (§4.57 R3): by invitation id, so a re-read keeps it; the timers go with the section.
+  const [held, setHeld] = useState<ReadonlySet<string>>(() => new Set());
+  const holdTimers = useRef(new Map<string, number>());
+  const holdResend = useCallback((invitationId: string, seconds: number) => {
+    const timers = holdTimers.current;
+    window.clearTimeout(timers.get(invitationId));
+    setHeld((current) => new Set(current).add(invitationId));
+    timers.set(
+      invitationId,
+      window.setTimeout(() => {
+        timers.delete(invitationId);
+        setHeld((current) => {
+          const next = new Set(current);
+          next.delete(invitationId);
+          return next;
+        });
+      }, seconds * 1000),
+    );
+  }, []);
+  useEffect(() => {
+    const timers = holdTimers.current;
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, []);
+  const hushed = useRef(new Set<string>());
 
   useEffect(() => {
     mounted.current = true;
@@ -290,7 +323,7 @@ function CompanyMembers({ companyId }: { companyId: string }) {
     const previous = lastPending.current;
     if (previous !== null) {
       for (const row of rows) {
-        if (row.state === "EXPIRED" && previous.has(row.id)) say(expiredStatus(previous.get(row.id) ?? row.email ?? ""));
+        if (row.state === "EXPIRED" && previous.has(row.id) && !hushed.current.has(row.id)) say(expiredStatus(previous.get(row.id) ?? row.email ?? ""));
       }
     }
     lastPending.current = new Map(rows.filter((row) => row.state === "PENDING").map((row) => [row.id, row.email ?? ""]));
@@ -378,6 +411,9 @@ function CompanyMembers({ companyId }: { companyId: string }) {
       setInviting({ draft });
     },
     now,
+    resendHeld: (invitationId) => held.has(invitationId),
+    holdResend,
+    hush: (invitationId) => hushed.current.add(invitationId),
   };
 
   // Nothing of the list is drawn until the reader's own row can be found in
@@ -390,6 +426,15 @@ function CompanyMembers({ companyId }: { companyId: string }) {
   const ownerByList = companies.data?.find((tenant) => tenant.id === companyId)?.ownerId;
   const isOwner = access.row !== null ? access.owner : meId !== null && ownerByList === meId;
   const seatLine = seats ? seatLineText(seats) : null;
+  // §4.57 R5: a row refusal whose row the re-read took away moves above the groups, until the next action.
+  const rowKeys = groups
+    ? new Set([
+        ...groups.pending.map((row) => `invitation:${row.id}`),
+        ...groups.members.map((row) => `member:${row.userId}`),
+        ...groups.expired.map((row) => `invitation:${row.id}`),
+      ])
+    : null;
+  const strayRefusal = refusal !== null && rowKeys !== null && !rowKeys.has(refusal.rowKey) ? refusal : null;
 
   return (
     <>
@@ -466,6 +511,11 @@ function CompanyMembers({ companyId }: { companyId: string }) {
               </ApiNotice>
             </div>
           ) : null}
+          {strayRefusal ? (
+            <div className="company-members-refresh-failure">
+              <RefusalNote refusal={strayRefusal} />
+            </div>
+          ) : null}
 
           {groups ? (
             <>
@@ -533,6 +583,7 @@ function CompanyMembers({ companyId }: { companyId: string }) {
           draft={inviting.draft}
           onClose={() => setInviting(null)}
           onInvited={onInvited}
+          onReread={(what) => void reread(what)}
           seats={seats}
         />
       ) : null}
@@ -1134,22 +1185,33 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
   const words = { name: email, self: false, email, company: ctx.company };
 
   const refused = (action: MemberAction, error: unknown, focus: RefObject<HTMLElement | null>) => {
-    if (intent.current && isIndefinite(error)) intent.current = { ...intent.current, open: true };
+    const code = refusalCode(error);
+    // A 503 `POLICY_NOT_CONFIGURED` is a definite answer (§4.57 R3): the next press is a new intent.
+    if (intent.current && isIndefinite(error) && code !== "POLICY_NOT_CONFIGURED") intent.current = { ...intent.current, open: true };
     ctx.ask(null);
     focus.current?.focus();
     ctx.refuse(rowKey, memberRefusalWords(action, error, words), error);
-    void ctx.reread({ members: true, invitations: true, quotas: true });
+    // A 429 and a 503 `POLICY_NOT_CONFIGURED` changed nothing: no list is read again (api-contract-guard N-1).
+    if (code !== "RATE_LIMITED" && code !== "POLICY_NOT_CONFIGURED") void ctx.reread({ members: true, invitations: true, quotas: true });
   };
 
+  const queryClient = useQueryClient();
+  const heldNow = ctx.resendHeld(invitation.id);
   const resend = useMutation({
     mutationFn: (key: string) => taskaApi.resendTenantInvitation(ctx.companyId, invitation.id, key),
     onSuccess: async (answer) => {
       intent.current = null;
-      // Resend takes no seat: only the list is read again (§4.38).
+      // Resend takes no seat: only the list is read again (§4.38). The line keeps its «Last sent» until a
+      // re-read brings a later one (§4.57 R3): the status says the email is queued.
       await ctx.reread({ invitations: true });
       ctx.say(resentStatus(email, answer.expiresAt ?? invitation.expiresAt));
     },
-    onError: (error) => refused("resend", error, resendRef),
+    onError: (error) => {
+      // A 429 that names a wait holds the button for it (§4.57 R3); none named, none held.
+      const wait = refusalCode(error) === "RATE_LIMITED" ? resendWaitSeconds(error) : null;
+      if (wait !== null) ctx.holdResend(invitation.id, wait);
+      refused("resend", error, resendRef);
+    },
   });
   const revoke = useMutation({
     mutationFn: (vars: { version: string; key: string }) =>
@@ -1158,15 +1220,19 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
       intent.current = null;
       ctx.ask(null);
       ctx.focusAfterLeaving(rowKey);
+      ctx.hush(invitation.id);
       await ctx.reread({ invitations: true, quotas: true });
-      ctx.say(revokedStatus(email));
+      // A 204 is also the server's no-op on one already expired (§4.57 R4): said by what the re-read brought.
+      const after = queryClient.getQueryData<Invitation[]>(COMPANY_INVITATIONS_KEY)?.find((row) => row.id === invitation.id);
+      ctx.say(after?.state === "EXPIRED" ? revokedExpiredStatus(email) : revokedStatus(email));
     },
     onError: (error) => refused("revoke", error, trashRef),
   });
   const busy = resend.isPending || revoke.isPending;
 
   const sendResend = () => {
-    if (busy) return;
+    // Held after a 429 (§4.57 R3): the press sends nothing, focus stays, the note stays.
+    if (busy || heldNow) return;
     ctx.clearRefusal();
     const signature = `resend:${invitation.id}`;
     const key = keyFor(intent.current, signature);
@@ -1205,14 +1271,14 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
       </span>
       <div className="company-member-text">
         <p className="company-member-name is-email">{email}</p>
-        <p className="company-member-line">{pendingLine(invitation, ctx.inviterName(invitation.createdBy), passed, new Date(ctx.now))}</p>
+        <SegmentedLine segments={pendingLineSegments(invitation, ctx.inviterName(invitation.createdBy), passed, new Date(ctx.now))} />
       </div>
       <Controls
         action={
           <button
-            aria-disabled={busy || undefined}
+            aria-disabled={busy || heldNow || undefined}
             aria-label={`Resend the invitation to ${email}`}
-            className="company-member-ghost"
+            className={`company-member-ghost${heldNow ? " is-waiting" : ""}`}
             data-busy={resend.isPending || undefined}
             onClick={sendResend}
             ref={resendRef}
@@ -1248,6 +1314,32 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
       ) : null}
       {refusalHere ? <RefusalNote refusal={refusalHere} /> : null}
     </li>
+  );
+}
+
+/**
+ * A row's second line (§4.57 R1). A dated segment — its label and its
+ * `<time>` — is one `.company-member-seg` that never wraps inside, so the line
+ * breaks between segments, at a « · » outside it, never between «Last sent»
+ * and its date.
+ */
+function SegmentedLine({ segments }: { segments: readonly LineSegment[] }) {
+  return (
+    <p className="company-member-line">
+      {segments.map((segment, index) => (
+        <Fragment key={index}>
+          {index > 0 ? " · " : null}
+          {segment.time ? (
+            <span className="company-member-seg">
+              {segment.text}
+              <time dateTime={segment.time.dateTime}>{segment.time.text}</time>
+            </span>
+          ) : (
+            segment.text
+          )}
+        </Fragment>
+      ))}
+    </p>
   );
 }
 

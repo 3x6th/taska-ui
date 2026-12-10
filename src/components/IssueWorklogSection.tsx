@@ -32,6 +32,8 @@ import {
   withWorklogRemoved,
   withWorklogReplaced,
   withWriteAnswer,
+  worklogDayCap,
+  type WorklogDayCap,
   worklogDraftProblems,
   worklogTotalText,
   worklogsTotalCount,
@@ -187,21 +189,36 @@ export function IssueWorklogSection({
   const undeployed = loadFailed && isUndeployedRoute(worklogsQuery.error, UNDEPLOYED_ROUTE_MESSAGE);
   const pages = useMemo(() => worklogsQuery.data?.pages ?? [], [worklogsQuery.data]);
   const worklogs = useMemo(() => drawnWorklogs(pages), [pages]);
+  // The last day a draft may name (§4.57 R14): the earlier of today and the server's `latestWorkDate`.
+  const cap = worklogDayCap(pages, today);
   const totalCount = worklogsQuery.isSuccess || pages.length ? worklogsTotalCount(pages) : null;
   // The issue's own total (§4.24), whatever has been read of the list.
   const totalText = worklogTotalText(timeSpentMinutes);
   const hasMore = worklogsQuery.hasNextPage;
 
   const [draft, setDraft] = useState<WorklogDraft>(() => emptyDraft(today));
-  const [addAttempted, setAddAttempted] = useState(false);
-  const [editing, setEditing] = useState<WorklogEditing | null>(null);
-  // The server refused the add form's date (§4.54), until the reader changes the date or sends again.
-  const [addDateRefused, setAddDateRefused] = useState(false);
-  // The add form's draft as last rendered, for a refusal that has to know whether its draft went back in the boxes.
+  // The add form's draft as last rendered, for a refusal that has to know whether its draft went back in
+  // the boxes, and for the cap's follow below — declared first, so both read this render's draft.
   const draftNow = useRef(draft);
   useEffect(() => {
     draftNow.current = draft;
   });
+  // The server refused the add form's date (§4.54), until the reader changes the date or sends again —
+  // or the day moves with the cap.
+  const [addDateRefused, setAddDateRefused] = useState(false);
+  // A new entry's day is the cap (§4.57 R14): when a read lowers or lifts it, an add form whose day is
+  // still the one it was given follows; a day the reader chose stays. A refusal of the day it leaves
+  // goes with it (release-reviewer N3): the box no longer holds the day Taska refused.
+  const givenDay = useRef(today);
+  useEffect(() => {
+    if (givenDay.current === cap.day) return;
+    const before = givenDay.current;
+    givenDay.current = cap.day;
+    setDraft((current) => (current.workDate === before ? { ...current, workDate: cap.day } : current));
+    if (draftNow.current.workDate === before) setAddDateRefused(false);
+  }, [cap.day]);
+  const [addAttempted, setAddAttempted] = useState(false);
+  const [editing, setEditing] = useState<WorklogEditing | null>(null);
   const refusalCompany = useAddressedCompanyName();
   const sentAdd = useRef<SentIntent | null>(null);
   const sentUpdate = useRef<SentIntent | null>(null);
@@ -344,7 +361,8 @@ export function IssueWorklogSection({
       const current = draftNow.current;
       const restored = current.duration === "" && current.comment === "";
       if (restored) setDraft(sent);
-      // A refused day is the date box's (§4.54) — when the entry it refused is the one in the boxes.
+      // A refused day is the date box's (§4.54) — when the entry it refused is the one in the boxes;
+      // the settling's re-read brings the server's `latestWorkDate`, and the cap follows (§4.57 R14).
       if (restored && workDateRefused(error)) {
         setAddDateRefused(true);
         pendingFocus.current = `#${formId}-add-workDate`;
@@ -400,7 +418,8 @@ export function IssueWorklogSection({
         return;
       }
       if (workDateRefused(error)) {
-        // A refused day is the date box's (§4.54), focused, with no notice.
+        // A refused day is the date box's (§4.54), focused, with no notice; the
+        // settling's re-read brings the server's `latestWorkDate`, and the cap follows (§4.57 R14).
         setEditing({ id: worklog.id, draft: sent, attempted: false, dateRefused: true });
         pendingFocus.current = `#${formId}-edit-workDate`;
         return;
@@ -444,7 +463,7 @@ export function IssueWorklogSection({
     onSettled: settleList,
   });
 
-  const addProblems = worklogDraftProblems(draft, today);
+  const addProblems = worklogDraftProblems(draft, cap);
   const shownAddProblems = withDateRefusal(addAttempted ? addProblems : {}, addDateRefused);
 
   const submitAdd = () => {
@@ -461,7 +480,8 @@ export function IssueWorklogSection({
       draft,
       optimisticId: `${optimisticWorklogPrefix}${optimisticCount.current}`,
     });
-    setDraft(emptyDraft(today));
+    setDraft(emptyDraft(cap.day));
+    givenDay.current = cap.day;
     setAddAttempted(false);
   };
 
@@ -476,7 +496,7 @@ export function IssueWorklogSection({
   };
   const submitEdit = (worklog: IssueWorklog) => {
     if (!editing) return;
-    const problems = worklogDraftProblems(editing.draft, today, worklog.workDate);
+    const problems = worklogDraftProblems(editing.draft, cap, worklog.workDate);
     if (hasProblems(problems)) {
       setEditing({ ...editing, attempted: true });
       const first = draftFields.find((field) => problems[field]);
@@ -577,7 +597,7 @@ export function IssueWorklogSection({
             }}
             problems={shownAddProblems}
             readOnly={!canLog}
-            today={today}
+            lastDay={cap.day}
             // A typed duration or comment holds the issue panel open on Esc
             // (§4.10, TAS-380). The date alone is not the reader's text: it
             // starts at today.
@@ -664,7 +684,7 @@ export function IssueWorklogSection({
                 onStartEdit={() => startEdit(worklog)}
                 pending={pending}
                 registerFocusable={registerFocusable}
-                today={today}
+                cap={cap}
                 worklog={worklog}
               />
             );
@@ -705,7 +725,7 @@ function WorklogRow({
   confirming,
   confirmId,
   idPrefix,
-  today,
+  cap,
   registerFocusable,
   onStartEdit,
   onCancelEdit,
@@ -725,7 +745,7 @@ function WorklogRow({
   confirming: boolean;
   confirmId: string;
   idPrefix: string;
-  today: string;
+  cap: WorklogDayCap;
   registerFocusable: (key: string) => (node: HTMLElement | null) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -744,7 +764,7 @@ function WorklogRow({
   // never the name slot's capitalised «Deleted user».
   const what = `${duration} logged on ${day} by ${author?.deleted ? DELETED_USER_IN_SENTENCE : name}`;
   const problems = withDateRefusal(
-    editing?.attempted ? worklogDraftProblems(editing.draft, today, worklog.workDate) : {},
+    editing?.attempted ? worklogDraftProblems(editing.draft, cap, worklog.workDate) : {},
     editing?.dateRefused === true,
   );
   // §4.56 S9: after a conflict, until the list's read settles — a press now
@@ -802,7 +822,7 @@ function WorklogRow({
               onChange={onDraftChange}
               problems={problems}
               readOnly={readOnly}
-              today={today}
+              lastDay={cap.day}
             />
             <div className="worklog-form-actions">
               <button className="secondary-button compact-button" onClick={onCancelEdit} type="button">
@@ -892,7 +912,7 @@ function WorklogFields({
   draft,
   problems,
   idPrefix,
-  today,
+  lastDay,
   autoFocus = false,
   unsaved = false,
   readOnly = false,
@@ -901,7 +921,8 @@ function WorklogFields({
   draft: WorklogDraft;
   problems: WorklogDraftProblems;
   idPrefix: string;
-  today: string;
+  /** The last day a draft may name (`worklogDayCap`): the date box's `max`. */
+  lastDay: string;
   autoFocus?: boolean;
   unsaved?: boolean;
   /** The draft stays on screen and cannot change: the project was archived under it (§5.7). */
@@ -941,8 +962,8 @@ function WorklogFields({
             aria-invalid={problems.workDate ? true : undefined}
             data-unsaved-text={unsavedText}
             id={`${idPrefix}-workDate`}
-            // The reader's today: work not yet done is not work to log.
-            max={today}
+            // The cap: the earlier of the reader's today and the server's `latestWorkDate` (§4.57 R14).
+            max={lastDay}
             onChange={(event) => set("workDate")(event.target.value)}
             readOnly={readOnly}
             type="date"

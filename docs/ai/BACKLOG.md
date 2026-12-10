@@ -5738,3 +5738,90 @@ From art-director's re-verdict (APPROVE WITH NOTES on `ed9d83b`; B1 and note 1 c
 - **The mock cannot show two S9 work-log states**: the conflict sentence has no request id there, and there is no
   work-log author-403 hook (add it with the comment 403 / 404 hooks above), so the focus-to-heading path is checked in jsdom
   only.
+
+### Left by TAS-564 (catch-up to backend develop `13e240d2`: invitations on the gateway, the TAS-563 answers, 2026-12-10)
+
+Backend asks C-1…C-13 are [TAS-567](https://jira.ozero.dev/browse/TAS-567) (C-6 is TAS-566 B6, filed by TAS-510); A127,
+A136 (TAS-336 series), A158 and BA2 stay open. Nothing here bites while the stand is classic. The admin MFA screen,
+`verifyAdminMfa` / `resendAdminMfa`, the four MFA codes in `B2B_ERROR_CODES` and `isAccountLocked` on a 403 with
+`details.lockedUntil` (guard N1, N2) belong to TAS-510.
+
+From api-contract-guard's pre-build pass:
+
+- **Two series share the numbers A127–A136.** The TAS-336 asks closed in `B2B-ASKS.md` «Update at develop `13e240d2`»
+  are qualified as «TAS-336 A1xx»; the table rows A127–A132 are a different series (TAS-536 and others). Renumber one of
+  them when the table is next rewritten.
+
+From art-director's pre-build ruling:
+
+- **§4.44's examples show «n•••@…»; the server masks with ASCII «***».** §4.57 says how to read them; rewrite the examples
+  when §4.44 is next touched.
+
+From frontend-builder's build report:
+
+- **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
+  `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
+- **R4's EXPIRED 204 on revoke has no e2e.** The backend's expiry worker bumps the version
+  (`PendingInvitations.java:9-32`) only when it runs; the mock bumps it at the clock instant. A version read while PENDING
+  and sent after expiry is 204 on the server until the worker runs and 412 on the mock; a version from a list read in
+  between is the reverse (guard re-verdict N2). A mock hook for that window would let e2e reach R4's EXPIRED status. The
+  worker's cadence is unknown.
+- **The mock's deliberate simplifications** are listed in API-DIVERGENCE «TAS-564» (no password verification on a replay,
+  no `resumePendingAccount`, create authorizing before the body, `lastSentAt` set right after the answer). Check each
+  against the stand once it runs trusted.
+- **A current member's accept returning 200 with the existing membership** is not reachable in the mock (create refuses a
+  member); the screen side is unit-tested.
+
+From api-contract-guard's post-build verdict (CHANGES REQUIRED on `54aebb7`; P1–P4 fixed in round 2, P5 in the docs):
+
+- **`worklogDayCap` reads only the first page's `latestWorkDate`.** With `maxFutureDays: 0` a tab left open over the
+  server's midnight keeps yesterday's cap until a re-read; the default of 1 hides it, and refetch on focus plus the
+  refusal's re-read cover it.
+- **The server's zone behind `latestWorkDate`** is unknown; with `maxFutureDays: 0`, MSK readers between 00:00 and 03:00
+  would meet the R14 sentence.
+
+From frontend-builder's round-2 report:
+
+- **Bare ask numbers still collide with the B2B-ASKS table:** A129 at `joinCompanyText.ts:20` and `TaskaApi.ts:2055`,
+  A127 at `companyInviteLink.ts:9`, A136 at `tenantInvitations.ts:125`. Qualify them as «TAS-336 A1xx» when those files are
+  next touched.
+- **`accountViolation` in the companies mock** now also builds the invitation create's gateway violations; its name and doc
+  still speak of the account routes. Rename when the mock is next split.
+- **`acceptedViaRegistration` was added inside `taska.mockServer.v18`**: absent reads as «no», which every seeded acceptance
+  is, so no bump.
+
+From art-director's build review (REQUEST CHANGES on `54aebb7`; B1, B2 fixed in round 3):
+
+- **Connected apps rows split a label from its date** («Token last issued» / «Dec 10») at 320 and 390, in company Settings
+  and on `/account` — the older §5.9 recipe, not TAS-564. Apply `.company-member-seg` there.
+- **States the mock cannot reach**, unit-tested only: R11 (a 200 whose membership is not ACTIVE), R4's EXPIRED 204, R14's
+  server-cap sentence, R2's field-bound `INVITATION_PROJECT_UNAVAILABLE` (`refuseNext` has no `field`), R7's cap above 5
+  projects. Hooks: a membership state on accept, a `worklogMaxFutureDays` that accepts −1, `field` on `refuseNext`.
+
+From art-director's re-check (APPROVE WITH NOTES on `55483d3`):
+
+- **A pending row's line can start with « · »** (two ~7 px width windows between 140 and 460 px), and «1 project» can split
+  into «· 1» / «project». Fix without a non-breaking space: each separator as `<span className="company-member-sep"> ·</span>`
+  plus a plain space, `.company-member-sep { white-space: nowrap }`, and the «{n} projects» segment inside
+  `.company-member-seg`; `textContent` stays the same. Not one nowrap span around « · » — Chrome then drops the break.
+- **A DELETING company's `/join` link** shows R6's «open it again from your email later»: the wire cannot tell deletion from a
+  pause (TAS-567 C-2). When a reason lands, R6 gets «{Company} is being deleted, so it can’t take new members.», and the
+  `JoinCompanyScreen.tsx` comment «a pause or a block» names deletion too.
+
+From api-contract-guard's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
+
+- **Revoke's refusals carry less detail on the mock than on the gateway** (unreachable; the UI reads codes): the stale 412
+  has no [`VERSION_CONFLICT`] (`TenantInvitations.java:201`); the key and `If-Match` 400s have no violation on
+  `Idempotency-Key` / `If-Match` (FORMAT, `TenantRestInput.java:98-111, 127-131`); a 19-digit `If-Match` above
+  `Long.MAX_VALUE` passes the mock's regex where the gateway answers 400.
+- **A DELETED company's revoke with no `If-Match`** is 404 on the mock; the gateway answers 428 before `SeatQuotaStore.lock`
+  unless its credential resolution refuses a deleted company's session first (unverified). Name it in the revoke docstring's
+  simplification when `MockTenantServer.ts` is next touched.
+
+From release-reviewer's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
+
+- **Mock orderings with no test**, none reachable from the typed client: accept's body 400 before the no-credential 401
+  (a 401 moved before the body survives); create's body check before the receipt and its key before the body; resend's
+  404 before its gates. One transport-level test each when `MockTenantServer.ts` is next touched.
+
+From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).

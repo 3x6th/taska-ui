@@ -212,16 +212,11 @@ describe("the read (R3, R4, B7)", () => {
     expect(buttonNames()).toEqual(["Cancel"]);
   });
 
-  it("no channel (§4.55 R10): its sentence, Cancel only; the reason never printed", async () => {
+  it("no channel listed with policyReady true reads as not ready, failing closed (§4.57 R13); the reason never printed", async () => {
     queue("read", resolve(prerequisites({ channels: [], reason: "SOMETHING" })));
     open();
-    expect(
-      await screen.findByText(
-        "Your account has no verified email or connected Telegram, so Taska can’t send you a code to delete it.",
-        SHOWN,
-      ),
-    ).toBeInTheDocument();
-    expect(buttonNames()).toEqual(["Cancel"]);
+    expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    expect(screen.queryByText(/no verified email or connected Telegram/, SHOWN)).toBeNull();
     expect(document.body.textContent).not.toContain("SOMETHING");
   });
 
@@ -554,20 +549,20 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
     expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
-    const note = screen.getByText("The code was not sent: Taska can’t send codes by email yet.", SHOWN).closest(".deletion-note");
+    const note = screen.getByText("The code was not sent: Taska can’t send codes by email right now.", SHOWN).closest(".deletion-note");
     expect(note).toHaveFocus();
     expect(within(note as HTMLElement).getByText("rid-1")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("the server's words");
     expect(buttonNames()).toEqual(["Cancel"]);
   });
 
-  it("503 POLICY_NOT_CONFIGURED on one channel of two: the choice moves to the other, a new key, the refused one still offered (§4.56 S6)", async () => {
+  it("503 POLICY_NOT_CONFIGURED on one channel of two: the choice moves to the other, a new key, whatever the re-read still lists (§4.56 S6)", async () => {
     const both = prerequisites({ channels: [{ channel: "EMAIL", maskedDestination: "a***@example.com" }, { channel: "TELEGRAM", maskedDestination: null }] });
     queue("read", resolve(both), resolve(both));
     queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED")), resolve({ challengeId: "d-1", expiresAt: null, delivery: "TELEGRAM" }));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
-    const note = await screen.findByText("The code was not sent: Taska can’t send codes by email yet.", SHOWN);
+    const note = await screen.findByText("The code was not sent: Taska can’t send codes by email right now.", SHOWN);
     await waitFor(() => expect(state.calls.filter((call) => call === "read")).toHaveLength(2));
     expect(note.closest(".deletion-note")).toHaveFocus();
     expect(await screen.findByRole("radio", { name: "Telegram" })).toBeChecked();

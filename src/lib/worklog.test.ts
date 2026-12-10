@@ -12,6 +12,7 @@ import {
   withWorklogAdded,
   withWorklogRemoved,
   withWriteAnswer,
+  worklogDayCap,
   worklogDraftProblems,
   worklogTotalText,
   worklogsTotalCount,
@@ -34,6 +35,8 @@ const entry = (overrides: Partial<IssueWorklog>): IssueWorklog => ({
 describe("worklog drafts", () => {
   const today = "2026-10-10";
   const draft = (duration: string, workDate = today, comment = "") => ({ duration, workDate, comment });
+  /** The cap at the reader's today (no `latestWorkDate`, or one at or after today). */
+  const local = { day: today, byServer: false };
 
   it.each([
     ["1h 30m", 90],
@@ -42,7 +45,7 @@ describe("worklog drafts", () => {
     ["2h", 120],
     ["45", 45],
   ])("accepts %s as %i minutes", (duration, minutes) => {
-    expect(worklogDraftProblems(draft(duration), today)).toEqual({});
+    expect(worklogDraftProblems(draft(duration), local)).toEqual({});
     expect(addInputOf(draft(duration)).spentMinutes).toBe(minutes);
   });
 
@@ -53,22 +56,52 @@ describe("worklog drafts", () => {
     ["-5", "The time spent has to be at least 1 minute."],
     ["1.51h", "The time spent has to come to whole minutes."],
   ])("refuses %j with a sentence that says why", (duration, message) => {
-    expect(worklogDraftProblems(draft(duration), today).duration).toBe(message);
+    expect(worklogDraftProblems(draft(duration), local).duration).toBe(message);
   });
 
   it("refuses a day after today, and an empty day, but not a day long past", () => {
-    expect(worklogDraftProblems(draft("1h", "2026-10-11"), today).workDate).toMatch(/has not come yet/);
-    expect(worklogDraftProblems(draft("1h", ""), today).workDate).toBe("Pick the day the work was done.");
-    expect(worklogDraftProblems(draft("1h", "2019-01-01"), today)).toEqual({});
+    expect(worklogDraftProblems(draft("1h", "2026-10-11"), local).workDate).toBe("Work cannot be logged for a day that has not come yet.");
+    expect(worklogDraftProblems(draft("1h", ""), local).workDate).toBe("Pick the day the work was done.");
+    expect(worklogDraftProblems(draft("1h", "2019-01-01"), local)).toEqual({});
+  });
+
+  // §4.57 R14: a cap that is the server's day, before the reader's today, is named.
+  it("past a server's cap, says the day it takes — never «has not come yet»", () => {
+    const server = { day: "2026-10-09", byServer: true };
+    expect(worklogDraftProblems(draft("1h", "2026-10-09"), server)).toEqual({});
+    expect(worklogDraftProblems(draft("1h", "2026-10-10"), server).workDate).toBe(
+      "Taska accepts work up to Oct 9 right now. Choose that day or an earlier one.",
+    );
+  });
+
+  // TAS-564 B11 as §4.57 R14 rules it: the earlier of the reader's today and latestWorkDate — grace days never offered.
+  it("caps at the earlier of today and the first page's latestWorkDate, else today", () => {
+    const listed = (latestWorkDate: string | null): IssueWorklogPage => ({
+      items: [],
+      page: 0,
+      pageSize: 20,
+      totalCount: 0,
+      hasMore: false,
+      maxFutureDays: 1,
+      latestWorkDate,
+    });
+    // A server ahead of the reader (grace days): the reader's today.
+    expect(worklogDayCap([listed("2026-10-11"), listed("2026-10-08")], today)).toEqual({ day: today, byServer: false });
+    expect(worklogDayCap([listed(today)], today)).toEqual({ day: today, byServer: false });
+    // A server behind the reader (its today still yesterday): the server's day.
+    expect(worklogDayCap([listed("2026-10-09"), listed("2026-10-12")], today)).toEqual({ day: "2026-10-09", byServer: true });
+    expect(worklogDayCap([listed(null)], today)).toEqual({ day: today, byServer: false });
+    expect(worklogDayCap([listed("10/09/2026")], today)).toEqual({ day: today, byServer: false });
+    expect(worklogDayCap([], today)).toEqual({ day: today, byServer: false });
   });
 
   it("does not refuse a day after today when the entry already holds it", () => {
-    expect(worklogDraftProblems(draft("1h", "2026-10-11"), today, "2026-10-11")).toEqual({});
-    expect(worklogDraftProblems(draft("1h", "2026-10-12"), today, "2026-10-11").workDate).toMatch(/has not come yet/);
+    expect(worklogDraftProblems(draft("1h", "2026-10-11"), local, "2026-10-11")).toEqual({});
+    expect(worklogDraftProblems(draft("1h", "2026-10-12"), local, "2026-10-11").workDate).toMatch(/has not come yet/);
   });
 
   it("refuses a comment past 2000 characters", () => {
-    expect(worklogDraftProblems(draft("1h", today, "x".repeat(2001)), today).comment).toMatch(/2000/);
+    expect(worklogDraftProblems(draft("1h", today, "x".repeat(2001)), local).comment).toMatch(/2000/);
   });
 
   it("leaves a blank comment out of an add", () => {
@@ -133,6 +166,7 @@ describe("the work log in pages", () => {
     totalCount: 10,
     hasMore: true,
     maxFutureDays: null,
+    latestWorkDate: null,
     ...overrides,
   });
   const newest = entry({ id: "w-new", workDate: "2026-10-09" });

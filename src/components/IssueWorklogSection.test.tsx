@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
 import type { IssueWorklog, IssueWorklogPage } from "../domain/types";
+import { addDays, formatWorkDate, localDateOnly } from "../lib/worklog";
 import { IssueWorklogSection } from "./IssueWorklogSection";
 
 /**
@@ -20,6 +21,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     /** What the server states beside the entries, when a test needs other than the truth. */
     totalCount: undefined as number | null | undefined,
     hasMore: undefined as boolean | null | undefined,
+    /** The list's `latestWorkDate` (TAS-564 B11); `null` — not stated. */
+    latestWorkDate: null as string | null,
     listFailure: null as Error | null,
     /** A failure for every page past the first. */
     nextPageFailure: null as Error | null,
@@ -60,6 +63,7 @@ const { fakeApi, state } = vi.hoisted(() => {
         totalCount: state.totalCount === undefined ? state.worklogs.length : state.totalCount,
         hasMore: state.hasMore === undefined ? page * pageSize + items.length < state.worklogs.length : state.hasMore,
         maxFutureDays: 1,
+        latestWorkDate: state.latestWorkDate,
       } satisfies IssueWorklogPage;
     },
     addIssueWorklog: async (_p: string, _i: string, _input: unknown, key: string) => {
@@ -127,6 +131,7 @@ describe("the work log section", () => {
     state.worklogs = [entry];
     state.totalCount = undefined;
     state.hasMore = undefined;
+    state.latestWorkDate = null;
     state.listFailure = null;
     state.nextPageFailure = null;
     state.pageReads = [];
@@ -199,6 +204,108 @@ describe("the work log section", () => {
     await waitFor(() => expect(document.querySelectorAll(".worklog-row")).toHaveLength(1));
     expect(within(form).getByLabelText("Time spent")).toHaveValue("2h");
     expect(screen.getByText("req-251")).toBeVisible();
+  });
+
+  // TAS-564 B11 as §4.57 R14 rules it: the cap is the earlier of the reader's today and latestWorkDate.
+  it("caps the date box at today when the list states no latestWorkDate, or a later one — grace days are not offered", async () => {
+    const today = localDateOnly();
+    renderSection();
+    await screen.findByText("Pairing");
+    expect(within(screen.getByRole("form", { name: "Log work" })).getByLabelText("Date")).toHaveAttribute("max", today);
+    cleanup();
+
+    state.latestWorkDate = addDays(today, 1);
+    renderSection();
+    await screen.findByText("Pairing");
+    const form = screen.getByRole("form", { name: "Log work" });
+    const date = within(form).getByLabelText("Date");
+    expect(date).toHaveAttribute("max", today);
+    expect(date).toHaveValue(today);
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "1h" } });
+    fireEvent.change(date, { target: { value: addDays(today, 1) } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+    expect(await within(form).findByText("Work cannot be logged for a day that has not come yet.")).toBeVisible();
+  });
+
+  it("caps the date box at a latestWorkDate before today: its max, a new entry's day, and the sentence that names it", async () => {
+    const today = localDateOnly();
+    const yesterday = addDays(today, -1);
+    state.latestWorkDate = yesterday;
+    renderSection();
+    await screen.findByText("Pairing");
+    const form = screen.getByRole("form", { name: "Log work" });
+    const date = within(form).getByLabelText("Date");
+    expect(date).toHaveAttribute("max", yesterday);
+    // A new entry's day follows the cap once the list states it.
+    await waitFor(() => expect(date).toHaveValue(yesterday));
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "1h" } });
+    fireEvent.change(date, { target: { value: today } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+    expect(await within(form).findByText(`Taska accepts work up to ${formatWorkDate(yesterday)} right now. Choose that day or an earlier one.`)).toBeVisible();
+    fireEvent.change(date, { target: { value: yesterday } });
+    expect(within(form).queryByText(/Taska accepts work up to/)).toBeNull();
+  });
+
+  it("a refused day reads the list again, and the cap follows the server's latestWorkDate (§4.57 R14)", async () => {
+    const today = localDateOnly();
+    const yesterday = addDays(today, -1);
+    state.writeFailure = Object.assign(new Error("Invalid request parameters"), {
+      status: 400,
+      code: "INVALID_ARGUMENT",
+      details: { code: "INVALID_WORK_DATE" },
+    });
+    renderSection();
+    await screen.findByText("Pairing");
+    const reads = state.pageReads.length;
+    let release = () => {};
+    state.rereadGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const form = screen.getByRole("form", { name: "Log work" });
+    const date = within(form).getByLabelText("Date");
+    expect(date).toHaveAttribute("max", today);
+    // The server's day moved back meanwhile.
+    state.latestWorkDate = yesterday;
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    expect(date).toHaveValue(today);
+    release();
+    await waitFor(() => expect(date).toHaveAttribute("max", yesterday));
+    expect(state.pageReads.length).toBe(reads + 1);
+    // The entry was on the day it was given, so it follows the cap — and the refusal of the day it left goes
+    // with it: no «didn't accept» beside a day Taska takes (release-reviewer N3).
+    expect(date).toHaveValue(yesterday);
+    expect(date).not.toHaveAttribute("aria-invalid");
+    expect(within(form).queryByText(/didn’t accept this date/)).toBeNull();
+    expect(within(form).getByLabelText("Time spent")).toHaveValue("2h");
+  });
+
+  it("a refused day the reader chose stays, with its refusal, when the cap moves (§4.57 R14)", async () => {
+    const today = localDateOnly();
+    state.writeFailure = Object.assign(new Error("Invalid request parameters"), {
+      status: 400,
+      code: "INVALID_ARGUMENT",
+      details: { code: "INVALID_WORK_DATE" },
+    });
+    renderSection();
+    await screen.findByText("Pairing");
+    let release = () => {};
+    state.rereadGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const form = screen.getByRole("form", { name: "Log work" });
+    const date = within(form).getByLabelText("Date");
+    state.latestWorkDate = addDays(today, -1);
+    fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
+    fireEvent.change(date, { target: { value: "2026-06-01" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    release();
+    await waitFor(() => expect(date).toHaveAttribute("max", addDays(today, -1)));
+    expect(date).toHaveValue("2026-06-01");
+    expect(date).toHaveAttribute("aria-invalid", "true");
+    expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day.");
   });
 
   it("a refused day is the date box's: its sentence under Date, focused, and no notice (§4.54, TAS-556)", async () => {

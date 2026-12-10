@@ -27,6 +27,7 @@ const answer: TenantInvitationPreview = {
   invitedEmailMasked: "k•••@example.com",
   expiresAt: "2026-11-27T14:32:00Z",
   requiresAccount: false,
+  acceptanceOpen: true,
 };
 
 function landing(pathname: string, search = "", hash = "") {

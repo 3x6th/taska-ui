@@ -94,6 +94,8 @@ describe("Membership and Invitation", () => {
         email: "k@example.com",
         role: "MEMBER",
         state: "SNOOZED",
+        issuedAt: null,
+        lastSentAt: null,
         expiresAt: "2026-11-12T10:00:00Z",
         createdBy: "u1",
         projectGrants: [{ projectId: "p1", role: "OWNER" }],
@@ -101,6 +103,21 @@ describe("Membership and Invitation", () => {
       },
     ]);
     expect(page.nextCursor).toBeNull();
+  });
+
+  // TAS-564 B1: develop `13e240d2`'s two date-times, as sent; anything not a string is none.
+  it("reads an invitation's issuedAt and lastSentAt as they came, and keeps the server's order", () => {
+    const page = toInvitationPage({
+      items: [
+        { id: "b", email: "b@example.com", issuedAt: "2026-12-09T10:00:00Z", lastSentAt: "2026-12-09T10:00:05Z" },
+        { id: "a", email: "a@example.com", issuedAt: "2026-12-01T10:00:00Z", lastSentAt: 17 },
+      ],
+      nextCursor: null,
+    });
+    expect(page.items.map((item) => [item.id, item.issuedAt, item.lastSentAt])).toEqual([
+      ["b", "2026-12-09T10:00:00Z", "2026-12-09T10:00:05Z"],
+      ["a", "2026-12-01T10:00:00Z", null],
+    ]);
   });
 
   it("reads a version only as the blueprint's decimal string — anything else is none, and is never sent", () => {

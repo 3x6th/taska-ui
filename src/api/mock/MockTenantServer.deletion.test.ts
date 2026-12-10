@@ -74,11 +74,11 @@ async function deletionCode(api: TaskaApi, local: MemoryStorage, channel: "EMAIL
 }
 
 describe("the three routes", () => {
-  it("are the session layer's, and the server's record is v17 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts, v14 for TAS-514's bank receipts and refunds, v15 for TAS-516's payment facts, paid periods and disputes, v16 for TAS-556's announced terms and two-field approvals, v17 for TAS-559's sessions' assurance", () => {
+  it("are the session layer's, and the server's record is v18 — v7 re-seeded for Pied Piper (TAS-508, main's v6 + 1), v8 for the deleted account (TAS-529), v9 for TAS-503's invitations, v10 for TAS-509's tokens and connections, v11 for TAS-544's approvals of apps' connections, v12 for TAS-513's invoices and checkouts, v13 for TAS-515's subscription commands' receipts, v14 for TAS-514's bank receipts and refunds, v15 for TAS-516's payment facts, paid periods and disputes, v16 for TAS-556's announced terms and two-field approvals, v17 for TAS-559's sessions' assurance, v18 for TAS-564's invitations (lastSentAt, names on grants, the resend cooldown)", () => {
     for (const name of ["getAccountDeletionPrerequisites", "createAccountDeletionChallenge", "deleteAccount"] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v17");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v18");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
   });
 });
@@ -176,7 +176,7 @@ describe("the prerequisites (TAS-559 guard 3.8a: owners in any lifecycle but DEL
     expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, reason: "INVALID_STATE" });
   });
 
-  it("the channels: EMAIL by default; TELEGRAM with no mask under the hook (develop 55021b13); none at all", async () => {
+  it("the channels: EMAIL by default; TELEGRAM with no mask under the hook (develop 55021b13); none ready — not ready (13e240d2, TAS-564 B10)", async () => {
     const { local, open } = browser();
     const api = await signedIn(open(), "nina@example.com");
     expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([{ channel: "EMAIL", maskedDestination: "n***@example.com" }]);
@@ -185,8 +185,11 @@ describe("the prerequisites (TAS-559 guard 3.8a: owners in any lifecycle but DEL
       { channel: "EMAIL", maskedDestination: "n***@example.com" },
       { channel: "TELEGRAM", maskedDestination: null },
     ]);
+    // Only ready channels are listed; none listed is `policyReady: false`, never «allowed, no channel».
+    hooks(local, { accountDeletionChannels: ["TELEGRAM", "EMAIL"], accountDeletionChannelsNotReady: ["EMAIL"] });
+    expect((await api.getAccountDeletionPrerequisites()).channels).toEqual([{ channel: "TELEGRAM", maskedDestination: null }]);
     hooks(local, { accountDeletionChannels: [] });
-    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: true, channels: [] });
+    expect(await api.getAccountDeletionPrerequisites()).toMatchObject({ allowed: false, policyReady: false, channels: [], reason: "POLICY_NOT_CONFIGURED" });
   });
 });
 

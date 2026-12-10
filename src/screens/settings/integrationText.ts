@@ -89,41 +89,6 @@ export function disconnectEnds(scope: DisconnectScope, pressed: ConnectedApp, ro
   return scope.kind === "company" ? row.tenantId === pressed.tenantId : row.tenantId === null;
 }
 
-/**
- * Whether this page may offer Disconnect on `row` (§4.56 S11): a row that
- * names no company everywhere; a company's row only in that company's own
- * Settings — `tabCompanyId`, the tab's company, compared by id without case —
- * since the server ends it only from that company's session; on `/account`
- * none, whatever session the tab holds.
- */
-export function offersDisconnect(row: ConnectedApp, placement: "settings" | "account", tabCompanyId: string | null): boolean {
-  if (row.tenantId === null) return true;
-  return placement === "settings" && tabCompanyId !== null && row.tenantId.toLowerCase() === tabCompanyId.toLowerCase();
-}
-
-/**
- * The row's last line where this page cannot end it (§4.56 S11(b)): where to
- * go instead — `link` the words that link to the company's Connected apps,
- * between `before` and `after` — or, with no company to open, why not.
- */
-export interface DisconnectElsewhere {
-  before: string;
-  link: string | null;
-  after: string;
-}
-
-export function disconnectElsewhere(company: RowCompany, placement: "settings" | "account"): DisconnectElsewhere {
-  switch (company.kind) {
-    case "named":
-      return { before: "To disconnect it, ", link: `${placement === "account" ? "open" : "switch to"} ${company.name}`, after: "." };
-    case "unopenable":
-      return { before: "It can be disconnected only from inside its company, which you can’t open.", link: null, after: "" };
-    case "unloaded":
-    case "none":
-      return { before: "It can be disconnected only from inside its company.", link: null, after: "" };
-  }
-}
-
 /** «{App}’s connection that names no company» — or, plural, «connections that name». */
 const unboundRows = (app: string, plural: boolean) =>
   plural ? `${app}’s connections that name no company` : `${app}’s connection that names no company`;

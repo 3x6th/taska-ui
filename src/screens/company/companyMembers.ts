@@ -71,20 +71,14 @@ export function memberSubject(member: Membership, meId: string | null): MemberSu
 /** What a sorted row is called — the name, then the address, then the id. */
 const sortName = (member: Membership) => member.displayName ?? member.email ?? member.userId;
 
-const timeOf = (iso: string | null) => {
-  const at = iso === null ? Number.NaN : Date.parse(iso);
-  return Number.isNaN(at) ? 0 : at;
-};
-/** Newest first. */
-const byTime = (a: string | null, b: string | null) => timeOf(b) - timeOf(a);
-
 /**
- * §4.38's groups: pending invitations, newest first (`expiresAt` descending,
- * then the address); ACTIVE and SUSPENDED members — and a state this build
- * does not know, printed as it came — by name (`sensitivity: 'base'`, then
- * `userId`), the reader's own row not lifted; expired invitations, freshest
- * first. REMOVED, ACCEPTED, REVOKED and an invitation state this build does
- * not know are not drawn (N2). A deleted account's row (TAS-529,
+ * §4.38's groups: pending invitations and expired ones each in the server's
+ * order — newest issued first (`issuedAt`, then `id`, descending; develop
+ * `13e240d2`, TAS-564 B1), as the pages came, never sorted again here; ACTIVE
+ * and SUSPENDED members — and a state this build does not know, printed as it
+ * came — by name (`sensitivity: 'base'`, then `userId`), the reader's own row
+ * not lifted. REMOVED, ACCEPTED, REVOKED and an invitation state this build
+ * does not know are not drawn (N2). A deleted account's row (TAS-529,
  * art-director §5) comes after every other member, by `userId`: it has no
  * name to be sorted by, and its address is not one to use.
  */
@@ -98,12 +92,8 @@ export function groupRows(members: readonly Membership[], invitations: readonly 
         (a.deleted ? 0 : sortName(a).localeCompare(sortName(b), undefined, { sensitivity: "base" })) ||
         byUserId(a, b),
     );
-  const pending = (invitations ?? [])
-    .filter((invitation) => invitation.state === "PENDING")
-    .sort((a, b) => byTime(a.expiresAt, b.expiresAt) || (a.email ?? "").localeCompare(b.email ?? ""));
-  const expired = (invitations ?? [])
-    .filter((invitation) => invitation.state === "EXPIRED")
-    .sort((a, b) => byTime(a.expiresAt, b.expiresAt) || (a.email ?? "").localeCompare(b.email ?? ""));
+  const pending = (invitations ?? []).filter((invitation) => invitation.state === "PENDING");
+  const expired = (invitations ?? []).filter((invitation) => invitation.state === "EXPIRED");
   return { pending, members: listed, expired };
 }
 

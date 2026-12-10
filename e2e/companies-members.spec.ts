@@ -38,10 +38,15 @@ test("a member sees the directory without controls, invitations or seats", async
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
-test("an invitation holds a seat: a full Northwind refuses it, revoking Kai frees the seat, resend takes none", async ({ page }) => {
+test("an invitation holds a seat: a full Northwind refuses it, revoking Kai frees the seat; a resend inside the cooldown is held", async ({ page }) => {
   await inCompany(page, "Northwind", COMPANY.northwind);
   await openMembers(page, COMPANY.northwind);
   await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
+  // §4.57 R1: the seeded invitation was sent — «Last sent» between who invited and the expiry, each a <time>.
+  await expect(row(page, "kai@example.com").locator(".company-member-line")).toHaveText(
+    /^Invited by you · Last sent [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{2}:\d{2} · Expires [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{2}:\d{2} · 1 project$/,
+  );
+  await expect(row(page, "kai@example.com").locator(".company-member-line time")).toHaveCount(2);
   await expect(seatLine(page)).toContainText("To invite someone, remove a member or revoke an invitation.");
   // TAS-512: the plan's explanation is one link away (§4.38 → §4.40), its target at least 28 high.
   const seePlan = seatLine(page).getByRole("link", { name: "See Plan" });
@@ -81,9 +86,29 @@ test("an invitation holds a seat: a full Northwind refuses it, revoking Kai free
   await expect(row(page, "lin@example.com")).toContainText("1 project");
   await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
   await expect(said(page)).toContainText("lin@example.com is invited. The email is queued");
+  // Dispatched once the list is read again (§4.57 R1).
+  await expect(row(page, "lin@example.com")).toContainText("Last sent");
 
-  await page.getByRole("button", { name: "Resend the invitation to lin@example.com" }).click();
-  await expect(said(page)).toContainText("Another invitation email to lin@example.com is queued. The earlier link stops working");
+  // Inside the server's 60 s (§4.57 R3): no pre-emptive wait — the press meets the 429, then Resend is held.
+  const resend = page.getByRole("button", { name: "Resend the invitation to lin@example.com" });
+  await expect(resend).not.toHaveAttribute("aria-disabled");
+  await resend.click();
+  await expect(row(page, "lin@example.com").locator(".error-note")).toContainText(/^An email to lin@example\.com was queued moments ago\. Try again in /);
+  await expect(resend).toHaveAttribute("aria-disabled", "true");
+  await expect(resend).toHaveClass(/is-waiting/);
+  await expect(resend).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(page, "lin@example.com").locator(".error-note")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Revoke the invitation to lin@example.com" })).not.toHaveAttribute("aria-disabled");
+  await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
+});
+
+test("resend takes no seat: a seeded invitation, past its cooldown, is sent again", async ({ page }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await openMembers(page, COMPANY.northwind);
+  await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
+  await page.getByRole("button", { name: "Resend the invitation to kai@example.com" }).click();
+  await expect(said(page)).toContainText("Another invitation email to kai@example.com is queued. The earlier link stops working");
   await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
 });
 
