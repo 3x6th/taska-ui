@@ -1,12 +1,15 @@
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import type { AdminMfaChallenge } from "../api/adminMfa";
 import { apiErrorFacts } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
+import { AdminCodeStep, AdminCodeUnverified } from "../components/AdminCodeStep";
 import { AuthShell } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
 import { useMutation } from "../hooks/useMutation";
 import type { Theme } from "../hooks/useTheme";
 import { formatLockDeadline } from "../lib/accountLock";
+import { isMfaDestinationUnverified } from "../lib/adminCodeText";
 import { signInRefusal, signInRefusalText } from "./signInText";
 
 /**
@@ -22,6 +25,13 @@ import { signInRefusal, signInRefusalText } from "./signInText";
  * «Signing in» holds until the role is known (`readRole`, DESIGN.md §5.8 R2),
  * so the card is replaced by what follows it — the console, the refusal or
  * «couldn't check» — with no empty frame between.
+ *
+ * On a web session (TAS-510, §5.8 R8) a GLOBAL_ADMIN's password is answered
+ * with a challenge: «Signing in» holds until it, and the card's contents become
+ * the emailed code's step (§4.58), whose «Verifying» holds until the role is
+ * known, as «Signing in» does here. The step lives in this card's memory only
+ * — gone with Start over, a sign-out or a reload. On today's classic session
+ * `signIn` is `login` itself, and the card is the one it was.
  */
 export function AdminSignIn({
   api,
@@ -38,16 +48,25 @@ export function AdminSignIn({
   /**
    * Reads the account once the session is open, and settles either way: a
    * failed read is the gate's to draw (R3 (c)), not a refusal of the sign-in.
+   * `false` when the session could not be kept — a 403 `MFA_REQUIRED` (R8):
+   * the app has dropped it and draws this card afresh, so nothing follows.
    */
-  readRole: () => Promise<void>;
+  readRole: () => Promise<boolean>;
   theme: Theme;
   toggleTheme: () => void;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  /** The emailed code's step (§4.58), or its block for an address that is not confirmed. */
+  const [step, setStep] = useState<
+    { kind: "code"; challenge: AdminMfaChallenge; arrivedAt: number } | { kind: "unverified"; requestId: string | null } | null
+  >(null);
+  /** Back from the step: focus in Password (§4.58), once the field is drawn again. */
+  const [backToPassword, setBackToPassword] = useState<object | null>(null);
   const passwordId = useId();
   const noticeRef = useRef<HTMLParagraphElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
 
   // The expiry announces itself the way the product's does: focus on the
   // sentence, which is why it alone is focusable.
@@ -55,13 +74,63 @@ export function AdminSignIn({
     if (expired) noticeRef.current?.focus();
   }, [expired]);
 
+  useEffect(() => {
+    if (backToPassword !== null) passwordRef.current?.focus();
+  }, [backToPassword]);
+
   const submit = useMutation({
-    mutationFn: async () => {
-      await api.login({ email, password });
-      await readRole();
+    mutationFn: async (): Promise<{ challenge: AdminMfaChallenge } | { proceed: boolean }> => {
+      const signedIn = await api.signIn({ email, password });
+      if (signedIn.status === "ADMIN_MFA_REQUIRED") return { challenge: signedIn.challenge };
+      return { proceed: await readRole() };
     },
-    onSuccess: () => onSignedIn(),
+    onSuccess: (outcome) => {
+      if ("challenge" in outcome) {
+        // The step (§4.58): the password goes now — Start over asks for it again.
+        setPassword("");
+        setShowPassword(false);
+        setStep({ kind: "code", challenge: outcome.challenge, arrivedAt: Date.now() });
+        return;
+      }
+      if (outcome.proceed) onSignedIn();
+    },
+    onError: (error) => {
+      // 403 `MFA_DESTINATION_UNVERIFIED` on the password: the block, not a sentence (§4.58).
+      if (isMfaDestinationUnverified(error)) setStep({ kind: "unverified", requestId: apiErrorFacts(error).requestId });
+    },
   });
+
+  /** Start over, Back to sign in (§4.58): the password again, the address kept, focus in Password. */
+  const startOver = () => {
+    setStep(null);
+    setPassword("");
+    submit.reset();
+    setBackToPassword({});
+  };
+
+  if (step !== null) {
+    return (
+      <AuthShell theme={theme} toggleTheme={toggleTheme}>
+        {/* The same card, its contents changed with no second entrance (§4.58). */}
+        {step.kind === "code" ? (
+          <AdminCodeStep
+            arrivedAt={step.arrivedAt}
+            challenge={step.challenge}
+            key={step.challenge.challengeId}
+            onStartOver={startOver}
+            onVerified={async () => {
+              // «Verifying» holds until the role is known (R8), as «Signing in» does.
+              if (await readRole()) onSignedIn();
+            }}
+            resend={(challengeId) => api.resendAdminMfa(challengeId)}
+            verify={(challengeId, code) => api.verifyAdminMfa(challengeId, code)}
+          />
+        ) : (
+          <AdminCodeUnverified onBack={startOver} requestId={step.requestId} />
+        )}
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell theme={theme} toggleTheme={toggleTheme}>
@@ -101,6 +170,7 @@ export function AdminSignIn({
               autoComplete="current-password"
               id={passwordId}
               onChange={(event) => setPassword(event.target.value)}
+              ref={passwordRef}
               placeholder="••••••••••"
               type={showPassword ? "text" : "password"}
               value={password}
@@ -121,7 +191,9 @@ export function AdminSignIn({
         <button aria-disabled={submit.isPending || undefined} className="primary-button auth-submit" type="submit">
           {submit.isPending ? "Signing in" : "Sign in"}
         </button>
-        {submit.isError ? <SignInFailure error={submit.error} key={submit.submittedAt} /> : null}
+        {submit.isError && !isMfaDestinationUnverified(submit.error) ? (
+          <SignInFailure error={submit.error} key={submit.submittedAt} />
+        ) : null}
       </form>
     </AuthShell>
   );

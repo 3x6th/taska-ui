@@ -13816,15 +13816,6 @@ button.attachment-open:hover:not(:disabled) {
   color: var(--fg-2);
 }
 
-/* §4.33 «Вход администратора»: a note in the refusal slot, not a refusal. */
-.auth-admin-note {
-  margin: 0;
-  color: var(--fg-2);
-  font-size: 12.5px;
-  font-weight: 400;
-  line-height: 1.5;
-}
-
 /* The shared bar after the logo (§4.13): a 1×18 divider and the switcher, at
    768 and wider. Below, the bar is as it was — no slack at 390 — and «Switch
    company» and «Manage company» in the profile menu are the way there. */
@@ -14448,9 +14439,19 @@ a.settings-account-trigger {
   color: var(--fg-2);
 }
 
-/* The countdown inside Code's hint is the hint's 400, not `.field span`'s 550 (§4.55 R1). */
-.settings-account-form .auth-countdown {
+/* The countdown inside Code's hint is the hint's 400, not `.field span`'s 550
+   (§4.55 R1) — and in a platform administrator's sign-in code step (§4.58). */
+.settings-account-form .auth-countdown,
+.auth-code-step .auth-countdown {
   font-weight: 400;
+}
+
+/* The request id under «This account can't get a sign-in code» (§4.58, §5.6):
+   the id line's meta, on its own row of the card's stack. */
+.auth-code-request {
+  margin: -5px 0 0;
+  color: var(--fg-2);
+  font-size: 11px;
 }
 
 /* An account with no password (§4.55 R5): the first paragraph of step 1,

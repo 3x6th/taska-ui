@@ -5,6 +5,9 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type Keyboard
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { ACCOUNT_LOCKED_REASON, apiErrorFacts, isAccountLocked, isDisplayNameInvalid, isSignupDisabled } from "../api/errors";
+import type { AdminMfaChallenge } from "../api/adminMfa";
+import { AdminCodeStep, AdminCodeUnverified } from "../components/AdminCodeStep";
+import { adminFirstStepRefusal, adminFirstStepText } from "../lib/adminCodeText";
 import type { InvitationPreview } from "../domain/types";
 import type { LoginRedirectState } from "../components/RequireSession";
 import { DEFAULT_SIGNED_IN_ROUTE } from "../components/RequireSession";
@@ -52,6 +55,9 @@ import type { ScreenProps } from "./App";
  * Never more than two at once.
  */
 type AuthMode = "signin" | "invite" | "signup";
+
+/** Where a session goes next (§4.33, §4.44, §4.51) — from the password, or from a platform administrator's code (§4.58). */
+type SignedInOutcome = "signedIn" | "join" | { route: string } | { picker: string | null };
 
 interface LoginScreenProps extends ScreenProps {
   /** Which route the card is on: `/login` starts on Sign in, `/invite` on Accept invite. */
@@ -208,6 +214,13 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
    * above the tabs, until the next send, provider press or tab change.
    */
   const [signupClosed, setSignupClosed] = useState<{ requestId: string | null } | null>(null);
+  /**
+   * A platform administrator's emailed code (TAS-510, DESIGN.md §4.58): the
+   * challenge the password was answered with, held only here — gone with
+   * Start over, a reload or the sign-in it leads to. The card shows the step
+   * in place of its tabs.
+   */
+  const [adminStep, setAdminStep] = useState<{ challenge: AdminMfaChallenge; arrivedAt: number } | null>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const refusalRef = useRef<HTMLDivElement>(null);
   const signupClosedRef = useRef<HTMLDivElement>(null);
@@ -503,44 +516,79 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
     document.getElementById(tabId(next))?.focus();
   };
 
+  /**
+   * Where a session takes the reader — after the password, or after a
+   * platform administrator's code (§4.58: «the same continuation»), while the
+   * button that opened it still says «Signing in» or «Verifying».
+   */
+  const continueSignedIn = async (): Promise<SignedInOutcome> => {
+    if (!companies) {
+      queryClient.setQueryData(["me"], await taskaApi.getCurrentUser());
+      return "signedIn";
+    }
+    // Back to the invitation (TAS-503, §4.44): no company list, no
+    // `taska.lastCompany` — the account read for its session line, and a
+    // failed read is that screen's to word («signed in on this browser»).
+    if (fromJoin) {
+      const me = await taskaApi.getCurrentUser().catch(() => null);
+      if (me !== null) queryClient.setQueryData(["me"], me);
+      return "join";
+    }
+    // The account and the list side by side — two rounds after the
+    // password, not three (api-contract-guard N3) — while the button still
+    // says «Signing in»; a failed list is the picker's to say (§4.33).
+    const [me, tenants] = await Promise.all([
+      taskaApi.getCurrentUser(),
+      queryClient.fetchQuery(tenantsQueryOptions(taskaApi)).catch(() => null),
+    ]);
+    queryClient.setQueryData(["me"], me);
+    // `/connect` first, whatever the list did (§4.33 «Когда», TAS-544): a
+    // failed read is the step's own to say.
+    if (from === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
+    if (tenants === null) return { picker: from ?? null };
+    const choice = chooseCompanyRoute({
+      remembered: from ?? null,
+      hint: taskaApi.lastCompanyHint(),
+      tenants: tenants as Tenant[],
+      refusedThisVisit: refusedThisVisit(),
+    });
+    return "route" in choice ? { route: choice.route } : { picker: choice.from };
+  };
+
+  /** What follows a session, from the password or from the code. */
+  const goOn = async (outcome: SignedInOutcome) => {
+    if (outcome === "join") {
+      // `replace`: Back does not land on the sign-in form of a session that exists. Focus on the heading (§4.44).
+      navigate(JOIN_COMPANY_ROUTE, { replace: true, state: { afterSignIn: true } satisfies JoinRouteState });
+      return;
+    }
+    if (typeof outcome === "object") {
+      // A company that has never opened continues in this card (TAS-501, §3);
+      // so does the step choosing an app's company, told it follows a sign-in (§4.51).
+      if ("route" in outcome) {
+        companies?.go(outcome.route, {
+          replace: true,
+          state: outcome.route === CONNECT_ROUTE ? ({ continuedShell: true, afterSignIn: true } satisfies ConnectRouteState) : { continuedShell: true },
+        });
+      }
+      else navigate(COMPANIES_ROUTE, { replace: true, state: { from: outcome.picker, afterSignIn: true } });
+      return;
+    }
+    await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    // Back to whatever the guard interrupted, and `replace` so Back does not
+    // land on the login form of a session that already exists.
+    navigate(from ?? DEFAULT_SIGNED_IN_ROUTE, { replace: true });
+  };
+
   const submit = useMutation({
-    mutationFn: async (): Promise<"signedIn" | "activated" | "adminCode" | "join" | { route: string } | { picker: string | null }> => {
+    mutationFn: async (): Promise<SignedInOutcome | "activated" | { adminCode: AdminMfaChallenge }> => {
       if (active === "signin") {
         // Today's build: `login` itself, as before. The companies build: the
-        // account session, and a GLOBAL_ADMIN's emailed-code dead end (§4.33).
+        // account session — or, for a GLOBAL_ADMIN, the challenge its emailed
+        // code answers (§4.58), with no session and nothing stored.
         const signedIn = await taskaApi.signIn({ email, password });
-        if (signedIn.status === "ADMIN_MFA_REQUIRED") return "adminCode";
-        if (!companies) {
-          queryClient.setQueryData(["me"], await taskaApi.getCurrentUser());
-          return "signedIn";
-        }
-        // Back to the invitation (TAS-503, §4.44): no company list, no
-        // `taska.lastCompany` — the account read for its session line, and a
-        // failed read is that screen's to word («signed in on this browser»).
-        if (fromJoin) {
-          const me = await taskaApi.getCurrentUser().catch(() => null);
-          if (me !== null) queryClient.setQueryData(["me"], me);
-          return "join";
-        }
-        // The account and the list side by side — two rounds after the
-        // password, not three (api-contract-guard N3) — while the button still
-        // says «Signing in»; a failed list is the picker's to say (§4.33).
-        const [me, tenants] = await Promise.all([
-          taskaApi.getCurrentUser(),
-          queryClient.fetchQuery(tenantsQueryOptions(taskaApi)).catch(() => null),
-        ]);
-        queryClient.setQueryData(["me"], me);
-        // `/connect` first, whatever the list did (§4.33 «Когда», TAS-544): a
-        // failed read is the step's own to say.
-        if (from === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
-        if (tenants === null) return { picker: from ?? null };
-        const choice = chooseCompanyRoute({
-          remembered: from ?? null,
-          hint: taskaApi.lastCompanyHint(),
-          tenants: tenants as Tenant[],
-          refusedThisVisit: refusedThisVisit(),
-        });
-        return "route" in choice ? { route: choice.route } : { picker: choice.from };
+        if (signedIn.status === "ADMIN_MFA_REQUIRED") return { adminCode: signedIn.challenge };
+        return continueSignedIn();
       }
       // Out of somebody else's session first, and before the request rather
       // than after it: a 401 from the activation must not read as that
@@ -581,30 +629,36 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         navigate("/login", { replace: true, state: { activated: true } satisfies LoginRedirectState });
         return;
       }
-      if (outcome === "adminCode") return;
-      if (outcome === "join") {
-        // `replace`: Back does not land on the sign-in form of a session that exists. Focus on the heading (§4.44).
-        navigate(JOIN_COMPANY_ROUTE, { replace: true, state: { afterSignIn: true } satisfies JoinRouteState });
+      if (typeof outcome === "object" && "adminCode" in outcome) {
+        // The step (§4.58): the password goes now — Start over asks for it again.
+        setPassword("");
+        setShowPassword(false);
+        setAdminStep({ challenge: outcome.adminCode, arrivedAt: Date.now() });
         return;
       }
-      if (typeof outcome === "object") {
-        // A company that has never opened continues in this card (TAS-501, §3);
-        // so does the step choosing an app's company, told it follows a sign-in (§4.51).
-        if ("route" in outcome) {
-          companies?.go(outcome.route, {
-            replace: true,
-            state: outcome.route === CONNECT_ROUTE ? ({ continuedShell: true, afterSignIn: true } satisfies ConnectRouteState) : { continuedShell: true },
-          });
-        }
-        else navigate(COMPANIES_ROUTE, { replace: true, state: { from: outcome.picker, afterSignIn: true } });
-        return;
-      }
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
-      // Back to whatever the guard interrupted, and `replace` so Back does not
-      // land on the login form of a session that already exists.
-      navigate(from ?? DEFAULT_SIGNED_IN_ROUTE, { replace: true });
+      await goOn(outcome);
     },
   });
+
+  /**
+   * After Verify (§4.58): the same continuation as after the password, while
+   * «Verifying» holds. The session exists by now, so a read that fails on the
+   * way is the next screen's to say, not this card's: the company list, or
+   * `/connect`, which reads its own.
+   */
+  const afterAdminCode = async () => {
+    const outcome = await continueSignedIn().catch((): SignedInOutcome => (from === CONNECT_ROUTE ? { route: CONNECT_ROUTE } : { picker: from ?? null }));
+    await goOn(outcome);
+  };
+
+  /** Start over, Back to sign in (§4.58): the password again, the address kept, focus in Password. */
+  const backToPassword = () => {
+    setAdminStep(null);
+    submit.reset();
+    setMode("signin");
+    setPassword("");
+    setFocusRequest({ target: "password" });
+  };
 
   const passwordRefused = active === "invite" && submit.isError && isPasswordRefusal(submit.error);
   const nameRefused = active === "invite" && submit.isError && isDisplayNameInvalid(submit.error);
@@ -641,6 +695,33 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
 
   const tabLabel = (tab: AuthMode) =>
     tab === "signin" ? "Sign in" : tab === "signup" || signupLink ? "Create account" : "Accept invite";
+
+  // 403 `MFA_DESTINATION_UNVERIFIED` on the password (§4.58): the card's
+  // contents change to the block, as they do when Verify or Send a new code
+  // meets it; Back to sign in resets the send.
+  const firstStepUnverified = active === "signin" && submit.isError && adminFirstStepRefusal(submit.error) === "unverified";
+
+  if (adminStep !== null || firstStepUnverified) {
+    return (
+      <AuthShell entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
+        {/* §4.58: the same card, its contents changed with no second
+            entrance; no tabs, providers or «Forgot your password?». */}
+        {adminStep !== null ? (
+          <AdminCodeStep
+            arrivedAt={adminStep.arrivedAt}
+            challenge={adminStep.challenge}
+            key={adminStep.challenge.challengeId}
+            onStartOver={backToPassword}
+            onVerified={afterAdminCode}
+            resend={(challengeId) => taskaApi.resendAdminMfa(challengeId)}
+            verify={(challengeId, code) => taskaApi.verifyAdminMfa(challengeId, code)}
+          />
+        ) : (
+          <AdminCodeUnverified onBack={backToPassword} requestId={apiErrorFacts(submit.error).requestId} />
+        )}
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
@@ -768,14 +849,6 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
                   {submit.isPending ? "Signing in" : "Sign in"}
                 </button>
                 {submit.isError ? <LoginFailure error={submit.error} key={submit.submittedAt} /> : null}
-                {submit.isSuccess && submit.data === "adminCode" ? (
-                  // Not a refusal (§4.33 «Вход администратора»): the account is
-                  // right and the code it needs has no screen in this build.
-                  // Nothing is stored; the fields stay as they are.
-                  <p className="auth-admin-note" key={submit.submittedAt} role="status">
-                    Administrator accounts sign in with a code sent by email. This version of Taska can’t ask for it yet.
-                  </p>
-                ) : null}
                 {companies ? (
                   // The companies build (TAS-527, art-director B2): the way to a
                   // reset link, in the hint's own slot — a router link, so the
@@ -1176,6 +1249,10 @@ function LoginFailure({ error }: { error: unknown }) {
   // the reader retrying is what re-renders this, and that is the moment it
   // matters.
   const lockedUntil = isAccountLocked(error) ? lockedUntilOf(error) : null;
+  // A web sign-in's own answers (TAS-510, §4.58 «Первый шаг»): a code that
+  // cannot be sent yet, and a role that changed between the password and the
+  // answer. The lock, at any code, is read first.
+  const firstStep = adminFirstStepRefusal(error);
 
   // The request id is owed on both branches and was missing from this screen
   // until TAS-237: a refusal here is as likely to need looking up in the
@@ -1191,6 +1268,8 @@ function LoginFailure({ error }: { error: unknown }) {
           <LockDeadline until={lockedUntil} />
           <span>Try again later.</span>
         </span>
+      ) : firstStep !== null && firstStep !== "unverified" ? (
+        adminFirstStepText(firstStep)
       ) : (
         (message ?? "Sign-in failed.")
       )}

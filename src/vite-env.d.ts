@@ -41,6 +41,14 @@ interface ImportMetaEnv {
    */
   readonly VITE_TASKA_TENANTS?: string;
   /**
+   * Taska Admin's build only (TAS-510, DESIGN.md §5.8 R8): `true` when the
+   * product's companies flag is on, so the console signs in with a web session
+   * and a GLOBAL_ADMIN's emailed code. A `define` of `vite.admin.config.ts`,
+   * derived from `VITE_TASKA_TENANTS` — never an env variable of its own — and
+   * read only by `createAdminApi`; absent anywhere else, which is classic.
+   */
+  readonly TASKA_ADMIN_WEB_SESSION?: boolean;
+  /**
    * The authorization server's origin (oauth-server), for the companies
    * build's «Choose a company» step for an app (TAS-544, DESIGN.md §4.51):
    * where Continue and Cancel send the reader back to. Build-time and public.

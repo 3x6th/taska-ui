@@ -386,12 +386,12 @@ describe("accounts without a company, and the administrator (§6)", () => {
     await expect(api.listTenants()).resolves.toEqual({ items: [], nextCursor: null });
   });
 
-  it("Mark, the GLOBAL_ADMIN, gets the emailed-code dead end and no session", async () => {
+  it("Mark, the GLOBAL_ADMIN, gets the emailed code's challenge and no session (TAS-510)", async () => {
     const { open, local } = browser();
     const { api } = open();
-    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toEqual({
+    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toMatchObject({
       status: "ADMIN_MFA_REQUIRED",
-      requestId: null,
+      challenge: { purpose: "ADMIN_LOGIN", delivery: "EMAIL" },
     });
     expect(api.hasSession()).toBe(false);
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();

@@ -10,7 +10,8 @@ import { LoginScreen } from "./LoginScreen";
 /*
  * The sign-in card in the companies build (TAS-500): after the password, the
  * account and the company list are read side by side (api-contract-guard N3),
- * then the reader goes where §4.33 «Когда» says; a GLOBAL_ADMIN meets the note.
+ * then the reader goes where §4.33 «Когда» says; a GLOBAL_ADMIN meets the
+ * emailed code's step (TAS-510, §4.58) and goes on the same way after it.
  */
 
 const { fakeApi, state } = vi.hoisted(() => {
@@ -20,6 +21,9 @@ const { fakeApi, state } = vi.hoisted(() => {
     admin: false,
     listFails: false,
     hint: null as string | null,
+    signInError: null as unknown,
+    verifyError: null as unknown,
+    codes: [] as string[],
   };
   const held = <T,>(name: string, value: T) => {
     state.calls.push(name);
@@ -32,7 +36,26 @@ const { fakeApi, state } = vi.hoisted(() => {
     oauthStartUrl: () => "https://api.example/start",
     signIn: async () => {
       state.calls.push("signIn");
-      return state.admin ? { status: "ADMIN_MFA_REQUIRED" as const, requestId: null } : { status: "SIGNED_IN" as const, userId: "anna" };
+      if (state.signInError !== null) throw state.signInError;
+      return state.admin
+        ? {
+            status: "ADMIN_MFA_REQUIRED" as const,
+            challenge: {
+              challengeId: "c-1",
+              purpose: "ADMIN_LOGIN",
+              delivery: "EMAIL",
+              expiresAt: "2026-12-10T10:10:00Z",
+              maskedDestination: "m•••@example.com",
+              retryAfterSeconds: 60,
+            },
+          }
+        : { status: "SIGNED_IN" as const, userId: "anna" };
+    },
+    verifyAdminMfa: async (_challengeId: string, code: string) => {
+      state.calls.push("verifyAdminMfa");
+      state.codes.push(code);
+      if (state.verifyError !== null) throw state.verifyError;
+      return { status: "SIGNED_IN" as const, userId: "mark" };
     },
     getCurrentUser: () => held("getCurrentUser", { id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" }),
     listTenants: () =>
@@ -56,7 +79,13 @@ beforeEach(() => {
   state.admin = false;
   state.listFails = false;
   state.hint = null;
+  state.signInError = null;
+  state.verifyError = null;
+  state.codes = [];
 });
+
+const refusal = (status: number, code: string, details: Record<string, string> | null = null) =>
+  Object.assign(new Error(code.toLowerCase()), { status, code, requestId: `rid-${code}`, details });
 
 async function submit() {
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "anna@example.com" } });
@@ -81,18 +110,96 @@ describe("signing in to the companies build", () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith("/c/n/projects", { replace: true, state: { continuedShell: true } }));
   });
 
-  it("a GLOBAL_ADMIN gets the emailed-code note in the refusal slot, and nothing more is read", async () => {
+  it("a GLOBAL_ADMIN gets the code's step on the same card, reads nothing more, and after Verify goes on the same way (TAS-510)", async () => {
     state.admin = true;
     const { wrapper, go } = companiesHarness({ path: "/login" });
     render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
     await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
     await submit();
-    expect(
-      await screen.findByText("Administrator accounts sign in with a code sent by email. This version of Taska can’t ask for it yet."),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Enter your sign-in code" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Code")).toHaveFocus();
+    // The server's mask, never the typed address; no tabs, no reset link.
+    expect(screen.getByText(/^We sent an 8-digit code to m•••@example\.com\. It works until /)).toBeInTheDocument();
+    expect(screen.queryByText(/anna@example\.com/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Forgot your password?" })).not.toBeInTheDocument();
     expect(state.calls).toEqual(["signIn"]);
     expect(go).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "1234 5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(state.calls).toEqual(["signIn", "verifyAdminMfa", "getCurrentUser", "listTenants"]));
+    expect(state.codes).toEqual(["12345678"]);
+    // «Verifying» holds until the continuation has gone.
+    expect(screen.getByRole("button", { name: "Verifying" })).toBeInTheDocument();
+    for (const release of state.release) release();
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/c/n/projects", { replace: true, state: { continuedShell: true } }));
+  });
+
+  it("Start over goes back to the password: the address kept, the password gone, focus in Password", async () => {
+    state.admin = true;
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
+    expect(screen.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Email")).toHaveValue("anna@example.com");
+    expect(screen.getByLabelText("Password", { selector: "input" })).toHaveValue("");
+    await waitFor(() => expect(screen.getByLabelText("Password", { selector: "input" })).toHaveFocus());
+  });
+
+  it("a wrong code is the one 401's sentence, with the code kept and focus back in Code", async () => {
+    state.admin = true;
+    state.verifyError = refusal(401, "INVALID_MFA_CHALLENGE");
+    const { wrapper, go } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^That code didn’t work\./);
+    expect(screen.getByLabelText("Code")).toHaveValue("12345678");
+    expect(screen.getByLabelText("Code")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("Code")).toHaveFocus();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [refusal(429, "MFA_RETRY_LATER"), "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again."],
+    [refusal(401, "INVALID_MFA_CHALLENGE"), "Sign-in didn’t finish. Sign in again."],
+    [refusal(403, "MFA_REQUIRED"), "Sign-in didn’t finish. Sign in again."],
+  ])("words a web sign-in's own refusal of the password (%s)", async (error, sentence) => {
+    state.signInError = error;
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+    expect(screen.getByText(/rid-/)).toBeInTheDocument();
+  });
+
+  it("draws the lock at any 403 with details.lockedUntil — the Problem's SCOPE_DENIED", async () => {
+    state.signInError = refusal(403, "SCOPE_DENIED", { lockedUntil: new Date(Date.now() + 10 * 60_000).toISOString() });
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Account is locked until .+Try again later\.$/);
+  });
+
+  it("an unconfirmed administrator's address replaces the card with its block, and Back to sign in returns to the password", async () => {
+    state.signInError = refusal(403, "MFA_DESTINATION_UNVERIFIED");
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    const heading = await screen.findByRole("heading", { name: "This account can’t get a sign-in code" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
+    expect(screen.getByLabelText("Email")).toHaveValue("anna@example.com");
+    await waitFor(() => expect(screen.getByLabelText("Password", { selector: "input" })).toHaveFocus());
   });
 
   it("a remembered /connect wins over the hint and the one company, and goes on telling the step it follows a sign-in (TAS-544)", async () => {

@@ -1,13 +1,19 @@
 import { apiErrorFacts, isAccountLocked } from "../api/errors";
 import { lockedUntilOf } from "../lib/accountLock";
+import { adminFirstStepRefusal, adminFirstStepText } from "../lib/adminCodeText";
 import { retryAfterSeconds } from "../lib/retryAfter";
 
 /**
  * Why Taska Admin's sign-in was refused, in the order the answers are read:
  *
- * - `locked` — `PERMISSION_DENIED` on `POST /auth/login` with a deadline the
- *   lock reader can find (`lib/accountLock`), drawn as the product's sign-in
- *   draws it: the deadline, then «Try again later.»;
+ * - `locked` — `PERMISSION_DENIED` on `POST /auth/login`, or any 403 with
+ *   `details.lockedUntil` on `POST /auth/web-sessions` (TAS-510), with a
+ *   deadline the lock reader can find (`lib/accountLock`), drawn as the
+ *   product's sign-in draws it: the deadline, then «Try again later.»;
+ * - `code` — a web session's own answers to the password (TAS-510, DESIGN.md
+ *   §4.58): 429 `MFA_RETRY_LATER`, and 401 `INVALID_MFA_CHALLENGE` or 403
+ *   `MFA_REQUIRED` for a role that changed under it. (403
+ *   `MFA_DESTINATION_UNVERIFIED` is a block of its own, not a sentence.)
  * - `tooMany` — a 429, with the wait `details.retryAfterSeconds` states
  *   (`lib/retryAfter`), or none;
  * - `unreachable` — no answer at all: a thrown `TypeError` from `fetch` carries
@@ -17,6 +23,7 @@ import { retryAfterSeconds } from "../lib/retryAfter";
  */
 export type SignInRefusal =
   | { kind: "locked"; until: Date }
+  | { kind: "code"; text: string }
   | { kind: "tooMany"; seconds: number | null }
   | { kind: "unreachable" }
   | { kind: "refused"; message: string };
@@ -25,6 +32,8 @@ export function signInRefusal(error: unknown): SignInRefusal {
   const { status, code, message } = apiErrorFacts(error);
   const until = isAccountLocked(error) ? lockedUntilOf(error) : null;
   if (until !== null) return { kind: "locked", until };
+  const firstStep = adminFirstStepRefusal(error);
+  if (firstStep === "retryLater" || firstStep === "again") return { kind: "code", text: adminFirstStepText(firstStep) };
   if (status === 429 || code === "RESOURCE_EXHAUSTED") return { kind: "tooMany", seconds: retryAfterSeconds(error) };
   if (status === null && code === null) return { kind: "unreachable" };
   return { kind: "refused", message: message ?? "Sign-in failed." };
@@ -38,6 +47,7 @@ export function signInRefusal(error: unknown): SignInRefusal {
 export function signInRefusalText(refusal: Exclude<SignInRefusal, { kind: "locked" }>): string {
   if (refusal.kind === "unreachable") return "Couldn’t reach Taska. Check your connection and try again.";
   if (refusal.kind === "refused") return refusal.message;
+  if (refusal.kind === "code") return refusal.text;
   const { seconds } = refusal;
   const wait =
     seconds === null

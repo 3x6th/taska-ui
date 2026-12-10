@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { ADMIN, openConsole, signInToAdmin } from "./adminApp";
+import { ADMIN, enterAdminCode, openConsole, signInToAdmin } from "./adminApp";
 
 // Taska Admin as an app of its own (TAS-526): its own address, sign-in,
 // session and gate. On its own dev server (e2e/adminApp.ts), which runs with
-// the companies flag on. The console is classic by construction and reads
-// neither that flag nor the router mode; the build's pin is a guard for a
-// shared module that may come to, and a server with the flag on is where it
-// would show — Mark signing in with a password and landing in the console.
+// the companies flag on — so, since TAS-510, on a web session (DESIGN.md §5.8
+// R8): Mark signs in with a password and the code emailed to him. The flag
+// reaches the console only as that: the build's pin keeps it off for every
+// shared module, and a server with it on is where one that started reading it
+// would show.
 
 test("asks for an email and a password, and draws nothing of the console", async ({ page }) => {
   await page.goto(ADMIN);
@@ -25,6 +26,14 @@ test("lets the platform administrator in, from the keyboard, at the first sectio
   await page.getByLabel("Email").fill("mark@example.com");
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
   await page.getByLabel("Password", { exact: true }).press("Enter");
+  // The emailed code's step takes focus in Code; Enter there is Verify (§4.58).
+  await expect(page.getByLabel("Code")).toBeFocused();
+  const code = await page.evaluate(() => {
+    const box = JSON.parse(window.localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ kind?: string; code?: string }>;
+    return box.filter((entry) => entry.kind === "ADMIN_LOGIN_CODE").at(-1)?.code ?? "";
+  });
+  await page.keyboard.type(code);
+  await page.keyboard.press("Enter");
 
   await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
   await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
@@ -85,26 +94,43 @@ test("keeps the session across a reload, and signs out to the form", async ({ pa
 });
 
 test("keeps its session under its own keys, apart from the product's on the same origin", async ({ page }) => {
-  // A product session on this origin, as a product tab would leave it. Read by
-  // the console, it would open a session (or be dropped as naming nobody);
-  // unread, the form stays and the value is left as it was.
+  // The product's sessions on this origin, as a product tab would leave them —
+  // its account record, its tab's company and its classic mock session. Read
+  // by the console, they would open a session (or be dropped as naming
+  // nobody); unread, the form stays and the values are left as they were.
+  const product = {
+    "taska.webSession": "product-account",
+    "taska.lastCompany": "product-company",
+    "taska.mockSession": "product-session",
+  };
   await page.goto(ADMIN);
-  await page.evaluate(() => window.localStorage.setItem("taska.mockSession", "product-session"));
+  await page.evaluate((items) => {
+    for (const [key, value] of Object.entries(items)) window.localStorage.setItem(key, value);
+  }, product);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
 
   await page.getByLabel("Email").fill("mark@example.com");
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
   await page.locator("form button[type=submit]").click();
+  await enterAdminCode(page);
   await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
 
-  const keys = await page.evaluate(() => Object.keys(window.localStorage).filter((key) => key !== "taska.theme").sort());
-  expect(keys).toEqual(["taska.admin.mockSession", "taska.mockSession"]);
-  // Signing out of the console leaves the product's session where it was.
+  // The console's own record (§5.8 R8), beside the mock server's own state and
+  // inbox — and the product's three, untouched.
+  const keys = await page.evaluate(() =>
+    Object.keys(window.localStorage)
+      .filter((key) => key !== "taska.theme" && !key.startsWith("taska.mockServer.") && !key.startsWith("taska.mockAccounts."))
+      .sort(),
+  );
+  expect(keys).toEqual(["taska.admin.webSession", "taska.lastCompany", "taska.mockMailbox.v1", "taska.mockSession", "taska.webSession"]);
+  // Signing out of the console leaves the product's sessions where they were.
   await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
-  expect(await page.evaluate(() => window.localStorage.getItem("taska.mockSession"))).toBe("product-session");
-  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.mockSession"))).toBeNull();
+  for (const [key, value] of Object.entries(product)) {
+    expect(await page.evaluate((name) => window.localStorage.getItem(name), key)).toBe(value);
+  }
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 });
 
 test("answers an address that is no section with its own not-found", async ({ page }) => {

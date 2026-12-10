@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminUrl } from "./adminApp";
+import { adminUrl, enterAdminCode, enterAdminPassword } from "./adminApp";
 import { B2B, COMPANY } from "./companiesFixtures";
 
 // The console's old address in the product (TAS-526, its second PR): the
@@ -16,7 +16,8 @@ import { B2B, COMPANY } from "./companiesFixtures";
 // on the product's own origin, at `/admin/`.
 //
 // Mock-backed like every spec here: any seeded email signs in with any
-// password, and Mark is the seed's only GLOBAL_ADMIN.
+// password, and Mark is the seed's only GLOBAL_ADMIN — on Taska Admin, with the
+// code emailed to him as well (TAS-510, its server runs with the companies flag).
 
 const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
 const HASH_ROOT = `http://localhost:${PORT + 1}/`;
@@ -24,9 +25,8 @@ const HASH_ROOT = `http://localhost:${PORT + 1}/`;
 /** Signs in on Taska Admin's own form, which is drawn in place of the address and leaves it as it is. */
 async function signInToTaskaAdmin(page: Page) {
   await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
-  await page.getByLabel("Email").fill("mark@example.com");
-  await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
-  await page.locator("form button[type=submit]").click();
+  await enterAdminPassword(page);
+  await enterAdminCode(page);
 }
 
 test("an old hash address opens the same table in Taska Admin, its filter kept", async ({ page }) => {

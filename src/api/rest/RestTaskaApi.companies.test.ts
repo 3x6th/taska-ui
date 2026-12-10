@@ -298,13 +298,12 @@ describe("the companies build calls exactly the blueprint's routes (§1, §2, B8
     expect(api.hasSession()).toBe(false);
   });
 
-  it("a GLOBAL_ADMIN's 403 MFA_REQUIRED (backend PR #288) is the dead end, with the Problem's request id", async () => {
+  it("a 403 MFA_REQUIRED on the password — a role raised under it — rejects as it came, never the code step (TAS-510)", async () => {
     blueprintGateway((request) => (request.url.endsWith("/auth/web-sessions") ? problem(403, "MFA_REQUIRED") : undefined));
     const { api, local } = companiesApi();
-    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toEqual({
-      status: "ADMIN_MFA_REQUIRED",
-      requestId: "rid-MFA_REQUIRED",
-    });
+    const error = await api.signIn({ email: "mark@example.com", password: "x" }).catch((failure: unknown) => failure);
+    expect(apiErrorFacts(error)).toMatchObject({ status: 403, requestId: "rid-MFA_REQUIRED" });
+    expect(refusalCode(error)).toBe("MFA_REQUIRED");
     expect(local.length).toBe(0);
   });
 
@@ -1140,5 +1139,139 @@ describe("accepting a company invitation on the wire (TAS-503, api-contract-guar
     const readOnly = await send();
     expect([refusalCode(readOnly), refusalReasons(readOnly)]).toEqual(["READ_ONLY", ["OWNER_PAUSE"]]);
     expect(refusalRetryAfter(await send())).toBe(7);
+  });
+});
+
+/* -------------------------------------------------- TAS-510: a GLOBAL_ADMIN's code */
+
+const CHALLENGE = {
+  challengeId: "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
+  purpose: "ADMIN_LOGIN",
+  expiresAt: "2026-12-10T10:10:00Z",
+  delivery: "EMAIL",
+  maskedDestination: "m•••@example.com",
+  retryAfterSeconds: 60,
+};
+const VERIFY = `/api/v1/auth/mfa/challenges/${CHALLENGE.challengeId}/verify`;
+const RESEND = `/api/v1/auth/mfa/challenges/${CHALLENGE.challengeId}/resend`;
+
+/** The blueprint's gateway, with Mark's password answered by a challenge, and `verify` and `resend` by the test. */
+function mfaGateway(answers: { verify?: () => Response | Promise<Response>; resend?: () => Response | Promise<Response> } = {}) {
+  return blueprintGateway((request) => {
+    if (request.url === "/api/v1/auth/web-sessions" && (request.body as { email: string }).email === "mark@example.com") {
+      return json(200, CHALLENGE);
+    }
+    if (request.url === VERIFY) return answers.verify ? answers.verify() : json(200, { ...accessSession("account-session", "g0"), mfaVerified: true });
+    if (request.url === RESEND) return answers.resend ? answers.resend() : json(200, { ...CHALLENGE, retryAfterSeconds: 60 });
+    return undefined;
+  });
+}
+
+describe("a GLOBAL_ADMIN's emailed code over the blueprint's routes (TAS-510)", () => {
+  it("answers the password with the narrowed challenge and stores nothing", async () => {
+    mfaGateway();
+    const { api, local, session } = companiesApi();
+    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toEqual({ status: "ADMIN_MFA_REQUIRED", challenge: CHALLENGE });
+    expect(local.length).toBe(0);
+    expect(session.length).toBe(0);
+    expect(api.hasSession()).toBe(false);
+  });
+
+  it("verifies with the code in the body, a canonical key and no credential, and opens the account session", async () => {
+    const { sent } = mfaGateway();
+    const { api, local } = companiesApi();
+    await api.signIn({ email: "mark@example.com", password: "x" });
+    await expect(api.verifyAdminMfa(CHALLENGE.challengeId, "12345678")).resolves.toEqual({ status: "SIGNED_IN", userId: ANNA });
+    const verify = sent.find((request) => request.url === VERIFY);
+    expect(verify).toMatchObject({ method: "POST", body: { code: "12345678" } });
+    expect(verify?.headers["Idempotency-Key"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(verify?.headers.Authorization).toBeUndefined();
+    expect(local.getItem(WEB_SESSION_KEY)).not.toBeNull();
+    expect(api.hasSession()).toBe(true);
+  });
+
+  it("resends with no body, a canonical key and no credential, and answers the narrowed challenge", async () => {
+    const { sent } = mfaGateway();
+    const { api } = companiesApi();
+    await expect(api.resendAdminMfa(CHALLENGE.challengeId)).resolves.toEqual(CHALLENGE);
+    const resend = sent.find((request) => request.url === RESEND);
+    expect(resend).toMatchObject({ method: "POST", body: undefined });
+    expect(resend?.headers["Idempotency-Key"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(resend?.headers.Authorization).toBeUndefined();
+  });
+
+  it("never renews or expires anything on a 401 of the three routes", async () => {
+    const { sent } = mfaGateway({ verify: () => problem(401, "INVALID_MFA_CHALLENGE"), resend: () => problem(401, "INVALID_MFA_CHALLENGE") });
+    const { api } = companiesApi();
+    const expired = vi.fn();
+    api.onSessionExpired(expired);
+    await expect(api.verifyAdminMfa(CHALLENGE.challengeId, "12345678")).rejects.toMatchObject({ status: 401 });
+    await expect(api.resendAdminMfa(CHALLENGE.challengeId)).rejects.toMatchObject({ status: 401 });
+    expect(sent.some((request) => request.url.endsWith("/refresh"))).toBe(false);
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it("sends the same code after a lost answer with the same key, a changed code with a new one (B-1)", async () => {
+    let lose = true;
+    const { sent } = mfaGateway({
+      verify: () => (lose ? Promise.reject(new TypeError("Failed to fetch")) : problem(401, "INVALID_MFA_CHALLENGE")),
+    });
+    const { api } = companiesApi();
+    await expect(api.verifyAdminMfa(CHALLENGE.challengeId, "12345678")).rejects.toBeInstanceOf(TypeError);
+    lose = false;
+    await api.verifyAdminMfa(CHALLENGE.challengeId, "12345678").catch(() => undefined);
+    await api.verifyAdminMfa(CHALLENGE.challengeId, "87654321").catch(() => undefined);
+    const keys = sent.filter((request) => request.url === VERIFY).map((request) => request.headers["Idempotency-Key"]);
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+});
+
+describe("Taska Admin's account-only web session (TAS-510, DESIGN.md §5.8 R8)", () => {
+  const ADMIN = { accountKey: "taska.admin.webSession", refreshLock: "taska.admin.webSessionRefresh", companies: false } as const;
+  function adminApi(local = new MemoryStorage(), session = new MemoryStorage()) {
+    const api = new RestTaskaApi("/api/v1", { tenancy: false, webSession: ADMIN, local, session, locks: createLocalLockManager(), events: null });
+    return { api, local, session };
+  }
+
+  it("signs in on the web-session routes, under its own record only, and offers no companies", async () => {
+    const { sent } = mfaGateway();
+    const { api, local, session } = adminApi();
+    local.setItem(WEB_SESSION_KEY, "product-account");
+    local.setItem("taska.lastCompany", "product-company");
+    local.setItem("taska.accessToken", "product-access");
+    expect(api.getTenancy()).toEqual({ companies: false, providerSignIn: false, accessTokenCreate: false, adminConsole: true });
+    await expect(api.signIn({ email: "mark@example.com", password: "x" })).resolves.toMatchObject({ status: "ADMIN_MFA_REQUIRED" });
+    await api.verifyAdminMfa(CHALLENGE.challengeId, "12345678");
+    await api.getCurrentUser();
+    expect(paths(sent)).toEqual(["POST /api/v1/auth/web-sessions", `POST ${VERIFY}`, "GET /api/v1/users/me"]);
+    expect(sent.at(-1)?.headers.Authorization).toBe("Bearer g0-access");
+    expect(local.getItem("taska.admin.webSession")).not.toBeNull();
+    expect(local.getItem(WEB_SESSION_KEY)).toBe("product-account");
+    expect(local.getItem("taska.lastCompany")).toBe("product-company");
+    expect(local.getItem("taska.accessToken")).toBe("product-access");
+    expect(session.getItem(TAB_KEY)).toBeNull();
+
+    await api.logout();
+    expect(local.getItem("taska.admin.webSession")).toBeNull();
+    expect(local.getItem(WEB_SESSION_KEY)).toBe("product-account");
+    expect(local.getItem("taska.lastCompany")).toBe("product-company");
+    // Local only: there is no route that ends a web session (ask B5).
+    expect(paths(sent).at(-1)).toBe("GET /api/v1/users/me");
+  });
+
+  it("refuses today's session routes and the companies without a request", async () => {
+    const { fetch } = mfaGateway();
+    const { api } = adminApi();
+    for (const call of [
+      () => api.login({ email: "mark@example.com", password: "x" }),
+      () => api.refresh(),
+      () => api.listTenants(),
+      () => api.enterCompany(NORTHWIND),
+    ]) {
+      await expect(call()).rejects.toBeInstanceOf(TenancyUnavailableError);
+    }
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

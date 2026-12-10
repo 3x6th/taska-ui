@@ -1,9 +1,9 @@
 import { appUrl } from "../../lib/appLinks";
 import { TenancyUnavailableError } from "../errors";
-import { B2B_TENANCY, type TaskaApi } from "../TaskaApi";
-import { WebSessionClient, type LockManagerLike } from "../webSession";
+import { ACCOUNT_SESSION_TENANCY, ACCOUNT_SESSION_WITHHELD_OPERATIONS, B2B_TENANCY, type LoginInput, type TaskaApi } from "../TaskaApi";
+import { WebSessionClient, type LockManagerLike, type WebSessionProfile } from "../webSession";
 import { MockTaskaApi, MockTaskaStore } from "./MockTaskaApi";
-import { MockTenantServer, type MockRouteKind } from "./MockTenantServer";
+import { MockProblemError, MockTenantServer, type MockRouteKind } from "./MockTenantServer";
 
 /*
  * The companies build's mock (TAS-500): the same `WebSessionClient` the REST
@@ -73,6 +73,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   onSessionExpired: "session",
   getTenancy: "session",
   signIn: "session",
+  // TAS-510: a GLOBAL_ADMIN's emailed code — public routes, their keys the
+  // session layer's, as for the REST leg.
+  verifyAdminMfa: "session",
+  resendAdminMfa: "session",
   listTenants: "session",
   enterCompany: "session",
   leaveCompany: "session",
@@ -276,6 +280,8 @@ type SessionMethods = Pick<
   | "onSessionExpired"
   | "getTenancy"
   | "signIn"
+  | "verifyAdminMfa"
+  | "resendAdminMfa"
   | "listTenants"
   | "enterCompany"
   | "leaveCompany"
@@ -391,6 +397,8 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onSessionExpired: (listener) => web.onSessionExpired(listener),
     getTenancy: () => B2B_TENANCY,
     signIn: (input) => web.signIn(input),
+    verifyAdminMfa: (challengeId, code) => web.verifyAdminMfa(challengeId, code),
+    resendAdminMfa: (challengeId) => web.resendAdminMfa(challengeId),
     listTenants: (params) => web.listTenants(params),
     enterCompany: (tenantId) => web.enterCompany(tenantId),
     leaveCompany: () => web.leaveCompany(),
@@ -487,6 +495,89 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
             // company (§4.35), and an answer lifts a pause's mark (TAS-504).
             { read: route === "tenant-read", content: route === "tenant-read" },
           );
+    }
+  }
+  return api as unknown as TaskaApi;
+}
+
+export interface AccountSessionMockOptions extends CompaniesMockOptions {
+  /** Whose web session: its account record and its renewal's lock (`WebSessionProfile`, without companies). */
+  profile: WebSessionProfile;
+}
+
+
+/**
+ * Taska Admin's mock on a web session (TAS-510, DESIGN.md §5.8 R8;
+ * api-contract-guard §6): the sessions are `MockTenantServer`'s — the
+ * password, a GLOBAL_ADMIN's emailed code, the renewal and the expiry, under
+ * the profile's own record and lock, exactly as the REST leg's account-only
+ * session (`RestTaskaApiOptions.webSession`) — and the data is today's mock
+ * store's, as the console's always was, read as the session's account.
+ *
+ * Every request goes through `WebSessionClient.call` with the credential the
+ * REST leg would send: the console's routes with the account's access token,
+ * which `MockTenantServer.serve` checks (and a company's content refuses, as
+ * the gateway does); then the method runs on the console's own store. The
+ * companies' operations are refused as today's build refuses them, and so are
+ * today's session routes (`ACCOUNT_SESSION_WITHHELD_OPERATIONS`).
+ */
+export function createAccountSessionMockApi(options: AccountSessionMockOptions): TaskaApi {
+  const local = options.local ?? window.localStorage;
+  const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: options.latencyMs, now: options.now });
+  const web = new WebSessionClient({
+    transport: server.transport(),
+    local,
+    session: options.session ?? window.sessionStorage,
+    locks: options.locks,
+    ownershipWaitMs: options.ownershipWaitMs,
+    events: options.events === undefined ? window : options.events,
+    profile: options.profile,
+  });
+  // The console's data: today's mock store, as Taska Admin's mock had it, never the server's.
+  const store = new MockTaskaStore();
+  const data = new MockTaskaApi(store, { restoreSession: false });
+  const methodOf = (name: keyof TaskaApi) => (data[name] as AnyMethod).bind(data);
+  const withheld: readonly string[] = ACCOUNT_SESSION_WITHHELD_OPERATIONS;
+  // The account's own web session, answered by the session layer itself.
+  const own: Partial<Record<keyof TaskaApi, unknown>> = {
+    signIn: (input: LoginInput) => web.signIn(input),
+    verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),
+    resendAdminMfa: (challengeId: string) => web.resendAdminMfa(challengeId),
+    logout: () => web.signOut(),
+    hasSession: () => web.hasSession(),
+    onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
+    getTenancy: () => ACCOUNT_SESSION_TENANCY,
+  };
+
+  const api: Record<string, unknown> = {};
+  for (const name of Object.keys(MOCK_COMPANY_ROUTES) as (keyof TaskaApi)[]) {
+    const route = MOCK_COMPANY_ROUTES[name];
+    if (own[name] !== undefined) {
+      api[name] = own[name];
+    } else if (withheld.includes(name)) {
+      api[name] = () => Promise.reject(new TenancyUnavailableError(name));
+    } else if (route === "session" || route === "sync") {
+      // The companies' own and what the tab holds: today's answers — a refusal without a request, or nothing.
+      api[name] = methodOf(name);
+    } else if (route === "public") {
+      api[name] = (...args: unknown[]) => web.call("none", () => Promise.resolve(methodOf(name)(...args)));
+    } else {
+      // The console's routes and the account's own with the account session;
+      // a company's content refused the gateway's way (400 `TENANT_REQUIRED`).
+      const kind: MockRouteKind = route === "withheld" ? "account" : route;
+      api[name] = (...args: unknown[]) =>
+        web.call("session", (bearer) =>
+          server.serve(
+            bearer,
+            kind,
+            name,
+            (account) => {
+              if (!store.restoreSession(account.currentUser().id)) throw new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+              return Promise.resolve(methodOf(name)(...args));
+            },
+            args,
+          ),
+        );
     }
   }
   return api as unknown as TaskaApi;

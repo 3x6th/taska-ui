@@ -121,6 +121,7 @@ import {
   attachmentRefusalKind,
   attachmentSizeRefusalMessage,
 } from "../attachments";
+import type { AdminMfaChallenge } from "../adminMfa";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
 import type {
   AccountDeletionChallenge,
@@ -10404,6 +10405,16 @@ export class MockTaskaApi implements TaskaApi {
   async signIn(input: LoginInput): Promise<SignInResult> {
     await this.login(input);
     return { status: "SIGNED_IN", userId: null };
+  }
+
+  // TAS-510: an administrator's emailed code is a web session's (`createCompaniesMockApi`,
+  // `createAccountSessionMockApi`, answered by `MockTenantServer`); today's sign-in asks none.
+  async verifyAdminMfa(_challengeId: string, _code: string): Promise<SignInResult> {
+    throw new TenancyUnavailableError("verifyAdminMfa");
+  }
+
+  async resendAdminMfa(_challengeId: string): Promise<AdminMfaChallenge> {
+    throw new TenancyUnavailableError("resendAdminMfa");
   }
 
   async listTenants(_params?: ListTenantsParams): Promise<TenantPage> {

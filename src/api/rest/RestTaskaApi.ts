@@ -65,9 +65,11 @@ import {
   SEARCH_QUERY_MIN_LENGTH,
   SEARCH_QUERY_TOO_SHORT_MESSAGE,
   directoryQueryLength,
+  ACCOUNT_SESSION_TENANCY,
   B2B_TENANCY,
   LEGACY_TENANCY,
 } from "../TaskaApi";
+import type { AdminMfaChallenge } from "../adminMfa";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
 import type {
   AccountDeletionChallenge,
@@ -140,7 +142,7 @@ import type {
 import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
-import { WebSessionClient, type B2bTransport, type LockManagerLike } from "../webSession";
+import { PRODUCT_WEB_SESSION, WebSessionClient, type B2bTransport, type LockManagerLike, type WebSessionProfile } from "../webSession";
 import type {
   AutopayConsentResult,
   ChangePlanInput,
@@ -1118,6 +1120,14 @@ export interface RestTaskaApiOptions {
    * legacy pair at sign-in (B8) and the two apps share an origin.
    */
   tokenKeys?: { access: string; refresh: string };
+  /**
+   * Taska Admin on a web session (TAS-510, DESIGN.md §5.8 R8): the account's
+   * web session under this profile's own record and lock, without the
+   * companies build's features — the console's routes go with its access
+   * token, and a 401 renews it on `/auth/web-sessions/refresh`. Ignored with
+   * `tenancy`, whose session is the product's.
+   */
+  webSession?: WebSessionProfile;
 }
 
 /** `RestTaskaApiOptions.tokenKeys`' default: the product's pair, as it always was. */
@@ -1207,26 +1217,34 @@ export class RestTaskaApi implements TaskaApi {
    * always was.
    */
   private readonly web: WebSessionClient | null;
+  /**
+   * The web session every request goes through (TAS-510): the companies
+   * build's (`web`), Taska Admin's account-only one (`webSession` option), or
+   * `null` — today's session pair.
+   */
+  private readonly webSession: WebSessionClient | null;
 
   constructor(baseUrl = "/api/v1", options: RestTaskaApiOptions = {}) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.web = options.tenancy
-      ? new WebSessionClient({
-          transport: this.b2bTransport(),
-          local: options.local ?? window.localStorage,
-          session: options.session ?? window.sessionStorage,
-          locks: options.locks,
-          ownershipWaitMs: options.ownershipWaitMs,
-          events: options.events === undefined ? window : options.events,
-        })
-      : null;
+    const open = (profile: WebSessionProfile) =>
+      new WebSessionClient({
+        transport: this.b2bTransport(),
+        local: options.local ?? window.localStorage,
+        session: options.session ?? window.sessionStorage,
+        locks: options.locks,
+        ownershipWaitMs: options.ownershipWaitMs,
+        events: options.events === undefined ? window : options.events,
+        profile,
+      });
+    this.web = options.tenancy ? open(PRODUCT_WEB_SESSION) : null;
+    this.webSession = this.web ?? (options.webSession ? open(options.webSession) : null);
     this.tokenKeys = options.tokenKeys ?? LEGACY_TOKEN_KEYS;
-    this.accessToken = this.web ? null : window.localStorage.getItem(this.tokenKeys.access);
-    this.refreshTokenValue = this.web ? null : window.localStorage.getItem(this.tokenKeys.refresh);
+    this.accessToken = this.webSession ? null : window.localStorage.getItem(this.tokenKeys.access);
+    this.refreshTokenValue = this.webSession ? null : window.localStorage.getItem(this.tokenKeys.refresh);
   }
 
   async login(input: LoginInput): Promise<AuthTokens> {
-    if (this.web) throw new TenancyUnavailableError("login");
+    if (this.webSession) throw new TenancyUnavailableError("login");
     const authVersion = ++this.authVersion;
     const tokens = await this.request<AuthTokens>("/auth/login", {
       method: "POST",
@@ -1303,7 +1321,7 @@ export class RestTaskaApi implements TaskaApi {
    * session's, and must not start a refresh.
    */
   async exchangeOAuthCode(code: string): Promise<OAuthExchangeResult> {
-    if (this.web) throw new TenancyUnavailableError("exchangeOAuthCode");
+    if (this.webSession) throw new TenancyUnavailableError("exchangeOAuthCode");
     const authVersion = ++this.authVersion;
     const answer = toOAuthExchange(
       await this.request<unknown>("/auth/oauth/exchange", { method: "POST", body: { code }, skipAuth: true }),
@@ -1317,7 +1335,7 @@ export class RestTaskaApi implements TaskaApi {
 
   /** `POST /auth/oauth/signup`: the new account's session, taken as `login` takes one. */
   async completeOAuthSignup(input: OAuthSignupInput): Promise<AuthTokens> {
-    if (this.web) throw new TenancyUnavailableError("completeOAuthSignup");
+    if (this.webSession) throw new TenancyUnavailableError("completeOAuthSignup");
     const authVersion = ++this.authVersion;
     const answer = await this.request<unknown>("/auth/oauth/signup", {
       method: "POST",
@@ -1331,7 +1349,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   async refresh(refreshToken = this.refreshTokenValue ?? ""): Promise<AuthTokens> {
-    if (this.web) throw new TenancyUnavailableError("refresh");
+    if (this.webSession) throw new TenancyUnavailableError("refresh");
     const authVersion = this.authVersion;
     const tokens = await this.request<AuthTokens>("/auth/refresh", {
       method: "POST",
@@ -1345,7 +1363,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   async logout(): Promise<void> {
-    if (this.web) return this.web.signOut();
+    if (this.webSession) return this.webSession.signOut();
     this.authVersion += 1;
     // Deliberately clearTokens() and not expireSession(): signing out is the
     // user's own doing and already navigates. Announcing "your session expired"
@@ -1481,7 +1499,7 @@ export class RestTaskaApi implements TaskaApi {
 
   async createAccessToken(input: CreateAccessTokenInput): Promise<IssuedAccessToken> {
     // An unbound token is what contracts §2 forbids after the rollout (TAS-509).
-    if (this.web) throw new TenancyUnavailableError("createAccessToken");
+    if (this.webSession) throw new TenancyUnavailableError("createAccessToken");
     const response = await this.request<{ token?: unknown; secret?: unknown }>("/users/me/access-tokens", {
       method: "POST",
       // No lifetime at all when the form had no policy to offer one from: the
@@ -1522,14 +1540,14 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   hasSession(): boolean {
-    if (this.web) return this.web.hasSession();
+    if (this.webSession) return this.webSession.hasSession();
     // `||`, not `??`: an empty-string access token is not a credential, and with
     // `??` it would hide a refresh token that could still revive the session.
     return Boolean(this.accessToken || this.refreshTokenValue);
   }
 
   onSessionExpired(listener: () => void): () => void {
-    if (this.web) return this.web.onSessionExpired(listener);
+    if (this.webSession) return this.webSession.onSessionExpired(listener);
     return this.sessionExpired.subscribe(listener);
   }
 
@@ -1539,13 +1557,21 @@ export class RestTaskaApi implements TaskaApi {
    */
 
   getTenancy(): TenancyCapabilities {
-    return this.web ? B2B_TENANCY : LEGACY_TENANCY;
+    return this.web ? B2B_TENANCY : this.webSession ? ACCOUNT_SESSION_TENANCY : LEGACY_TENANCY;
   }
 
   async signIn(input: LoginInput): Promise<SignInResult> {
-    if (this.web) return this.web.signIn(input);
+    if (this.webSession) return this.webSession.signIn(input);
     await this.login(input);
     return { status: "SIGNED_IN", userId: null };
+  }
+
+  async verifyAdminMfa(challengeId: string, code: string): Promise<SignInResult> {
+    return this.accountSession("verifyAdminMfa").verifyAdminMfa(challengeId, code);
+  }
+
+  async resendAdminMfa(challengeId: string): Promise<AdminMfaChallenge> {
+    return this.accountSession("resendAdminMfa").resendAdminMfa(challengeId);
   }
 
   async listTenants(params: ListTenantsParams = {}): Promise<TenantPage> {
@@ -1890,6 +1916,12 @@ export class RestTaskaApi implements TaskaApi {
     return this.web;
   }
 
+  /** The web session — the product's or Taska Admin's — or today's build's refusal of the admin's code, without a request (TAS-510). */
+  private accountSession(operation: string): WebSessionClient {
+    if (this.webSession === null) throw new TenancyUnavailableError(operation);
+    return this.webSession;
+  }
+
   /**
    * The blueprint's routes (`docs/contract/b2b/b2b-openapi.yaml` at develop
    * `a0499412`; which of them the gateway has: src/api/tenants.ts), sent bare:
@@ -1917,6 +1949,15 @@ export class RestTaskaApi implements TaskaApi {
         ),
       refreshWebSession: (refreshToken, idempotencyKey) =>
         send("/auth/web-sessions/refresh", { method: "POST", body: { refreshToken }, headers: key(idempotencyKey) }, null),
+      // TAS-510: public, as the start is — the code in the body only, the challenge in the path.
+      verifyAdminMfa: (challengeId, code, idempotencyKey) =>
+        send(
+          `/auth/mfa/challenges/${this.segment(challengeId)}/verify`,
+          { method: "POST", body: { code }, headers: key(idempotencyKey) },
+          null,
+        ),
+      resendAdminMfa: (challengeId, idempotencyKey) =>
+        send(`/auth/mfa/challenges/${this.segment(challengeId)}/resend`, { method: "POST", headers: key(idempotencyKey) }, null),
       listTenants: (bearer, params, signal) => {
         const search = new URLSearchParams();
         if (params.cursor !== undefined) search.set("cursor", params.cursor);
@@ -4577,8 +4618,9 @@ export class RestTaskaApi implements TaskaApi {
    */
   private async exchange<T>(path: string, options: RequestOptions = {}, isRetry = false): Promise<{ status: number; data: T }> {
     // The companies build: the session layer picks the credential, renews it
-    // and discards an answer from a context the tab has left (TAS-500).
-    const web = this.web;
+    // and discards an answer from a context the tab has left (TAS-500). Taska
+    // Admin's web session the same, with no company ever (TAS-510).
+    const web = this.webSession;
     if (web) {
       if (LEGACY_SESSION_PATHS.has(path)) throw new TenancyUnavailableError(path);
       const read = (options.method ?? "GET") === "GET";

@@ -209,6 +209,17 @@ describe("isAccountLocked", () => {
     expect(isMissingOrForbidden(new ApiError("Forbidden", "UNKNOWN", 403))).toBe(true);
   });
 
+  // TAS-510 (api-contract-guard note 1, ask B6): `POST /auth/web-sessions`
+  // answers a lock as a Problem — 403 `SCOPE_DENIED` with `details.lockedUntil`
+  // — so on a 403 the deadline decides, whatever the code.
+  it("accepts any 403 that carries details.lockedUntil, and nothing else by that arm", () => {
+    const deadline = { lockedUntil: "2026-12-10T10:15:00Z" };
+    expect(isAccountLocked(new ApiError("scope_denied", "SCOPE_DENIED", 403, "rid", undefined, deadline))).toBe(true);
+    expect(isAccountLocked(new ApiError("scope_denied", "SCOPE_DENIED", 403, "rid"))).toBe(false);
+    expect(isAccountLocked(new ApiError("invalid", "AUTHENTICATION_REQUIRED", 401, "rid", undefined, deadline))).toBe(false);
+    expect(isAccountLocked(new ApiError("unverified", "MFA_DESTINATION_UNVERIFIED", 403, "rid"))).toBe(false);
+  });
+
   it("refuses values that are not errors", () => {
     expect(isAccountLocked("PERMISSION_DENIED")).toBe(false);
     expect(isAccountLocked({ code: "PERMISSION_DENIED" })).toBe(false);
