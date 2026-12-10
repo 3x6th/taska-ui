@@ -137,6 +137,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // TAS-528: the project's issue counter, with the tab's company session,
   // picked by the session layer as for the REST leg.
   getProjectTaskQuota: "session",
+  // TAS-531 (api-contract-guard §5): the session layer's, as for the REST leg — never `tenant-write`, which refuses under any restriction where develop's RECOVERY profile lets admins through.
+  deleteProjectIrreversibly: "session",
   // TAS-527: the session layer picks the credential — none for the two
   // recovery routes, the account session for the three commands — as for the
   // REST leg; `MockTenantServer` answers them the blueprint's way.
@@ -325,6 +327,7 @@ type SessionMethods = Pick<
   | "listDisputes"
   | "getTenantCapabilities"
   | "getProjectTaskQuota"
+  | "deleteProjectIrreversibly"
   | "requestPasswordRecovery"
   | "completePasswordRecovery"
   | "changeAccountPassword"
@@ -443,6 +446,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     listDisputes: (tenantId, params) => web.listDisputes(tenantId, params),
     getTenantCapabilities: (tenantId) => web.getTenantCapabilities(tenantId),
     getProjectTaskQuota: (tenantId, projectId) => web.getProjectTaskQuota(tenantId, projectId),
+    deleteProjectIrreversibly: (tenantId, projectId, confirmation, key) => web.deleteProjectIrreversibly(tenantId, projectId, confirmation, key),
     requestPasswordRecovery: (email, key) => web.requestPasswordRecovery(email, key),
     completePasswordRecovery: (token, newPassword, key) => web.completePasswordRecovery(token, newPassword, key),
     changeAccountPassword: (currentPassword, newPassword, key) => web.changeAccountPassword(currentPassword, newPassword, key),

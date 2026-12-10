@@ -47,7 +47,7 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v18`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v20`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -68,7 +68,8 @@ import {
  * subscription commands' durable receipts, and since TAS-514 each invoice's
  * snapshots as issued, the bank receipts an admin records and the refunds, and
  * since TAS-516 each settled invoice's payment fact, the paid periods they
- * granted and the company's disputes —
+ * granted and the company's disputes, and since TAS-531 every project's
+ * permanent deletion — its operation, its phase and its receipt —
  * read and written on every operation, so a second tab — or a duplicated one
  * — meets the same server.
  * (v1 was TAS-500's, v2 TAS-501's, v3 TAS-502's, v4 TAS-504's, v5 TAS-512's,
@@ -114,7 +115,11 @@ import {
  * membership version they were accepted on — an older record has none of
  * them — and whether a new identity accepted it through its own
  * registration (`acceptedViaRegistration`, added within v18: absent reads as
- * no, which is what every seeded acceptance is). (The account
+ * no, which is what every seeded acceptance is). v19 was TAS-531's, whose
+ * state adds every project's permanent deletion (`projectDeletions`) and
+ * whose operations may name the project they are about (`resourceId`); the
+ * two were built side by side, and v20 joins both — a v18 or v19 record is
+ * read as absent and re-seeded, like every earlier bump. (The account
  * routes' own record, `taska.mockAccounts.v1`, gains the resend's and the
  * deletion's receipts additively: a record without them reads them as empty.)
  * (Before the train TAS-544's own branch
@@ -136,7 +141,7 @@ import {
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v18";
+export const MOCK_SERVER_KEY = "taska.mockServer.v20";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -548,6 +553,23 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v18";
  * - `refuseNext`, `delayMs` and `loseAnswer` take `verifyAdminMfa` and
  *   `resendAdminMfa`.
  *
+ * A project's permanent deletion (TAS-531, api-contract-guard §7):
+ *
+ * - `refuseNext`, `delayMs`, `loseAnswer` and `count` take
+ *   `deleteProjectIrreversibly` — a lost one is accepted, recorded and the
+ *   project hidden, then answered like a dropped connection, once; the same
+ *   key with the same project, `If-Match` and typed key answers the same
+ *   operation as it now is;
+ * - `projectDeletion`: `{steps?, stepMs?, outcome?, retrying?}` — how an
+ *   accepted deletion moves. It is `RUNNING` until its operation has been read
+ *   `steps` times (default 2) or `stepMs` has passed on the lifecycle clock
+ *   (default 15000), whichever is first, then `outcome`: `SUCCEEDED` (the
+ *   default — the project and everything in it go, and the company's PROJECT
+ *   and STORAGE usage fall), `MANUAL_REVIEW` (`failureCode` `INVALID_STATE`;
+ *   the project stays hidden and counted) or `STALL` (`RUNNING` for ever —
+ *   develop without the operator's list of companies, A190). `retrying: true`
+ *   answers `RUNNING` with `failureCode` `DEPENDENCY_UNAVAILABLE` until then.
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -675,6 +697,7 @@ export interface MockTenantHooks {
    * opened without the code is.
    */
   adminSessionsUncoded?: boolean;
+  projectDeletion?: { steps?: number; stepMs?: number; outcome?: string; retrying?: boolean };
 }
 
 /** A bank statement line as the admin records it (TAS-514): the server's own id for it, chosen by whoever sets the hook. */
@@ -1194,6 +1217,30 @@ interface StoredOperation {
   failureCode?: string;
   /** A removal's subject (TAS-502) — never on the wire. */
   subjectUserId?: string;
+  /** A project deletion's project (TAS-531) — on the wire, as develop sends it. */
+  resourceId?: string;
+}
+
+/**
+ * A project's permanent deletion (TAS-531, api-contract-guard §7 rule 4): its
+ * receipt and its phase in one record. Keyed for a replay by company, actor
+ * and `Idempotency-Key`, with the request as sent — the project, `If-Match`
+ * and the typed key — so the same request answers the same operation and
+ * another is 409. `phase` is what every company store this page builds applies,
+ * on its build and on every request (the `cleared` precedent): `DELETING` hides
+ * the project, `DELETED` purges it. `reads` counts its operation's reads, for
+ * the `projectDeletion` hook's `steps`.
+ */
+interface StoredProjectDeletion {
+  tenantId: string;
+  projectId: string;
+  operationId: string;
+  actorId: string;
+  key: string;
+  version: string;
+  keyText: string;
+  phase: "DELETING" | "DELETED";
+  reads: number;
 }
 
 /**
@@ -1507,7 +1554,7 @@ interface StoredOAuthGrant {
 }
 
 interface ServerState {
-  v: 17;
+  v: 20;
   tenants: StoredTenant[];
   memberships: StoredMembership[];
   sessions: StoredSession[];
@@ -1602,6 +1649,8 @@ interface ServerState {
    * refusal (SPC 404-406) —, another is 409 `IDEMPOTENCY_CONFLICT`.
    */
   billingReceipts: Record<string, { hash: string; answer?: unknown; refusal?: { status: number; code: string; title: string } }>;
+  /** TAS-531: every project's permanent deletion, in the order accepted. */
+  projectDeletions: StoredProjectDeletion[];
 }
 
 /**
@@ -1617,7 +1666,9 @@ interface ServerState {
  * refunds) with the v14 bump, and TAS-516's three (the payment facts, the paid
  * periods and the disputes) with the v15 bump, so every v15 record this build
  * wrote carries them: they are required (release-reviewer N1, merge train).
- * v16 (TAS-556) and v17 (TAS-559) add no store.
+ * v16 (TAS-556), v17 (TAS-559) and v18 (TAS-564) add no store; v19 (TAS-531)
+ * adds its one (`projectDeletions`) with the bump; v20, which joins v18 and
+ * v19, adds none.
  */
 type AdditiveStore = "exports" | "exportReceipts";
 
@@ -1625,7 +1676,7 @@ type AdditiveStore = "exports" | "exportReceipts";
 type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, AdditiveStore>>;
 
 /**
- * Every store a v17 record must carry, by shape — all of them were in the
+ * Every store a v20 record must carry, by shape — all of them were in the
  * record since TAS-508's first v7 write, v8 (TAS-529) added none, v9
  * (TAS-503) added its own three with the bump, v10 (TAS-509) its own two
  * with the bump, v11 (TAS-544) its one with the bump, v12 (TAS-513) its
@@ -1634,7 +1685,9 @@ type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, 
  * subscription commands' receipts — with the bump, v14 (TAS-514) its two
  * — the bank receipts and the refunds — with the bump, and v15 (TAS-516) its
  * three — the payment facts, the paid periods and the disputes — with the
- * bump, v16 (TAS-556) and v17 (TAS-559) none, so a record under the same key
+ * bump, v16 (TAS-556), v17 (TAS-559) and v18 (TAS-564) none, v19 (TAS-531)
+ * its one — the projects' permanent deletions — with the bump, and v20 (both
+ * joined) none, so a record under the same key
  * that lacks one, or holds it in another shape, was written by another
  * branch's build (api-contract-guard, release-reviewer N1, merge train) and is
  * read as absent: reseeded. Keyed by the type, so a store added to `ServerState`
@@ -1673,6 +1726,7 @@ const REQUIRED_STORES: Record<Exclude<keyof ServerState, "v" | AdditiveStore>, "
   paymentFacts: "array",
   periods: "array",
   disputes: "array",
+  projectDeletions: "array",
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1680,9 +1734,9 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => type
 const hasShape = (value: unknown, shape: "array" | "record" | "number") =>
   shape === "array" ? Array.isArray(value) : shape === "record" ? isPlainRecord(value) : typeof value === "number" && Number.isFinite(value);
 
-/** A parsed record is this version's only when it is v17 and every required store is there in its shape. */
+/** A parsed record is this version's only when it is v20 and every required store is there in its shape. */
 function isStoredState(parsed: unknown): parsed is StoredState {
-  if (!isPlainRecord(parsed) || parsed.v !== 17) return false;
+  if (!isPlainRecord(parsed) || parsed.v !== 20) return false;
   return Object.entries(REQUIRED_STORES).every(([store, shape]) => hasShape(parsed[store], shape));
 }
 
@@ -2098,6 +2152,17 @@ const TERMINAL_OPERATION_STATES: ReadonlySet<string> = new Set(["SUCCEEDED", "FA
 const INVITATION_TTL_MS = 7 * DAY;
 /** The operation type of a removal (TAS-502) — the screens never key on it. */
 const REMOVE_OPERATION_TYPE = "removeTenantMember";
+/** A project's permanent deletion (TAS-531): the type develop sends. Its operations move by their own rule (`advanceProjectDeletion`). */
+const PROJECT_DELETE_TYPE = "PROJECT_DELETE";
+/** TAS-531, the mock's own pace: an accepted deletion ends on its operation's second read, or 15 s on the lifecycle clock. */
+const DEFAULT_PROJECT_DELETION_STEPS = 2;
+const DEFAULT_PROJECT_DELETION_STEP_MS = 15_000;
+/** The restrictions develop's RECOVERY profile refuses a project deletion under for everyone (`CapabilityEvaluator.java:464-469`). */
+const PROJECT_DELETE_REFUSED: readonly string[] = ["PLATFORM_BLOCK", "OWNER_PAUSE", "PAYMENT_DISPUTE", "PENDING_FIRST_PAYMENT"];
+/** …and for a project admin who is not a company admin as well (`CapabilityEvaluator.java:360-363`). */
+const PROJECT_DELETE_ADMINS_ONLY: readonly string[] = ["PAYMENT_EXPIRED", "OVER_QUOTA"];
+/** `If-Match`'s largest version (develop: an int). */
+const MAX_PROJECT_VERSION = 2_147_483_647n;
 const LEAVE_OPERATION_TYPE = "leaveTenant";
 /** The restrictions the RECOVERY policy allows remove and revoke under (access-matrix.json; api-contract-guard §2). */
 const RECOVERY_ALLOWED: ReadonlySet<string> = new Set(["PAYMENT_EXPIRED", "OVER_QUOTA"]);
@@ -3850,6 +3915,8 @@ export class MockTenantServer {
   private readonly appliedClears = new Map<string, Set<number>>();
   /** The accounts invitations created, as of the last load — what a company store built later adopts (TAS-503). */
   private knownAccounts: readonly StoredAccount[] = [];
+  /** TAS-531: the deletions as last loaded — what a company store built between loads applies. */
+  private knownDeletions: readonly StoredProjectDeletion[] = [];
   /**
    * A new issue's receipts, `{tenant}:{actor}:{key}` (TAS-528, H1): the body's
    * hash and the issue it made. In this page's memory, as the stores' issues
@@ -3923,6 +3990,8 @@ export class MockTenantServer {
       listDisputes: (bearer, tenantId, params) => this.listDisputes(bearer, tenantId, params),
       getTenantCapabilities: (bearer, tenantId) => this.getTenantCapabilities(bearer, tenantId),
       getProjectTaskQuota: (bearer, tenantId, projectId) => this.getProjectTaskQuota(bearer, tenantId, projectId),
+      deleteProjectIrreversibly: (bearer, tenantId, projectId, version, keyText, key) =>
+        this.deleteProjectIrreversibly(bearer, tenantId, projectId, version, keyText, key),
       requestPasswordRecovery: (body, key) => this.requestPasswordRecovery(body, key),
       completePasswordRecovery: (body, key) => this.completePasswordRecovery(body, key),
       changeAccountPassword: (bearer, body, key) => this.changeAccountPassword(bearer, body, key),
@@ -4003,6 +4072,8 @@ export class MockTenantServer {
       if (passwordSet === null) return run(store);
       return { ...((await run(store)) as object), passwordSet } as T;
     }
+    // TAS-531: from the deletion's 202 every route that names the project answers the store's 404.
+    if (typeof args[0] === "string") store.refuseDeletingProject(args[0]);
     if (operation === "createIssue") return this.createIssueOnce(grant.tenantId, grant.userId, args, store, run);
     const subresource = Object.hasOwn(SUBRESOURCE_WRITES, operation) ? SUBRESOURCE_WRITES[operation] : undefined;
     if (subresource !== undefined) return this.subresourceWriteOnce(grant.tenantId, grant.userId, operation, subresource, args, run, store);
@@ -4650,9 +4721,25 @@ export class MockTenantServer {
   /** `GET /tenants/{tenantId}/operations/{operationId}` — its actor only; another's, or another company's, is 404. */
   private async getTenantOperation(bearer: string | null, tenantId: string, operationId: string): Promise<unknown> {
     await this.delay("getTenantOperation");
-    return this.read((state) => {
-      const { session } = this.authorizeControl(state, bearer, tenantId, "getTenantOperation");
+    return this.write((state) => {
+      const { session, tenant } = this.authorizeControl(state, bearer, tenantId, "getTenantOperation");
       if (!UUID_PATTERN.test(operationId)) throw problem(400, "VALIDATION_FAILED", "operationId must be a UUID");
+      // TAS-531 (develop `TenantOperationController.java:38-77`, `ProjectDeletions.java:218-223`): a project
+      // deletion's operation is project-service's — read by whoever asked for it or by a company admin
+      // (`implicitAdmin`); anybody else gets its 404, a code outside the contract's dictionary (A191).
+      const deletion = state.projectDeletions.find((item) => item.operationId === operationId && item.tenantId === tenantId);
+      const deleting = deletion === undefined ? undefined : state.operations.find((item) => item.id === operationId);
+      if (deletion !== undefined && deleting !== undefined) {
+        const role = state.memberships.find((item) => item.tenantId === tenantId && item.userId === session.userId)?.role;
+        const admin = tenant.ownerId === session.userId || role === "TENANT_ADMIN";
+        if (deletion.actorId !== session.userId && !admin) throw problem(404, "OPERATION_NOT_FOUND", "Operation not found");
+        if (!TERMINAL_OPERATION_STATES.has(deleting.state)) {
+          deletion.reads += 1;
+          this.advanceProjectDeletion(state, deletion, deleting);
+          this.applyProjectDeletions(state.projectDeletions);
+        }
+        return this.wireOperation(deleting, false);
+      }
       const operation = state.operations.find(
         (item) => item.id === operationId && item.tenantId === tenantId && item.actorId === session.userId,
       );
@@ -5606,6 +5693,141 @@ export class MockTenantServer {
       };
     });
     if (this.takeLostAnswer("getProjectTaskQuota")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /**
+   * `POST /tenants/{t}/projects/{p}/deletion` (TAS-531, api-contract-guard §7
+   * rule 1), in develop's order of checks (`ProjectDeletionController.java`,
+   * `ProjectDeletions.java`, `TenantProjectApi.java:203-229`):
+   *
+   * 1. the company session — none 401, the account's 400 `TENANT_REQUIRED`,
+   *    then `refuseNext`, another company's 403 `TENANT_MISMATCH`, a deleted
+   *    one 404, a lapsed membership 403 `MEMBERSHIP_INACTIVE`, a company not
+   *    open 409 `INVALID_STATE` (one awaiting its first payment goes on, to
+   *    be refused by the restriction below);
+   * 2. the request — the project id, the key (a canonical UUID), `If-Match`
+   *    (none 428 `VERSION_CONFLICT`; malformed, negative or past an int 400)
+   *    and the typed key (1–64 characters) — 400 `VALIDATION_FAILED`. The
+   *    session layer always sends `confirmed: true`, so develop's 422 for
+   *    `confirmed: false` cannot be reached through it;
+   * 3. the key's receipt, by company, actor and key: the same project,
+   *    `If-Match` and typed key answer the operation as it now is — the role
+   *    and the restriction checked again while the project still exists —
+   *    and anything else is 409 `IDEMPOTENCY_CONFLICT`;
+   * 4. the project, archived and being deleted included: none, or one the
+   *    reader is not on (unless a company admin), is the concealed 404
+   *    `RESOURCE_NOT_FOUND`;
+   * 5. the role — a project ADMIN, the owner or a company admin — else 403
+   *    `SCOPE_DENIED`;
+   * 6. develop's RECOVERY profile: everyone is refused 403 `READ_ONLY` (the
+   *    first reason) under `PLATFORM_BLOCK`, `OWNER_PAUSE`, `PAYMENT_DISPUTE`
+   *    and `PENDING_FIRST_PAYMENT`, and a project admin who is not a company
+   *    admin under `PAYMENT_EXPIRED` and `OVER_QUOTA` too;
+   * 7. a stale `If-Match` 412 `VERSION_CONFLICT`; a typed key that is not the
+   *    project's, exactly and case-sensitively, 422 `CONFIRMATION_REQUIRED`;
+   * 8. a project already being deleted 409 `PROJECT_DELETING` — outside the
+   *    contract's dictionary (A191);
+   * 9. otherwise a `RUNNING` `PROJECT_DELETE` operation naming the project
+   *    (`resourceId`), its record and receipt, and the project hidden from
+   *    every read and write — its place and its bytes still counted.
+   *
+   * A refusal stores nothing. `loseAnswer` drops the answer once it is stored.
+   */
+  private async deleteProjectIrreversibly(
+    bearer: string | null,
+    tenantId: string,
+    projectId: string,
+    version: string,
+    keyText: string,
+    key: string,
+  ): Promise<unknown> {
+    await this.delay("deleteProjectIrreversibly");
+    const answer = this.write((state) => {
+      if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+      const session = this.sessionOf(state, bearer);
+      if (session.kind === "WEB_GLOBAL") throw problem(400, "TENANT_REQUIRED", "A company session is required");
+      const refusal = this.takeRefusal("deleteProjectIrreversibly");
+      if (refusal) throw refusal;
+      if (!UUID_PATTERN.test(tenantId)) throw problem(400, "VALIDATION_FAILED", "tenantId must be a UUID");
+      if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
+      const tenant = state.tenants.find((item) => item.id === tenantId);
+      if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+      const actor = state.memberships.find((item) => item.tenantId === tenantId && item.userId === session.userId);
+      if (!actor || this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+        throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
+      }
+      if (tenant.lifecycle !== "ACTIVE" && tenant.lifecycle !== "AWAITING_PAYMENT") throw problem(409, "INVALID_STATE", "The tenant is not active");
+      if (!UUID_PATTERN.test(projectId)) throw problem(400, "VALIDATION_FAILED", "projectId must be a UUID");
+      this.checkKey(key);
+      if (version === "") throw problem(428, "VERSION_CONFLICT", "If-Match is required");
+      if (!/^(0|[1-9][0-9]*)$/.test(version) || BigInt(version) > MAX_PROJECT_VERSION) {
+        throw problem(400, "VALIDATION_FAILED", "If-Match must be a quoted version");
+      }
+      if (keyText.length < 1 || [...keyText].length > 64) throw problem(400, "VALIDATION_FAILED", "confirmedProjectKey must be 1–64 characters");
+
+      const store = this.tenantStore(tenantId);
+      this.applyMemberChanges(tenantId, this.memberChangesOf(state, tenantId));
+      if (!store.restoreSession(session.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+      const companyAdmin = actor.role === "TENANT_ADMIN" || tenant.ownerId === session.userId;
+      const restrictions = orderedRestrictions(this.restrictionsOf(tenant));
+      const allowed = (target: { admin: boolean }) => {
+        if (!target.admin) throw problem(403, "SCOPE_DENIED", "Only a project or company admin can delete a project");
+        const refused = restrictions.find(
+          (code) => PROJECT_DELETE_REFUSED.includes(code) || (!companyAdmin && PROJECT_DELETE_ADMINS_ONLY.includes(code)),
+        );
+        if (refused !== undefined) throw problem(403, "READ_ONLY", "The tenant is read-only", [refused]);
+      };
+
+      const receipt = state.projectDeletions.find((item) => item.tenantId === tenantId && item.actorId === session.userId && item.key === key);
+      if (receipt !== undefined) {
+        if (receipt.projectId !== projectId || receipt.version !== version || receipt.keyText !== keyText) {
+          throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        }
+        const operation = state.operations.find((item) => item.id === receipt.operationId);
+        if (!operation) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
+        if (receipt.phase === "DELETING") {
+          const target = store.deletionTarget(projectId, companyAdmin);
+          if (target === null) throw problem(404, "RESOURCE_NOT_FOUND", "Project not found");
+          allowed(target);
+        }
+        return this.wireOperation(operation, false);
+      }
+
+      const target = store.deletionTarget(projectId, companyAdmin);
+      if (target === null) throw problem(404, "RESOURCE_NOT_FOUND", "Project not found");
+      allowed(target);
+      if (target.version !== version) throw problem(412, "VERSION_CONFLICT", "The project has changed");
+      if (target.projectKey !== keyText) throw problem(422, "CONFIRMATION_REQUIRED", "The project key does not match");
+      if (target.deleting) throw problem(409, "PROJECT_DELETING", "The project is being deleted");
+
+      const at = new Date(this.lifecycleNow()).toISOString();
+      const operation: StoredOperation = {
+        id: uuid(),
+        tenantId,
+        actorId: session.userId,
+        type: PROJECT_DELETE_TYPE,
+        createdAt: at,
+        state: "RUNNING",
+        updatedAt: at,
+        resourceId: projectId,
+      };
+      state.operations.push(operation);
+      state.projectDeletions.push({
+        tenantId,
+        projectId,
+        operationId: operation.id,
+        actorId: session.userId,
+        key,
+        version,
+        keyText,
+        phase: "DELETING",
+        reads: 0,
+      });
+      store.hideProject(projectId);
+      return this.wireOperation(operation, false);
+    });
+    if (this.takeLostAnswer("deleteProjectIrreversibly")) throw new TypeError("Failed to fetch");
     return answer;
   }
 
@@ -8882,8 +9104,81 @@ export class MockTenantServer {
       for (const [userId, email] of Object.entries(accounts.emails)) store.overrideAccountEmail(userId, email);
       for (const userId of Object.keys(accounts.deleted)) store.tombstoneAccount(userId);
       this.stores.set(tenantId, store);
+      // TAS-531: a deletion accepted in another tab, or before a reload, holds here too.
+      this.applyProjectDeletions(this.knownDeletions, tenantId);
     }
     return store;
+  }
+
+  /**
+   * The persisted deletions, applied to the company stores this page has built
+   * (TAS-531, the `cleared` precedent): `DELETING` hides the project,
+   * `DELETED` purges it. Both are idempotent, so this runs on every load.
+   */
+  private applyProjectDeletions(deletions: readonly StoredProjectDeletion[], onlyTenantId?: string): void {
+    this.knownDeletions = deletions;
+    for (const deletion of deletions) {
+      if (onlyTenantId !== undefined && deletion.tenantId !== onlyTenantId) continue;
+      const store = this.stores.get(deletion.tenantId);
+      if (!store) continue;
+      if (deletion.phase === "DELETED") store.purgeProject(deletion.projectId);
+      else store.hideProject(deletion.projectId);
+    }
+  }
+
+  /**
+   * Every accepted deletion still `RUNNING`, moved by the `projectDeletion`
+   * hook (TAS-531): its end once its operation has been read `steps` times or
+   * `stepMs` has passed on the lifecycle clock — unless the hook stalls it.
+   * Answers whether anything changed.
+   */
+  private advanceProjectDeletions(state: ServerState): boolean {
+    this.knownDeletions = state.projectDeletions;
+    let changed = false;
+    for (const deletion of state.projectDeletions) {
+      const operation = state.operations.find((item) => item.id === deletion.operationId);
+      if (operation && this.advanceProjectDeletion(state, deletion, operation)) changed = true;
+    }
+    return changed;
+  }
+
+  /** One deletion moved by the hook's rule (`advanceProjectDeletions`). */
+  private advanceProjectDeletion(state: ServerState, deletion: StoredProjectDeletion, operation: StoredOperation): boolean {
+    if (TERMINAL_OPERATION_STATES.has(operation.state)) return false;
+    const hook = this.hooks().projectDeletion ?? {};
+    const stepsHook = hook.steps;
+    const steps = typeof stepsHook === "number" && Number.isInteger(stepsHook) && stepsHook >= 0 ? stepsHook : DEFAULT_PROJECT_DELETION_STEPS;
+    const stepHook = hook.stepMs;
+    const stepMs = typeof stepHook === "number" && Number.isFinite(stepHook) && stepHook >= 0 ? stepHook : DEFAULT_PROJECT_DELETION_STEP_MS;
+    const outcome = hook.outcome === "MANUAL_REVIEW" || hook.outcome === "STALL" ? hook.outcome : "SUCCEEDED";
+    const due = deletion.reads >= steps || this.lifecycleNow() - Date.parse(operation.createdAt) >= stepMs;
+    const at = new Date(this.lifecycleNow()).toISOString();
+    if (!due || outcome === "STALL") {
+      // Retrying a dependency: still RUNNING, the code saying why (develop `ProjectDeletions.java:320-340`).
+      const retrying = hook.retrying === true;
+      if (retrying === (operation.failureCode === "DEPENDENCY_UNAVAILABLE")) return false;
+      if (retrying) operation.failureCode = "DEPENDENCY_UNAVAILABLE";
+      else delete operation.failureCode;
+      operation.updatedAt = at;
+      return true;
+    }
+    operation.updatedAt = at;
+    if (outcome === "MANUAL_REVIEW") {
+      operation.state = "MANUAL_REVIEW";
+      operation.failureCode = "INVALID_STATE";
+      return true;
+    }
+    operation.state = "SUCCEEDED";
+    delete operation.failureCode;
+    deletion.phase = "DELETED";
+    // The place and the bytes go now, and only now (api-contract-guard B2): the snapshot moves.
+    this.stores.get(deletion.tenantId)?.purgeProject(deletion.projectId);
+    const tenant = state.tenants.find((item) => item.id === deletion.tenantId);
+    if (tenant) {
+      tenant.quotaVersion += 1;
+      this.reconcileBreaches(state, tenant);
+    }
+    return true;
   }
 
   /**
@@ -8916,7 +9211,10 @@ export class MockTenantServer {
     const state = this.stored();
     this.applyAccounts(state);
     // Time and the hooks are read on every load (no timers): what changed is written back.
-    if (this.evaluate(state)) this.save(state);
+    const moved = this.evaluate(state);
+    if (this.advanceProjectDeletions(state) || moved) this.save(state);
+    // TAS-531: every store this page has built agrees with the deletions' phases.
+    this.applyProjectDeletions(state.projectDeletions);
     // TAS-527: an address another tab confirmed is this page's stores' too.
     this.syncAccounts();
     return state;
@@ -8940,7 +9238,7 @@ export class MockTenantServer {
     }
     const seedAt = this.now();
     return {
-      v: 17,
+      v: 20,
       ...seedTenants(seedAt),
       activity: seedActivity(seedAt, (userId) => this.accountStore.accountProfile(userId)),
       ...seedIntegrations(seedAt),
@@ -8963,6 +9261,7 @@ export class MockTenantServer {
       oauthGrants: [],
       exports: [],
       exportReceipts: {},
+      projectDeletions: [],
     };
   }
 
@@ -9017,6 +9316,8 @@ export class MockTenantServer {
     const memberTerminal = memberOutcome === "FAILED" || memberOutcome === "MANUAL_REVIEW" ? memberOutcome : "SUCCEEDED";
     for (const operation of state.operations) {
       if (TERMINAL_OPERATION_STATES.has(operation.state)) continue;
+      // TAS-531: a project deletion moves by its own rule, below.
+      if (operation.type === PROJECT_DELETE_TYPE) continue;
       const removal = operation.type === REMOVE_OPERATION_TYPE;
       const step = removal ? memberStepMs : stepMs;
       const end = removal ? memberTerminal : terminal;

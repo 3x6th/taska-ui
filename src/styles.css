@@ -9205,6 +9205,293 @@ h1 {
   margin: 0;
 }
 
+/* ---------- Permanent project deletion (TAS-531, DESIGN.md §4.53) ---------- */
+
+/* R2: the zone's second row, the archive row's recipe — 12 between the rows,
+   the column's 8 and these 4. No second line, no `--danger`, no icon. */
+.project-delete-row {
+  margin-top: 4px;
+}
+
+/* Both triggers in flight while Save or the archive is out (§4.1): labels as
+   they were, the progress cursor. */
+.project-delete-trigger[aria-disabled="true"] {
+  cursor: progress;
+}
+
+/* R3: the step — the same modal's content, `.form-stack`'s 13 between its
+   parts. Whose: the badge (§4.5) and the name on one line, cut with an
+   ellipsis, the full name in `title`. */
+.project-delete-whose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A key of up to 64 characters breaks anywhere rather than widening the panel (R10). */
+.project-delete-whose .key-badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-delete-name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What goes: `--fg` at 12.5/1.55 (17.88 / 15.73 on `--surface`). */
+.project-delete-consequences {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.project-delete-consequences p {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.project-delete-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.project-delete-field label {
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+/* The key inside the label, as a key reads (§2.3): mono with positive tracking. */
+.project-delete-key {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* §4.3's field on the step's second ground (`--surface-2`), `--surface` and
+   the accent edge while typed into; the value set as a key. The only accent
+   in the step. */
+.project-delete-input {
+  width: 100%;
+  height: 38px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  scroll-margin-block: 8px 44px;
+}
+
+.project-delete-input:focus:not(:read-only) {
+  border-color: var(--accent);
+  background: var(--surface);
+  outline: 0;
+}
+
+.project-delete-hint {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* The refusal's slot (R9): the note's own box, no margin of its own in the
+   stack. A place focus is put when a 404 took the answer away (R8). */
+.project-delete-refusal {
+  border-radius: 9px;
+}
+
+.project-delete-refusal > .error-note {
+  margin: 0;
+}
+
+.project-delete-step .modal-actions {
+  gap: 8px;
+}
+
+/* The answer: §4.22's recipe on a secondary 34, as Transfer ownership's
+   (`.member-confirm-accept`) — brought into view with room for the row (R10). */
+.project-delete-confirm {
+  scroll-margin-block: 8px 44px;
+}
+
+/* In flight (§4.1): no fade, the progress cursor, labels as they were. */
+.project-delete-step [aria-disabled="true"]:not(.is-unavailable) {
+  cursor: progress;
+}
+
+/* Steadily unavailable until the key matches (§4.1): dimmed, `not-allowed`,
+   quiet under the pointer — still a Tab stop. */
+.secondary-button.project-delete-confirm.is-unavailable[aria-disabled="true"] {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.secondary-button.project-delete-confirm.is-unavailable[aria-disabled="true"]:hover {
+  border-color: color-mix(in oklab, var(--danger) 45%, transparent);
+  background: var(--surface);
+}
+
+/* R2b: the archived board's line and «Delete project» in one row. The row
+   takes the line's margins; the line keeps its own width and
+   `align-self:flex-start`, as §4.53 states, so the ring drawn when focus is
+   put on it still hugs the sentence. */
+.board-archive-row {
+  /* Above the columns' own ground (`.columns-area` paints `--bg` from the
+     row's bottom edge), so the button's focus ring is drawn whole. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 12px 18px 0;
+}
+
+.board-archive-row > .board-archive-line {
+  flex: 0 1 auto;
+  margin: 0;
+  align-self: flex-start;
+}
+
+/* R5: the deletions this tab started, between the heading and the grid. The
+   page's column centres every child (`.projects-page > *`), so only the
+   vertical margins are set here. */
+.projects-deletions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+
+.projects-deletion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+/* The archive line's recipe (§5.7) on `--bg`: the fact in `--fg` 600 (16.56 /
+   17.13), the rest in `--fg-2` (6.73 / 7.35). No ground, edge, stripe, icon or
+   motion; a place focus is put, with the `[tabindex]` ring. */
+.projects-deletion-line {
+  align-self: flex-start;
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.projects-deletion-line strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* MANUAL_REVIEW's operation, copied by the request id's recipe (§5.6, N2). */
+.projects-deletion-detail {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.projects-deletion > .error-note {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+/* «Check again»: §4.1's ghost at 29. */
+.projects-deletion-check {
+  height: 29px;
+  border-radius: 8px;
+  padding: 0 9px;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.projects-deletion-check:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.projects-deletion-check[aria-disabled="true"] {
+  cursor: progress;
+}
+
+/* §7 exception 4: the heading focus is put on when a deletion whose line held
+   it is done (R6). */
+.projects-heading h1:focus-visible {
+  border-radius: 6px;
+  outline-offset: 4px;
+}
+
+/* R10, ≤820: §7's 44 — the zone's two triggers (closing TAS-158's debt for
+   Archive project), the archived board's button and «Check again» through a
+   `::before` that adds the height without growing the row; the step's field
+   and its row's buttons at a real 44. */
+@media (max-width: 820px) {
+  .project-archive-trigger,
+  .board-archive-delete,
+  .projects-deletion-check {
+    position: relative;
+  }
+
+  .project-archive-trigger::before,
+  .board-archive-delete::before,
+  .projects-deletion-check::before {
+    position: absolute;
+    inset: -7.5px 0;
+    content: "";
+  }
+
+  .project-delete-input {
+    height: 44px;
+  }
+
+  .project-delete-step .modal-actions button {
+    min-height: 44px;
+  }
+}
+
+/* R10, ≤560: the zone's buttons go under their sentences. */
+@media (max-width: 560px) {
+  .project-archive-row .project-archive-note {
+    flex-basis: 100%;
+  }
+}
+
 /* ---------- Share (TAS-248) ---------- */
 
 .issue-share {

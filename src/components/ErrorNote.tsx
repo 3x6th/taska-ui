@@ -35,6 +35,7 @@ export function ErrorNote({
   id,
   ref,
   archiveNote = false,
+  detail,
 }: {
   children: ReactNode;
   /** The gateway's `X-Request-Id`, on its own line under the sentence. Mock mode never carries one. */
@@ -60,6 +61,12 @@ export function ErrorNote({
    * archive, the line stays under it, and the line is the target.
    */
   archiveNote?: boolean;
+  /**
+   * The detail line's content of the caller's own, in place of the server's
+   * words and the request id — an operation's code and copyable id, which has
+   * no request id (TAS-531, DESIGN.md §4.53 R6 `FAILED`).
+   */
+  detail?: ReactNode;
 }) {
   return (
     <div
@@ -71,7 +78,9 @@ export function ErrorNote({
       <p className="error-note-sentence" id={id} role={live === "alert" ? "alert" : live === "polite" ? "status" : undefined}>
         {children}
       </p>
-      {requestId || serverWords ? (
+      {detail ? (
+        <p className="error-note-detail">{detail}</p>
+      ) : requestId || serverWords ? (
         <p className="error-note-detail">
           {serverWords ? <span>{serverWords}</span> : null}
           {requestId ? <RequestId value={requestId} /> : null}

@@ -513,6 +513,17 @@ export interface Project {
    */
   archivedAt: string | null;
   /**
+   * The project's version, a decimal string (TAS-531, A113 answered on develop
+   * `13e240d2`: `ProjectMapper.java:61`): carried by the tenant list, the read
+   * of one project, the context and the answers of PATCH and archive, each of
+   * which moves it by one. The REST mapper keeps only `^(0|[1-9][0-9]*)$` and
+   * makes anything else — absent included — `null`. It is what the permanent
+   * deletion's `If-Match` carries, and a project without one is never offered
+   * deletion (DESIGN.md §4.53 R1): nothing is made up in its place, never
+   * `"0"`, never a local +1.
+   */
+  version: string | null;
+  /**
    * The reader's own role in this project — `currentUserRole` on
    * `ProjectResponseDto`, added by backend PR #152 (TAS-137), merged and
    * deployed.

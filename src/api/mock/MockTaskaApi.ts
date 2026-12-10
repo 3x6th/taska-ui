@@ -1067,6 +1067,9 @@ class MockApiError extends Error {
 
 const now = () => new Date().toISOString();
 
+/** A project's next version (TAS-531, A113): the decimal string plus one, exactly — never a number. */
+const nextProjectVersion = (version: string | null) => (BigInt(version ?? "0") + 1n).toString();
+
 /**
  * The archived refusal's sentence as the merged backend PR #159 words it. Kept
  * for fidelity only: no reader matches it — `details.reason` is the key
@@ -2343,6 +2346,8 @@ export class MockTaskaStore {
   }] }]]);
   private users: StoredUser[];
   private projects: Project[];
+  /** TAS-531: projects accepted for deletion — out of every read, still counted (`hideProject`). */
+  private readonly deletingProjects = new Map<string, Project>();
   private membersByProject: Record<string, ProjectMember[]>;
   private issues: StoredIssue[];
   private historyByIssue: Record<string, IssueHistoryEvent[]>;
@@ -4318,6 +4323,8 @@ export class MockTaskaStore {
       if (spec.archivedAt) {
         project.archivedAt = spec.archivedAt;
         project.updatedAt = spec.archivedAt;
+        // Archived after its creation: one write, one version (TAS-531).
+        project.version = nextProjectVersion(project.version);
       }
       this.projects.push(project);
       this.membersByProject[project.id] = memberRows(project, spec.members);
@@ -4483,7 +4490,8 @@ export class MockTaskaStore {
    * projects count too). Never called in today's build.
    */
   projectCount(): number {
-    return this.projects.length;
+    // TAS-531: a project being deleted holds its place until the deletion is done.
+    return this.projects.length + this.deletingProjects.size;
   }
 
   /**
@@ -4505,6 +4513,78 @@ export class MockTaskaStore {
       if (!confirmed.has(ticket.objectKey) && ticket.expiresAt > at) reserved += BigInt(ticket.sizeBytes);
     }
     return { used, reserved };
+  }
+
+  /**
+   * The permanent deletion's look at a project (TAS-531, develop
+   * `TenantProjectStore.java:77-80`): one of this store's projects, archived
+   * and being deleted included, that the signed-in reader is a member of — or
+   * any of them for a company admin, an implicit project ADMIN. `null` for
+   * none: the route's concealed 404. Never called in today's build.
+   */
+  deletionTarget(projectId: string, companyAdmin: boolean): { projectKey: string; version: string | null; admin: boolean; deleting: boolean } | null {
+    const hidden = this.deletingProjects.get(projectId);
+    const project = this.projects.find((item) => item.id === projectId) ?? hidden;
+    if (!project) return null;
+    const member = this.membersByProject[projectId]?.find((item) => item.userId === this.currentUserId);
+    if (!companyAdmin && !member) return null;
+    return { projectKey: project.projectKey, version: project.version, admin: companyAdmin || member?.role === "ADMIN", deleting: hidden !== undefined };
+  }
+
+  /**
+   * A project accepted for deletion (TAS-531, develop `TenantProjectApi.java:150-157`):
+   * from the 202 it is out of every read and write — the list, the read by id,
+   * the context, the board, its issues, its counter — while its content stays,
+   * so its place and its bytes still count (`projectCount`, `storageUsage`).
+   * Idempotent: the server applies its record on every request.
+   */
+  hideProject(projectId: string): void {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) return;
+    this.projects = this.projects.filter((item) => item.id !== projectId);
+    this.deletingProjects.set(projectId, project);
+  }
+
+  /** Whether `projectId` is being deleted here — every route that names it answers the store's 404 (TAS-531). */
+  isProjectDeleting(projectId: string): boolean {
+    return this.deletingProjects.has(projectId);
+  }
+
+  /** The store's own 404 for a project being deleted, as `getProject` answers one that does not exist. */
+  refuseDeletingProject(projectId: string): void {
+    if (this.deletingProjects.has(projectId)) throw new MockApiError("NOT_FOUND", "Project not found");
+  }
+
+  /**
+   * A deletion done (TAS-531, `SUCCEEDED`): the project and everything in it
+   * go — issues, their history, comments, links, watchers, attachments and
+   * work log, its labels, registry and workflows, and the notifications about
+   * it — so its place and its bytes no longer count. Idempotent.
+   */
+  purgeProject(projectId: string): void {
+    this.hideProject(projectId);
+    if (!this.deletingProjects.delete(projectId)) return;
+    const gone = new Set(this.issues.filter((issue) => issue.projectId === projectId).map((issue) => issue.id));
+    const drop = <T>(record: Record<string, T>, keys: ReadonlySet<string>): Record<string, T> =>
+      Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)));
+    const project = new Set([projectId]);
+    this.issues = this.issues.filter((issue) => !gone.has(issue.id));
+    this.historyByIssue = drop(this.historyByIssue, gone);
+    this.commentsByIssue = drop(this.commentsByIssue, gone);
+    this.labelIdsByIssue = drop(this.labelIdsByIssue, gone);
+    this.links = this.links.filter((link) => !gone.has(link.sourceIssueId) && !gone.has(link.targetIssueId));
+    this.watchers = this.watchers.filter((watcher) => !gone.has(watcher.issueId));
+    this.attachments = this.attachments.filter((attachment) => !gone.has(attachment.issueId));
+    this.worklogs = this.worklogs.filter((worklog) => !gone.has(worklog.issueId));
+    this.projectLabels = this.projectLabels.filter((label) => label.projectId !== projectId);
+    this.notifications = this.notifications.filter((notification) =>
+      notification.projectId !== null ? notification.projectId !== projectId : notification.issueId === null || !gone.has(notification.issueId),
+    );
+    this.membersByProject = drop(this.membersByProject, project);
+    this.issueTypesByProject = drop(this.issueTypesByProject, project);
+    this.workflowOverrides = drop(this.workflowOverrides, project);
+    this.ownedWorkflows = drop(this.ownedWorkflows, project);
+    this.retiredTypeCodes = drop(this.retiredTypeCodes, project);
   }
 
   /** Whether `projectId` is one of this store's projects and not archived — an invitation's grant may name it (TAS-502). */
@@ -4845,7 +4925,7 @@ export class MockTaskaStore {
       return this.withCurrentUserRole(project);
     }
 
-    Object.assign(project, changes, { updatedAt: now() });
+    Object.assign(project, changes, { updatedAt: now(), version: nextProjectVersion(project.version) });
     // `MOCK_PROJECT_TRIGGERS.adminsLeftMeanwhile`: the other admins stepped down.
     if (input.description?.toLowerCase().includes(MOCK_PROJECT_TRIGGERS.adminsLeftMeanwhile)) {
       for (const member of this.membersByProject[projectId] ?? []) {
@@ -4889,6 +4969,8 @@ export class MockTaskaStore {
       const at = now();
       project.archivedAt = at;
       project.updatedAt = at;
+      // TAS-531 (A113): the archive moves the version once, like any write that changes the row.
+      project.version = nextProjectVersion(project.version);
     }
     return { ...project, currentUserRole: "ADMIN" };
   }
@@ -6488,7 +6570,8 @@ export class MockTaskaStore {
   getIssueByKey(issueKey: string): Issue {
     const wanted = issueKey.toUpperCase();
     const issue = this.issues.find((item) => item.issueKey.toUpperCase() === wanted && item.deletedAt === null);
-    if (!issue) {
+    // TAS-531: an issue of a project being deleted is read nowhere, by key included.
+    if (!issue || this.deletingProjects.has(issue.projectId)) {
       throw new MockApiError("NOT_FOUND", `Issue not found: ${issueKey}`);
     }
     if (!this.membersByProject[issue.projectId]?.some((member) => member.userId === this.currentUserId)) {
@@ -9550,6 +9633,8 @@ export class MockTaskaStore {
       description,
       color,
       memberIds,
+      // TAS-531 (A113): "0" at creation; PATCH and archive move it by one (`nextProjectVersion`).
+      version: "0",
       createdBy: memberIds[0] ?? ANNA_ID,
       createdAt,
       updatedAt: "2026-06-18T10:30:00Z",
@@ -10607,6 +10692,16 @@ export class MockTaskaApi implements TaskaApi {
 
   async getProjectTaskQuota(_tenantId: string, _projectId: string): Promise<ProjectTaskQuota> {
     throw new TenancyUnavailableError("getProjectTaskQuota");
+  }
+
+  // TAS-531: the permanent deletion is the companies build's only; today's build refuses it without a request.
+  async deleteProjectIrreversibly(
+    _tenantId: string,
+    _projectId: string,
+    _confirmation: { version: string; confirmedProjectKey: string },
+    _idempotencyKey: string,
+  ): Promise<TenantOperation> {
+    throw new TenancyUnavailableError("deleteProjectIrreversibly");
   }
 
   // TAS-527: the account's own credentials live in the companies build only

@@ -12,9 +12,14 @@ import { useCompanyAddress } from "../lib/companyAddress";
 import { useAddressedCompanyName } from "../hooks/useCompanies";
 import { refusalWords } from "../lib/projectArchive";
 import { projectContextKey } from "../lib/projectContext";
+import type { TenantOperation } from "../api/tenants";
+import { focusNonControl } from "../lib/inputModality";
+import { DELETE_PROJECT, archiveRowSentence, deleteRowSentence } from "../screens/projectDeletionText";
 import { ColorSwatches, type ColorChoice } from "./ColorSwatches";
 import { ErrorNote } from "./ErrorNote";
 import { Modal } from "./Modal";
+import { useCachedIssueCount, useProjectDeletionStep } from "../hooks/useProjectDeletionStep";
+import { ProjectDeletionStep } from "./ProjectDeletionStep";
 import { EditProjectIssueCount } from "./ProjectIssueCount";
 
 /**
@@ -47,17 +52,27 @@ import { EditProjectIssueCount } from "./ProjectIssueCount";
  * board says so through `project.archivedAt`, which its context read brings;
  * the projects screen through `unlisted`, because an archived project leaves
  * `GET /projects` and its row never carries the date.
+ *
+ * In the companies build the zone has a second row, the permanent deletion
+ * (TAS-531, DESIGN.md §4.53 R2): its button changes the dialog's content to
+ * the confirmation step (R3) — what was typed in Name, Description and Colour
+ * stays the dialog's — and `Esc` or Cancel there come back to this view, focus
+ * on «Delete project» (R8). The 202 closes the dialog (`onDeleted`, then
+ * `onClose`).
  */
 export function EditProjectModal({
   project,
   onClose,
   onArchived,
+  onDeleted,
   unlisted = false,
 }: {
   project: Project;
   onClose: () => void;
   /** The archive went through; `archivedAt` is the one field taken from its answer. */
   onArchived?: (archivedAt: string) => void;
+  /** The permanent deletion was accepted (202) and is in the tab's record; `onClose` follows. */
+  onDeleted?: (operation: TenantOperation) => void;
   /**
    * The row this dialog was opened on has left `["projects"]` — archived, or
    * the reader is no longer a member — and `project` is the last one seen.
@@ -240,7 +255,8 @@ export function EditProjectModal({
    */
   const archive = useMutation({
     mutationFn: () => taskaApi.archiveProject(project.id),
-    onSuccess: ({ archivedAt }) => {
+    onSuccess: (archivedProject) => {
+      const { archivedAt } = archivedProject;
       // `archivedAt` is what the route exists to set. A 200 without it would be
       // the server saying nothing happened, and nothing here makes one up.
       if (!archivedAt) {
@@ -249,8 +265,10 @@ export function EditProjectModal({
         onClose();
         return;
       }
+      // TAS-531 (api-contract-guard B5): the archive moved the version — the one a deletion from the
+      // archived board's door sends in `If-Match` — so the answer's goes in with the date.
       queryClient.setQueryData<ProjectContext>(contextKey, (current) =>
-        current ? { ...current, project: { ...current.project, archivedAt } } : current,
+        current ? { ...current, project: { ...current.project, archivedAt, version: archivedProject.version } } : current,
       );
       queryClient.setQueryData<Project[]>(["projects"], (current) => current?.filter((item) => item.id !== project.id));
       queryClient.setQueryData<ProjectStats[]>(PROJECT_STATS_KEY, (current) =>
@@ -299,6 +317,82 @@ export function EditProjectModal({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [askingArchive]);
 
+  // --- the permanent deletion (TAS-531, DESIGN.md §4.53) ---------------------
+
+  /**
+   * The step's state is the dialog's, so a refusal outlives the step when the
+   * dialog has to leave it. `canDelete` — R1 on top of the archive's own gate:
+   * the companies build, the record there, a version to send; never in a
+   * dialog gone read-only (R2: no zone at all then).
+   */
+  const [deletion, deletionRefs] = useProjectDeletionStep({
+    project,
+    companyId,
+    company: refusalCompany,
+    onAccepted: (operation) => {
+      onDeleted?.(operation);
+      onClose();
+    },
+  });
+  const canDelete = canArchive && deletion.allowed;
+  const [view, setView] = useState<"edit" | "delete">("edit");
+  /** The step on screen. Asked for, and still allowed — a re-read that took the role or the row brings the edit view back. */
+  const stepShown = view === "delete" && canDelete;
+  /** The step was left by a re-read, not by the reader: its refusal stays, under the form (R9, 409 «строка ушла»). */
+  const carriedRefusal = view === "delete" && !canDelete ? deletion.refusal : null;
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const carriedRef = useRef<HTMLDivElement>(null);
+  const issueCount = useCachedIssueCount(project.id);
+  /** Where focus goes once the view has changed: the step's title on entering it, the trigger on coming back (R3, R8). */
+  const focusOnView = useRef<"title" | "trigger" | null>(null);
+  const zoneBusy = save.isPending || archive.isPending;
+
+  const openDeletion = () => {
+    if (zoneBusy) return;
+    // The archive's open question closes with it (R2).
+    setAskingArchive(false);
+    archive.reset();
+    deletion.reset();
+    focusOnView.current = "title";
+    setView("delete");
+  };
+  const backToEdit = () => {
+    if (deletion.posting) return;
+    deletion.reset();
+    focusOnView.current = "trigger";
+    setView("edit");
+  };
+  useEffect(() => {
+    const target = focusOnView.current;
+    if (target === null) return;
+    focusOnView.current = null;
+    // The title by script, as TAS-412's content change (§4.11): never a Tab stop, the ring only after the keyboard.
+    if (target === "title" && stepShown) focusNonControl(titleRef.current);
+    else if (target === "trigger" && !stepShown) deleteTrigger.current?.focus();
+  }, [stepShown]);
+
+  /**
+   * The step is the innermost layer (§4.11): `Esc` there comes back to the
+   * edit view, focus on «Delete project» — and does nothing while the POST is
+   * out. On `document`, ahead of `Modal`'s `window` listener, taken with
+   * `preventDefault()` like the archive's question strip above.
+   */
+  const deletionEscape = useRef({ posting: false, backToEdit });
+  useEffect(() => {
+    deletionEscape.current = { posting: deletion.posting, backToEdit };
+  });
+  useEffect(() => {
+    if (!stepShown) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      if (!deletionEscape.current.posting) deletionEscape.current.backToEdit();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [stepShown]);
+
   // No eyebrow badge, unlike the other project-scoped modals (§4.11). There the
   // key is context — which project am I creating an issue in — and here it is
   // content, with a labelled row of its own three lines down. Two copies of one
@@ -335,209 +429,248 @@ export function EditProjectModal({
   const refusalRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    const target = archiveRefused ? refusalRef.current : lineRef.current;
+    // A deletion refusal the step left behind is where its answer's focus goes (R8: «отказ, убравший ответ, — на свою заметку»).
+    const target = carriedRefusal !== null ? carriedRef.current : archiveRefused ? refusalRef.current : lineRef.current;
     if (!target) return;
     if (focusLost()) target.focus();
-  }, [archiveRefused, readOnly, save.isError]);
+  }, [archiveRefused, readOnly, save.isError, carriedRefusal]);
 
   return (
-    <Modal busy={save.isPending || archive.isPending} onClose={onClose} title="Edit project">
-      <form
-        className="form-stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          // An all-absent body is a 200 that changes nothing, so this is not a
-          // guard against a refusal — it is a request not worth sending. The
-          // button is disabled for the same reason and this is the keyboard
-          // path's copy of it. Read-only, there is no Save, and Enter in a
-          // field is the one way left to ask for it.
-          if (!readOnly && hasChanges && !nameIsBlank) save.mutate();
-        }}
-      >
-        {/* Read-only, and said in words rather than implied by a greyed-out
-            box: a disabled input invites the reader to work out why, and the
-            reason here is a fact about the product rather than a state of this
-            dialog. */}
-        <dl className="form-static-field">
-          <dt>Key</dt>
-          <dd className="project-key-static">
-            {/* The key stays text inside the badge. The colour is the tint
-                behind it and never the glyph (§4.5), so nothing here depends
-                on the colour being seen. */}
-            <span className="key-badge" style={badge}>
-              {project.projectKey}
-            </span>
-            <span className="field-note">Prefixes every issue key in this project, so it cannot change.</span>
-          </dd>
-        </dl>
+    <Modal
+      busy={zoneBusy || deletion.posting || deletion.rereading}
+      // ✕ and the scrim do nothing while the deletion's POST is out (§4.11's exception, R4).
+      onClose={() => {
+        if (!deletion.posting) onClose();
+      }}
+      title={stepShown ? DELETE_PROJECT : "Edit project"}
+      titleRef={titleRef}
+    >
+      {stepShown ? (
+        <ProjectDeletionStep issues={issueCount} onCancel={backToEdit} project={project} refs={deletionRefs} step={deletion} />
+      ) : (
+        <>
+          <form
+            className="form-stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              // An all-absent body is a 200 that changes nothing, so this is not a
+              // guard against a refusal — it is a request not worth sending. The
+              // button is disabled for the same reason and this is the keyboard
+              // path's copy of it. Read-only, there is no Save, and Enter in a
+              // field is the one way left to ask for it.
+              if (!readOnly && hasChanges && !nameIsBlank) save.mutate();
+            }}
+          >
+            {/* Read-only, and said in words rather than implied by a greyed-out
+                box: a disabled input invites the reader to work out why, and the
+                reason here is a fact about the product rather than a state of this
+                dialog. */}
+            <dl className="form-static-field">
+              <dt>Key</dt>
+              <dd className="project-key-static">
+                {/* The key stays text inside the badge. The colour is the tint
+                    behind it and never the glyph (§4.5), so nothing here depends
+                    on the colour being seen. */}
+                <span className="key-badge" style={badge}>
+                  {project.projectKey}
+                </span>
+                <span className="field-note">Prefixes every issue key in this project, so it cannot change.</span>
+              </dd>
+            </dl>
 
-        {/* The companies build's «Issues» row (TAS-528, §4.43): read when the
-            dialog opens, as the server counts — kept as last read if the
-            project is archived under the dialog. Today's build: nothing. */}
-        {companyId ? <EditProjectIssueCount companyId={companyId} projectId={project.id} /> : null}
+            {/* The companies build's «Issues» row (TAS-528, §4.43): read when the
+                dialog opens, as the server counts — kept as last read if the
+                project is archived under the dialog. Today's build: nothing. */}
+            {companyId ? <EditProjectIssueCount companyId={companyId} projectId={project.id} /> : null}
 
-        <label className="field">
-          <span>Name</span>
-          <input
-            autoFocus
-            maxLength={255}
-            onChange={(event) => setName(event.target.value)}
-            readOnly={readOnly}
-            value={name}
-          />
-        </label>
+            <label className="field">
+              <span>Name</span>
+              <input
+                autoFocus
+                maxLength={255}
+                onChange={(event) => setName(event.target.value)}
+                readOnly={readOnly}
+                value={name}
+              />
+            </label>
 
-        <label className="field">
-          <span>Description</span>
-          <textarea
-            // Text-work while it differs from what the dialog opened with: `Esc`
-            // leaves the dialog open (§4.11), and the mark stays when an archive
-            // makes the box read-only (§5.7).
-            data-unsaved-text={description !== openedDescription ? "true" : undefined}
-            maxLength={2000}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder="What this project is for"
-            readOnly={readOnly}
-            rows={3}
-            value={description}
-          />
-        </label>
+            <label className="field">
+              <span>Description</span>
+              <textarea
+                // Text-work while it differs from what the dialog opened with: `Esc`
+                // leaves the dialog open (§4.11), and the mark stays when an archive
+                // makes the box read-only (§5.7).
+                data-unsaved-text={description !== openedDescription ? "true" : undefined}
+                maxLength={2000}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="What this project is for"
+                readOnly={readOnly}
+                rows={3}
+                value={description}
+              />
+            </label>
 
-        <div className="field">
-          <span>Colour</span>
-          <ColorSwatches
-            choices={choices}
-            groupLabel="Project colour"
-            onPick={setColor}
-            selected={color}
-            unavailable={readOnly}
-          />
-        </div>
+            <div className="field">
+              <span>Colour</span>
+              <ColorSwatches
+                choices={choices}
+                groupLabel="Project colour"
+                onPick={setColor}
+                selected={color}
+                unavailable={readOnly}
+              />
+            </div>
 
-        {save.isError ? (
-          // The two refusals this dialog usually receives are a 409 telling
-          // the reader to retry and a 403, and for both the gateway log is the
-          // only place to learn what happened — so the id travels with the
-          // sentence, as it does in every other failure block in this product.
-          // A 405 is not special any more: PR #155 deployed (401 without a
-          // token on 2026-10-23), so one would be a refusal like any other.
-          // A `PROJECT_ARCHIVED` one is a focus target: where focus goes when
-          // the archive it brought takes Save away from under it (§5.7).
-          <ErrorNote archiveNote={archiveRefused} ref={refusalRef} requestId={requestId}>
-            {message ?? "The gateway refused this change."}
-          </ErrorNote>
-        ) : null}
-        {readOnly && !archiveRefused ? (
-          // Why nothing here writes any more, said once: not while this
-          // dialog's `PROJECT_ARCHIVED` refusal is on screen, because then that
-          // one says it (§5.7, one fact, one place); under a refusal of any
-          // other kind, which does not. Where focus goes when the change took
-          // the control that had it, like the board's own line.
-          <p className="modal-archive-note" data-archive-note="modal" ref={lineRef} tabIndex={-1}>
-            {archived
-              ? "This project is archived, so it cannot be edited."
-              : "This project no longer appears in Projects, so it cannot be edited here."}
-          </p>
-        ) : null}
-
-        {/* Why Save is off, said where the reader is looking rather than left
-            to be worked out: a disabled button cannot take focus, so a tooltip
-            on it would never be read. `.admin-write-hint` is the line this
-            product already wrote for exactly this. Only for the blank name —
-            "nothing has changed yet" is self-evident from the form and does not
-            need a sentence under it. */}
-        {nameIsBlank && !readOnly ? (
-          <p className="admin-write-hint">A project needs a name, so Save is off until there is one.</p>
-        ) : null}
-
-        <div className="modal-actions">
-          <button className="secondary-button" onClick={onClose} type="button">
-            Cancel
-          </button>
-          {readOnly ? null : (
-            <button className="primary-button" disabled={!hasChanges || nameIsBlank || save.isPending} type="submit">
-              Save changes
-            </button>
-          )}
-        </div>
-      </form>
-
-      {/* Outside the form, so Enter in a field never reaches it, and below
-          Save so the dialog's ordinary path ends before the destructive one
-          begins. */}
-      {canArchive ? (
-        <section aria-label="Archive project" className="project-archive">
-          <div className="project-archive-row">
-            <p className="project-archive-note">
-              Archiving hides {project.projectKey} from Projects and makes its board read-only.
-            </p>
-            <button
-              aria-controls={askingArchive ? archiveConfirmId : undefined}
-              aria-expanded={askingArchive}
-              className="secondary-button compact-button strip-trigger project-archive-trigger"
-              onClick={() => {
-                if (archiving) return;
-                archive.reset();
-                setAskingArchive((open) => !open);
-              }}
-              ref={archiveTrigger}
-              type="button"
-            >
-              Archive project
-            </button>
-          </div>
-
-          {askingArchive ? (
-            // §4.22's strip, as the issue panel's Delete draws it (§4.10).
-            <div
-              className="member-confirm project-archive-confirm"
-              id={archiveConfirmId}
-            >
-              {/* True on the stand's classic profile; restore exists only in the
-                  native tenant profile (API-DIVERGENCE «Project restore and the
-                  archive preconditions exist only in the native tenant
-                  profile»), and the sentence changes when a restore is offered. */}
-              <p className="member-confirm-sentence" id={`${archiveConfirmId}-sentence`}>
-                {project.projectKey} will be archived for everyone. Taska cannot restore it.
+            {save.isError ? (
+              // The two refusals this dialog usually receives are a 409 telling
+              // the reader to retry and a 403, and for both the gateway log is the
+              // only place to learn what happened — so the id travels with the
+              // sentence, as it does in every other failure block in this product.
+              // A 405 is not special any more: PR #155 deployed (401 without a
+              // token on 2026-10-23), so one would be a refusal like any other.
+              // A `PROJECT_ARCHIVED` one is a focus target: where focus goes when
+              // the archive it brought takes Save away from under it (§5.7).
+              <ErrorNote archiveNote={archiveRefused} ref={refusalRef} requestId={requestId}>
+                {message ?? "The gateway refused this change."}
+              </ErrorNote>
+            ) : null}
+            {readOnly && !archiveRefused ? (
+              // Why nothing here writes any more, said once: not while this
+              // dialog's `PROJECT_ARCHIVED` refusal is on screen, because then that
+              // one says it (§5.7, one fact, one place); under a refusal of any
+              // other kind, which does not. Where focus goes when the change took
+              // the control that had it, like the board's own line.
+              <p className="modal-archive-note" data-archive-note="modal" ref={lineRef} tabIndex={-1}>
+                {archived
+                  ? "This project is archived, so it cannot be edited."
+                  : "This project no longer appears in Projects, so it cannot be edited here."}
               </p>
-              <div className="member-confirm-actions">
-                {/* Both `aria-disabled` while the request is out (§4.1's
-                    in-flight recipe): labels unchanged, the handlers refuse. */}
-                <button
-                  aria-disabled={archiving || undefined}
-                  autoFocus
-                  className="secondary-button compact-button"
-                  onClick={() => {
-                    if (!archiving) cancelArchive();
-                  }}
-                  type="button"
-                >
-                  Cancel
+            ) : null}
+
+            {/* Why Save is off, said where the reader is looking rather than left
+                to be worked out: a disabled button cannot take focus, so a tooltip
+                on it would never be read. `.admin-write-hint` is the line this
+                product already wrote for exactly this. Only for the blank name —
+                "nothing has changed yet" is self-evident from the form and does not
+                need a sentence under it. */}
+            {nameIsBlank && !readOnly ? (
+              <p className="admin-write-hint">A project needs a name, so Save is off until there is one.</p>
+            ) : null}
+
+            {carriedRefusal ? (
+              // The deletion's refusal, kept when a re-read took the step away under it (R9).
+              <div className="project-delete-refusal" ref={carriedRef} tabIndex={-1}>
+                <ErrorNote key={carriedRefusal.seq} requestId={carriedRefusal.requestId} serverWords={carriedRefusal.words}>
+                  {carriedRefusal.text}
+                </ErrorNote>
+              </div>
+            ) : null}
+
+            <div className="modal-actions">
+              <button className="secondary-button" onClick={onClose} type="button">
+                Cancel
+              </button>
+              {readOnly ? null : (
+                <button className="primary-button" disabled={!hasChanges || nameIsBlank || save.isPending} type="submit">
+                  Save changes
                 </button>
+              )}
+            </div>
+          </form>
+
+          {/* Outside the form, so Enter in a field never reaches it, and below
+              Save so the dialog's ordinary path ends before the destructive one
+              begins. */}
+          {canArchive ? (
+            <section aria-label={canDelete ? "Archive or delete project" : "Archive project"} className="project-archive">
+              <div className="project-archive-row">
+                {/* N1: in the companies build an archived project still counts, said where the reader chooses. */}
+                <p className="project-archive-note">{archiveRowSentence(project.projectKey, companyId !== null, refusalCompany)}</p>
                 <button
-                  aria-describedby={`${archiveConfirmId}-sentence`}
-                  aria-disabled={archiving || undefined}
-                  className="secondary-button compact-button member-confirm-accept"
+                  aria-controls={askingArchive ? archiveConfirmId : undefined}
+                  aria-expanded={askingArchive}
+                  className="secondary-button compact-button strip-trigger project-archive-trigger"
                   onClick={() => {
-                    if (!archiving) archive.mutate();
+                    if (archiving) return;
+                    archive.reset();
+                    setAskingArchive((open) => !open);
                   }}
+                  ref={archiveTrigger}
                   type="button"
                 >
-                  Archive {project.projectKey}
+                  Archive project
                 </button>
               </div>
-            </div>
-          ) : null}
 
-          {archive.isError ? (
-            // The server's words and the id that finds them in the gateway
-            // log. No line of its own for a 405 any more: the route deployed.
-            <ErrorNote live="alert" requestId={archiveFailure.requestId} serverWords={archiveFailure.message}>
-              This project was not archived.
-            </ErrorNote>
+              {askingArchive ? (
+                // §4.22's strip, as the issue panel's Delete draws it (§4.10).
+                <div
+                  className="member-confirm project-archive-confirm"
+                  id={archiveConfirmId}
+                >
+                  {/* True on the stand's classic profile; restore exists only in the
+                      native tenant profile (API-DIVERGENCE «Project restore and the
+                      archive preconditions exist only in the native tenant
+                      profile»), and the sentence changes when a restore is offered. */}
+                  <p className="member-confirm-sentence" id={`${archiveConfirmId}-sentence`}>
+                    {project.projectKey} will be archived for everyone. Taska cannot restore it.
+                  </p>
+                  <div className="member-confirm-actions">
+                    {/* Both `aria-disabled` while the request is out (§4.1's
+                        in-flight recipe): labels unchanged, the handlers refuse. */}
+                    <button
+                      aria-disabled={archiving || undefined}
+                      autoFocus
+                      className="secondary-button compact-button"
+                      onClick={() => {
+                        if (!archiving) cancelArchive();
+                      }}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      aria-describedby={`${archiveConfirmId}-sentence`}
+                      aria-disabled={archiving || undefined}
+                      className="secondary-button compact-button member-confirm-accept"
+                      onClick={() => {
+                        if (!archiving) archive.mutate();
+                      }}
+                      type="button"
+                    >
+                      Archive {project.projectKey}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {archive.isError ? (
+                // The server's words and the id that finds them in the gateway
+                // log. No line of its own for a 405 any more: the route deployed.
+                <ErrorNote live="alert" requestId={archiveFailure.requestId} serverWords={archiveFailure.message}>
+                  This project was not archived.
+                </ErrorNote>
+              ) : null}
+
+              {canDelete ? (
+                // R2: the archive's recipe, a second row; not a strip trigger — it changes the dialog's content.
+                <div className="project-archive-row project-delete-row">
+                  <p className="project-archive-note">{deleteRowSentence(project.projectKey)}</p>
+                  <button
+                    aria-disabled={zoneBusy || undefined}
+                    className="secondary-button compact-button project-archive-trigger project-delete-trigger"
+                    onClick={openDeletion}
+                    ref={deleteTrigger}
+                    type="button"
+                  >
+                    {DELETE_PROJECT}
+                  </button>
+                </div>
+              ) : null}
+            </section>
           ) : null}
-        </section>
-      ) : null}
+        </>
+      )}
     </Modal>
   );
 }

@@ -377,6 +377,19 @@ export interface B2bTransport {
 
   /** `GET /tenants/{tenantId}/projects/{projectId}/task-quota` with that company's WEB_TENANT — 200 `QuotaUsage` (TAS-528). */
   getProjectTaskQuota(bearer: string | null, tenantId: string, projectId: string, signal: AbortSignal): Promise<unknown>;
+  /**
+   * `POST /tenants/{tenantId}/projects/{projectId}/deletion` with that company's
+   * WEB_TENANT, `Idempotency-Key`, `If-Match: "{version}"` and exactly
+   * `{confirmed: true, confirmedProjectKey}` — 202 `Operation` (TAS-531).
+   */
+  deleteProjectIrreversibly(
+    bearer: string | null,
+    tenantId: string,
+    projectId: string,
+    version: string,
+    confirmedProjectKey: string,
+    idempotencyKey: string,
+  ): Promise<unknown>;
 
   /*
    * The account's own credentials (TAS-527). Every one carries the caller's
@@ -1658,6 +1671,32 @@ export class WebSessionClient {
       await this.inCompany(tenantId, (bearer, signal) => this.transport.getProjectTaskQuota(bearer, tenantId, projectId, signal), { read: true }),
       projectId,
     );
+  }
+
+  /**
+   * The permanent deletion of a project (TAS-531, DESIGN.md §4.53): with the
+   * tab's company session of that company only, like every company write. The
+   * 202's operation must be this company's and this project's — one that names
+   * another (`tenantId`, `resourceId`) is not an acceptance of this request,
+   * and rejects as `ForeignCompanyAnswerError` (§4.53 R6). A missing one of
+   * either is the requested one's: the session it went with is.
+   */
+  async deleteProjectIrreversibly(
+    tenantId: string,
+    projectId: string,
+    confirmation: { version: string; confirmedProjectKey: string },
+    idempotencyKey: string,
+  ): Promise<TenantOperation> {
+    const operation = ofCompany(
+      this.operation(
+        await this.inCompany(tenantId, (bearer) =>
+          this.transport.deleteProjectIrreversibly(bearer, tenantId, projectId, confirmation.version, confirmation.confirmedProjectKey, idempotencyKey),
+        ),
+      ),
+      tenantId,
+    );
+    if (operation.resourceId !== null && operation.resourceId !== projectId) throw new ForeignCompanyAnswerError();
+    return operation;
   }
 
   /* ------------------------------------------ the account's credentials (TAS-527) */

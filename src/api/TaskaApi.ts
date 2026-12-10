@@ -1904,6 +1904,31 @@ export interface TaskaApi {
    */
   getProjectTaskQuota(tenantId: string, projectId: string): Promise<ProjectTaskQuota>;
   /**
+   * `POST /tenants/{tenantId}/projects/{projectId}/deletion` (TAS-531,
+   * `ProjectDeletionController.java:39`) — the permanent deletion, with the
+   * tab's company session of that company only (another company:
+   * `WorkspaceClosedError`, no request). `Idempotency-Key` is the caller's,
+   * one per confirmed intent; `If-Match: "{version}"` the project's version as
+   * last read; the body exactly `{confirmed: true, confirmedProjectKey}`, the
+   * key as typed (trimmed by the caller). 202 `Operation` `PROJECT_DELETE`,
+   * read with `getTenantOperation` until it ends; an answer whose `tenantId`
+   * or `resourceId` names another company or project rejects
+   * (`ForeignCompanyAnswerError`). From the 202 the server hides the project
+   * from every read; its place in the company's usage is held until
+   * `SUCCEEDED`. Refusals: 400 `VALIDATION_FAILED`, 401, 403 (`SCOPE_DENIED`,
+   * `READ_ONLY` with reasons, the closing codes), 404 (concealed), 409
+   * `IDEMPOTENCY_CONFLICT` and codes outside the contract's dictionary
+   * (`PROJECT_DELETING`, A191 — branched on the status), 412 and 428
+   * `VERSION_CONFLICT`, 422 `CONFIRMATION_REQUIRED`, 429, 503. Today's build
+   * refuses it without a request (`TenancyUnavailableError`).
+   */
+  deleteProjectIrreversibly(
+    tenantId: string,
+    projectId: string,
+    confirmation: { version: string; confirmedProjectKey: string },
+    idempotencyKey: string,
+  ): Promise<TenantOperation>;
+  /**
    * `GET /tenants/{tenantId}/activity?limit&actorUserId&kind…&cursor`
    * (TAS-524) — the company's log, newest first, for its admins and owner;
    * **a route the frontend proposed on TAS-523, not in the blueprint**

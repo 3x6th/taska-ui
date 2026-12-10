@@ -108,6 +108,7 @@ const baseProject = (extra: Partial<Project> = {}): Project => ({
   createdAt: "2026-08-01T09:00:00Z",
   updatedAt: "2026-08-01T09:00:00Z",
   archivedAt: null,
+  version: "1",
   description: "Gateway and services",
   color: "#0052cc",
   currentUserRole: "ADMIN",

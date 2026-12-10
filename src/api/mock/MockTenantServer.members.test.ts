@@ -124,6 +124,7 @@ describe("the fixtures (§7)", () => {
       // TAS-514: nor how the server picks a company's invoices' method.
       expect(tenant).not.toHaveProperty("invoiceMethod");
     }
+    // v20 since TAS-531 joined v18 and v19; v19 TAS-531's (the permanent deletions of projects); v18 TAS-564's (the invitations' lastSentAt, names on grants, the resend cooldown);
     // v17 since TAS-559 (how a session was opened, and when); v16 since TAS-556 (Umbrella's announced terms, approvals without the access level);
     // v15 since TAS-516's merge onto every companies story (payment facts, paid periods and disputes;
     // Soylent Corp); v14 TAS-514's (each invoice's snapshots, Cyberdyne's wire fixtures, receipts
@@ -133,7 +134,7 @@ describe("the fixtures (§7)", () => {
     // account's tokens and connections), v9 TAS-503's (the invitations' links, the accounts they
     // create), v8 TAS-529's (the deleted account's REMOVED Initech membership), v7 TAS-508's (Pied
     // Piper and its two members).
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(17);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(20);
   });
 
   it("keeps TAS-500's directory: Northwind's ACTIVE people are Anna, Sofia and Tom", async () => {
