@@ -2246,8 +2246,9 @@ Everything below is the entry as it stood, in the past tense.
   in the contract and was not probed.
 - **Mock:** `taska.mockServer.v18`, parity with the reading above (B8, and api-contract-guard's P1–P4 fixed in round 2):
   list order `issuedAt` DESC; create's gateway body violations before the service's fieldless [`INVITATION_INPUT`];
-  resend's lifecycle and restriction gates and revoke's absence of them; accept's order (with no credential and no new
-  identity, 401 first — the gateway, before tenant-service; then the company's closure before the identity, a DELETED
+  resend's lifecycle and restriction gates and revoke's absence of them, revoke's `If-Match` checked at the gateway
+  before tenant-service, [`INVITATION_NOT_FOUND`] on resend and revoke's 404; accept's order (a bearer that is not valid 401 before the
+  key; with no credential and no new identity, 401 first — the gateway, before tenant-service; then the company's closure before the identity, a DELETED
   company 404 before the invitation's state, a DELETING one closed; on a new identity the password policy before
   account-exists); ACCEPTED plus a new identity answered 200 only when this invitation was accepted through its own
   registration (`acceptance_registration_id`; on the server that registration can also resume an existing account); the 60 s resend cooldown from the later of the last send and
@@ -2261,6 +2262,10 @@ Everything below is the entry as it stood, in the past tense.
   - expiry happens at the clock instant, version bumped; the server's worker bumps it when it runs. So a version read
     while PENDING and sent after expiry is 204 on the server until the worker runs and 412 here; a version from a list
     read in between is 412 on the server once the worker has run and 204 here (R4's EXPIRED 204 is unit-tested only);
+  - not modelled, unreachable from the typed client: `If-Match: "0"` on revoke (the service's 400 [`INVITATION_INPUT`];
+    the mock answers 412), registration fields beside a valid bearer on accept (the gateway's unknown-field 400; the mock
+    takes the new-identity path), and the token's shape (the server's `InvitationTokenAddress.parse` 400 before the 401;
+    the mock checks only 32–512 characters);
   - a PROVISIONING company answers 409 with no reasons on all four admin invitation routes; the server checks no
     lifecycle there (list 200 empty, create 409 [`TENANT_INACTIVE`], resend and revoke 404) — unreachable, such a
     company renders its setup screen.
