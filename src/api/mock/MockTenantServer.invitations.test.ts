@@ -239,6 +239,31 @@ describe("an existing identity (Q4, Q8)", () => {
     const signedOut = browser().open();
     await expect(signedOut.acceptTenantInvitation({ kind: "existing", token: T.nina }, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
   });
+
+  // develop `13e240d2` (TAS-564 G1): with no Authorization the route is PUBLIC, and a body of `token` alone goes to
+  // `TenantInvitationAccessClient.accept`, which answers 401 with no verified actor — tenant-service is never called,
+  // so neither the company nor the invitation's state answers first. A bearer that was sent is resolved
+  // (`GatewayContextFactory`) before the handler reads the key.
+  it("on the wire, no credential and no new identity is 401 before the token's company and state; a bearer that is not valid is 401 before the key", async () => {
+    const unauthenticated = { status: 401, code: "AUTHENTICATION_REQUIRED" };
+    const wire = (local: MemoryStorage) => new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 }).transport();
+    const { local } = await signedIn("anna@example.com");
+    // Ines's company is paused (403 with a credential), Zoe's invitation expired (422 with one).
+    for (const token of [T.ines, T.zoe]) {
+      await expect(wire(local).acceptTenantInvitation(null, { token }, key()), token).rejects.toMatchObject(unauthenticated);
+    }
+    // Kai's Northwind DELETED (404 with a credential) or DELETING (403 with one).
+    for (const lifecycle of ["DELETED", "DELETING"] as const) {
+      const other = await signedIn("anna@example.com");
+      setLifecycle(other.local, NW, lifecycle);
+      await expect(wire(other.local).acceptTenantInvitation(null, { token: T.kai }, key()), lifecycle).rejects.toMatchObject(unauthenticated);
+    }
+    // A bearer that is not valid, with no Idempotency-Key: 401, not the key's 400.
+    await expect(wire(local).acceptTenantInvitation("not-a-bearer", { token: T.nina }, "")).rejects.toMatchObject(unauthenticated);
+    // With no credential the key is still read first: 400.
+    await expect(wire(local).acceptTenantInvitation(null, { token: T.ines }, "")).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+    expect(state(local).invitations.find((item) => item.token === T.ines)?.state).toBe("PENDING");
+  });
 });
 
 describe("a new identity (Q4, Q8)", () => {
@@ -447,6 +472,17 @@ describe("the company's restrictions (access-control §3, INVITE_ACCEPT)", () =>
     expect(facts(await caught(signedOut.acceptTenantInvitation(newIdentity(T.zoe, "Zoe"), key())))).toEqual(notFound);
     expect(facts(await caught(api.acceptTenantInvitation({ kind: "existing", token: T.annaGlobex }, key())))).toEqual(notFound);
     expect(state(local).accounts).toEqual([]);
+  });
+
+  // develop `13e240d2`: `load` runs before the receipt on every path, so the same key's retry meets the 404 first
+  // (release-reviewer's note 2 on 55483d3).
+  it("a DELETED company is 404 to the same key's retry too — before the receipt replays its 200", async () => {
+    const { api, local } = await signedIn("nina@example.com");
+    const sent = key();
+    await expect(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, sent)).resolves.toMatchObject({ membership: { tenantId: GX } });
+    setLifecycle(local, GX, "DELETED");
+    const retried = await caught(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, sent));
+    expect(facts(retried)).toEqual({ status: 404, code: "RESOURCE_NOT_FOUND" });
   });
 
   it("a DELETING company previews 200 with acceptance closed and refuses the accept 403 READ_ONLY with no reasons — before the identity, as a paused one", async () => {

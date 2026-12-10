@@ -189,7 +189,9 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v18";
  *   the default 0 removes at once;
  * - `restrict`: `{[tenantId]: string[]}`, restrictions added to a company for
  *   the member routes only — `PAYMENT_EXPIRED` shows the RECOVERY policy
- *   (remove and revoke allowed, the rest `READ_ONLY`).
+ *   (a removal allowed, a role or state change `READ_ONLY`); under any
+ *   restriction a revoke goes through, and an invite or a Resend is 403
+ *   `READ_ONLY` [`TENANT_RESTRICTED`] (TAS-564 P1).
  *
  * The company's name, owner and pause (TAS-504, api-contract-guard §6):
  *
@@ -4786,9 +4788,11 @@ export class MockTenantServer {
   /**
    * `POST …/invitations/{id}/resend` (develop `13e240d2`, TAS-564 B8, P1): the
    * caller an active company admin, checked as for the list (`ADMIN_READ`;
-   * `TenantInvitations.mutate` checks no company state), the key's receipt,
-   * the invitation (404); then, as the create does (`rotate`'s
-   * `admin(…, true)`), a company that is not ACTIVE 409 `INVALID_STATE`
+   * `TenantInvitations.mutate` checks no company state but DELETED —
+   * `SeatQuotaStore.lock`'s 404 `TENANT_NOT_FOUND`, first, as
+   * `authorizeMembers` has it), the key's receipt, the invitation (404
+   * `RESOURCE_NOT_FOUND` [`INVITATION_NOT_FOUND`]); then, as the create
+   * does (`rotate`'s `admin(…, true)`), a company that is not ACTIVE 409 `INVALID_STATE`
    * [`TENANT_INACTIVE`] and any restriction 403 `READ_ONLY`
    * [`TENANT_RESTRICTED`] — never the restriction's own code. Then PENDING
    * only — REVOKED 404 `RESOURCE_NOT_FOUND` [`INVITATION_REVOKED`], ACCEPTED
@@ -4836,13 +4840,24 @@ export class MockTenantServer {
   /**
    * `DELETE …/invitations/{id}` with `If-Match` (develop `13e240d2`, TAS-564
    * B8, P1): the caller an active company admin, checked as for the list
-   * (`ADMIN_READ`), and no restriction or lifecycle of the company —
-   * `TenantInvitations.mutate` and `revoke` check neither, so a paused,
-   * blocked or suspended company's admin still revokes and frees the seat.
-   * Then the version — missing 428, stale 412 — then ACCEPTED 409
+   * (`ADMIN_READ`), and no restriction and no lifecycle but DELETED —
+   * `TenantInvitations.mutate` and `revoke` check no company state but
+   * `SeatQuotaStore.lock`'s 404 `TENANT_NOT_FOUND`, first, as
+   * `authorizeMembers` has it — so a paused, blocked or suspended company's
+   * admin still revokes and frees the seat. Then the gateway's request
+   * (`TenantRestInput.mutation`, before tenant-service): the key (400), then
+   * `If-Match` — missing 428 `VERSION_CONFLICT`, malformed 400
+   * `VALIDATION_FAILED` (TAS-564 N3). Then tenant-service: the key's
+   * receipt, the invitation (404 `RESOURCE_NOT_FOUND`
+   * [`INVITATION_NOT_FOUND`]), a stale version 412, ACCEPTED 409
    * `INVALID_STATE` [`INVITATION_ACCEPTED`]; a REVOKED or EXPIRED one with
    * the current version is a 204 that changes nothing. A PENDING one is
    * revoked and its seat released. 204.
+   *
+   * The create's simplification holds here too: `authorizeMembers` stands
+   * for the gateway's credential checks and tenant-service's admin check
+   * alike, so a non-admin's request with no `If-Match` is 403 here, where
+   * the gateway answers 428 before tenant-service's admin check.
    */
   private async revokeTenantInvitation(
     bearer: string | null,
@@ -4854,9 +4869,13 @@ export class MockTenantServer {
     await this.delay("revokeTenantInvitation");
     this.write((state) => {
       const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "revokeTenantInvitation", "ADMIN_READ");
+      // The gateway reads the key, then `If-Match`, before tenant-service is called (TAS-564 N3).
+      this.checkKey(key);
+      this.checkVersionHeader(version);
       const receipt = this.memberReceipt(state, session.userId, "revokeTenantInvitation", key, { invitationId, version });
       if (receipt.replay !== undefined) return;
       const invitation = this.targetInvitation(state, tenantId, invitationId);
+      // A stale version: 412.
       this.checkVersion(version, invitation.version);
       if (invitation.state === "ACCEPTED") throw problem(409, "INVALID_STATE", "The invitation was accepted", ["INVITATION_ACCEPTED"]);
       if (invitation.state !== "PENDING") {
@@ -4948,10 +4967,13 @@ export class MockTenantServer {
    *   address exists, whatever its status; `acceptanceOpen` is whether the
    *   company is ACTIVE with no owner's pause or platform block — false for a
    *   DELETING one, which previews closed.
-   * - accept: the key → the body → the bearer (401 when one was sent and is
-   *   not valid) → the token and its company (`load`: 404 for a DELETED one,
-   *   the account's own accepted replay included) → the receipt →
-   *   `refuseNext` → the state. An
+   * - accept: a bearer that was sent and is not valid 401 (the gateway
+   *   resolves the credential before its handler reads the key) → the key →
+   *   the body → with no bearer and no new identity, 401
+   *   `AUTHENTICATION_REQUIRED` (the gateway's, before tenant-service is
+   *   called — TAS-564 G1) → the token and its company (`load`: 404 for a
+   *   DELETED one, the account's own accepted replay included) → the
+   *   receipt → `refuseNext` → the state. An
    *   ACCEPTED invitation answers its own account 200 with the membership as
    *   it is now, under any key — an existing identity signed in with the
    *   account that accepted it; a new identity only when this invitation was
@@ -4961,9 +4983,9 @@ export class MockTenantServer {
    *   Otherwise, as tenant-service's `requireAcceptable` runs before the
    *   identity is resolved (TAS-564 P2): expired 422 → the company closed
    *   (`acceptance_open` false — not ACTIVE, DELETING included, paused or
-   *   blocked — 403 `READ_ONLY` with no reasons) → the identity. Existing: no credential 401
-   *   `AUTHENTICATION_REQUIRED`, another address 422
-   *   `INVITATION_EMAIL_MISMATCH` — either web-session kind is taken. New:
+   *   blocked — 403 `READ_ONLY` with no reasons) → the identity. Existing:
+   *   another address 422 `INVITATION_EMAIL_MISMATCH` — either web-session
+   *   kind is taken. New:
    *   auth-service's password policy first, a 400 `VALIDATION_FAILED` that
    *   names no field, then an account for the address 401. The server has
    *   one exception to that 401 (`InvitationRegistrationRpc`'s
@@ -5015,27 +5037,29 @@ export class MockTenantServer {
   ): Promise<InvitationAnswer> {
     await this.delay("acceptTenantInvitation");
     const body = this.write((state) => {
-      // (1) the key, (2) the body, (3) the bearer, (4) the token and its company (`load`: a DELETED one is 404).
+      // (1) a bearer that was sent: the gateway resolves it before its handler reads anything (401 when not valid).
+      const session = bearer ? this.sessionOf(state, bearer) : null;
+      // (2) the key, (3) the body.
       if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
       const { token, identity, canonical } = this.acceptRequest(request);
-      const session = bearer ? this.sessionOf(state, bearer) : null;
+      // (4) no bearer and no new identity: the gateway's 401, before tenant-service is called (TAS-564 G1).
+      if (identity === null && session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
+      // (5) the token and its company (`load`: a DELETED one is 404).
       const invitation = this.invitationByToken(state, token);
       const tenant = this.invitationTenant(state, invitation);
-      // (5) the receipt: a digest of the canonical body, never the body.
+      // (6) the receipt: a digest of the canonical body, never the body. (4) left a new identity or a session.
       const hash = sha256Hex(canonical);
-      const scope = identity !== null ? `token:${sha256Hex(token)}` : session !== null ? session.userId : null;
-      const receiptKey = scope === null ? null : `${scope}:acceptTenantInvitation:${key}`;
-      const stored = receiptKey === null ? undefined : state.inviteReceipts[receiptKey];
+      const scope = identity !== null ? `token:${sha256Hex(token)}` : (session as StoredSession).userId;
+      const stored = state.inviteReceipts[`${scope}:acceptTenantInvitation:${key}`];
       if (stored) {
         if (stored.hash !== hash) throw problem(409, "IDEMPOTENCY_CONFLICT", "The key was used for another request");
         return stored.answer;
       }
-      // (6) the hook, (7) the invitation's state.
+      // (7) the hook, (8) the invitation's state.
       const refusal = this.takeRefusal("acceptTenantInvitation");
       if (refusal) throw refusal;
       if (invitation.state === "ACCEPTED") {
         // The account that accepted it gets its membership as it is now, under any key; anyone else 409.
-        if (identity === null && session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
         const own =
           identity === null
             ? session !== null &&
@@ -5049,13 +5073,12 @@ export class MockTenantServer {
         return this.acceptanceAnswer(state, tenant, membership, invitation);
       }
       this.checkInvitationState(invitation);
-      // (8) the company closed — not ACTIVE (DELETING included), paused or blocked: `requireAcceptable`, before the
+      // (9) the company closed — not ACTIVE (DELETING included), paused or blocked: `requireAcceptable`, before the
       // identity is resolved (TAS-564 P2).
       if (!this.acceptanceOpen(tenant)) throw problem(403, "READ_ONLY", "The tenant is not accepting members");
-      // (9) the identity.
+      // (10) the identity — an existing one has a session: (4) answered a request with neither.
       if (identity === null) {
-        if (session === null) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
-        const email = this.accountStore.accountProfile(session.userId)?.email ?? null;
+        const email = this.accountStore.accountProfile((session as StoredSession).userId)?.email ?? null;
         if (!sameInvitationEmail(email, invitation.email)) {
           throw problem(422, "INVITATION_EMAIL_MISMATCH", "The invitation is for another email address");
         }
@@ -5066,7 +5089,7 @@ export class MockTenantServer {
           throw problem(401, "AUTHENTICATION_REQUIRED", "Sign in to accept this invitation");
         }
       }
-      // (10) the effect.
+      // (11) the effect.
       const at = new Date(this.lifecycleNow()).toISOString();
       let userId: string;
       if (identity === null) {
@@ -5266,7 +5289,7 @@ export class MockTenantServer {
     return tenant;
   }
 
-  /** (7) Accepted: 409 `INVALID_STATE`; expired: 422 `INVITATION_EXPIRED`; anything but PENDING: 409. The accept answers its own account's ACCEPTED one before this. */
+  /** The invitation's state — accepted: 409 `INVALID_STATE`; expired: 422 `INVITATION_EXPIRED`; anything but PENDING: 409. The accept answers its own account's ACCEPTED one before this. */
   private checkInvitationState(invitation: StoredInvitation): void {
     if (invitation.state === "EXPIRED") throw problem(422, "INVITATION_EXPIRED", "The invitation has expired");
     if (invitation.state !== "PENDING") throw problem(409, "INVALID_STATE", "The invitation was already accepted");
@@ -6769,10 +6792,14 @@ export class MockTenantServer {
    *   before the first payment, and under a pause or a block when the global
    *   read flag is off (ask A42);
    * - `SEATS` and `LEAVE`: never;
-   * - `ADMIN_READ` (the invitations list): none stated, so never;
-   * - `NORMAL` (role, state, invite, resend): `READ_ONLY` under any restriction;
-   * - `RECOVERY` (remove, revoke): allowed under `PAYMENT_EXPIRED` and
-   *   `OVER_QUOTA` only, otherwise `READ_ONLY`.
+   * - `ADMIN_READ` (the invitations list, create, resend and revoke — and
+   *   the company's activity, TAS-524): no restriction policy here. Create and resend apply
+   *   `admin(…, true)`'s 409 [`TENANT_INACTIVE`] and 403 `READ_ONLY`
+   *   [`TENANT_RESTRICTED`] themselves; revoke applies none (develop
+   *   `13e240d2`, TAS-564 P1);
+   * - `NORMAL` (role, state): `READ_ONLY` under any restriction;
+   * - `RECOVERY` (remove): allowed under `PAYMENT_EXPIRED` and `OVER_QUOTA`
+   *   only, otherwise `READ_ONLY`.
    */
   private authorizeMembers(
     state: ServerState,
@@ -6858,9 +6885,10 @@ export class MockTenantServer {
     return target;
   }
 
+  /** Resend's and revoke's invitation: none of this company's is 404 `RESOURCE_NOT_FOUND` [`INVITATION_NOT_FOUND`] (`TenantInvitations.current`). */
   private targetInvitation(state: ServerState, tenantId: string, invitationId: string): StoredInvitation {
     const invitation = state.invitations.find((item) => item.id === invitationId && item.tenantId === tenantId);
-    if (!invitation) throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+    if (!invitation) throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found", ["INVITATION_NOT_FOUND"]);
     return invitation;
   }
 

@@ -14,6 +14,7 @@ import {
   MockTenantServer,
 } from "./MockTenantServer";
 import { createCompaniesMockApi } from "./mockCompanies";
+import { memberRefusalWords } from "../../screens/company/companyMembersText";
 
 /*
  * The companies mock's members, invitations and seats (TAS-502,
@@ -328,6 +329,31 @@ describe("PR #287's order of checks, with the rulings", () => {
     await expect(api.setTenantMemberRole(NW, sofia, "TENANT_ADMIN", "1", key())).resolves.toMatchObject({ role: "TENANT_ADMIN", version: "2" });
   });
 
+  // develop `13e240d2` (TAS-564 N3): the gateway reads the key, then `If-Match` (`TenantRestInput.mutation`), before
+  // tenant-service — so before the receipt and the invitation's 404, which carries [INVITATION_NOT_FOUND]
+  // (`TenantInvitations.current`) for resend and revoke alike; the screen says what it said before.
+  it("revoke: the key, then If-Match missing 428 or malformed 400, before the receipt and the 404; resend's and revoke's 404 is [INVITATION_NOT_FOUND]", async () => {
+    const { api } = await inCompany("anna@example.com", NW);
+    const gone = "0c2e5a7b-1d3f-4b6a-8c9e-0f1a2b3c4d5e";
+    // No such invitation: the header answers first.
+    expect(facts(await caught(api.revokeTenantInvitation(NW, gone, "", key())))).toEqual({ status: 428, code: "VERSION_CONFLICT" });
+    expect(facts(await caught(api.revokeTenantInvitation(NW, gone, "v1", key())))).toEqual({ status: 400, code: "VALIDATION_FAILED" });
+    // The key before If-Match: a 400, not the 428.
+    expect(facts(await caught(api.revokeTenantInvitation(NW, gone, "", "not-a-uuid")))).toEqual({ status: 400, code: "VALIDATION_FAILED" });
+    // A key already used, sent with no If-Match: the 428, not the receipt's 409.
+    const once = key();
+    await api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", once);
+    expect(facts(await caught(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "", once)))).toEqual({ status: 428, code: "VERSION_CONFLICT" });
+    const who = { name: "kai@example.com", self: false, email: "kai@example.com", company: "Northwind" };
+    for (const [action, refused] of [
+      ["resend", await caught(api.resendTenantInvitation(NW, gone, key()))],
+      ["revoke", await caught(api.revokeTenantInvitation(NW, gone, "1", key()))],
+    ] as const) {
+      expect([facts(refused), refusalReasons(refused)], action).toEqual([{ status: 404, code: "RESOURCE_NOT_FOUND" }, ["INVITATION_NOT_FOUND"]]);
+      expect(memberRefusalWords(action, refused, who), action).toEqual({ text: "This invitation no longer exists.", words: null });
+    }
+  });
+
   it("a key is a durable receipt: the same request replays its answer, another request is 409 IDEMPOTENCY_CONFLICT", async () => {
     const { api } = await inCompany("anna@example.com", NW);
     const once = key();
@@ -394,6 +420,18 @@ describe("restriction policies (NORMAL, RECOVERY, LEAVE, DIRECTORY)", () => {
     await expect(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key())).resolves.toBeUndefined();
     expect((await invitations(api)).find((item) => item.id === MOCK_INVITATION_IDS.kai)?.state).toBe("REVOKED");
     expect(await seats(api)).toEqual({ used: 4n, reserved: 0n, limit: 5n });
+  });
+
+  // develop `13e240d2`: `mutate` replays the key's receipt (`readMutation`) before `rotate`'s `admin(…, true)`
+  // gates, so the same key's retry under a pause is its earlier 200 (release-reviewer's note 2 on 55483d3).
+  it("a Resend's same-key retry under OWNER_PAUSE replays its 200; a new key is 403 READ_ONLY [TENANT_RESTRICTED]", async () => {
+    const { api, local } = await inCompany("anna@example.com", NW);
+    const sent = key();
+    const first = await api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, sent);
+    hooks(local, { restrict: { [NW]: ["OWNER_PAUSE"] } });
+    await expect(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, sent)).resolves.toEqual(first);
+    const fresh = await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, key()));
+    expect([facts(fresh), refusalReasons(fresh)]).toEqual([{ status: 403, code: "READ_ONLY" }, ["TENANT_RESTRICTED"]]);
   });
 
   it("a company that is not ACTIVE: Resend is 409 INVALID_STATE [TENANT_INACTIVE]; Revoke still goes through", async () => {
