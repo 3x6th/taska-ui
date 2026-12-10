@@ -5797,4 +5797,14 @@ From art-director's build review (REQUEST CHANGES on `54aebb7`; B1, B2 fixed in 
   server-cap sentence, R2's field-bound `INVITATION_PROJECT_UNAVAILABLE` (`refuseNext` has no `field`), R7's cap above 5
   projects. Hooks: a membership state on accept, a `worklogMaxFutureDays` that accepts −1, `field` on `refuseNext`.
 
+From art-director's re-check (APPROVE WITH NOTES on `55483d3`):
+
+- **A pending row's line can start with « · »** (two ~7 px width windows between 140 and 460 px), and «1 project» can split
+  into «· 1» / «project». Fix without a non-breaking space: each separator as `<span className="company-member-sep"> ·</span>`
+  plus a plain space, `.company-member-sep { white-space: nowrap }`, and the «{n} projects» segment inside
+  `.company-member-seg`; `textContent` stays the same. Not one nowrap span around « · » — Chrome then drops the break.
+- **A DELETING company's `/join` link** shows R6's «open it again from your email later»: the wire cannot tell deletion from a
+  pause (TAS-567 C-2). When a reason lands, R6 gets «{Company} is being deleted, so it can’t take new members.», and the
+  `JoinCompanyScreen.tsx` comment «a pause or a block» names deletion too.
+
 From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).

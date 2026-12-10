@@ -5121,8 +5121,10 @@ NEW-1…NEW-5 (TAS-563). Всё, кроме R14 (учёт времени, обе
   {when}» — только когда `lastSentAt` разбирается как дата-время; иначе сегмента нет (никогда «Not sent» или «queued»:
   отсутствие значит только «отправка не подтверждена»). `{when}` — `formatWhen` (§4.37, «Dec 10, 14:32»; другой год — с годом),
   местное время, без относительного времени и отсчёта.
-- Каждая дата — `<time dateTime>` с `white-space:nowrap` (рецепт `.join-date`, §4.44): перенос падает между сегментами, не
-  внутри «Dec 10, 14:32»; остальное — `overflow-wrap:anywhere`. Две строки на любой ширине приняты (1280: 378 px в колонке
+- Датированный сегмент — подпись и `<time dateTime>` — один `.company-member-seg` с `white-space:nowrap`; « · » снаружи
+  (build review TAS-564, B1): перенос падает между сегментами, не между «Last sent» и датой и не внутри «Dec 10, 14:32»;
+  остальное — `overflow-wrap:anywhere`. Строка может начаться с « · » в двух окнах ширины по ~7 px (замер art-director
+  140–460 px) — принято, починка в BACKLOG «Left by TAS-564». Две строки на любой ширине приняты (1280: 378 px в колонке
   292); строка растёт за `min-height:48`, ничего не обрезается.
 - `issuedAt` не печатается (его показывает порядок). Строка EXPIRED и «Expired · releasing its seat» — без изменений, без
   Last sent. После Resend (200) строка держит прежний «Last sent», пока перечитывание не принесёт новый; status и так говорит
@@ -5159,7 +5161,9 @@ Retry-After»), а сервер меряет от своей последней 
 
 Прочие отказы Resend: 404 [`INVITATION_REVOKED`] — «The invitation to {email} was revoked, so nothing was sent.» + id; прочий
 404 — «This invitation no longer exists.» (прежнее); 409 `INVALID_STATE` [`INVITATION_ACCEPTED`] — «{email} has already
-accepted this invitation, so nothing was sent.» + id; прочий 409 `INVALID_STATE` — прежнее; 422 — прежнее; 503
+accepted this invitation, so nothing was sent.» + id; 409 `INVALID_STATE` [`TENANT_INACTIVE`] — «{Company} can’t take
+new members right now, so the invitation email to {email} was not sent again.» + id (как у создания, R2; утверждено
+art-director на 55483d3); прочий 409 `INVALID_STATE` — прежнее; 422 — прежнее; 503
 `POLICY_NOT_CONFIGURED` — «Invitations can’t be changed right now.» + id, без слов сервера, определённый. Фокус — на Resend;
 если строка ушла — R5.
 
