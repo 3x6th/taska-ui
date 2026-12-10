@@ -5849,6 +5849,10 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   60 s the second start returns the same challenge; once one is verified, the other ends in 401 and then 429 (guard).
 - **A lost verify that succeeded leaves a session alive** until it expires: no receipt (B4), no route to end it (B5).
 - **A start answer Taska Admin cannot parse reads «Couldn't reach Taska»**: `MalformedAnswerError` has no status (guard).
+- **`AdminCodeStep.tsx` ~359 cites «§7 exception 4»** for `focusNonControl`; the rule is §7 «Программный фокус после
+  указателя» (exception 4 is only the ring's offset). Fix the comment when the file is next touched (art-director, round 2).
+- **The product's `backToPassword` still clears the password** that the code step's arrival already cleared, so a mutation
+  dropping the arrival clear goes unnoticed there (Taska Admin's was made testable in round 2).
 - **Billing e2e flakes under load**: `companies-billing.spec.ts` :273/:287, `companies-deleted-user.spec.ts:271`,
   `companies-plan-change.spec.ts:105` expect the short-lived «Confirming the payment.» and see «paid» when the machine is
   busy (mock `settlementDelayMs` 1500 / 4000); seen in TAS-510's gate, passed on `--last-failed`, untouched by the story.
