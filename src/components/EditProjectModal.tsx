@@ -14,7 +14,7 @@ import { refusalWords } from "../lib/projectArchive";
 import { projectContextKey } from "../lib/projectContext";
 import type { TenantOperation } from "../api/tenants";
 import { focusNonControl } from "../lib/inputModality";
-import { DELETE_PROJECT, archiveRowSentence, deleteRowSentence } from "../screens/projectDeletionText";
+import { DELETE_PROJECT, archiveRowSentence, deleteRowSentence, unconfirmedUnlistedSentence } from "../screens/projectDeletionText";
 import { ColorSwatches, type ColorChoice } from "./ColorSwatches";
 import { ErrorNote } from "./ErrorNote";
 import { Modal } from "./Modal";
@@ -340,6 +340,17 @@ export function EditProjectModal({
   const stepShown = view === "delete" && canDelete;
   /** The step was left by a re-read, not by the reader: its refusal stays, under the form (R9, 409 «строка ушла»). */
   const carriedRefusal = view === "delete" && !canDelete ? deletion.refusal : null;
+  /**
+   * What the carried refusal says. An answer that never came (or said nothing), carried into the «unlisted»
+   * view — the re-read dropped the row — has no answer left to press again, and the row's going may itself be
+   * the deletion under way: R9's first row says so instead (art-director RR-N2). Its detail stays.
+   */
+  const carriedText =
+    carriedRefusal === null
+      ? null
+      : unlisted && carriedRefusal.after === "same-key"
+        ? unconfirmedUnlistedSentence(project.projectKey)
+        : carriedRefusal.text;
   const deleteTrigger = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const carriedRef = useRef<HTMLDivElement>(null);
@@ -363,6 +374,15 @@ export function EditProjectModal({
     focusOnView.current = "trigger";
     setView("edit");
   };
+  /**
+   * The step's Cancel and `Esc`: back to the edit view — or, once a 404 took the answer and Cancel became
+   * «Close», the whole dialog closed (R9, both doors); where focus goes then is the closing rule's (R8).
+   */
+  const leaveStep = () => {
+    if (deletion.posting) return;
+    if (deletion.gone) onClose();
+    else backToEdit();
+  };
   useEffect(() => {
     const target = focusOnView.current;
     if (target === null) return;
@@ -374,20 +394,21 @@ export function EditProjectModal({
 
   /**
    * The step is the innermost layer (§4.11): `Esc` there comes back to the
-   * edit view, focus on «Delete project» — and does nothing while the POST is
-   * out. On `document`, ahead of `Modal`'s `window` listener, taken with
+   * edit view, focus on «Delete project» — after a 404 it does what «Close»
+   * does, as Cancel and `Esc` always pair (R8) — and does nothing while the
+   * POST is out. On `document`, ahead of `Modal`'s `window` listener, taken with
    * `preventDefault()` like the archive's question strip above.
    */
-  const deletionEscape = useRef({ posting: false, backToEdit });
+  const deletionEscape = useRef({ posting: false, leaveStep });
   useEffect(() => {
-    deletionEscape.current = { posting: deletion.posting, backToEdit };
+    deletionEscape.current = { posting: deletion.posting, leaveStep };
   });
   useEffect(() => {
     if (!stepShown) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault();
-      if (!deletionEscape.current.posting) deletionEscape.current.backToEdit();
+      if (!deletionEscape.current.posting) deletionEscape.current.leaveStep();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -428,11 +449,17 @@ export function EditProjectModal({
    */
   const refusalRef = useRef<HTMLDivElement>(null);
   const lineRef = useRef<HTMLParagraphElement>(null);
+  /** The carried refusal focus was last handed to, so it is handed once, on arrival. */
+  const carriedFocused = useRef<typeof carriedRefusal>(null);
   useEffect(() => {
-    // A deletion refusal the step left behind is where its answer's focus goes (R8: «отказ, убравший ответ, — на свою заметку»).
+    // A deletion refusal the step left behind is where its answer's focus goes (R8: «отказ, убравший ответ, — на
+    // свою заметку»). On arrival it is taken even from Name: the edit view came back under the reader, and its
+    // field's `autoFocus` — mounted with it — is no place the reader chose. After that, only focus that was lost.
+    const arrived = carriedRefusal !== null && carriedFocused.current !== carriedRefusal;
+    carriedFocused.current = carriedRefusal;
     const target = carriedRefusal !== null ? carriedRef.current : archiveRefused ? refusalRef.current : lineRef.current;
     if (!target) return;
-    if (focusLost()) target.focus();
+    if (arrived || focusLost()) target.focus();
   }, [archiveRefused, readOnly, save.isError, carriedRefusal]);
 
   return (
@@ -446,7 +473,7 @@ export function EditProjectModal({
       titleRef={titleRef}
     >
       {stepShown ? (
-        <ProjectDeletionStep issues={issueCount} onCancel={backToEdit} project={project} refs={deletionRefs} step={deletion} />
+        <ProjectDeletionStep issues={issueCount} onCancel={leaveStep} project={project} refs={deletionRefs} step={deletion} />
       ) : (
         <>
           <form
@@ -558,10 +585,10 @@ export function EditProjectModal({
             ) : null}
 
             {carriedRefusal ? (
-              // The deletion's refusal, kept when a re-read took the step away under it (R9).
+              // The deletion's refusal, kept when a re-read took the step away under it (R9): not a live region.
               <div className="project-delete-refusal" ref={carriedRef} tabIndex={-1}>
                 <ErrorNote key={carriedRefusal.seq} requestId={carriedRefusal.requestId} serverWords={carriedRefusal.words}>
-                  {carriedRefusal.text}
+                  {carriedText}
                 </ErrorNote>
               </div>
             ) : null}

@@ -272,7 +272,9 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
             {/* The count says what is on screen and, when that is not all of
                 them, what it is out of. "2 projects" under an active filter
                 would be a claim about the account rather than about the
-                filter. */}
+                filter. The noun agrees with the last number said — the
+                total, filtered or not: «1 project», «1 of 1 project»; unknown
+                stays «projects». */}
             <p>
               {projectsUnread.unanswered ? (
                 <Unknown />
@@ -281,7 +283,8 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
               ) : (
                 projects.length
               )}{" "}
-              projects · {companyId !== null ? (companyName ?? "Company") : (meQuery.data?.displayName ?? "Member")}
+              {!projectsUnread.unanswered && projects.length === 1 ? "project" : "projects"} ·{" "}
+              {companyId !== null ? (companyName ?? "Company") : (meQuery.data?.displayName ?? "Member")}
             </p>
           </div>
           <div className="projects-heading-actions">

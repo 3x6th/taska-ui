@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceClosedError } from "../api/errors";
 import type { TenantOperation } from "../api/tenants";
 import { POLL_LIMIT_MS } from "../screens/companySetupText";
 import { ProjectDeletionStore, type DeletionOutcome, type ProjectDeletion, type ProjectDeletionEffects } from "./projectDeletions";
@@ -245,6 +246,56 @@ describe("a read that fails", () => {
       expect(store.getSnapshot()).toMatchObject([{ phase: "running", requestId: null }]);
       store.detach();
     }
+  });
+});
+
+describe("a read the session dropped (WorkspaceClosedError) while the company is still here", () => {
+  it("does not freeze the line: the next read comes at the usual cadence, and the window still ends it", async () => {
+    const { store, read } = setup([new WorkspaceClosedError(), op("RUNNING")]);
+    store.begin(WEB, "WEB", op("RUNNING"));
+    await advance(1_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot()).toMatchObject([{ phase: "running", checking: false }]);
+    // The second read is the cadence's second step (2 s), not a new window's first.
+    await advance(1_999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    // Every read dropped the same way: still followed until the window ends, then «Check again».
+    const dropped = setup([new WorkspaceClosedError()]);
+    store.detach();
+    dropped.store.begin(WEB, "WEB", op("RUNNING"));
+    await advance(POLL_LIMIT_MS + 10_000);
+    expect(dropped.store.getSnapshot()).toMatchObject([{ phase: "stopped", checking: false }]);
+    dropped.store.detach();
+  });
+
+  it("a «Check again» it catches ends — no longer in flight, and pressable again", async () => {
+    const answers: Array<TenantOperation | Error> = [op("RUNNING")];
+    const { store, read } = setup(answers);
+    store.begin(WEB, "WEB", op("RUNNING"));
+    await advance(POLL_LIMIT_MS + 10_000);
+    expect(store.getSnapshot()).toMatchObject([{ phase: "stopped" }]);
+    answers[0] = new WorkspaceClosedError();
+    store.checkAgain(WEB);
+    expect(store.getSnapshot()).toMatchObject([{ checking: true }]);
+    await advance(0);
+    expect(store.getSnapshot()).toMatchObject([{ phase: "stopped", checking: false }]);
+    const reads = read.mock.calls.length;
+    answers[0] = op("RUNNING");
+    store.checkAgain(WEB);
+    await advance(0);
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+    expect(store.getSnapshot()).toMatchObject([{ phase: "running", checking: false }]);
+  });
+
+  it("a company really gone detaches, and nothing is read after", async () => {
+    const { store, read } = setup([new WorkspaceClosedError(), op("RUNNING")]);
+    store.begin(WEB, "WEB", op("RUNNING"));
+    await advance(1_000);
+    store.detach();
+    await advance(60_000);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });
 

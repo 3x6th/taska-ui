@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import type { TenantOperation } from "../api/tenants";
 import type { Project } from "../domain/types";
 import {
@@ -8,6 +8,7 @@ import {
   type ProjectDeletionStepState,
 } from "../hooks/useProjectDeletionStep";
 import { keyBadgeStyle } from "../lib/format";
+import { focusNonControl } from "../lib/inputModality";
 import {
   CONFIRM_LABEL,
   DELETE_PROJECT,
@@ -34,7 +35,6 @@ export function ProjectDeletionStep({
   project,
   issues,
   onCancel,
-  autoFocusField = false,
 }: {
   step: ProjectDeletionStepState;
   refs: ProjectDeletionStepRefs;
@@ -42,19 +42,20 @@ export function ProjectDeletionStep({
   issues: number | null;
   /** Cancel, or Close once there is nothing to answer: back to Edit project, or the dialog closed. */
   onCancel: () => void;
-  /** The archived board's dialog opens on the step: its field takes focus, as a form dialog's first field does. */
-  autoFocusField?: boolean;
 }) {
   const fieldId = useId();
   const hintId = useId();
   const consequenceId = useId();
+  const noTrashId = useId();
   const key = project.projectKey;
   const answering = step.allowed && !step.gone;
   const busy = step.posting || step.rereading;
   const describedBy = [step.hinted ? hintId : null].filter(Boolean).join(" ") || undefined;
 
+  // A held key's repeats are not presses: after a 412 the request with the new version waits for a fresh one
+  // (api-contract-guard, TAS-531). The step's own handler below takes them off the answer button too.
   const onFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
+    if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
     event.preventDefault();
     step.press();
   };
@@ -63,7 +64,13 @@ export function ProjectDeletionStep({
     <div
       className="form-stack project-delete-step"
       onKeyDown={(event) => {
-        if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+        if (event.key !== "Enter") return;
+        // A repeat does nothing anywhere in the step — the focused answer's own Enter-click included.
+        if (event.repeat) {
+          event.preventDefault();
+          return;
+        }
+        if ((event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
           event.preventDefault();
           step.press();
         }
@@ -80,7 +87,7 @@ export function ProjectDeletionStep({
 
       <div className="project-delete-consequences">
         <p id={consequenceId}>{deletionConsequence(key, issues)}</p>
-        <p>{noTrashSentence(key)}</p>
+        <p id={noTrashId}>{noTrashSentence(key)}</p>
       </div>
 
       <div className="project-delete-field">
@@ -96,7 +103,6 @@ export function ProjectDeletionStep({
           autoCapitalize={keyCapitalization(key)}
           autoComplete="off"
           autoCorrect="off"
-          autoFocus={autoFocusField}
           className="project-delete-input"
           id={fieldId}
           maxLength={64}
@@ -137,8 +143,9 @@ export function ProjectDeletionStep({
         </button>
         {answering ? (
           // §4.22's answer on a secondary 34, as Transfer ownership's (§4.39): never primary, never `--danger` text.
+          // Described by both consequences, in their order (R3).
           <button
-            aria-describedby={consequenceId}
+            aria-describedby={`${consequenceId} ${noTrashId}`}
             aria-disabled={busy || !step.matched || undefined}
             className={`secondary-button member-confirm-accept project-delete-confirm${!step.matched && !busy ? " is-unavailable" : ""}`}
             data-busy={busy || undefined}
@@ -156,8 +163,11 @@ export function ProjectDeletionStep({
 
 /**
  * The archived board's door (R2b): «Delete project», opened straight on the
- * step. Cancel, `Esc`, ✕ and the scrim close it — not while the POST is out
- * (R4) — and focus goes back to the button that opened it (`Modal`).
+ * step. Focus opens on the step's title, as Edit project's door puts it (R3,
+ * R8), so the warning is read before the field; Tab then goes ✕ → field →
+ * Cancel → Delete project. Cancel, `Esc`, ✕ and the scrim close it — not while
+ * the POST is out (R4) — and focus goes back to the button that opened it
+ * (`Modal`).
  */
 export function DeleteProjectModal({
   project,
@@ -182,6 +192,11 @@ export function DeleteProjectModal({
     },
   });
   const issues = useCachedIssueCount(project.id);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // After `Modal`'s own mount effect (a child's runs first), which has put focus on its first stop: the title takes it.
+  useEffect(() => {
+    focusNonControl(titleRef.current);
+  }, []);
   return (
     <Modal
       busy={step.posting || step.rereading}
@@ -189,8 +204,9 @@ export function DeleteProjectModal({
         if (!step.posting) onClose();
       }}
       title={DELETE_PROJECT}
+      titleRef={titleRef}
     >
-      <ProjectDeletionStep autoFocusField issues={issues} onCancel={onClose} project={project} refs={refs} step={step} />
+      <ProjectDeletionStep issues={issues} onCancel={onClose} project={project} refs={refs} step={step} />
     </Modal>
   );
 }

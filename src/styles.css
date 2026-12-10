@@ -9355,9 +9355,10 @@ h1 {
 }
 
 /* R2b: the archived board's line and «Delete project» in one row. The row
-   takes the line's margins; the line keeps its own width and
-   `align-self:flex-start`, as §4.53 states, so the ring drawn when focus is
-   put on it still hugs the sentence. */
+   takes the line's margins; the line keeps its own width, so the ring drawn
+   when focus is put on it still hugs the sentence, and `align-self:auto` —
+   centred in the row beside the button (art-director P2), where the board's
+   column needed `flex-start`. */
 .board-archive-row {
   /* Above the columns' own ground (`.columns-area` paints `--bg` from the
      row's bottom edge), so the button's focus ring is drawn whole. */
@@ -9374,7 +9375,7 @@ h1 {
 .board-archive-row > .board-archive-line {
   flex: 0 1 auto;
   margin: 0;
-  align-self: flex-start;
+  align-self: auto;
 }
 
 /* R5: the deletions this tab started, between the heading and the grid. The
@@ -9397,9 +9398,10 @@ h1 {
 
 /* The archive line's recipe (§5.7) on `--bg`: the fact in `--fg` 600 (16.56 /
    17.13), the rest in `--fg-2` (6.73 / 7.35). No ground, edge, stripe, icon or
-   motion; a place focus is put, with the `[tabindex]` ring. */
+   motion; a place focus is put, with the `[tabindex]` ring. Centred in its
+   row beside «Check again» (`align-self:auto`, R5). */
 .projects-deletion-line {
-  align-self: flex-start;
+  align-self: auto;
   margin: 0;
   color: var(--fg-2);
   font-size: 12.5px;

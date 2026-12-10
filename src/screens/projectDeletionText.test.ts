@@ -17,6 +17,7 @@ import {
   manualReviewStatus,
   mismatchHint,
   noTrashSentence,
+  unconfirmedUnlistedSentence,
   unreadableSentence,
 } from "./projectDeletionText";
 
@@ -28,10 +29,11 @@ const refused = (status: number | undefined, code?: string, extra: Record<string
 describe("the zone and the step", () => {
   it("say what goes, without promising time, a trash or a reset", () => {
     expect(deleteRowSentence("WEB")).toBe("Deleting removes WEB and all its issues permanently.");
+    // The count and its noun are one word to the line breaker: a no-break space (U+00A0) between them.
     expect(deletionConsequence("WEB", 12)).toBe(
-      "WEB and everything in it will be deleted for everyone: 12 issues, with their comments, attachments and work log.",
+      "WEB and everything in it will be deleted for everyone: 12\u00A0issues, with their comments, attachments and work log.",
     );
-    expect(deletionConsequence("WEB", 1)).toBe("WEB and everything in it will be deleted for everyone: 1 issue, with its comments, attachments and work log.");
+    expect(deletionConsequence("WEB", 1)).toBe("WEB and everything in it will be deleted for everyone: 1\u00A0issue, with its comments, attachments and work log.");
     expect(deletionConsequence("WEB", 0)).toBe("WEB and everything in it will be deleted for everyone.");
     expect(deletionConsequence("WEB", null)).toBe(
       "WEB and everything in it will be deleted for everyone: all its issues, with their comments, attachments and work log.",
@@ -100,6 +102,17 @@ describe("R9's refusal table", () => {
     const busy = deletionRefusal(refused(429, "RATE_LIMITED", { retryAfterSeconds: 30 }), "WEB", null);
     expect(busy.after).toBe("same-key");
     expect(busy.text).toMatch(/^Too many attempts\. Try again in /);
+  });
+
+  it("carried into the «unlisted» view, an answer that never came says the deletion may already be under way (RR-N2)", () => {
+    expect(unconfirmedUnlistedSentence("WEB")).toBe(
+      "Taska couldn’t confirm that the deletion of WEB started. A project leaves Projects as soon as its deletion starts, so it may already be under way.",
+    );
+    // Its «as soon as» is the art-director's wording and says when a project leaves the list, not when the deletion
+    // ends — so it sits outside the list above, which keeps «soon» out as a promise of time.
+    for (const word of ["tenant", "workspace", "limit", "reset", "free up", "minutes"]) {
+      expect(unconfirmedUnlistedSentence("K").toLowerCase(), word).not.toContain(word);
+    }
   });
 
   it("403: the company's state, the role, or a plain refusal", () => {

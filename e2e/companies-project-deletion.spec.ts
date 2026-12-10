@@ -62,7 +62,10 @@ test("from Edit project on /projects: the step, the line with focus, then the en
 
   const step = page.getByRole("dialog", { name: "Delete project" });
   await expect(step.getByRole("heading", { name: "Delete project" })).toBeFocused();
-  await expect(step.getByText(/^WEB and everything in it will be deleted for everyone/)).toBeVisible();
+  const consequence = step.getByText(/^WEB and everything in it will be deleted for everyone/);
+  await expect(consequence).toBeVisible();
+  // The count is held to its noun by a no-break space (text matching folds it into a space, so read it raw).
+  expect(await consequence.textContent()).toMatch(/: \d+\u00A0issues?, /);
   await expect(step.getByText(/^This can’t be undone\. There’s no trash/)).toBeVisible();
   const field = step.getByLabel("Type WEB to confirm");
   await expect(answer(step)).toHaveAttribute("aria-disabled", "true");
@@ -134,7 +137,17 @@ test("an archived board's own door: Delete project opens on the step, Esc closes
   await door.click();
   const step = page.getByRole("dialog", { name: "Delete project" });
   const field = step.getByLabel("Type MOB to confirm");
+  // The step's title first, as Edit project's door (R2b, R3, R8): the warning is read before the field.
+  await expect(step.getByRole("heading", { name: "Delete project" })).toBeFocused();
+  // Then Tab: ✕ → field → Cancel → Delete project.
+  await page.keyboard.press("Tab");
+  await expect(step.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(step.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(answer(step)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(step).toBeHidden();
   await expect(door).toBeFocused();

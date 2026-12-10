@@ -18,6 +18,8 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
+/** Umbrella's plan has room for new projects; Northwind is at its project limit. */
+const UM = MOCK_TENANT_IDS.umbrella;
 const WEB = MOCK_PROJECT_IDS.web;
 const MOB = MOCK_PROJECT_IDS.mob;
 const NO_SUCH = "6f1b8c2a-3d4e-4f5a-8b6c-7d8e9f0a1b2c";
@@ -41,7 +43,7 @@ function storage() {
   return { local, hooks };
 }
 
-async function inCompany(email: string, local: MemoryStorage, tenantId = NW) {
+async function inCompany(email: string, local: MemoryStorage, tenantId: string = NW) {
   const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
   await api.signIn({ email, password: "x" });
   await api.enterCompany(tenantId);
@@ -275,6 +277,27 @@ describe("while it is deleted", () => {
       // Its place and its bytes are counted until the deletion ends (api-contract-guard B2).
       expect(projectsUsed(await api.getTenantQuotas(NW))).toBe(before);
     }
+  });
+});
+
+describe("its key while it is deleted", () => {
+  it("is refused to a new project as a key in use until the deletion is done — develop's UNIQUE(tenant_id, project_key) holds it", async () => {
+    const { local, hooks } = storage();
+    hooks({ projectDeletion: { steps: 1, stepMs: 3_600_000 } });
+    const tom = await inCompany("tom@example.com", local, UM);
+    // The refusal a key in use gets today.
+    const inUse = facts(await caught(tom.createProject({ projectKey: "RND", name: "Research again" })));
+    expect(inUse.code).toBe("ALREADY_EXISTS");
+
+    const made = await tom.createProject({ projectKey: "ONE", name: "First" });
+    const operation = await tom.deleteProjectIrreversibly(UM, made.id, { version: await versionOf(tom, made.id), confirmedProjectKey: "ONE" }, key());
+    expect((await tom.listProjects()).map((project) => project.projectKey)).not.toContain("ONE");
+    expect(facts(await caught(tom.createProject({ projectKey: "ONE", name: "First, again" })))).toEqual(inUse);
+    expect(facts(await caught(tom.createProject({ projectKey: " one ", name: "First, again" })))).toEqual(inUse);
+
+    // `SUCCEEDED` purges the row, and the key is free.
+    expect((await tom.getTenantOperation(UM, operation.id)).state).toBe("SUCCEEDED");
+    await expect(tom.createProject({ projectKey: "ONE", name: "First, again" })).resolves.toMatchObject({ projectKey: "ONE" });
   });
 });
 

@@ -35,17 +35,21 @@ export function archiveRowSentence(key: string, companies: boolean, company: str
   return companies ? `${base} It still counts in ${companys(company)} usage.` : base;
 }
 
+/** Between a count and its noun, so a narrow step never breaks «2 / issues» across lines (art-director, TAS-531). */
+const NBSP = "\u00A0";
+
 /**
  * The step's first consequence (R3): `issues` is `issueCount` from the
  * projects' stats already read — `null` when there is no entry, never a read
- * of its own and never the counter's `used`.
+ * of its own and never the counter's `used`. The count is joined to its noun
+ * by a no-break space.
  */
 export function deletionConsequence(key: string, issues: number | null): string {
   const lead = `${key} and everything in it will be deleted for everyone`;
   if (issues === null) return `${lead}: all its issues, with their comments, attachments and work log.`;
   if (issues === 0) return `${lead}.`;
-  if (issues === 1) return `${lead}: 1 issue, with its comments, attachments and work log.`;
-  return `${lead}: ${issues} issues, with their comments, attachments and work log.`;
+  if (issues === 1) return `${lead}: 1${NBSP}issue, with its comments, attachments and work log.`;
+  return `${lead}: ${issues}${NBSP}issues, with their comments, attachments and work log.`;
 }
 
 /** The step's second consequence (R3, D193): the answer to «delete it and make it again», without naming it. */
@@ -96,6 +100,16 @@ export interface DeletionRefusal {
   requestId: string | null;
   after: DeletionAfter;
 }
+
+/**
+ * R9's first row once the step has been left for Edit project's «unlisted»
+ * view — a list re-read dropped the row under a POST whose answer never came
+ * (or said nothing): there is no answer to press any more, and the row's going
+ * is itself a sign the deletion may have started (A192 would say). Inside the
+ * step, where the answer is, R9's own sentence stays.
+ */
+export const unconfirmedUnlistedSentence = (key: string) =>
+  `Taska couldn’t confirm that the deletion of ${key} started. A project leaves Projects as soon as its deletion starts, so it may already be under way.`;
 
 const CLOSING_CODES: ReadonlySet<string> = new Set(["MEMBERSHIP_INACTIVE", "TENANT_MISMATCH", "TENANT_NOT_FOUND", "TENANT_REQUIRED"]);
 

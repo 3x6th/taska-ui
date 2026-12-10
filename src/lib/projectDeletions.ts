@@ -258,8 +258,11 @@ export class ProjectDeletionStore {
       operation = await this.effects.read(entry.operation.id);
     } catch (error) {
       this.reading.delete(projectId);
-      if (!this.attached || !this.find(projectId) || isWorkspaceClosed(error)) return;
-      if (answerLeftOpen(error)) {
+      if (!this.attached || !this.find(projectId)) return;
+      // A `WorkspaceClosedError` while still attached is a session the company did not lose — a renewal
+      // refused mid-switch, say: like an answer that said nothing, it neither ends the following nor
+      // leaves «Check again» in flight. A company really gone detaches, and that clears the timers.
+      if (isWorkspaceClosed(error) || answerLeftOpen(error)) {
         // Nothing said (no status, 408, 429, 5xx): the next tick, quietly; a «Check again» simply ends.
         if (check) this.update(projectId, { checking: false });
         else this.schedule(projectId);

@@ -6,6 +6,7 @@ import type { TaskaApi } from "../api/TaskaApi";
 import type { TenantOperation } from "../api/tenants";
 import type { Project, ProjectContext } from "../domain/types";
 import { CompanyAddressContext } from "../lib/companyAddress";
+import { tabbables } from "../lib/focusTrap";
 import { projectContextKey } from "../lib/projectContext";
 import { ProjectDeletionStore, ProjectDeletionsContext } from "../lib/projectDeletions";
 import { EditProjectModal } from "./EditProjectModal";
@@ -128,18 +129,40 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/** The ids an element is described by, as the texts they name, in order. */
+const descriptions = (element: HTMLElement) =>
+  (element.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? null);
+
 describe("the step", () => {
-  it("says whose and what goes, with the cached issue count, and focuses the field", () => {
-    const { dialog, field } = renderStep();
+  it("says whose and what goes, with the cached issue count, and opens with focus on its title (R2b, R3, R8)", () => {
+    const { dialog, field, answerButton } = renderStep();
     expect(within(dialog).getByText("WEB", { selector: ".key-badge" })).toBeInTheDocument();
     expect(within(dialog).getByText("Website")).toHaveAttribute("title", "Website");
-    expect(
-      within(dialog).getByText("WEB and everything in it will be deleted for everyone: 12 issues, with their comments, attachments and work log."),
-    ).toBeInTheDocument();
+    // Text matching folds the no-break space into a space; the raw text keeps it.
+    const consequence = within(dialog).getByText(
+      "WEB and everything in it will be deleted for everyone: 12 issues, with their comments, attachments and work log.",
+    );
+    expect(consequence.textContent).toContain("12\u00A0issues");
     expect(within(dialog).getByText(/^This can’t be undone\. There’s no trash/)).toBeInTheDocument();
-    expect(field).toHaveFocus();
+    // The warning is read before the field: the title has focus, as Edit project's door puts it, and is no Tab stop.
+    expect(within(dialog).getByRole("heading", { name: "Delete project" })).toHaveFocus();
+    expect(field).not.toHaveFocus();
+    expect(tabbables(dialog)).toEqual([
+      within(dialog).getByRole("button", { name: "Close" }),
+      field,
+      within(dialog).getByRole("button", { name: "Cancel" }),
+      answerButton(),
+    ]);
     expect(field).toHaveAttribute("autocapitalize", "characters");
     expect(field).toHaveAttribute("maxlength", "64");
+  });
+
+  it("describes the answer by both consequences, the first then the second (R3)", () => {
+    const { answerButton } = renderStep();
+    expect(descriptions(answerButton())).toEqual([
+      "WEB and everything in it will be deleted for everyone: 12\u00A0issues, with their comments, attachments and work log.",
+      "This can’t be undone. There’s no trash: Taska can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
+    ]);
   });
 
   it("keeps the answer steadily unavailable until the key matches — a press sends nothing, hints and selects", () => {
@@ -170,6 +193,27 @@ describe("the step", () => {
     expect(store.getSnapshot()).toMatchObject([{ projectId: "project-1", projectKey: "WEB", phase: "running" }]);
     expect(store.intent("project-1")).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a held Enter's repeats are not presses: after a 412 the new version waits for a fresh press", async () => {
+    const { field, answerButton } = renderStep();
+    answer(refused(412, "VERSION_CONFLICT"), accepted());
+    fireEvent.change(field, { target: { value: "WEB" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByText(/^WEB was changed elsewhere after this window opened/)).toBeInTheDocument();
+    await waitFor(() => expect(answerButton()).not.toHaveAttribute("aria-disabled"));
+    // The key still held: its repeats, in the field, with Cmd/Ctrl, and on the answer — whose own Enter-click is
+    // taken off it (`false`: the default prevented) — send nothing.
+    fireEvent.keyDown(field, { key: "Enter", repeat: true });
+    fireEvent.keyDown(field, { key: "Enter", repeat: true, ctrlKey: true });
+    fireEvent.keyDown(field, { key: "Enter", repeat: true, metaKey: true });
+    expect(fireEvent.keyDown(answerButton(), { key: "Enter", repeat: true })).toBe(false);
+    await act(async () => undefined);
+    expect(calls.sent).toHaveLength(1);
+    // A fresh press does.
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(calls.sent).toHaveLength(2));
+    expect(calls.sent[0].key).not.toBe(calls.sent[1].key);
   });
 
   it("Cmd/Ctrl+Enter anywhere in the step answers too", async () => {
@@ -300,8 +344,22 @@ describe("Edit project's second row", () => {
     queryClient.setQueryData<Project[]>(["projects"], [target]);
     queryClient.setQueryData(projectContextKey(target.id), { project: target, role: "ADMIN" } as unknown as ProjectContext);
     const onClose = vi.fn();
-    render(wrap(<EditProjectModal onClose={onClose} project={target} />));
-    return { onClose };
+    const view = render(wrap(<EditProjectModal onClose={onClose} project={target} />));
+    /** The list re-read dropped the row: the dialog's caller says so (`/projects`' `unlisted`). */
+    const dropFromList = () => view.rerender(wrap(<EditProjectModal onClose={onClose} project={target} unlisted />));
+    return { onClose, dropFromList };
+  }
+
+  /** Into the step, the key typed, and the answer pressed — focused first, as a press of it would leave it. */
+  async function pressDelete(answers: Array<() => Promise<unknown>>) {
+    fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+    const step = await screen.findByRole("dialog", { name: "Delete project" });
+    answer(...answers);
+    fireEvent.change(within(step).getByLabelText("Type WEB to confirm"), { target: { value: "WEB" } });
+    const accept = within(step).getByRole("button", { name: "Delete project" });
+    accept.focus();
+    fireEvent.click(accept);
+    return step;
   }
 
   it("offers deletion to the project's ADMIN in a company, under the archive row that now says it still counts", () => {
@@ -335,6 +393,67 @@ describe("Edit project's second row", () => {
     const edit = await screen.findByRole("dialog", { name: "Edit project" });
     expect(within(edit).getByLabelText("Name")).toHaveValue("Website, renamed");
     await waitFor(() => expect(within(edit).getByRole("button", { name: "Delete project" })).toHaveFocus());
+  });
+
+  it("its answer is described by both consequences too", async () => {
+    renderEdit(project());
+    fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+    const step = await screen.findByRole("dialog", { name: "Delete project" });
+    expect(descriptions(within(step).getByRole("button", { name: "Delete project" }))).toEqual([
+      "WEB and everything in it will be deleted for everyone: 12\u00A0issues, with their comments, attachments and work log.",
+      "This can’t be undone. There’s no trash: Taska can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
+    ]);
+  });
+
+  it("after a 404 the step's «Close» closes the whole dialog, and so does Esc — not back to the edit view (P5)", async () => {
+    const { onClose } = renderEdit(project());
+    const step = await pressDelete([refused(404, "RESOURCE_NOT_FOUND")]);
+    expect(await within(step).findByText("WEB no longer exists, or you no longer have access to it.")).toBeInTheDocument();
+    const close = step.querySelector<HTMLButtonElement>(".project-delete-cancel");
+    expect(close).toHaveTextContent("Close");
+    fireEvent.click(close!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // The caller decides when the dialog goes; it was not sent back to Edit project meanwhile.
+    expect(screen.getByRole("dialog", { name: "Delete project" })).toBe(step);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog", { name: "Edit project" })).not.toBeInTheDocument();
+  });
+
+  it("an answer that never came, carried into the «unlisted» view, says the deletion may be under way — detail kept, not announced, focus on the note (RR-N2)", async () => {
+    const { dropFromList } = renderEdit(project());
+    const step = await pressDelete([refused(503, "UNAVAILABLE")]);
+    // Inside the step, where the answer still is, R9's own sentence.
+    expect(
+      await within(step).findByText("Taska couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one."),
+    ).toBeInTheDocument();
+
+    dropFromList();
+    const edit = await screen.findByRole("dialog", { name: "Edit project" });
+    const sentence = within(edit).getByText(
+      "Taska couldn’t confirm that the deletion of WEB started. A project leaves Projects as soon as its deletion starts, so it may already be under way.",
+    );
+    expect(within(edit).queryByText(/Press Delete project again/)).not.toBeInTheDocument();
+    expect(within(edit).queryByRole("alert")).not.toBeInTheDocument();
+    expect(sentence).not.toHaveAttribute("role");
+    const note = edit.querySelector(".project-delete-refusal");
+    // The detail stays: the server's words and the request id.
+    expect(note).toHaveTextContent("the server's words");
+    expect(note).toHaveTextContent("rid-1");
+    await waitFor(() => expect(note).toHaveFocus());
+  });
+
+  it("a refusal that said something keeps its own sentence when it is carried into the «unlisted» view", async () => {
+    const { dropFromList } = renderEdit(project());
+    const step = await pressDelete([refused(409, "PROJECT_DELETING")]);
+    expect(await within(step).findByText("WEB can’t be deleted right now: another change to it is still in progress.")).toBeInTheDocument();
+    dropFromList();
+    const edit = await screen.findByRole("dialog", { name: "Edit project" });
+    expect(within(edit).getByText("WEB can’t be deleted right now: another change to it is still in progress.")).toBeInTheDocument();
+    expect(within(edit).queryByText(/may already be under way/)).not.toBeInTheDocument();
+    // On its note, not in Name: the edit view's return mounts the field's `autoFocus`, which is no place the reader chose (R8).
+    await waitFor(() => expect(edit.querySelector(".project-delete-refusal")).toHaveFocus());
+    expect(within(edit).getByLabelText("Name")).not.toHaveFocus();
   });
 
   it("Cancel comes back too, and the step starts untouched next time", async () => {

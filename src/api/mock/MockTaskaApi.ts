@@ -4784,7 +4784,10 @@ export class MockTaskaStore {
 
   createProject(input: CreateProjectInput): Project {
     const key = input.projectKey.trim().toUpperCase();
-    if (!key || this.projects.some((project) => project.projectKey === key)) {
+    // A project being deleted keeps its key until the deletion is done (TAS-531): develop's
+    // UNIQUE(tenant_id, project_key) holds the row until `SUCCEEDED` purges it.
+    const taken = (project: Project) => project.projectKey === key;
+    if (!key || this.projects.some(taken) || [...this.deletingProjects.values()].some(taken)) {
       throw new MockApiError("ALREADY_EXISTS", "Project key already exists");
     }
     const name = input.name.trim();
