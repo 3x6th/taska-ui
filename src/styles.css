@@ -3728,9 +3728,11 @@ h1 {
   font-weight: 600;
 }
 
-/* A date-time never breaks inside «Dec 10, 14:32»: the line wraps between
-   segments (§4.57 R1, the `.join-date` recipe). */
-.company-member-line time {
+/* A dated segment — «Last sent Dec 10, 14:32», label and `<time>` together —
+   never breaks inside: the line wraps between segments, at a « · » outside it
+   (§4.57 R1, the `.join-date` recipe). The longest, «Last sent Dec 10, 2027,
+   14:32», is about 160 px at 11.5, inside the 244 px text column at 320. */
+.company-member-seg {
   white-space: nowrap;
 }
 
@@ -3793,8 +3795,10 @@ h1 {
 }
 
 /* Resend held after a 429 (§4.57 R3): §4.1's «unavailable after a press», as
-   §4.46 Export's and §4.56 S1's — focus stays, no ground under the pointer. */
-.company-member-ghost.is-waiting {
+   §4.46 Export's and §4.56 S1's — focus stays, no ground under the pointer.
+   Scoped to the row so it outranks the in-flight `progress` cursor of
+   `.company-member-row [aria-disabled="true"]` below, which it also carries. */
+.company-member-row .company-member-ghost.is-waiting {
   cursor: not-allowed;
   opacity: 0.58;
 }

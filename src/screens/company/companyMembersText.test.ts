@@ -215,15 +215,23 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       "The invitation to kai@example.com was not revoked.",
     );
     // Resend under any restriction (develop `13e240d2`, TAS-564 P1): 403 READ_ONLY [TENANT_RESTRICTED] names no known
-    // restriction — the general sentence, never a pause's; 409 [TENANT_INACTIVE] is «any other 409».
+    // restriction — the general sentence, never a pause's.
     expect(memberRefusalWords("resend", refusal(403, "READ_ONLY", { reasons: ["TENANT_RESTRICTED"] }), who)).toEqual({
       text: "Invitations can’t be changed right now.",
       words: null,
     });
+    // 409 [TENANT_INACTIVE]: the create's sentence (§4.57 R2), said of the email — no server words, the request id as
+    // for any 409; with no company name, «This company». Revoke's 409 with that reason stays «any other 409».
     expect(memberRefusalWords("resend", refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), who)).toEqual({
-      text: "The invitation email to kai@example.com was not sent again.",
+      text: "Umbrella can’t take new members right now, so the invitation email to kai@example.com was not sent again.",
       words: null,
     });
+    expect(memberRefusalWords("resend", refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), { ...who, company: null }).text).toBe(
+      "This company can’t take new members right now, so the invitation email to kai@example.com was not sent again.",
+    );
+    expect(memberRefusalWords("revoke", refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }), who).text).toBe(
+      "The invitation to kai@example.com was not revoked.",
+    );
     // 503 POLICY_NOT_CONFIGURED: definite, never «couldn’t confirm», no server words.
     expect(memberRefusalWords("resend", refusal(503, "POLICY_NOT_CONFIGURED"), who)).toEqual({
       text: "Invitations can’t be changed right now.",

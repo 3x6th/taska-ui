@@ -1317,15 +1317,26 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
   );
 }
 
-/** A row's second line, each date-time a `<time>` that never wraps inside (§4.57 R1). */
+/**
+ * A row's second line (§4.57 R1). A dated segment — its label and its
+ * `<time>` — is one `.company-member-seg` that never wraps inside, so the line
+ * breaks between segments, at a « · » outside it, never between «Last sent»
+ * and its date.
+ */
 function SegmentedLine({ segments }: { segments: readonly LineSegment[] }) {
   return (
     <p className="company-member-line">
       {segments.map((segment, index) => (
         <Fragment key={index}>
           {index > 0 ? " · " : null}
-          {segment.text}
-          {segment.time ? <time dateTime={segment.time.dateTime}>{segment.time.text}</time> : null}
+          {segment.time ? (
+            <span className="company-member-seg">
+              {segment.text}
+              <time dateTime={segment.time.dateTime}>{segment.time.text}</time>
+            </span>
+          ) : (
+            segment.text
+          )}
         </Fragment>
       ))}
     </p>

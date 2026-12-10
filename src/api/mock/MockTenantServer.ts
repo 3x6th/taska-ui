@@ -4937,16 +4937,21 @@ export class MockTenantServer {
    * api-contract-guard's pre-build verdict Q3, Q5 and Q8, brought to develop
    * `13e240d2` (`TenantInvitationAcceptanceService`, TAS-564 B8):
    *
-   * - preview: the key (400) → the body (400) → the token (404 for unknown,
-   *   replaced by a resend, or revoked) → `refuseNext` → the invitation's state
-   *   (409 `INVALID_STATE` accepted, 422 `INVITATION_EXPIRED`) → a company
-   *   deleted or being deleted (404) → 200, masked with ASCII `***`. Never
-   *   refused by a restriction and no receipt: it spends nothing.
-   *   `requiresAccount` is `true` exactly when an account with the address
-   *   exists, whatever its status; `acceptanceOpen` is whether the company is
-   *   ACTIVE with no owner's pause or platform block.
+   * - preview: the key (400) → the body (400) → the token and its company,
+   *   as tenant-service's `load` reads them together (404 for a token unknown,
+   *   replaced by a resend, or revoked, and for a DELETED company — before any
+   *   check of the invitation's state; `load` filters only DELETED, so a
+   *   DELETING company loads) → `refuseNext` → the invitation's state (409
+   *   `INVALID_STATE` accepted, 422 `INVITATION_EXPIRED`) → 200, masked with
+   *   ASCII `***`. Never refused by a restriction and no receipt: it spends
+   *   nothing. `requiresAccount` is `true` exactly when an account with the
+   *   address exists, whatever its status; `acceptanceOpen` is whether the
+   *   company is ACTIVE with no owner's pause or platform block — false for a
+   *   DELETING one, which previews closed.
    * - accept: the key → the body → the bearer (401 when one was sent and is
-   *   not valid) → the token → the receipt → `refuseNext` → the state. An
+   *   not valid) → the token and its company (`load`: 404 for a DELETED one,
+   *   the account's own accepted replay included) → the receipt →
+   *   `refuseNext` → the state. An
    *   ACCEPTED invitation answers its own account 200 with the membership as
    *   it is now, under any key — an existing identity signed in with the
    *   account that accepted it; a new identity only when this invitation was
@@ -4954,9 +4959,9 @@ export class MockTenantServer {
    *   `beginRegistration`'s `acceptance_registration_id`), and then after the
    *   password policy (400, below) — anyone else 409 `INVALID_STATE`.
    *   Otherwise, as tenant-service's `requireAcceptable` runs before the
-   *   identity is resolved (TAS-564 P2): expired 422 → the company (deleted 404;
-   *   closed — not ACTIVE, paused or blocked — 403 `READ_ONLY` with no
-   *   reasons) → the identity. Existing: no credential 401
+   *   identity is resolved (TAS-564 P2): expired 422 → the company closed
+   *   (`acceptance_open` false — not ACTIVE, DELETING included, paused or
+   *   blocked — 403 `READ_ONLY` with no reasons) → the identity. Existing: no credential 401
    *   `AUTHENTICATION_REQUIRED`, another address 422
    *   `INVITATION_EMAIL_MISMATCH` — either web-session kind is taken. New:
    *   auth-service's password policy first, a 400 `VALIDATION_FAILED` that
@@ -4985,13 +4990,10 @@ export class MockTenantServer {
       if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
       const checked = this.invitationToken(token);
       const invitation = this.invitationByToken(state, checked);
+      const tenant = this.invitationTenant(state, invitation);
       const refusal = this.takeRefusal("previewTenantInvitation");
       if (refusal) throw refusal;
       this.checkInvitationState(invitation);
-      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
-      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
-        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
-      }
       return {
         tenantName: tenant.name,
         invitedEmailMasked: maskInvitationEmail(invitation.email),
@@ -5013,11 +5015,12 @@ export class MockTenantServer {
   ): Promise<InvitationAnswer> {
     await this.delay("acceptTenantInvitation");
     const body = this.write((state) => {
-      // (1) the key, (2) the body, (3) the bearer, (4) the token.
+      // (1) the key, (2) the body, (3) the bearer, (4) the token and its company (`load`: a DELETED one is 404).
       if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
       const { token, identity, canonical } = this.acceptRequest(request);
       const session = bearer ? this.sessionOf(state, bearer) : null;
       const invitation = this.invitationByToken(state, token);
+      const tenant = this.invitationTenant(state, invitation);
       // (5) the receipt: a digest of the canonical body, never the body.
       const hash = sha256Hex(canonical);
       const scope = identity !== null ? `token:${sha256Hex(token)}` : session !== null ? session.userId : null;
@@ -5039,19 +5042,15 @@ export class MockTenantServer {
               session.userId === invitation.acceptedBy &&
               sameInvitationEmail(this.accountStore.accountProfile(session.userId)?.email ?? null, invitation.email)
             : invitation.acceptedViaRegistration === true;
-        const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
         const membership = state.memberships.find((item) => item.tenantId === invitation.tenantId && item.userId === invitation.acceptedBy);
-        if (!own || !tenant || !membership) throw problem(409, "INVALID_STATE", "The invitation was already accepted");
+        if (!own || !membership) throw problem(409, "INVALID_STATE", "The invitation was already accepted");
         // A new identity on its own registration: auth-service's policy, then (not modelled) its password.
         if (identity !== null) this.refuseByPasswordPolicy(identity.password);
         return this.acceptanceAnswer(state, tenant, membership, invitation);
       }
       this.checkInvitationState(invitation);
-      // (8) the company: `requireAcceptable`, before the identity is resolved (TAS-564 P2).
-      const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
-      if (!tenant || tenant.lifecycle === "DELETED" || tenant.lifecycle === "DELETING") {
-        throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
-      }
+      // (8) the company closed — not ACTIVE (DELETING included), paused or blocked: `requireAcceptable`, before the
+      // identity is resolved (TAS-564 P2).
       if (!this.acceptanceOpen(tenant)) throw problem(403, "READ_ONLY", "The tenant is not accepting members");
       // (9) the identity.
       if (identity === null) {
@@ -5252,6 +5251,19 @@ export class MockTenantServer {
     const invitation = state.invitations.find((item) => item.token === token);
     if (!invitation || invitation.state === "REVOKED") throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
     return invitation;
+  }
+
+  /**
+   * The invitation's company as tenant-service's `load` reads it with the
+   * token (develop `13e240d2`): only DELETED is filtered out — 404, before any
+   * check of the invitation's state. A DELETING company loads; its
+   * `acceptance_open` is false, so the preview says closed and the accept is
+   * 403 `READ_ONLY` with no reasons, as for a paused one.
+   */
+  private invitationTenant(state: ServerState, invitation: StoredInvitation): StoredTenant {
+    const tenant = state.tenants.find((item) => item.id === invitation.tenantId);
+    if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "RESOURCE_NOT_FOUND", "Invitation not found");
+    return tenant;
   }
 
   /** (7) Accepted: 409 `INVALID_STATE`; expired: 422 `INVITATION_EXPIRED`; anything but PENDING: 409. The accept answers its own account's ACCEPTED one before this. */

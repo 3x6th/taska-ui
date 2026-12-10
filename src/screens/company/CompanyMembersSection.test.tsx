@@ -751,6 +751,20 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     expect([...line.querySelectorAll("time")].map((node) => node.getAttribute("dateTime"))).toEqual(["2099-11-06T09:15:00Z", "2099-11-12T10:00:00Z"]);
   });
 
+  it("R1: a dated segment — its label and its <time> — is one .company-member-seg; the « · » and the undated segments stay outside", async () => {
+    // art-director B1 (TAS-564 build review): with only the <time> unbreakable, the line broke between «Expires» and its date.
+    state.invitations = [{ ...lena, lastSentAt: "2099-11-06T09:15:00Z" }];
+    renderSection();
+    const line = (await screen.findByText(/^Invited by Priya Nair/)).closest(".company-member-line") as HTMLElement;
+    const segs = [...line.querySelectorAll(".company-member-seg")];
+    expect(segs.map((node) => node.textContent)).toEqual([
+      expect.stringMatching(/^Last sent Nov 6, 2099, \d\d:15$/),
+      expect.stringMatching(/^Expires Nov 12, 2099, \d\d:00$/),
+    ]);
+    expect(segs.map((node) => node.querySelectorAll("time").length)).toEqual([1, 1]);
+    expect([...line.querySelectorAll("time")].every((node) => node.parentElement?.classList.contains("company-member-seg"))).toBe(true);
+  });
+
   it("R1: no lastSentAt, no «Last sent» — never «Not sent»", async () => {
     renderSection();
     const line = (await screen.findByText(/^Invited by Priya Nair/)).closest(".company-member-line") as HTMLElement;

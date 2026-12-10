@@ -294,6 +294,10 @@ export function memberRefusalWords(
           words: null,
         };
       }
+      // A company that is not ACTIVE refuses a Resend as it refuses the create (§4.57 R2's `inviteTenantInactiveText`).
+      if (action === "resend" && reasons.includes(INVITE_TENANT_INACTIVE_REASON)) {
+        return { text: resendTenantInactiveText(email, company), words: null };
+      }
       return { text: otherwise(action, name, email), words: null };
     case "RATE_LIMITED":
       if (invitation) {
@@ -347,6 +351,9 @@ export const invitePendingText = (email: string, company: string | null) =>
 /** §4.57 R2: `TENANT_INACTIVE` — the company is not ACTIVE. */
 export const inviteTenantInactiveText = (company: string | null) =>
   `${company ?? "This company"} can’t take new members right now, so no invitation was created.`;
+/** Resend's 409 `INVALID_STATE` [`TENANT_INACTIVE`] — the create's sentence, said of the email not sent again. */
+export const resendTenantInactiveText = (email: string, company: string | null) =>
+  `${company ?? "This company"} can’t take new members right now, so the invitation email to ${email} was not sent again.`;
 export const INVITE_EMAIL_REFUSED_TEXT = "Taska didn’t accept this email address.";
 export const INVITE_PROJECT_UNAVAILABLE_TEXT = "One of the chosen projects isn’t available, so no invitation was created.";
 export const INVITE_SCOPE_DENIED_TEXT = "Only company admins can invite people.";

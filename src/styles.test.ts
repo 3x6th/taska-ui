@@ -139,3 +139,30 @@ describe("Company › Export's wait in styles.css", () => {
     expect(wait?.body).toMatch(/cursor:\s*not-allowed\s*;/);
   });
 });
+
+/**
+ * Company › Members (DESIGN.md §4.57 R1, R3; art-director's TAS-564 build
+ * review B1, B2). jsdom has no layout or cascade, so the rules are what can be
+ * held here; the break and the hover cursor are browser checks.
+ */
+describe("Company › Members in styles.css", () => {
+  // A class, attribute or pseudo-class each count one: enough for these compound selectors.
+  const weight = (selector: string) => (selector.match(/[.[:]/g) ?? []).length;
+
+  it("keeps a dated segment, label and date together, unbroken — not only its <time>", () => {
+    const sheet = rules(styles);
+    expect(sheet.find(({ selector }) => selector === ".company-member-seg")?.body).toMatch(/white-space:\s*nowrap\s*;/);
+    expect(sheet.some(({ selector }) => selector === ".company-member-line time")).toBe(false);
+  });
+
+  it("gives a held Resend the not-allowed cursor at a weight above the in-flight progress cursor", () => {
+    const sheet = rules(styles);
+    const inFlight = sheet.find(({ selector }) => selector.split(",").map((part) => part.trim()).includes('.company-member-row [aria-disabled="true"]'));
+    expect(inFlight?.body).toMatch(/cursor:\s*progress\s*;/);
+    const held = sheet.filter(({ body }) => /cursor:/.test(body)).find(({ selector }) => selector.split(",").some((part) => /\.company-member-ghost\.is-waiting$/.test(part.trim())));
+    expect(held?.body).toMatch(/cursor:\s*not-allowed\s*;/);
+    expect(held?.body).toMatch(/opacity:\s*0?\.58\s*;/);
+    const heldSelector = held?.selector.split(",").map((part) => part.trim()).find((part) => part.endsWith(".company-member-ghost.is-waiting")) ?? "";
+    expect(weight(heldSelector)).toBeGreaterThan(weight('.company-member-row [aria-disabled="true"]'));
+  });
+});

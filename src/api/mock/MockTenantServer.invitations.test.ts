@@ -56,6 +56,16 @@ const state = (local: MemoryStorage) =>
     accounts: Array<{ email: string }>;
     activity: Array<{ tenantId: string; kind: string; actor: { userId: string; email?: string }; target: { type: string; email?: string } }>;
   };
+/** A company's lifecycle, set in the stored state — the mock has no route that leaves a company DELETING or DELETED. */
+function setLifecycle(local: MemoryStorage, tenantId: string, lifecycle: "DELETING" | "DELETED") {
+  const raw = local.getItem(MOCK_SERVER_KEY);
+  if (raw === null) throw new Error("the mock's state is not stored yet");
+  const stored = JSON.parse(raw) as { tenants: Array<{ id: string; lifecycle: string }> };
+  const tenant = stored.tenants.find((item) => item.id === tenantId);
+  if (!tenant) throw new Error(`no company ${tenantId}`);
+  tenant.lifecycle = lifecycle;
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(stored));
+}
 /** The company log's INVITATION_ACCEPTED records about the invitation sent to `email` (TAS-524, B8). */
 const acceptedRecords = (local: MemoryStorage, email: string) =>
   state(local).activity.filter((record) => record.kind === "INVITATION_ACCEPTED" && record.target.email === email);
@@ -418,6 +428,42 @@ describe("the company's restrictions (access-control §3, INVITE_ACCEPT)", () =>
       membership: { tenantId: MOCK_TENANT_IDS.umbrella, state: "ACTIVE" },
       grantedProjects: [{ projectId: MOCK_TENANT_PROJECT_IDS.umbrellaResearch, projectName: expect.any(String), role: "VIEWER" }],
     });
+  });
+
+  // develop `13e240d2`, `TenantInvitationAcceptanceService.load`: the token and its company in one read that filters only
+  // DELETED — so a DELETED company is 404 before any check of the invitation's state, and a DELETING one loads with
+  // `acceptance_open` false, closed like a paused one. The mock has no route to either state: they are set in the store.
+  it("a DELETED company is 404 on preview and accept before the invitation's state — pending, expired, accepted, and the accepting account's own replay", async () => {
+    const { api, local, open } = await signedIn("anna@example.com");
+    // Anna's own accepted Globex invitation answers her 200 while Globex stands.
+    await expect(api.acceptTenantInvitation({ kind: "existing", token: T.annaGlobex }, key())).resolves.toMatchObject({ membership: { tenantId: GX } });
+    setLifecycle(local, NW, "DELETED");
+    setLifecycle(local, GX, "DELETED");
+    const notFound = { status: 404, code: "RESOURCE_NOT_FOUND" };
+    // Kai pending, Zoe expired (422 otherwise), Anna's accepted (409 otherwise).
+    for (const token of [T.kai, T.zoe, T.annaGlobex]) expect(facts(await caught(api.previewTenantInvitation(token)))).toEqual(notFound);
+    const signedOut = open();
+    expect(facts(await caught(signedOut.acceptTenantInvitation(newIdentity(T.kai), key())))).toEqual(notFound);
+    expect(facts(await caught(signedOut.acceptTenantInvitation(newIdentity(T.zoe, "Zoe"), key())))).toEqual(notFound);
+    expect(facts(await caught(api.acceptTenantInvitation({ kind: "existing", token: T.annaGlobex }, key())))).toEqual(notFound);
+    expect(state(local).accounts).toEqual([]);
+  });
+
+  it("a DELETING company previews 200 with acceptance closed and refuses the accept 403 READ_ONLY with no reasons — before the identity, as a paused one", async () => {
+    const { api, local, open } = await signedIn("anna@example.com");
+    setLifecycle(local, NW, "DELETING");
+    setLifecycle(local, GX, "DELETING");
+    await expect(api.previewTenantInvitation(T.kai)).resolves.toMatchObject({ tenantName: "Northwind", requiresAccount: false, acceptanceOpen: false });
+    // It loads, so the invitation's state still answers: Zoe's expired 422, Anna's accepted 409.
+    expect(facts(await caught(api.previewTenantInvitation(T.zoe)))).toEqual({ status: 422, code: "INVITATION_EXPIRED" });
+    expect(facts(await caught(api.previewTenantInvitation(T.annaGlobex)))).toEqual({ status: 409, code: "INVALID_STATE" });
+    const closed = await caught(open().acceptTenantInvitation(newIdentity(T.kai, "Kai", "abcdefghijkl"), key()));
+    expect([facts(closed), refusalReasons(closed)]).toEqual([{ status: 403, code: "READ_ONLY" }, []]);
+    // Anna on Nina's link: the closed company before the address — 403, not 422.
+    const mismatch = await caught(api.acceptTenantInvitation({ kind: "existing", token: T.nina }, key()));
+    expect([facts(mismatch), refusalReasons(mismatch)]).toEqual([{ status: 403, code: "READ_ONLY" }, []]);
+    expect(state(local).invitations.find((item) => item.token === T.kai)?.state).toBe("PENDING");
+    expect(state(local).accounts).toEqual([]);
   });
 
   it("expires on the lifecycle clock: the preview is 422 and the seat is released", async () => {
