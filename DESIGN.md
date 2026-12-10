@@ -4848,8 +4848,9 @@ A192 строка станет серверной и появится у дру�
 
 **R8. Клавиатура и фокус.** Вид правки — §4.11 без изменений; Tab: … → Save changes → Archive project → (полоса) →
 Delete project. Шаг вне полёта — внутренний слой §4.11: `Esc` и Cancel возвращают вид правки, фокус на «Delete
-project»; ключ — короткое значение (§5.5) и `Esc` не держит; на архивной доске `Esc` и Cancel закрывают модалку. Tab в
-шаге: поле → (копирование id §5.6) → Cancel → Delete project; `isComposing` игнорируется для Enter и `Esc`. Фокус:
+project»; ключ — короткое значение (§5.5) и `Esc` не держит; на архивной доске `Esc` и Cancel закрывают модалку; после 404 `Esc` и Close закрывают диалог (обе двери). Tab в
+шаге: поле → (копирование id §5.6) → Cancel → Delete project; `isComposing` игнорируется для Enter и `Esc`; повтор
+удерживаемого Enter в шаге ничего не делает — ни в поле, ни на кнопках; отправляет только новое нажатие. Фокус:
 отказ — остаётся на ответе; 422 — в поле, значение выделено; отказ, убравший ответ, — на свою заметку; закрытие —
 открывший контрол (на `/projects` — карандаш этой карточки); 202 — `p` строки удаления; `SUCCEEDED` — `h1`, только если
 фокус был в строке; «Check again» — по R5.
@@ -4862,7 +4863,7 @@ id — вне live. Ветвление — по статусу и по кода�
 | Ответ | Слова | После |
 | --- | --- | --- |
 | нет статуса, 408, 5xx, 503, 504 | «Taska couldn't confirm that the deletion started. Press Delete project again to check — it won't start a second one.» + слова сервера, если был статус, + id | R4: тот же ключ; если перечитанный список уже без строки и шаг ушёл в вид правки «unlisted» — вместо этой фразы «Taska couldn’t confirm that the deletion of {KEY} started. A project leaves Projects as soon as its deletion starts, so it may already be under way.» (деталь и id остаются, не живая область, фокус на заметку); строки удаления на `/projects` нет до A192 |
-| 429 | «Too many attempts. Try again in {wait}.» | R4: тот же ключ |
+| 429 | «Too many attempts. Try again in {wait}.» | R4: тот же ключ; если шаг ушёл в вид правки «unlisted» — фраза unlisted из первой строки (деталь и id остаются, не живая область, фокус на заметку) |
 | 403 `READ_ONLY` / `CAPABILITY_DISABLED` | оборот §4.35 по причине + «, so {KEY} was not deleted.»; без знакомой причины — «{KEY} can't be deleted right now.» + id | перечитать состояние компании (`refreshAfterRefusal`) |
 | 403 `SCOPE_DENIED` | «{KEY} was not deleted: only admins of this project or of {Company} can delete it.» + id | перечитать проект (строку списка на `/projects`, контекст на доске); зона следует роли |
 | 403 `MEMBERSHIP_INACTIVE`, `TENANT_*` | своих слов нет | существующий путь закрытия компании (§4.35, §5.1) |
