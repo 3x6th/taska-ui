@@ -2246,10 +2246,11 @@ Everything below is the entry as it stood, in the past tense.
   in the contract and was not probed.
 - **Mock:** `taska.mockServer.v18`, parity with the reading above (B8, and api-contract-guard's P1–P4 fixed in round 2):
   list order `issuedAt` DESC; create's gateway body violations before the service's fieldless [`INVITATION_INPUT`];
-  resend's lifecycle and restriction gates and revoke's absence of them; accept's order (the company's closure before
-  the identity, a DELETED company 404 before the invitation's state, a DELETING one closed; on a new identity the
-  password policy before account-exists); ACCEPTED plus a new identity answered 200
-  only when this invitation created the account; the 60 s resend cooldown from the later of the last send and
+  resend's lifecycle and restriction gates and revoke's absence of them; accept's order (with no credential and no new
+  identity, 401 first — the gateway, before tenant-service; then the company's closure before the identity, a DELETED
+  company 404 before the invitation's state, a DELETING one closed; on a new identity the password policy before
+  account-exists); ACCEPTED plus a new identity answered 200 only when this invitation was accepted through its own
+  registration (`acceptance_registration_id`; on the server that registration can also resume an existing account); the 60 s resend cooldown from the later of the last send and
   `issuedAt`; ASCII `***` masks; ready-only deletion channels; Disconnect from any session. Deliberate simplifications:
   - no password verification on a replayed new-identity accept (the mock keeps no passwords);
   - auth-service's `resumePendingAccount` (an INVITED, invitation-created, unactivated account resumed with its own
@@ -2257,8 +2258,12 @@ Everything below is the entry as it stood, in the past tense.
   - create authorizes before it reads the body, where the server validates first (a non-admin has no Invite);
   - `lastSentAt` is set right after the 201 or resend 200; on the server «right after» can mean «never» (a failed
     delivery);
-  - expiry happens at the clock instant, version bumped; the server's worker runs later, so a revoke between the list's
-    EXPIRED and the worker answers 204 there and 412 here (R4's 204 is unit-tested only).
+  - expiry happens at the clock instant, version bumped; the server's worker bumps it when it runs. So a version read
+    while PENDING and sent after expiry is 204 on the server until the worker runs and 412 here; a version from a list
+    read in between is 412 on the server once the worker has run and 204 here (R4's EXPIRED 204 is unit-tested only);
+  - a PROVISIONING company answers 409 with no reasons on all four admin invitation routes; the server checks no
+    lifecycle there (list 200 empty, create 409 [`TENANT_INACTIVE`], resend and revoke 404) — unreachable, such a
+    company renders its setup screen.
 - **Closed by this pass:** «TAS-502» the client order by `expiresAt` (A22, its `issuedAt` half) and the INVALID_STATE words
   read from loaded lists (A29, for invitations); «TAS-503» TAS-336's asks A128–A132, A134, A135 and A133 in part (those
   numbers are TAS-336's series, not this file's B2B-ASKS rows of the same numbers); «TAS-509» NEW-1; «TAS-559» NEW-2;

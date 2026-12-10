@@ -5762,9 +5762,10 @@ From frontend-builder's build report:
 - **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
   `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
 - **R4's EXPIRED 204 on revoke has no e2e.** The backend's expiry worker bumps the version
-  (`PendingInvitations.java:9-32`, guard post-build), but only when it runs: between the list's EXPIRED and the worker a
-  revoke answers 204 there; the mock expires at the clock instant and answers 412. A mock hook for that window would let
-  e2e reach R4's EXPIRED status. The worker's cadence is unknown.
+  (`PendingInvitations.java:9-32`) only when it runs; the mock bumps it at the clock instant. A version read while PENDING
+  and sent after expiry is 204 on the server until the worker runs and 412 on the mock; a version from a list read in
+  between is the reverse (guard re-verdict N2). A mock hook for that window would let e2e reach R4's EXPIRED status. The
+  worker's cadence is unknown.
 - **The mock's deliberate simplifications** are listed in API-DIVERGENCE «TAS-564» (no password verification on a replay,
   no `resumePendingAccount`, create authorizing before the body, `lastSentAt` set right after the answer). Check each
   against the stand once it runs trusted.
