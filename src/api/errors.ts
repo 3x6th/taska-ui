@@ -479,14 +479,21 @@ export function isTransitionConflict(error: unknown): boolean {
  * ships unexercised.
  */
 export function isAccountLocked(error: unknown): boolean {
-  const { code, status } = apiErrorFacts(error);
-  return code === "PERMISSION_DENIED" && (status === 403 || status === null);
+  const { code, status, details } = apiErrorFacts(error);
+  if (code === "PERMISSION_DENIED" && (status === 403 || status === null)) return true;
+  // TAS-510 (api-contract-guard, note 1): `POST /auth/web-sessions` answers a
+  // locked account with a Problem — 403 `SCOPE_DENIED` and `details.lockedUntil`
+  // (develop `13e240d2`, `RestErrorMapper`), a code that names no lock (ask
+  // B6). There the deadline is the signature, whatever the code: nothing else
+  // on these routes carries one.
+  return status === 403 && details !== null && Object.hasOwn(details, "lockedUntil");
 }
 
 /**
  * The blueprint's `ErrorCode` (TAS-500, `docs/contract/b2b/b2b-openapi.yaml`;
  * TAS-562 at develop `55021b13`): all 36 of its codes — the `code` of a
- * `Problem`. At `55021b13` the gateway contract keeps two lists that each lack
+ * `Problem` — and, since TAS-510, the gateway's four codes of the admin's
+ * emailed sign-in code (`ErrorCodeDto` at develop `13e240d2`), 40 in all. At `55021b13` the gateway contract keeps two lists that each lack
  * some of these (ask NEW-5): `ErrorCodeDto` has `ACCOUNT_MISMATCH` and not the
  * last four, `CapabilityDenialCode` the last four and not `ACCOUNT_MISMATCH`;
  * the server answers every one of them, so this list is their union. Disjoint
@@ -538,6 +545,15 @@ export const B2B_ERROR_CODES = [
   "ACCOUNT_MISMATCH",
   "REAUTHENTICATION_REQUIRED",
   "ACCOUNT_DELETING",
+  // TAS-510 (develop `13e240d2`, backend TAS-328): a GLOBAL_ADMIN's emailed
+  // sign-in code — an address the server will not send it to (403), a
+  // challenge that cannot be confirmed for any reason (401), a code that is
+  // not eight digits (400), and no new code or challenge yet (429; 503 when
+  // the new code came out equal to the old).
+  "MFA_DESTINATION_UNVERIFIED",
+  "INVALID_MFA_CHALLENGE",
+  "INVALID_MFA_CODE",
+  "MFA_RETRY_LATER",
 ] as const;
 export type B2bErrorCode = (typeof B2B_ERROR_CODES)[number];
 

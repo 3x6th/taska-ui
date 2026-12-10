@@ -47,7 +47,7 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v17`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v18`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -124,7 +124,10 @@ import {
  * bump re-seeds, signing every mock account out once. TAS-505 did **not** bump it: its two stores are
  * additive and a record without them reads them as empty. Nor did TAS-528: it
  * persists nothing new — the counter it reads and moves is TAS-512's
- * `taskLifetime`, and a new issue's key receipts live in this page's memory.)
+ * `taskLifetime`, and a new issue's key receipts live in this page's memory.
+ * Nor did TAS-510: a session's `mfaVerified` is additive — absent, as on every
+ * session before it, is a session opened without the emailed code — and the
+ * administrators' sign-in challenges live in `taska.mockAccounts.v1`.)
  * Each company's projects and issues are this page's own, in memory, as
  * today's mock's are: they reset with a reload — the lifetime counters do not.
  *
@@ -535,6 +538,16 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v18";
  * (`observeMockCheckout`) — neither is on `TaskaApi`, as a provider webhook is
  * on no gateway route.
  *
+ * A GLOBAL_ADMIN's emailed code (TAS-510):
+ *
+ * - `mfaDestinationUnverified`: every administrator's address unconfirmed —
+ *   the start, the verify and the resend answer 403
+ *   `MFA_DESTINATION_UNVERIFIED`;
+ * - `adminSessionsUncoded`: every administrator's web session reads as opened
+ *   without the code — every route 403 `MFA_REQUIRED`, the renewal 401;
+ * - `refuseNext`, `delayMs` and `loseAnswer` take `verifyAdminMfa` and
+ *   `resendAdminMfa`.
+ *
  * Everything time- or hook-driven is evaluated on every read of the server's
  * state: there are no timers.
  */
@@ -565,12 +578,13 @@ export const MOCK_MAILBOX_KEY = "taska.mockMailbox.v1";
 
 export interface MockMailboxEntry {
   to: string;
-  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE" | "ACCOUNT_DELETION_CODE";
+  /** TAS-510: `ADMIN_LOGIN_CODE` — a GLOBAL_ADMIN's sign-in code, with the challenge it confirms. */
+  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE" | "ACCOUNT_DELETION_CODE" | "ADMIN_LOGIN_CODE";
   /** TAS-559: a deletion code sent to the account's Telegram (`accountDeletionChannels`) rather than its address. */
   channel?: "TELEGRAM";
   /** `PASSWORD_RECOVERY`: `{origin}{base}reset-password?token={token}` — the A99 shape. */
   link?: string;
-  /** `EMAIL_CHANGE_CODE` and (TAS-508) `ACCOUNT_DELETION_CODE`: the eight digits, and the challenge they confirm. */
+  /** `EMAIL_CHANGE_CODE`, (TAS-508) `ACCOUNT_DELETION_CODE` and (TAS-510) `ADMIN_LOGIN_CODE`: the eight digits, and the challenge they confirm. */
   code?: string;
   challengeId?: string;
   at: string;
@@ -647,6 +661,20 @@ export interface MockTenantHooks {
   disputeOpen?: Record<string, { tenantId: string; invoiceId: string; state?: string }>;
   disputeReview?: string[];
   disputeOutcome?: Record<string, string>;
+  /**
+   * TAS-510: every GLOBAL_ADMIN's address is unconfirmed (`email_verified_at`
+   * null, TAS-481) — the start, the verify and the resend answer 403
+   * `MFA_DESTINATION_UNVERIFIED`. Unset, every address is confirmed.
+   */
+  mfaDestinationUnverified?: boolean;
+  /**
+   * TAS-510: every GLOBAL_ADMIN web session reads as opened without the code
+   * — a role raised under a live session (`web_sessions.assurance` other than
+   * `ADMIN_EMAIL_MFA`): its routes answer 403 `MFA_REQUIRED` and its renewal
+   * 401, as `adminSessionUncoded` says. Unset, only a session that really was
+   * opened without the code is.
+   */
+  adminSessionsUncoded?: boolean;
 }
 
 /** A bank statement line as the admin records it (TAS-514): the server's own id for it, chosen by whoever sets the hook. */
@@ -1121,6 +1149,12 @@ interface StoredSession {
    */
   assurance?: "PASSWORD" | "SOCIAL";
   createdAt?: number;
+  /**
+   * TAS-510: opened by a GLOBAL_ADMIN's emailed code (`ADMIN_EMAIL_MFA`) —
+   * answered as `mfaVerified`, by every renewal too. Absent: opened without
+   * one, as every session before TAS-510 was.
+   */
+  mfaVerified?: true;
 }
 
 interface WireAccessSession {
@@ -1717,6 +1751,37 @@ interface AccountsState {
   deletionAttempts: Record<string, { credential: string; request: string; refusal: StoredRefusal; at: number }>;
   deletionOperations: Record<string, { operationId: string; credential: string; request: string; answer: unknown; at: number }>;
   deletionKeys: Record<string, { operationId: string; at: number }>;
+  /**
+   * TAS-510 (develop `13e240d2`, `AdminMfaStore`; api-contract-guard §6): a
+   * GLOBAL_ADMIN's sign-in challenges by id — the account, the address the
+   * codes went to, the current code's digest and every earlier one's, ten
+   * minutes from issue on the lifecycle clock (never extended), the failed
+   * attempts (five), the resends (three, 60 s apart) and when the last code
+   * went out, and when it was verified. Absent in a record written before.
+   */
+  adminChallenges: Record<
+    string,
+    {
+      userId: string;
+      email: string;
+      code: string;
+      codes: string[];
+      issuedAt: number;
+      expiresAt: number;
+      sentAt: number;
+      attempts: number;
+      resends: number;
+      verifiedAt?: number;
+    }
+  >;
+  /**
+   * TAS-510: the keys the three routes saw, `{start|verify|resend}:{key}` →
+   * the challenge: a start's key is the challenge's attempt id; a verify's,
+   * once answered with a status, replays 401 without the code being looked
+   * at; a resend's, once accepted, the challenge as it is. Absent in a
+   * record written before.
+   */
+  adminMfaKeys: Record<string, { challengeId: string; at: number }>;
 }
 
 /** A refusal kept by a receipt (TAS-559): enough to answer it again, with a request id of its own. */
@@ -1834,8 +1899,6 @@ function confirmationCode(): string {
  * An address as MFA's challenge masks one (`startWebSession`): the first
  * character, then the domain — `maskedDestination`'s rule: «k•••@example.com».
  */
-// Unused here since the preview takes the server's mask (TAS-564 B8); left for TAS-510's MFA challenge, out of this story's scope.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, "$1•••$2");
 
 /**
@@ -3821,6 +3884,8 @@ export class MockTenantServer {
     return {
       startWebSession: (input, key) => this.startWebSession(input, key),
       refreshWebSession: (refreshToken, key) => this.refreshWebSession(refreshToken, key),
+      verifyAdminMfa: (challengeId, code, key) => this.verifyAdminMfa(challengeId, code, key),
+      resendAdminMfa: (challengeId, key) => this.resendAdminMfa(challengeId, key),
       listTenants: (bearer, params) => this.listTenants(bearer, params),
       createTenantSession: (bearer, tenantId, key) => this.createTenantSession(bearer, tenantId, key),
       revokeTenantSession: (bearer, tenantSessionId) => this.revokeTenantSession(bearer, tenantSessionId),
@@ -4106,9 +4171,10 @@ export class MockTenantServer {
    * it (any password for an `ACTIVE` account; a locked account's refusal as
    * it is) — unless TAS-527 has set one for the account, which is then the
    * only one, and an address changed through TAS-527 signs in instead of the
-   * old one. A GLOBAL_ADMIN gets the blueprint's `MfaChallenge` and no session
-   * — backend PR #288 answers 403 `MFA_REQUIRED` instead, which the session
-   * layer reads as the same dead end (unit-tested against `RestTaskaApi`).
+   * old one. A GLOBAL_ADMIN gets an `MfaChallenge` and no session, its code
+   * in the stand-in inbox (TAS-510, `adminChallenge`). A locked account is
+   * the gateway's Problem since develop `13e240d2`: 403 `SCOPE_DENIED` with
+   * `details.lockedUntil`.
    */
   private async startWebSession(input: LoginInput, key: string): Promise<unknown> {
     await this.delay("startWebSession");
@@ -4118,7 +4184,11 @@ export class MockTenantServer {
       try {
         this.accountStore.login(input);
       } catch (error) {
-        if (apiErrorFacts(error).code === "UNAUTHENTICATED") throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid credentials");
+        const { code, details } = apiErrorFacts(error);
+        if (code === "UNAUTHENTICATED") throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid credentials");
+        if (code === "PERMISSION_DENIED" && details !== null && Object.hasOwn(details, "lockedUntil")) {
+          throw new MockProblemError(403, "SCOPE_DENIED", "SCOPE_DENIED", [], null, [], { lockedUntil: details.lockedUntil });
+        }
         throw error;
       }
       const user = this.accountStore.currentUser();
@@ -4127,34 +4197,210 @@ export class MockTenantServer {
       if (password !== undefined && password !== digest(input.password)) {
         throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid credentials");
       }
-      let answer: unknown;
+      // A GLOBAL_ADMIN's key is its challenge's attempt id, kept with the
+      // challenge (`adminMfaKeys`): no session, so no issuance receipt.
       if (user.globalRole === "GLOBAL_ADMIN") {
-        answer = {
-          challengeId: uuid(),
-          purpose: "ADMIN_LOGIN",
-          expiresAt: new Date(this.now() + 10 * MINUTE).toISOString(),
-          delivery: "EMAIL",
-          maskedDestination: user.email.replace(/^(.).*(@.*)$/, "$1•••$2"),
-          retryAfterSeconds: 60,
-        };
-      } else {
-        const session: StoredSession = {
-          id: uuid(),
-          kind: "WEB_GLOBAL",
-          userId: user.id,
-          expiresAt: this.now() + FAMILY_LIFETIME_MS,
-          // TAS-559: an account with no password (`passwordUnset`, none set
-          // here) can only have come in through a provider — TAS-426's sign-in,
-          // which this mock does not carry — so its session is a SOCIAL one.
-          assurance: password === undefined && this.hooks().passwordUnset === true ? "SOCIAL" : "PASSWORD",
-          createdAt: this.lifecycleNow(),
-        };
-        state.sessions.push(session);
-        answer = this.issue(state, session);
+        if (!CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+        const userId = user.id;
+        const email = user.email;
+        return this.accountsWrite((accounts) => this.adminChallenge(accounts, userId, email, key));
       }
+      const session: StoredSession = {
+        id: uuid(),
+        kind: "WEB_GLOBAL",
+        userId: user.id,
+        expiresAt: this.now() + FAMILY_LIFETIME_MS,
+        // TAS-559: an account with no password (`passwordUnset`, none set
+        // here) can only have come in through a provider — TAS-426's sign-in,
+        // which this mock does not carry — so its session is a SOCIAL one.
+        assurance: password === undefined && this.hooks().passwordUnset === true ? "SOCIAL" : "PASSWORD",
+        createdAt: this.lifecycleNow(),
+      };
+      state.sessions.push(session);
+      const answer = this.issue(state, session);
       state.receipts[key] = { operation: "startWebSession", hash: input.email, at: this.now(), answer };
       return answer;
     });
+  }
+
+  /**
+   * TAS-510, the start's answer to a GLOBAL_ADMIN's right password (develop
+   * `13e240d2`, `AdminMfaStore`; api-contract-guard §1a, §6). The address
+   * first: unconfirmed (the hook) is 403 `MFA_DESTINATION_UNVERIFIED`. Then
+   * the key, which is the challenge's attempt id: seen before, its challenge
+   * while that is live — no mail — and 401 `INVALID_MFA_CHALLENGE` once it has
+   * ended (verified, expired, out of attempts, or the account no longer an
+   * administrator), so starting again takes a new key. A new key: the
+   * account's live challenge if it has one (same id, code and attempts; no
+   * mail); 429 `MFA_RETRY_LATER` while its latest is out of attempts and not
+   * expired, or while its last code went out less than 60 s ago — a verified
+   * challenge's included; else a new challenge, its code mailed to the
+   * stand-in inbox. No refusal names a wait.
+   */
+  private adminChallenge(accounts: AccountsState, userId: string, email: string, key: string): unknown {
+    if (this.hooks().mfaDestinationUnverified === true) throw accountRefusal(403, "MFA_DESTINATION_UNVERIFIED");
+    const at = this.lifecycleNow();
+    const seen = accounts.adminMfaKeys[`start:${key}`];
+    if (seen !== undefined) {
+      const challenge = accounts.adminChallenges[seen.challengeId];
+      if (challenge === undefined || challenge.userId !== userId || !this.adminChallengeLive(challenge)) {
+        throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+      }
+      return this.adminChallengeView(seen.challengeId, challenge);
+    }
+    const latest = Object.entries(accounts.adminChallenges)
+      .filter(([, challenge]) => challenge.userId === userId)
+      .sort(([, a], [, b]) => b.issuedAt - a.issuedAt)[0];
+    if (latest !== undefined) {
+      const [challengeId, challenge] = latest;
+      if (this.adminChallengeLive(challenge)) {
+        accounts.adminMfaKeys[`start:${key}`] = { challengeId, at: this.now() };
+        return this.adminChallengeView(challengeId, challenge);
+      }
+      const exhausted = challenge.verifiedAt === undefined && challenge.attempts >= CHALLENGE_ATTEMPTS && at < challenge.expiresAt;
+      if (exhausted || at < challenge.sentAt + RESEND_WAIT_MS) throw accountRefusal(429, "MFA_RETRY_LATER");
+    }
+    const challengeId = uuid();
+    const code = confirmationCode();
+    accounts.adminChallenges[challengeId] = {
+      userId,
+      email,
+      code: digest(code),
+      codes: [digest(code)],
+      issuedAt: at,
+      expiresAt: at + CHALLENGE_TTL_MS,
+      sentAt: at,
+      attempts: 0,
+      resends: 0,
+    };
+    accounts.adminMfaKeys[`start:${key}`] = { challengeId, at: this.now() };
+    this.deliver({ to: email, kind: "ADMIN_LOGIN_CODE", code, challengeId });
+    return this.adminChallengeView(challengeId, accounts.adminChallenges[challengeId]);
+  }
+
+  /** A challenge a code may still confirm: not verified, inside its ten minutes, under five failed attempts. */
+  private adminChallengeLive(challenge: AccountsState["adminChallenges"][string]): boolean {
+    return challenge.verifiedAt === undefined && challenge.attempts < CHALLENGE_ATTEMPTS && this.lifecycleNow() < challenge.expiresAt;
+  }
+
+  /** `MfaChallenge`: the deadline as issued, the server's mask, and the wait before a resend from now, rounded up. */
+  private adminChallengeView(challengeId: string, challenge: AccountsState["adminChallenges"][string]) {
+    return {
+      challengeId,
+      purpose: "ADMIN_LOGIN",
+      expiresAt: new Date(challenge.expiresAt).toISOString(),
+      delivery: "EMAIL",
+      maskedDestination: maskEmail(challenge.email),
+      retryAfterSeconds: Math.max(0, Math.ceil((challenge.sentAt + RESEND_WAIT_MS - this.lifecycleNow()) / 1000)),
+    };
+  }
+
+  /**
+   * The challenge a verify or a resend names, for the account it was issued
+   * to while that account is still a GLOBAL_ADMIN; else 401
+   * `INVALID_MFA_CHALLENGE`, as an unknown id is. Its address confirmed —
+   * else 403 `MFA_DESTINATION_UNVERIFIED`, before whether it is still live.
+   */
+  private adminChallengeOf(accounts: AccountsState, challengeId: string) {
+    const challenge = accounts.adminChallenges[challengeId];
+    const profile = challenge === undefined ? null : this.accountStore.accountProfile(challenge.userId);
+    if (challenge === undefined || profile?.globalRole !== "GLOBAL_ADMIN") {
+      throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+    }
+    if (this.hooks().mfaDestinationUnverified === true) throw accountRefusal(403, "MFA_DESTINATION_UNVERIFIED");
+    return challenge;
+  }
+
+  /**
+   * TAS-510: `POST /auth/mfa/challenges/{challengeId}/verify` — public. The
+   * key canonical (400 `VALIDATION_FAILED`), the code a non-blank string of at
+   * most eight characters (400 `VALIDATION_FAILED`) and then exactly eight
+   * digits (400 `INVALID_MFA_CODE`) — before the challenge is looked up. Then
+   * the challenge's account and address (`adminChallengeOf`: 401, or 403
+   * `MFA_DESTINATION_UNVERIFIED`), as develop `13e240d2` locks the user
+   * before anything else (`AdminMfaStore.withChallenge`). A key already
+   * answered with a status is 401 again and the code is not looked at, after
+   * a success too (no receipt, ask B4). Not live, 401; a wrong code spends an
+   * attempt, 401.
+   * The right one verifies the challenge and opens a WEB_GLOBAL session with
+   * `mfaVerified`. `loseAnswer` drops the answer after all of it happened.
+   */
+  private async verifyAdminMfa(challengeId: string, code: string, key: string): Promise<unknown> {
+    const operation = "verifyAdminMfa";
+    await this.delay(operation);
+    if (typeof key !== "string" || !CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+    if (typeof code !== "string" || code.trim() === "") throw accountViolation("code", "REQUIRED");
+    if (code.length > 8) throw accountViolation("code", "FORMAT");
+    if (!/^[0-9]{8}$/.test(code)) throw accountRefusal(400, "INVALID_MFA_CODE");
+    const refusal = this.takeRefusal(operation);
+    if (refusal) throw refusal;
+    const answer = this.write((state) =>
+      this.accountsWrite((accounts) => {
+        // The account and its address first — the server locks the user
+        // (`AdminMfaStore.lockUser`) before it reads the challenge's keys.
+        const challenge = this.adminChallengeOf(accounts, challengeId);
+        const spent = `verify:${key}`;
+        if (accounts.adminMfaKeys[spent] !== undefined) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+        accounts.adminMfaKeys[spent] = { challengeId, at: this.now() };
+        if (!this.adminChallengeLive(challenge)) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+        if (challenge.code !== digest(code)) {
+          challenge.attempts += 1;
+          throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+        }
+        challenge.verifiedAt = this.lifecycleNow();
+        const session: StoredSession = {
+          id: uuid(),
+          kind: "WEB_GLOBAL",
+          userId: challenge.userId,
+          expiresAt: this.now() + FAMILY_LIFETIME_MS,
+          assurance: "PASSWORD",
+          createdAt: this.lifecycleNow(),
+          mfaVerified: true,
+        };
+        state.sessions.push(session);
+        return this.issue(state, session);
+      }),
+    );
+    if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  /**
+   * TAS-510: `POST /auth/mfa/challenges/{challengeId}/resend` — public, no
+   * body. The key canonical; one that was accepted before answers the
+   * challenge as it now is, with no mail, while it is live. Then the
+   * challenge (`adminChallengeOf`); not live, 401; three resends already, or
+   * less than 60 s since the last code — 429 `MFA_RETRY_LATER`, alike and
+   * with no wait. Else a new code, never an earlier one, mailed; the old one
+   * is wrong from now on; the deadline and the attempts stay. A refused
+   * resend keeps no key.
+   */
+  private async resendAdminMfa(challengeId: string, key: string): Promise<unknown> {
+    const operation = "resendAdminMfa";
+    await this.delay(operation);
+    if (typeof key !== "string" || !CANONICAL_KEY.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a canonical UUID");
+    const refusal = this.takeRefusal(operation);
+    if (refusal) throw refusal;
+    const answer = this.accountsWrite((accounts) => {
+      const challenge = this.adminChallengeOf(accounts, challengeId);
+      if (!this.adminChallengeLive(challenge)) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+      const seen = accounts.adminMfaKeys[`resend:${key}`];
+      if (seen !== undefined && seen.challengeId === challengeId) return this.adminChallengeView(challengeId, challenge);
+      if (challenge.resends >= EMAIL_RESENDS || this.lifecycleNow() < challenge.sentAt + RESEND_WAIT_MS) {
+        throw accountRefusal(429, "MFA_RETRY_LATER");
+      }
+      let code = confirmationCode();
+      while (challenge.codes.includes(digest(code))) code = confirmationCode();
+      challenge.code = digest(code);
+      challenge.codes = [...challenge.codes, challenge.code];
+      challenge.resends += 1;
+      challenge.sentAt = this.lifecycleNow();
+      accounts.adminMfaKeys[`resend:${key}`] = { challengeId, at: this.now() };
+      this.deliver({ to: challenge.email, kind: "ADMIN_LOGIN_CODE", code, challengeId });
+      return this.adminChallengeView(challengeId, challenge);
+    });
+    if (this.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return answer;
   }
 
   /**
@@ -4172,6 +4418,9 @@ export class MockTenantServer {
       if (!entry) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
       const session = state.sessions.find((item) => item.id === entry.sessionId);
       if (!session) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+      // TAS-510: a GLOBAL_ADMIN's family opened without the code is not renewed
+      // — checked before a replay, as `WebSessionStore.rotateLocked` does.
+      if (this.adminSessionUncoded(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
       if (entry.spentAt !== undefined) {
         if (entry.receipt && entry.receipt.key === key) {
           if (this.now() - entry.receipt.at <= SECRET_RECEIPT_MS) return entry.receipt.answer;
@@ -7760,7 +8009,8 @@ export class MockTenantServer {
   /** The bearer of an account command: either web session, alive; then a `refuseNext` hook. */
   private accountSession(state: ServerState, bearer: string, operation: string): StoredSession {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
-    const session = this.sessionOf(state, bearer);
+    // `PUT /account/password` is outside `RestErrorContract.COMPANY_PATHS` at `13e240d2`; the others are inside.
+    const session = this.sessionOf(state, bearer, operation === "changeAccountPassword" ? "legacy" : "problem");
     const refusal = this.takeRefusal(operation);
     if (refusal) throw refusal;
     return session;
@@ -7892,6 +8142,8 @@ export class MockTenantServer {
           deletionAttempts: state.deletionAttempts ?? {},
           deletionOperations: state.deletionOperations ?? {},
           deletionKeys: state.deletionKeys ?? {},
+          adminChallenges: state.adminChallenges ?? {},
+          adminMfaKeys: state.adminMfaKeys ?? {},
         };
       }
     } catch {
@@ -7908,6 +8160,8 @@ export class MockTenantServer {
       deletionAttempts: {},
       deletionOperations: {},
       deletionKeys: {},
+      adminChallenges: {},
+      adminMfaKeys: {},
     };
   }
 
@@ -7926,6 +8180,10 @@ export class MockTenantServer {
       for (const [id, challenge] of Object.entries(accounts.challenges)) {
         if (challenge.expiresAt < this.lifecycleNow() - DAY) delete accounts.challenges[id];
       }
+      for (const [id, challenge] of Object.entries(accounts.adminChallenges)) {
+        if (challenge.expiresAt < this.lifecycleNow() - DAY) delete accounts.adminChallenges[id];
+      }
+      for (const [id, entry] of Object.entries(accounts.adminMfaKeys)) if (entry.at < now - DAY) delete accounts.adminMfaKeys[id];
       try {
         this.storage.setItem(MOCK_ACCOUNTS_KEY, JSON.stringify(accounts));
       } catch {
@@ -8205,7 +8463,8 @@ export class MockTenantServer {
     operation = "",
   ): { userId: string; tenantId: string | null } {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
-    const session = this.sessionOf(state, bearer);
+    // The data and account routes `serve` answers are all outside the companies paths: the legacy envelope.
+    const session = this.sessionOf(state, bearer, "legacy");
     if (session.kind === "WEB_GLOBAL") {
       if (kind !== "account") throw problem(400, "TENANT_REQUIRED", "A company session is required");
       return { userId: session.userId, tenantId: null };
@@ -8498,12 +8757,39 @@ export class MockTenantServer {
     return { tenant: this.wireTenant(tenant), operation: this.wireOperation(operation, true) };
   }
 
-  private sessionOf(state: ServerState, bearer: string): StoredSession {
+  /**
+   * The bearer's live session. TAS-510: a GLOBAL_ADMIN's session — the
+   * account's, or a company's under it — opened without the emailed code is
+   * refused on every route, 403 `MFA_REQUIRED` (develop `13e240d2`,
+   * `GatewayCredentialResolver`: `global_role` GLOBAL_ADMIN and an
+   * `assurance` other than `ADMIN_EMAIL_MFA`), in the route's envelope as
+   * `GatewayErrorHandler` fills it: a `Problem` on the companies paths
+   * (`RestErrorContract.COMPANY_PATHS`), else the legacy envelope —
+   * `PERMISSION_DENIED` "MFA_REQUIRED" with `details.code` MFA_REQUIRED.
+   */
+  private sessionOf(state: ServerState, bearer: string, envelope: "problem" | "legacy" = "problem"): StoredSession {
     const access = state.access[bearer];
     if (!access || access.expiresAt <= this.now()) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
     const session = state.sessions.find((item) => item.id === access.sessionId);
     if (!session || !this.alive(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
+    if (this.adminSessionUncoded(state, session)) {
+      throw new MockProblemError(403, envelope === "legacy" ? "PERMISSION_DENIED" : "MFA_REQUIRED", "MFA_REQUIRED", [], null, [], {
+        code: "MFA_REQUIRED",
+      });
+    }
     return session;
+  }
+
+  /**
+   * TAS-510: the session — or, for a company's, the account session it was
+   * made under, whose `assurance` it shares — belongs to a GLOBAL_ADMIN and
+   * was not opened by the emailed code (`mfaVerified`), or the
+   * `adminSessionsUncoded` hook says every one reads so. Nobody else's is.
+   */
+  private adminSessionUncoded(state: ServerState, session: StoredSession): boolean {
+    if (this.accountStore.accountProfile(session.userId)?.globalRole !== "GLOBAL_ADMIN") return false;
+    const web = session.parentId === undefined ? session : state.sessions.find((item) => item.id === session.parentId);
+    return web?.mfaVerified !== true || this.hooks().adminSessionsUncoded === true;
   }
 
   private alive(state: ServerState, session: StoredSession): boolean {
@@ -8544,7 +8830,7 @@ export class MockTenantServer {
       refreshToken,
       tokenType: "Bearer",
       expiresIn: ttl,
-      mfaVerified: false,
+      mfaVerified: session.mfaVerified === true,
     };
   }
 

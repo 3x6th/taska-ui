@@ -65,22 +65,36 @@ test("an address without a company opens in the tab's company", async ({ page })
   await expect(page.locator("button.project-card .key-badge")).toHaveText(["OPS"]);
 });
 
-test("Nina, in no company, is told so; Mark, the administrator, meets the emailed-code note and no session", async ({ page }) => {
+test("Nina, in no company, is told so; Mark, the administrator, signs in with the code emailed to him", async ({ page }) => {
   await signIn(page, "nina@example.com");
   await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
   await expect(page.getByText("Work in Taska happens inside a company. Create one, or ask a company admin to invite you.")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(`${B2B}/login`);
 
+  // TAS-510 (DESIGN.md §4.58): the password is answered with the code's step,
+  // on the same card — no tabs, no session yet, nothing stored.
   await page.getByLabel("Email").fill("mark@example.com");
   await page.getByLabel("Password", { exact: true }).fill("x");
   await page.locator("form button[type=submit]").click();
-  await expect(
-    page.getByText("Administrator accounts sign in with a code sent by email. This version of Taska can’t ask for it yet."),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Enter your sign-in code" })).toBeVisible();
+  await expect(page.getByLabel("Code")).toBeFocused();
+  await expect(page.getByText(/^We sent an 8-digit code to .+@example\.com\. It works until /)).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.locator(".auth-card")).toHaveCount(1);
   await expect(page).toHaveURL(`${B2B}/login`);
-  await expect(page.getByLabel("Email")).toHaveValue("mark@example.com");
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+
+  const code = await page.evaluate(() => {
+    const box = JSON.parse(window.localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ to?: string; kind?: string; code?: string }>;
+    return box.filter((entry) => entry.to === "mark@example.com" && entry.kind === "ADMIN_LOGIN_CODE").at(-1)?.code ?? "";
+  });
+  expect(code).toMatch(/^[0-9]{8}$/);
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("button", { name: "Verify" }).click();
+  // The same continuation as a password's: Mark's one company opens.
+  await expect(page).toHaveURL(new RegExp(`^${B2B}/c/[0-9a-f-]+/projects$`));
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).not.toBeNull();
 });
 
 test("the companies build offers no provider buttons", async ({ page }) => {

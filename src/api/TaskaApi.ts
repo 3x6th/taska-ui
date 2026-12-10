@@ -14,6 +14,7 @@ import type {
   ReturnTarget,
 } from "./billing";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
+import type { AdminMfaChallenge } from "./adminMfa";
 import type {
   AccountDeletionChallenge,
   AccountDeletionOperation,
@@ -1167,6 +1168,34 @@ export const B2B_TENANCY: TenancyCapabilities = Object.freeze({
 });
 
 /**
+ * Taska Admin on a web session (TAS-510, DESIGN.md §5.8 R8): the account's
+ * session of the companies build — `POST /auth/web-sessions`, an emailed code
+ * for a GLOBAL_ADMIN — with no companies and the console offered. No provider
+ * sign-in and no classic token routes: nothing of today's session pair exists
+ * in this mode (`ACCOUNT_SESSION_WITHHELD_OPERATIONS`).
+ */
+export const ACCOUNT_SESSION_TENANCY: TenancyCapabilities = Object.freeze({
+  companies: false,
+  providerSignIn: false,
+  accessTokenCreate: false,
+  adminConsole: true,
+});
+
+/**
+ * The methods the account-only web session refuses without a request
+ * (`ACCOUNT_SESSION_TENANCY`): today's session pair's own routes, which a web
+ * session has no use for. The companies' operations are refused as today's
+ * build refuses them. One list for both implementations.
+ */
+export const ACCOUNT_SESSION_WITHHELD_OPERATIONS = [
+  "login",
+  "refresh",
+  "exchangeOAuthCode",
+  "completeOAuthSignup",
+  "createAccessToken",
+] as const satisfies readonly (keyof TaskaApi)[];
+
+/**
  * The methods the companies build refuses without a request (see
  * `TenancyCapabilities`). One list for both implementations, so the parity
  * test can hold them to it.
@@ -1191,16 +1220,15 @@ export const TENANCY_WITHHELD_OPERATIONS = [
 ] as const satisfies readonly (keyof TaskaApi)[];
 
 /**
- * How a sign-in ended (`TaskaApi.signIn`). `ADMIN_MFA_REQUIRED` is a dead end in
- * the companies build: a GLOBAL_ADMIN gets only an emailed-code challenge after
- * the password (blueprint: 200 `MfaChallenge`; backend PR #288: 403
- * `MFA_REQUIRED` — both end here), this build has no screen to enter the code
- * (TAS-510), and **no session is stored**. `requestId` is the refusal's, when it
- * came as one.
+ * How a sign-in ended (`TaskaApi.signIn`, `verifyAdminMfa`). On a web session
+ * a GLOBAL_ADMIN's password answers `ADMIN_MFA_REQUIRED` with the challenge
+ * (TAS-510, 200 `MfaChallenge`): a code went to the account's confirmed
+ * address, **no session is stored**, and `verifyAdminMfa` with that code is
+ * the way on. The challenge is held in the code step's memory only.
  */
 export type SignInResult =
   | { status: "SIGNED_IN"; userId: string | null }
-  | { status: "ADMIN_MFA_REQUIRED"; requestId: string | null };
+  | { status: "ADMIN_MFA_REQUIRED"; challenge: AdminMfaChallenge };
 
 /**
  * The company this tab is working in (TAS-500): one active company session per
@@ -1594,9 +1622,32 @@ export interface TaskaApi {
    * `Idempotency-Key`; an account session is stored as `taska.webSession`
    * (shared by the tabs), the legacy `taska.accessToken` / `taska.refreshToken`
    * are deleted, and a GLOBAL_ADMIN's challenge ends in `ADMIN_MFA_REQUIRED`
-   * with nothing stored. Every other refusal rejects as `login`'s does.
+   * with nothing stored. Every other refusal rejects as `login`'s does — 403
+   * `MFA_REQUIRED` too, a role changed between the password and the answer,
+   * which is «sign in again» and never the code step (TAS-510). Taska Admin's
+   * web session (`ACCOUNT_SESSION_TENANCY`) signs in the same way under its
+   * own record.
    */
   signIn(input: LoginInput): Promise<SignInResult>;
+  /**
+   * TAS-510: `POST /auth/mfa/challenges/{challengeId}/verify` with `{code}` —
+   * public, an `Idempotency-Key` chosen by the session layer: a new one for
+   * every distinct code, the same one only to send the same code again after
+   * an answer that never came, a 408 or a 5xx (B-1). 200 opens the account
+   * session exactly as `signIn`'s `SIGNED_IN` does. A 401 after such an
+   * unknown outcome rejects as `AdminMfaUnconfirmedError`; every other
+   * refusal as it came. A 401 here never renews a session or fires
+   * `onSessionExpired`. The code is never kept, logged or put in an error.
+   * Today's build refuses it without a request.
+   */
+  verifyAdminMfa(challengeId: string, code: string): Promise<SignInResult>;
+  /**
+   * TAS-510: `POST /auth/mfa/challenges/{challengeId}/resend` — public, no
+   * body; a new key per press, the same one only after an answer that never
+   * came, a 408 or a 5xx. 200 is the same challenge with a new code mailed
+   * and its wait. Today's build refuses it without a request.
+   */
+  resendAdminMfa(challengeId: string): Promise<AdminMfaChallenge>;
   /**
    * `GET /tenants` with the account session — one page, as sent, in the
    * server's order (`createdAt`, then `id`). A caller wanting the whole list

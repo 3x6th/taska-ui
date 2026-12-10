@@ -148,9 +148,19 @@ describe("the B2B refusal classifier (B6)", () => {
     );
   });
 
-  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13), and none of the gateway's gRPC names", () => {
-    expect(B2B_ERROR_CODES).toHaveLength(36);
-    for (const code of ["EMAIL_IN_USE", "OPERATOR_REQUIRED", "ACCOUNT_MISMATCH", "REAUTHENTICATION_REQUIRED", "ACCOUNT_DELETING"]) {
+  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13) and the admin code's four (TAS-510), and none of the gateway's gRPC names", () => {
+    expect(B2B_ERROR_CODES).toHaveLength(40);
+    for (const code of [
+      "EMAIL_IN_USE",
+      "OPERATOR_REQUIRED",
+      "ACCOUNT_MISMATCH",
+      "REAUTHENTICATION_REQUIRED",
+      "ACCOUNT_DELETING",
+      "MFA_DESTINATION_UNVERIFIED",
+      "INVALID_MFA_CHALLENGE",
+      "INVALID_MFA_CODE",
+      "MFA_RETRY_LATER",
+    ]) {
       expect(B2B_ERROR_CODES as readonly string[]).toContain(code);
     }
     for (const grpc of ["NOT_FOUND", "PERMISSION_DENIED", "UNAUTHENTICATED", "INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "UNKNOWN"]) {

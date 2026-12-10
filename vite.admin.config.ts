@@ -58,10 +58,10 @@ export default defineConfig(({ mode }) => {
     // in dev (where a relative `../src` would be joined to the base and leave
     // it) and in the build alike.
     resolve: { alias: [{ find: /^\/src\//, replacement: `${repoRoot}src/` }] },
-    // A guard, not a switch. Nothing the console's entry reaches reads either
-    // flag today: it is classic by construction (its own client,
-    // `adminApi.ts`) and mounts the hash router itself (`main.tsx`). The
-    // defines are for a shared module that may one day read one of them —
+    // The first two are a guard, not a switch. Nothing the console's entry
+    // reaches reads either flag: its client is its own (`adminApi.ts`), and it
+    // mounts the hash router itself (`main.tsx`). The defines are for a shared
+    // module that may one day read one of them —
     // the companies build never applies to a platform tool, and only the hash
     // reaches every address on a static host. A `define` on
     // `import.meta.env.*` wins over the env in both dev and build; the e2e
@@ -70,6 +70,12 @@ export default defineConfig(({ mode }) => {
     define: {
       "import.meta.env.VITE_TASKA_TENANTS": JSON.stringify("false"),
       "import.meta.env.VITE_ROUTER_MODE": JSON.stringify("hash"),
+      // The one switch the console does read (TAS-510, DESIGN.md §5.8 R8):
+      // where the product signs in with web sessions — its companies flag on —
+      // the console does too, with a GLOBAL_ADMIN's emailed code. Derived here
+      // from the product's flag, and read only by `createAdminApi`; not a
+      // `VITE_` name, so no env file can set it apart from that flag.
+      "import.meta.env.TASKA_ADMIN_WEB_SESSION": JSON.stringify(env.VITE_TASKA_TENANTS === "true"),
     },
     plugins: [react(), adminPublicFiles()],
     build: {

@@ -37,6 +37,7 @@ import {
   type DeletionChannelName,
   type DeletionPrerequisites,
 } from "./accountDeletion";
+import { AdminMfaUnconfirmedError, adminMfaOutcomeUnknown, toAdminMfaChallenge, type AdminMfaChallenge } from "./adminMfa";
 import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
@@ -191,6 +192,28 @@ export const TAB_KEY = "taska.tab";
 export const LEGACY_ACCESS_TOKEN_KEY = "taska.accessToken";
 export const LEGACY_REFRESH_TOKEN_KEY = "taska.refreshToken";
 export const ACCOUNT_REFRESH_LOCK = "taska.web-session.refresh";
+
+/**
+ * Which web session a client is (TAS-510, api-contract-guard B-2): where its
+ * account record lives, the lock its renewal runs under, and whether it is the
+ * product's — with companies, and what they leave in this browser (the tab's
+ * company, a creation in progress, export records, the last company, payment
+ * attempts, the legacy pair deleted at sign-in, another tab's account
+ * change). Taska Admin's web session (§5.8 R8) is the account alone, under its
+ * own record and lock, and touches none of the product's.
+ */
+export interface WebSessionProfile {
+  readonly accountKey: string;
+  readonly refreshLock: string;
+  readonly companies: boolean;
+}
+
+/** The product's companies build. */
+export const PRODUCT_WEB_SESSION: WebSessionProfile = Object.freeze({
+  accountKey: WEB_SESSION_KEY,
+  refreshLock: ACCOUNT_REFRESH_LOCK,
+  companies: true,
+});
 export const companySessionLock = (tenantSessionId: string) => `taska.tenant-session.${tenantSessionId}`;
 /**
  * How long a tab waits for its company session's ownership lock before it
@@ -210,6 +233,10 @@ export interface B2bTransport {
   startWebSession(input: LoginInput, idempotencyKey: string): Promise<unknown>;
   /** `POST /auth/web-sessions/refresh` — public; renews both families. */
   refreshWebSession(refreshToken: string, idempotencyKey: string): Promise<unknown>;
+  /** TAS-510: `POST /auth/mfa/challenges/{challengeId}/verify` — public, body `{code}`; 200 `AccessSession` (WEB_GLOBAL). */
+  verifyAdminMfa(challengeId: string, code: string, idempotencyKey: string): Promise<unknown>;
+  /** TAS-510: `POST /auth/mfa/challenges/{challengeId}/resend` — public, no body; 200 `MfaChallenge`. */
+  resendAdminMfa(challengeId: string, idempotencyKey: string): Promise<unknown>;
   /** `GET /tenants` with WEB_GLOBAL. */
   listTenants(bearer: string, params: ListTenantsParams, signal: AbortSignal): Promise<unknown>;
   /** `POST /auth/tenant-sessions` with WEB_GLOBAL — 201 `AccessSession` with `tenantId`. */
@@ -725,6 +752,8 @@ export interface WebSessionDeps {
   events?: Pick<EventTarget, "addEventListener" | "removeEventListener"> | null;
   /** Which payment-page addresses a `Checkout` may carry (TAS-513): `https:` only unless the mock says otherwise. */
   redirectPolicy?: RedirectPolicy;
+  /** The product's (`PRODUCT_WEB_SESSION`) unless given — Taska Admin's is its own (TAS-510, B-2). */
+  profile?: WebSessionProfile;
 }
 
 /** Which credential a request goes with: none (a public route), or the tab's (WEB_TENANT in a company, else WEB_GLOBAL). */
@@ -732,6 +761,7 @@ export type RequestCredential = "none" | "session";
 
 export class WebSessionClient {
   private readonly transport: B2bTransport;
+  private readonly profile: WebSessionProfile;
   private readonly redirectPolicy: RedirectPolicy;
   private readonly local: Storage;
   private readonly session: Storage;
@@ -798,6 +828,19 @@ export class WebSessionClient {
    * expiry).
    */
   private lostDeletion: { userId: string; bearer: string; challengeId: string; code: string } | null = null;
+  /**
+   * A verify of an admin's sign-in code whose answer never came — no status,
+   * a 408 or a 5xx (TAS-510, B-1) — with its key, for that code only, in
+   * memory only, as `lostDeletion` keeps its own. The same code pressed again
+   * goes with the same key; another code with a new one. While it is held, a
+   * 401 of that challenge may be the lost press's own success or its spent
+   * attempt, and is `AdminMfaUnconfirmedError`. Let go on a session, on the
+   * next `signIn` (a new start: the code step began again) and whenever the
+   * account's epoch moves.
+   */
+  private lostVerify: { challengeId: string; code: string; key: string } | null = null;
+  /** A resend whose answer never came, with its key (B-1): the next press of the same challenge sends it again. */
+  private lostResend: { challengeId: string; key: string } | null = null;
   private readonly expired = new SessionExpiredSignal();
   private readonly changeListeners = new Set<() => void>();
   /** `onAccountChanged` (TAS-527). */
@@ -816,6 +859,7 @@ export class WebSessionClient {
 
   constructor(deps: WebSessionDeps) {
     this.transport = deps.transport;
+    this.profile = deps.profile ?? PRODUCT_WEB_SESSION;
     this.redirectPolicy = deps.redirectPolicy ?? httpsOnly;
     this.local = deps.local;
     this.session = deps.session;
@@ -850,44 +894,113 @@ export class WebSessionClient {
   signIn(input: LoginInput): Promise<SignInResult> {
     return this.serialize(async (): Promise<SignInResult> => {
       await this.restoring;
-      let answer: unknown;
-      try {
-        answer = await this.transport.startWebSession(input, this.newKey());
-      } catch (error) {
-        // Backend PR #288's answer to a GLOBAL_ADMIN's password; the blueprint's is the challenge below.
-        if (refusalCode(error) === "MFA_REQUIRED") {
-          return { status: "ADMIN_MFA_REQUIRED", requestId: apiErrorFacts(error).requestId };
-        }
-        throw error;
+      // A new start: whatever an earlier code step lost is not this one's (TAS-510).
+      this.lostVerify = null;
+      this.lostResend = null;
+      // 403 `MFA_REQUIRED` rejects as it came (TAS-510, guard §5): a role
+      // changed between the password and the answer — «sign in again», never
+      // the code step, which only a challenge opens.
+      const answer = await this.transport.startWebSession(input, this.newKey());
+      if (isMfaChallenge(answer)) {
+        const challenge = toAdminMfaChallenge(answer);
+        if (challenge === null) throw new MalformedAnswerError();
+        return { status: "ADMIN_MFA_REQUIRED", challenge };
       }
-      if (isMfaChallenge(answer)) return { status: "ADMIN_MFA_REQUIRED", requestId: null };
       const session = toAccessSession(answer);
       if (session === null || session.tenantId !== null) throw new Error("The sign-in answer held no account session.");
+      this.takeAccountSession(session);
+      return { status: "SIGNED_IN", userId: session.userId };
+    });
+  }
 
-      const previous = this.readAccount();
-      const owned = this.owned;
-      this.moveAccountEpoch();
-      if (owned) {
-        this.dropOwned();
-        if (previous) void this.revokeQuietly(owned.record.tenantSessionId, previous, false);
+  /**
+   * TAS-510: a GLOBAL_ADMIN's emailed code (B-1). The key is the lost press's
+   * when the same code of the same challenge is pressed again after an answer
+   * that never came; else a new one. 200 opens the account session as
+   * `signIn` does. A 401 after an unknown outcome is
+   * `AdminMfaUnconfirmedError`. A public route: its 401 is its own refusal,
+   * never a renewal or `onSessionExpired`.
+   */
+  verifyAdminMfa(challengeId: string, code: string): Promise<SignInResult> {
+    return this.serialize(async (): Promise<SignInResult> => {
+      await this.restoring;
+      const lost = this.lostVerify;
+      // The same code of the same challenge after an answer that never came: the same key, so the server answers it once.
+      const again = lost !== null && lost.challengeId === challengeId && lost.code === code;
+      const key = lost !== null && again ? lost.key : this.newKey();
+      let answer: unknown;
+      try {
+        answer = await this.transport.verifyAdminMfa(challengeId, code, key);
+      } catch (error) {
+        if (adminMfaOutcomeUnknown(error)) {
+          this.lostVerify = { challengeId, code, key };
+          throw error;
+        }
+        // The server answers a key it has seen 401 without looking at the code
+        // — the lost press may have signed in, or spent an attempt: unknown,
+        // and said so (DESIGN.md §4.58), for as long as the same code is sent.
+        if (again && apiErrorFacts(error).status === 401) throw new AdminMfaUnconfirmedError(apiErrorFacts(error).requestId);
+        this.lostVerify = null;
+        throw error;
       }
-      this.removeTab();
+      this.lostVerify = null;
+      const session = toAccessSession(answer);
+      if (session === null || session.tenantId !== null) throw new MalformedAnswerError();
+      this.takeAccountSession(session);
+      return { status: "SIGNED_IN", userId: session.userId };
+    });
+  }
+
+  /** TAS-510: a new code inside the same challenge — a new key per press, the lost press's after an answer that never came. */
+  resendAdminMfa(challengeId: string): Promise<AdminMfaChallenge> {
+    return this.serialize(async (): Promise<AdminMfaChallenge> => {
+      await this.restoring;
+      const key = this.lostResend !== null && this.lostResend.challengeId === challengeId ? this.lostResend.key : this.newKey();
+      let answer: unknown;
+      try {
+        answer = await this.transport.resendAdminMfa(challengeId, key);
+      } catch (error) {
+        this.lostResend = adminMfaOutcomeUnknown(error) ? { challengeId, key } : null;
+        throw error;
+      }
+      this.lostResend = null;
+      const challenge = toAdminMfaChallenge(answer);
+      if (challenge === null || challenge.challengeId !== challengeId) throw new MalformedAnswerError();
+      return challenge;
+    });
+  }
+
+  /**
+   * The account session an answer opened — `signIn`'s and `verifyAdminMfa`'s
+   * alike — over whatever this tab held: its company dropped (and revoked with
+   * the account it was made with), and, in the product, the previous account's
+   * exports forgotten and the legacy pair deleted (B8).
+   */
+  private takeAccountSession(session: AccessSession): void {
+    const previous = this.readAccount();
+    const owned = this.owned;
+    this.moveAccountEpoch();
+    if (owned) {
+      this.dropOwned();
+      if (previous) void this.revokeQuietly(owned.record.tenantSessionId, previous, false);
+    }
+    this.removeTab();
+    if (this.profile.companies) {
       // Another account over a live one is the account's boundary too (TAS-505, §4.46 «Память»):
       // the exports this browser remembers were the previous account's.
       if (previous !== null && previous.userId !== session.userId) forgetAllTenantExportRecords(this.local);
       this.removeItem(this.local, LEGACY_ACCESS_TOKEN_KEY);
       this.removeItem(this.local, LEGACY_REFRESH_TOKEN_KEY);
-      this.writeAccount({
-        v: 1,
-        userId: session.userId,
-        sessionId: session.sessionId,
-        accessToken: session.accessToken,
-        refreshToken: session.refreshToken,
-      });
-      this.accountUserId = session.userId;
-      this.notifyChange();
-      return { status: "SIGNED_IN", userId: session.userId };
+    }
+    this.writeAccount({
+      v: 1,
+      userId: session.userId,
+      sessionId: session.sessionId,
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
     });
+    this.accountUserId = session.userId;
+    this.notifyChange();
   }
 
   /**
@@ -908,21 +1021,23 @@ export class WebSessionClient {
         if (account) void this.revokeQuietly(owned.record.tenantSessionId, account, false);
       }
       this.removeTab();
-      this.removeItem(this.session, TENANT_CREATION_KEY);
-      // TAS-513: the account's payment attempts go with it (`taska.checkout.{userId}.*`).
-      const userId = account?.userId ?? this.accountUserId;
-      if (userId) clearCheckoutAttempts(this.local, userId);
-      // The exports this browser remembers are the account's (TAS-505, ruling 3).
-      forgetAllTenantExportRecords(this.local);
-      this.removeItem(this.local, WEB_SESSION_KEY);
-      clearLastCompany(this.local);
+      if (this.profile.companies) {
+        this.removeItem(this.session, TENANT_CREATION_KEY);
+        // TAS-513: the account's payment attempts go with it (`taska.checkout.{userId}.*`).
+        const userId = account?.userId ?? this.accountUserId;
+        if (userId) clearCheckoutAttempts(this.local, userId);
+        // The exports this browser remembers are the account's (TAS-505, ruling 3).
+        forgetAllTenantExportRecords(this.local);
+      }
+      this.removeItem(this.local, this.profile.accountKey);
+      if (this.profile.companies) clearLastCompany(this.local);
       this.accountUserId = null;
       this.notifyChange();
     });
   }
 
   lastCompanyHint(): string | null {
-    const account = this.readAccount();
+    const account = this.profile.companies ? this.readAccount() : null;
     return account ? readLastCompany(this.local, account.userId) : null;
   }
 
@@ -2546,7 +2661,7 @@ export class WebSessionClient {
   private rotateAccount(stale: AccountRecord): Promise<RotateOutcome> {
     if (this.rotating) return this.rotating;
     const run = this.locks
-      .request(ACCOUNT_REFRESH_LOCK, {}, async (): Promise<RotateOutcome> => {
+      .request(this.profile.refreshLock, {}, async (): Promise<RotateOutcome> => {
         let record = this.readAccount();
         if (record === null || record.userId !== stale.userId) return "replaced";
         if (record.accessToken !== stale.accessToken && record.pending === undefined) return "rotated";
@@ -2609,9 +2724,11 @@ export class WebSessionClient {
     this.moveAccountEpoch();
     if (this.owned) this.dropOwned();
     this.removeTab();
-    this.removeItem(this.session, TENANT_CREATION_KEY);
-    forgetAllTenantExportRecords(this.local);
-    this.removeItem(this.local, WEB_SESSION_KEY);
+    if (this.profile.companies) {
+      this.removeItem(this.session, TENANT_CREATION_KEY);
+      forgetAllTenantExportRecords(this.local);
+    }
+    this.removeItem(this.local, this.profile.accountKey);
     this.accountUserId = null;
     this.notifyChange();
     if (had) this.expired.emit();
@@ -2629,11 +2746,13 @@ export class WebSessionClient {
     // Another tab's password or email change (TAS-527): this tab's account is
     // told, and re-reads what it shows. Nothing of the signal is shown.
     if (key === ACCOUNT_REVISION_KEY) {
+      // The product's account change; Taska Admin's session has no profile screens to re-read.
+      if (!this.profile.companies) return;
       const revision = toAccountRevision(newValue);
       if (revision !== null && revision.userId === this.accountUserId) this.notifyAccountChanged();
       return;
     }
-    if (key !== null && key !== WEB_SESSION_KEY) return;
+    if (key !== null && key !== this.profile.accountKey) return;
     const account = this.readAccount();
     if (account !== null && account.userId === this.accountUserId) return;
     if (account === null && this.accountUserId === null && this.owned === null) return;
@@ -2641,8 +2760,10 @@ export class WebSessionClient {
     this.moveAccountEpoch();
     if (this.owned) this.dropOwned();
     this.removeTab();
-    this.removeItem(this.session, TENANT_CREATION_KEY);
-    forgetAllTenantExportRecords(this.local);
+    if (this.profile.companies) {
+      this.removeItem(this.session, TENANT_CREATION_KEY);
+      forgetAllTenantExportRecords(this.local);
+    }
     this.accountUserId = account?.userId ?? null;
     this.notifyChange();
     if (account === null && hadAccount) this.expired.emit();
@@ -2663,6 +2784,8 @@ export class WebSessionClient {
     this.lostLeaves.clear();
     this.leaveRefusedBySelection = null;
     this.lostDeletion = null;
+    this.lostVerify = null;
+    this.lostResend = null;
     this.moveEpoch();
     this.liftRestriction();
   }
@@ -2711,15 +2834,17 @@ export class WebSessionClient {
   }
 
   private readAccount(): AccountRecord | null {
-    return toAccountRecord(this.readJson(this.local, WEB_SESSION_KEY));
+    return toAccountRecord(this.readJson(this.local, this.profile.accountKey));
   }
 
   /** One record, one `setItem`: the pair and its pending key never land apart. */
   private writeAccount(record: AccountRecord): void {
-    this.writeJson(this.local, WEB_SESSION_KEY, record);
+    this.writeJson(this.local, this.profile.accountKey, record);
   }
 
+  /** The product's tab record; an account-only session has none, and never reads or clears the product's. */
   private readTab(): TabRecord | null {
+    if (!this.profile.companies) return null;
     return toTabRecord(this.readJson(this.session, TAB_KEY));
   }
 
@@ -2728,6 +2853,7 @@ export class WebSessionClient {
   }
 
   private removeTab(): void {
+    if (!this.profile.companies) return;
     this.removeItem(this.session, TAB_KEY);
   }
 

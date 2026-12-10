@@ -2185,6 +2185,52 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-510: the administrator's emailed code — what the contract (develop `13e240d2`) leaves the UI unable to say
+
+- **Endpoints:** `POST /api/v1/auth/web-sessions` (`startWebSession`), `POST /api/v1/auth/mfa/challenges/{challengeId}/verify`
+  (`verifyAdminMfa`), `POST /api/v1/auth/mfa/challenges/{challengeId}/resend` (`resendAdminMfa`),
+  `POST /api/v1/auth/web-sessions/refresh`; `POST /api/v1/auth/oauth/exchange` (`MFA_REQUIRED`). Backend TAS-328, PR #362
+  (`b2f5317b`), deployed with `13e240d2`. Read in code by api-contract-guard on 2026-12-10
+  (`docs/ai/reviews/TAS-510/api-contract-guard-prebuild.md`); the stand is classic, so nothing here was measured in trusted
+  mode — a probe of verify with a random id answered 503 «Tenant RPC trust unavailable» (rid
+  `a4185dce-b88c-4311-ab76-b8aa2cb19119`).
+- **Built where:** the companies build's sign-in (`VITE_TASKA_TENANTS` off: nothing changes) and Taska Admin when its build has
+  the companies flag on (DESIGN §5.8 R8); the code step is DESIGN §4.58. Mock-backed until TAS-561 and TAS-481.
+- **What the server does not say, and what the UI says instead — Compensation: none for each:**
+  - *One 401 for every failed code.* Wrong, expired, used, out of attempts, stale and unknown challenge are all 401
+    `INVALID_MFA_CHALLENGE`, with no attempts left. The UI says one sentence naming every cause («…may have expired, run out
+    of attempts or already been used — start over.»; a stale challenge reads as expired) and always offers Start over;
+    it never reads the local clock against `expiresAt` to call a 401 "expired". Removal: TAS-566 B1.
+  - *No resends count.* `MfaChallenge` has no `resendsRemaining`; the client does not count, so the "no more codes" state
+    never shows. Removal: TAS-566 B2.
+  - *`MFA_RETRY_LATER` with no wait and no reason.* 429 carries only `code`; "wait 60 s", "three resends used" and, on start,
+    "attempts used up until expiry" are one answer. On start the UI says "Wait a few minutes" with no number; on resend it
+    falls back to the house 60 s (§4.31). Removal: TAS-566 B3.
+  - *Verify replayed after a lost success is 401.* No receipt is written, so the issued session is unreachable; the UI says it
+    couldn't confirm the sign-in and asks to start over. Removal: TAS-566 B4.
+  - *No route ends a web session.* Sign-out in Taska Admin's web mode and in the companies build is local only (extends A4);
+    the session lives until it expires. Removal: TAS-566 B5.
+  - *The lock in Problem mode is `SCOPE_DENIED`.* The UI reads `details.lockedUntil` on a 403 whatever the code — reading a
+    field the server sends, not a guess. Removal of the rule: TAS-566 B6.
+  - *Every GLOBAL_ADMIN is unverified on a native stand.* Nothing at `13e240d2` sets `users.email_verified_at`, so start answers
+    403 `MFA_DESTINATION_UNVERIFIED` to every administrator; the UI shows the static "can't get a sign-in code" state (D245)
+    with the request id, no form, contact or bypass. Removal: [TAS-481](https://jira.ozero.dev/browse/TAS-481) (comment 16308;
+    TAS-561 comment 16309).
+  - *Provider sign-in's `MFA_REQUIRED`.* Unreachable here: the companies build withholds `exchangeOAuthCode` (A8). When A8
+    lands, `/auth/callback` sends it to the same step (BACKLOG «Left by TAS-510»).
+- **Mock:** the companies mock models `AdminMfaStore`: 600 s that a resend never extends, 5 attempts, 3 resends 60 s apart,
+  the same start key returning the same challenge. Codes go to the stand-in inbox `taska.mockMailbox.v1` as `ADMIN_LOGIN_CODE`;
+  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` gets no bump of its own (v18 since TAS-564).
+  A GLOBAL_ADMIN session opened
+  without the code is refused as the gateway refuses it: 403 `MFA_REQUIRED`, legacy envelope on the `authorize()` routes and
+  `PUT /account/password`, Problem elsewhere, and renewal 401 `TOKEN_REVOKED`. The hooks in `taska.mockTenantHooks` are
+  `mfaDestinationUnverified` (the unconfirmed-address block) and `adminSessionsUncoded` (the drop). Cosmetic only: the mock
+  masks the address as `m•••@example.com` where the server sends `m**k@…`; the UI prints whatever it is sent.
+- **Classic:** on today's classic stand a GLOBAL_ADMIN's Taska Admin session has one factor. That is the backend's classic
+  contract (classic issues no challenge), recorded here, not a UI compensation; it ends with TAS-561 + TAS-537.
+- **Removal of the entry:** TAS-566 answered and the stand native (TAS-561, TAS-481, TAS-537), then a stand probe of the
+  console's reads and one `/admin/users` write under a web session.
+
 ### TAS-564: company invitations and the native sign-in are on the gateway (develop `13e240d2`), companies build only — what the UI shows as the server says it
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `13e240d2` (2026-12-10, TAS-564). The reading is
@@ -2200,12 +2246,13 @@ Everything below is the entry as it stood, in the past tense.
   `POST /api/v1/tenant-invitations/preview`, `POST /api/v1/tenant-invitations/accept`, `POST /api/v1/auth/web-sessions`;
   `verifyAdminMfa` and `resendAdminMfa` belong to TAS-510.
 - **Classic or flag:** the invitation routes and `startWebSession` are reached only with `VITE_TASKA_TENANTS`
-  (`RestTaskaApi` builds the web transport only with `tenancy`); the classic build signs in with `POST /auth/login` as
+  (`RestTaskaApi` builds the web transport only with `tenancy` — and, since TAS-510, for Taska Admin's own session profile
+  in its flag-on build); the classic build signs in with `POST /auth/login` as
   before. The one change in the classic build is reading `latestWorkDate` on the existing work-log list.
 - **Sign-in:** `startWebSession` sends exactly `{email, password}` with `Idempotency-Key` and parses the flat
-  `LoginResult` (session, or `MfaChallengeDto`) correctly — no change in this pass. A GLOBAL_ADMIN's challenge stays the
-  `ADMIN_MFA_REQUIRED` dead end until TAS-510; so do the lock on `/auth/web-sessions` (403 `SCOPE_DENIED` with
-  `lockedUntil`, TAS-566 B6) and the four MFA codes.
+  `LoginResult` (session, or `MfaChallengeDto`) correctly — no change in this pass. Since TAS-510 a GLOBAL_ADMIN's
+  challenge leads to the code step (DESIGN §4.58) instead of the `ADMIN_MFA_REQUIRED` dead end, and the lock on
+  `/auth/web-sessions` (403 `SCOPE_DENIED` with `lockedUntil`, TAS-566 B6) and the four MFA codes are read — see «TAS-510».
 - **What the UI says where the server leaves it to the client** (Compensation: none — each is the server's answer
   shown as is, or our own sentence for a code it sends):
   - **Invitation refusals** are told by `reasons` (`MEMBER_ALREADY_EXISTS`, `INVITATION_ALREADY_PENDING`,
@@ -2585,7 +2632,10 @@ Everything below is the entry as it stood, in the past tense.
   - "TENANT_ADMIN sees all projects" is whatever the project reads answer; the UI takes the role from
     `currentUserRole` and synthesises nothing. Removal: ask A7 on TAS-340.
 - **Turning the flag on** needs TAS-315, TAS-338, TAS-316 and TAS-340 deployed — and, since TAS-537, everything
-  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541). There is no enabling PR any more: since
+  «TAS-537» lists (TAS-536's REST, trusted mode on the stand, A127, TAS-541) — and, since TAS-510,
+  [TAS-481](https://jira.ozero.dev/browse/TAS-481): the flag also switches Taska Admin to a web session with an emailed
+  code, and until something sets a confirmed address every GLOBAL_ADMIN gets 403 `MFA_DESTINATION_UNVERIFIED` in both
+  apps, so no one can open Taska Admin (see «TAS-510»). There is no enabling PR any more: since
   TAS-537 (`3dfd83c`) the switch is the repository variable `VITE_TASKA_TENANTS=true` plus a new run of
   `deploy-pages.yml` on main, in the stand's switch window (TAS-561). The stand probe follows at once and is recorded
   on TAS-537 and in `JIRA-WORKFLOW.md`; a failed probe unsets the variable and runs the workflow again, alongside the
@@ -2992,9 +3042,11 @@ Everything below is the entry as it stood, in the past tense.
   in Taska Admin, query kept, outside the product's session guard and with no request (`src/screens/OpenTaskaAdminScreen.tsx`).
   The product's one remaining way in is the Members dialog's «Taska Admin › Users» link, shown only when `GET /users/me`
   states `GLOBAL_ADMIN`.
-- **Removal:** TAS-328 (PR #362) deployed, then the frontend half in [TAS-510](https://jira.ozero.dev/browse/TAS-510), built in
-  Taska Admin: `POST /auth/web-sessions`, the emailed-code verify and resend, `/auth/web-sessions/refresh`. Order: TAS-561 must
-  not turn on trusted mode before #362's refusal is live. PR #362 still open on 2026-12-09.
+- **Removal:** TAS-328 (PR #362) is merged and deployed (`b2f5317b`, stand at `13e240d2`), and
+  [TAS-510](https://jira.ozero.dev/browse/TAS-510) built the frontend half: with the companies flag on, Taska Admin signs in on
+  `POST /auth/web-sessions`, the emailed code and `/auth/web-sessions/refresh` (DESIGN §5.8 R8, entry «TAS-510»). The classic
+  path stays for the flag-off build. This entry closes when the stand is native with the flag on (TAS-561, TAS-481, TAS-537)
+  and the console's reads are probed there under a web session.
 
 ### TAS-528: the project's issue counter ships ahead of the gateway; permanent project deletion waits for TAS-459
 

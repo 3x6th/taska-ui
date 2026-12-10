@@ -55,6 +55,16 @@ const accountRecord = (tag = "g0") => ({
   refreshToken: `${tag}-refresh-0123456789abcdef0123456789`,
 });
 
+/** A GLOBAL_ADMIN's challenge, as `POST /auth/web-sessions` answers one (TAS-510). */
+const ADMIN_CHALLENGE = {
+  challengeId: "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
+  purpose: "ADMIN_LOGIN",
+  expiresAt: "2026-11-04T10:00:00Z",
+  delivery: "EMAIL",
+  maskedDestination: "m•••@example.com",
+  retryAfterSeconds: 60,
+};
+
 function signedIn(local: MemoryStorage, tag = "g0") {
   local.setItem(WEB_SESSION_KEY, JSON.stringify(accountRecord(tag)));
 }
@@ -64,6 +74,9 @@ function fakeTransport() {
   let minted = 0;
   return {
     startWebSession: vi.fn<B2bTransport["startWebSession"]>(async () => accessSession("account-session", "g0")),
+    // TAS-510: Mark's code opens the same account session a password does.
+    verifyAdminMfa: vi.fn<B2bTransport["verifyAdminMfa"]>(async () => accessSession("account-session", "g0")),
+    resendAdminMfa: vi.fn<B2bTransport["resendAdminMfa"]>(async (challengeId) => ({ ...ADMIN_CHALLENGE, challengeId })),
     refreshWebSession: vi.fn<B2bTransport["refreshWebSession"]>(async (refreshToken) => {
       if (refreshToken.startsWith("g")) return accessSession("account-session", "g1");
       const sessionId = `ts-${refreshToken.slice(1, refreshToken.indexOf("-"))}`;
@@ -727,35 +740,35 @@ describe("sign-in (§6, B8)", () => {
     expect(local.getItem(LEGACY_REFRESH_TOKEN_KEY)).toBeNull();
   });
 
-  it("a GLOBAL_ADMIN's challenge (the blueprint's 200) is a dead end with nothing stored", async () => {
+  it("a GLOBAL_ADMIN's challenge (200 MfaChallenge) is the code step, narrowed, with nothing stored (TAS-510)", async () => {
     const local = new MemoryStorage();
     const transport = fakeTransport();
-    transport.startWebSession.mockResolvedValueOnce({
-      challengeId: "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
-      purpose: "ADMIN_LOGIN",
-      expiresAt: "2026-11-04T10:00:00Z",
-      delivery: "EMAIL",
-      maskedDestination: "m•••@example.com",
-      retryAfterSeconds: 60,
-    });
+    transport.startWebSession.mockResolvedValueOnce({ ...ADMIN_CHALLENGE, extra: "ignored" });
     const { client } = openTab({ local, transport });
     await expect(client.signIn({ email: "mark@example.com", password: "x" })).resolves.toEqual({
       status: "ADMIN_MFA_REQUIRED",
-      requestId: null,
+      challenge: ADMIN_CHALLENGE,
     });
     expect(local.keys()).toEqual([]);
     expect(client.hasSession()).toBe(false);
   });
 
-  it("and so is backend PR #288's 403 MFA_REQUIRED, with its request id", async () => {
+  it("a challenge missing a field the contract requires is an answer this build cannot read, and stores nothing", async () => {
     const local = new MemoryStorage();
     const transport = fakeTransport();
-    transport.startWebSession.mockRejectedValueOnce(refusal(403, "MFA_REQUIRED"));
+    transport.startWebSession.mockResolvedValueOnce({ ...ADMIN_CHALLENGE, maskedDestination: undefined });
     const { client } = openTab({ local, transport });
-    await expect(client.signIn({ email: "mark@example.com", password: "x" })).resolves.toEqual({
-      status: "ADMIN_MFA_REQUIRED",
-      requestId: "rid-MFA_REQUIRED",
-    });
+    await expect(client.signIn({ email: "mark@example.com", password: "x" })).rejects.toBeInstanceOf(MalformedAnswerError);
+    expect(local.keys()).toEqual([]);
+  });
+
+  it("403 MFA_REQUIRED — a role changed under the password — rejects as it came, never the code step (TAS-510)", async () => {
+    const local = new MemoryStorage();
+    const transport = fakeTransport();
+    const raced = refusal(403, "MFA_REQUIRED");
+    transport.startWebSession.mockRejectedValueOnce(raced);
+    const { client } = openTab({ local, transport });
+    await expect(client.signIn({ email: "mark@example.com", password: "x" })).rejects.toBe(raced);
     expect(local.keys()).toEqual([]);
   });
 

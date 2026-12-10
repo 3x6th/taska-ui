@@ -3,6 +3,19 @@ import { apiErrorFacts, refusalCode, refusalRetryAfter, refusalViolations } from
 import { formatLockDeadline } from "../lib/accountLock";
 import { tooManyAttemptsText } from "./authText";
 
+// TAS-510: the code's reading and the resend row's words moved to `src/lib/codeText.ts`, for the code step Taska Admin shares.
+export {
+  CODE_MISSING_HINT,
+  CODE_RESEND_LOST_TEXT,
+  RESEND_FAILED_TEXT,
+  RESEND_LABEL,
+  RESEND_READY_HINT,
+  RESEND_TOO_MANY_LEAD,
+  RESEND_WAIT_LEAD,
+  isWholeCode,
+  normalizeCode,
+} from "../lib/codeText";
+
 /** The wait §4.31 falls back on when a 429 names none. */
 const DEFAULT_WAIT_S = 60;
 
@@ -78,31 +91,14 @@ export const CODE_HINT = "Didn’t get it? Check your spam folder, or start over
  * where the server's answers made it something else.
  */
 
-export const RESEND_LABEL = "Send a new code";
-/** S1, «можно»: no wait left — or none named; resends left, or their count unknown. */
-export const RESEND_READY_HINT = "Didn’t get it? Check your spam folder, or send a new code.";
-/** S1, «ожидание» — around the countdown: «You can send a new code in 0:42.» */
-export const RESEND_WAIT_LEAD = "You can send a new code in";
-/**
- * S1, «ожидание после раннего 429» — around the countdown. Since develop
- * `55021b13` the server tells an early resend (a wait) from the fourth
- * (`RESEND_LIMIT`, `isResendLimit`), so this one only waits.
- */
-export const RESEND_TOO_MANY_LEAD = "Too many attempts. You can send a new code in";
 /**
  * S1, «исчерпано»: a 429 `RESEND_LIMIT`, or a 201 with `resendsRemaining: 0`
  * — the hint, and the status of the 429 (no note, no id).
  */
 export const RESEND_EXHAUSTED_TEXT = "No more new codes for this change. Start over to get a new one.";
-export const CODE_MISSING_HINT = "Enter the code.";
 /** R1: a 201 that does not narrow, or names another challenge — no words, no id. */
 export const RESEND_UNREADABLE_TEXT =
   "Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.";
-/** R1: no status, a 408 or a 5xx — a new code may have gone even after the gateway answered (release-reviewer N1): the same key on the next press. */
-export const CODE_RESEND_LOST_TEXT =
-  "The server could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.";
-/** R1: any other refusal — with the server's words and id. */
-export const RESEND_FAILED_TEXT = "A new code was not sent.";
 
 /** R1, a 201: the sentence above Code — the deadline is the challenge's, unchanged, and says so by being the same. */
 export function codeResentText(challenge: { maskedDestination: string | null; expiresAt: string | null }, now = new Date()): string {
@@ -198,26 +194,6 @@ export function codeSentText(
   if (until === null || !Number.isFinite(until.getTime())) return where;
   return `${where} It works until ${formatLockDeadline(until, now).text}.`;
 }
-
-/**
- * What a typed or pasted code is sent as (api-contract-guard Q6, precedent
- * `inviteTokenFromInput`): every whitespace character — the no-break space
- * included — and every dash taken out, and nothing else changed: no
- * truncation, no other digits converted. Whether it is a code at all is
- * `isWholeCode`'s.
- */
-export function normalizeCode(value: string): string {
-  return value.replace(/[\s\p{Pd}−]/gu, "");
-}
-
-/**
- * A normalized code the client may send: exactly eight ASCII digits, the
- * server's own pattern. Anything else is refused here, with no request, as
- * `CODE_NOT_RIGHT_TEXT` on Code (DESIGN.md §4.55 R3, release-reviewer H1b):
- * the server's 400 on a code's form comes before it looks the challenge up,
- * and would read as definite after a deletion's lost answer.
- */
-export const isWholeCode = (value: string): boolean => /^[0-9]{8}$/.test(value);
 
 /** R3: a code that is not right — the server's violation on `code`, or one the client refuses by its form. */
 export const CODE_NOT_RIGHT_TEXT = "That code isn’t right.";

@@ -3204,11 +3204,10 @@ Tokens and apps → Log out → Delete account → тема.
 строка «This version of Taska can’t connect apps to a company yet.», пока сборке не задан origin сервера
 авторизации (§4.51, §5.9; шаг выбора компании для OAuth — TAS-544); консоли в продукте нет ни в одной сборке, `/admin` пересылает в Taska Admin (§5.8).
 
-**Вход администратора (до TAS-510).** Аккаунт `GLOBAL_ADMIN` по контракту получает после пароля
-только запрос кода из почты. Экрана кода в этой сборке нет, поэтому форма входа показывает в слоте
-отказа (§4.27) неотказную заметку 12.5/400 `--fg-2`: «Administrator accounts sign in with a code
-sent by email. This version of Taska can’t ask for it yet.» Сессия не сохраняется, поля остаются.
-Platform access (вход в компанию без членства) — не в TAS-500: в контракте нет ни каталога компаний
+**Вход администратора (TAS-510).** Аккаунт `GLOBAL_ADMIN` по контракту получает после пароля
+только запрос кода из почты; карточка входа переходит на шаг кода §4.58 (заметка «This version of Taska can’t ask for it
+yet.» снята). После Verify — то же продолжение, что у обычного входа: приглашение, первая компания, выбор компании.
+Start over — таб Sign in. Platform access (вход в компанию без членства) — не в TAS-500: в контракте нет ни каталога компаний
 для администратора, ни сессии без членства (ask A5); маркер ниже записан, чтобы TAS-510 его унаследовал.
 
 ### 4.34 Переключатель компании (TAS-500)
@@ -5100,6 +5099,111 @@ R10 → S8; «503 … кроме `POLICY_NOT_CONFIGURED`» и `notReady` → S6;
 (`ACCOUNT_DELETING`). §4.45: лид и «Зачем» → S11(c). §5.9 «Отключение»: вопрос «every company», его доступное имя, status и
 `ErrorNote`, фокус → S11.
 
+### 4.58 Код входа администратора (TAS-510)
+Второй фактор веб-входа `GLOBAL_ADMIN` (D240, D243, D245; backend TAS-328, develop `b2f5317b`, на стенде с `13e240d2`).
+Решение оркестратора по pre-build api-contract-guard (`docs/ai/reviews/TAS-510/api-contract-guard-prebuild.md`,
+API-DIVERGENCE «TAS-510»); рецепты — существующие (§4.27, §4.42, §4.55, §4.56 S1), новых токенов, движения и паттернов нет.
+Один шаг — общий компонент (`src/components/`), потому что он нужен двум приложениям: карточке входа Taska Admin в режиме
+веб-сессии (§5.8 R8) и входу сборки компаний (§4.33). Без флага компаний ничего не меняется: продукт входит classic
+`/auth/login`, Taska Admin — тоже (R8), ни одного нового запроса и слова.
+
+**Когда.** `POST /auth/web-sessions` ответил вызовом (`challengeId` без `accessToken`): сессии нет, ничего не сохранено.
+Аккаунт без `GLOBAL_ADMIN` получает сессию сразу и шага не видит (D243): решает форма ответа, клиент роли не проверяет и
+`mfaVerified` не читает. Других веб-входов, дающих администратору вызов, в этих сборках нет: у Taska Admin нет провайдеров
+(R2), у сборки компаний `exchangeOAuthCode` удержан (A8). Когда A8 откроет провайдеров, `MFA_REQUIRED` обмена
+(`/auth/callback`) ведёт на этот же шаг (BACKLOG «Left by TAS-510»).
+
+**Карточка.** Та же карточка §4.27 (`AuthShell`): содержимое сменяется без второго входа (`entrance="none"`, §3); табов,
+провайдеров и «Forgot your password?» на шаге нет (как «Check your email» §4.31). Сверху вниз, `.form-stack` gap 13:
+- `h1.auth-title` «Enter your sign-in code» 14/650.
+- `.auth-text` 13/400 `--fg`: «We sent an 8-digit code to {maskedDestination}. It works until {HH:MM}.»; после повтора —
+  «We sent a new code to {maskedDestination}. It works until {HH:MM}.» Маска — из **последнего** ответа сервера, время —
+  `expiresAt`, местное, статично (не отсчёт: срок не продлевается, и читатель это видит). **Адрес — только маска сервера;
+  поля адреса на шаге нет**, набранный на первом шаге email здесь не печатается: подменить получателя нельзя.
+- Code — рецепт §4.42: метка «Code», `inputmode=numeric`, `autocomplete=one-time-code`, `tabular-nums`, не `type=password`,
+  без `maxLength`/`pattern`/автоотправки; при отправке снимаются пробелы и дефисы, затем `^[0-9]{8}$` (паттерн контракта).
+  Пусто — «Enter the code.»; не восемь цифр — «Enter the 8-digit code from the email.»; обе — в слоте подсказки,
+  `aria-invalid`, без запроса.
+- Подсказка и строка «Send a new code» — рецепт §4.56 S1 (`p.auth-field-hint`, `aria-describedby` и Code, и кнопки; отсчёт
+  `.auth-countdown`, начертание 400 — `.auth-code-step .auth-countdown`, как §4.55 R1): «ожидание» — от `retryAfterSeconds` последнего ответа, считается от его прихода; «ожидание после
+  раннего 429» — любой 429 (причины контракт не называет, аск B3), запасные 60 с §4.31; «можно»; «исчерпано» не наступает,
+  пока сервер не назовёт счёт (аск B2) — клиент повторы не считает.
+- primary «Verify» во всю ширину, 39; в полёте «Verifying», `aria-disabled`, `cursor:progress`, Enter ничего не шлёт.
+- `ErrorNote` отказа под кнопкой, `live="alert"`, перемонтируется на каждую попытку.
+- ghost «Start over» (`.auth-ghost`) — назад к паролю: адрес остаётся, фокус в Password. Пароль стирается из состояния, как
+  только пришёл вызов (как на 201 §4.42), а не на Start over; переключатель показа сброшен. Шаг забывает вызов. В полёте —
+  `cursor:progress` (§4.1).
+- `.auth-hint` 11.5 `--fg-2`: «No access to this mailbox? Another platform administrator or Taska’s operators can change your
+  email. There’s no way to sign in without the code.» (D245: недоступность почты сервер не сообщает — это постоянная строка, а
+  не состояние.)
+
+**Ключи** (B-1). Ключ создаётся вне запроса, по одному на нажатие с новым кодом; правка кода — новый ключ. Тем же ключом —
+только повтор того же кода после ответа без статуса (408, 5xx, сеть). Повтор кода — ключ на нажатие; потерянный ответ
+повторяется тем же. Первый шаг — новый ключ на каждое нажатие Sign in (тот же ключ на закончившемся вызове — 401). У verify
+нет автоматических повторов.
+
+**Отказы подтверждения.**
+- 401 `INVALID_MFA_CHALLENGE` — один ответ на неверный, истёкший, использованный, исчерпанный и устаревший вызов (аск B1).
+  Одна фраза называет все причины: «That code didn’t work. Check it against the latest email and try again. If it still
+  doesn’t, the code may have expired, run out of attempts or already been used — start over.» + id. Code — `aria-invalid`, значение выделено,
+  фокус в Code. Локальные часы против `expiresAt` ничего не решают: ни «expired», ни блокировки формы.
+- 401 после попытки с неизвестным исходом (повтор тем же ключом): «Taska couldn’t confirm this sign-in. Start over to get a
+  new code.» + id; поле не помечается. (Удачный verify без ответа не воспроизводится, аск B4.)
+- 400 `INVALID_MFA_CODE` или `VALIDATION_FAILED` (клиент их не допускает) — «Enter the 8-digit code from the email.» в слоте
+  подсказки, `aria-invalid`.
+- 403 `MFA_DESTINATION_UNVERIFIED` — блок «Почта не подтверждена» ниже.
+- Без статуса, 408, 5xx — «The server could not be reached, so you may or may not be signed in. Press Verify again to make
+  sure.» + id, когда шлюз ответил; следующий Verify с тем же кодом — тот же ключ.
+- Прочее — «Sign-in didn’t finish.» + слова сервера + id.
+
+**После Verify.** Сессия уже есть, поэтому карточка кода отказа чтения не показывает: «Verifying» держится до перехода. В
+сборке компаний, если чтение аккаунта или списка компаний на продолжении упало, читатель уходит на `/companies` (пришёл с
+`/connect` — на `/connect`), и отказ говорит тот экран (§4.33, §4.51); с `/join` — как после пароля (§4.44). В Taska Admin —
+ворота §5.8 R3 и R8.
+
+**Отказы повтора** (рецепт §4.55 R1 / §4.56 S1). 200 — Code очищается, фраза над Code — «We sent a new code…», скрытый
+постоянный `role="status"` — «We sent a new code to {mask}.», отсчёт заново, фокус остаётся на кнопке, отказ формы
+снимается. 429 — «ожидание после раннего 429», статус «Too many attempts. Try again in {wait}.», без `ErrorNote`. 401
+`INVALID_MFA_CHALLENGE` — `ErrorNote` «A new code wasn’t sent: this sign-in has expired or run out of attempts. Start over.» +
+id. 403 `MFA_DESTINATION_UNVERIFIED` — блок ниже. Без статуса, 408, 5xx (503 `MFA_RETRY_LATER` включительно) — «The server
+could not be reached, so a new code may or may not have been sent. Press Send a new code again to make sure.», тот же ключ.
+Прочее — «A new code was not sent.» + слова + id. Пока повтор в полёте: Code `readOnly`, Verify и Start over — рецепт «в
+полёте».
+
+**Первый шаг: новые ответы** (там, где вход — веб-сессия). Вызов — шаг кода; надпись «Signing in» держится до него.
+- 429 `MFA_RETRY_LATER` — `ErrorNote` «Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again.» + id
+  (ожидания сервер не называет, аск B3; число не выдумывается).
+- 403 `MFA_DESTINATION_UNVERIFIED` — блок ниже.
+- 401 `INVALID_MFA_CHALLENGE`, 403 `MFA_REQUIRED` (гонки повышения и понижения роли) — «Sign-in didn’t finish. Sign in again.» +
+  id.
+- 403 с `details.lockedUntil` при **любом** коде (Problem отдаёт блокировку как `SCOPE_DENIED`, аск B6) — раскладка блокировки
+  §4.27 / §5.8 R2.
+- 401 на этих трёх маршрутах — их собственный отказ, никогда не ветка истёкшей сессии §5.1 и не обновление токена.
+
+**Почта не подтверждена (TAS-481).** 403 `MFA_DESTINATION_UNVERIFIED` на любом из трёх маршрутов. Содержимое карточки
+сменяется (без входа): `h1.auth-title` «This account can’t get a sign-in code» (`tabIndex=-1`, фокус на нём, исключение 4 §7);
+`.auth-text`: «Taska signs platform administrators in with a code sent by email, and this account’s email address isn’t
+confirmed. Taska’s operators confirm it for a new administrator. If you can’t use it, another platform administrator or the
+operators can change it.»; строка id — рецепт строки id §5.6 вне коробки: `.error-note-detail` (моно 11/400 `--fg-2`,
+`.02em`, `RequestId`), 8 под `.auth-text` (`.auth-code-request { margin:-5px 0 0 }` поверх зазора 13); нет id — нет строки;
+ghost «Back to sign in» — пароль, адрес остаётся. Ни формы, ни
+выдуманного контакта, ни обхода (D245). Пока бэк не сделал TAS-481, на native-стенде этот блок видит **каждый**
+администратор.
+
+**Фокус.** Приход шага — Code. Отказ кода — Code с выделением. Повтор — остаётся на кнопке. Start over и Back to sign in —
+Password. Блок «почта не подтверждена» — его `h1`, через
+`focusNonControl` (§7: без кольца после указателя). Enter в Code — Verify (`isComposing` игнорируется); `Esc` ничего.
+
+**Память и журналы.** Код — только в состоянии поля и в теле verify; `challengeId`, маска и срок — только в памяти шага. Ни
+адрес, ни query-ключ, ни `localStorage` / `sessionStorage`, ни состояние роутера, ни `Error`, ни `console` код не видят.
+Перезагрузка — снова пароль; вход тем же паролем возвращает действующий вызов (тот же код, те же попытки, письма нет) — без
+фиктивного входа и без смены адреса.
+
+**Запросы.** Первый шаг — 1; приход шага, возврат фокуса, перезагрузка — 0; Verify — 1 (и чтение роли, где оно есть);
+повтор — 1 на нажатие. Ни опроса, ни чтения вызова.
+
+**Цели.** Карточечные цели (ghost 32, ссылка повтора) — к долгам TAS-426 и TAS-208; новых долгов §7 нет.
+
 
 ### 4.57 Приглашения по гейтвею и ответы TAS-563, develop `13e240d2` (TAS-564)
 Решение art-director до сборки (R1–R15, `docs/ai/reviews/TAS-564/art-director-prebuild.md`), сведённое с pre-build
@@ -5624,7 +5728,8 @@ currentUser.id`). Роль `ADMIN` не даёт права править чу�
 - **R1. Адрес.** Маршруты — после `#`: `#/data/:service?/:table?/:id?`,
   `#/events[/outbox/:service?/:id?]`, `#/users`, `#/audit`; `#/` редиректит в
   `#/data`. Статический хостинг отдаёт один `index.html` на каталог, поэтому только
-  хэш доходит до каждого адреса. От флага компаний приложение не зависит.
+  хэш доходит до каждого адреса. Флаг компаний выбирает только вид сессии (R8); ни компаний, ни их
+  экранов в приложении нет.
 - **R2. Карточка входа** — рамка §4.27 (`AuthShell`: свечение, лого, карточка 392,
   сноска, переключатель темы, вход 500 мс). `h1` «Sign in to Taska Admin» (14/650),
   лид «For platform administrators.» (12.5 `--fg-2`). Поля Email и Password с
@@ -5700,6 +5805,22 @@ currentUser.id`). Роль `ADMIN` не даёт права править чу�
   ставится до первой отрисовки скриптом в `admin/index.html`; другое приложение
   видит смену темы при следующей загрузке. Предпочтения доски и панели остаются
   продуктовыми.
+- **R8. Вход с кодом (TAS-510).** Вид сессии — свойство сборки: `VITE_TASKA_TENANTS` выключен (стенд сегодня) —
+  classic `POST /auth/login`, всё как в R2; включён (стенд после TAS-561 и TAS-537) — веб-сессия
+  `POST /auth/web-sessions`. Флаг для общих модулей в сборке консоли по-прежнему прибит к `false`; вид сессии
+  выводится из него при сборке и читается только там, где строится клиент (`adminApi.ts`). Карточка R2 та же; в
+  режиме веб-сессии: `GLOBAL_ADMIN` после пароля получает шаг кода §4.58 на той же карточке («Signing in» держится до
+  него), после Verify «Verifying» держится до роли (`GET /users/me`), как «Signing in» в R2, и дальше ворота R3;
+  аккаунт без `GLOBAL_ADMIN` получает сессию сразу и затем карточку отказа R3(б). Шаг кода забывается при Start over,
+  выходе и перезагрузке; заметка истёкшей сессии — на шаге пароля, как в R2. Сессия — своя запись
+  `taska.admin.webSession` и своя блокировка обновления: ни запись аккаунта продукта, ни его classic-пара, ни
+  последняя компания, ни экспорты и оплаты продукта вход и выход консоли не трогают (R7). Обновление —
+  `POST /auth/web-sessions/refresh` (признак кода сохраняется). Выход — только локальный: маршрута, завершающего
+  веб-сессию, у шлюза нет (аск B5), шапка R4 от этого не меняется. 403 `MFA_REQUIRED` на любом чтении роли
+  (`GET /users/me`) — после пароля или кода, при загрузке с сохранённой сессией и при перечитывании под открытой
+  консолью — сессия без кода (повышение роли под живой сессией): консоль её сбрасывает локально, шаг входа забывается,
+  и показывается вход с заметкой истёкшей сессии (фокус на ней), а не карточка (в). На classic-стенде вход администратора однофакторный — это classic-контракт бэка, записанный в
+  API-DIVERGENCE «TAS-510», а не компенсация.
 
 **Разделы и маршруты.**
 

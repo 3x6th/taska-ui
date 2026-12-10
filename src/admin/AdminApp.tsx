@@ -1,9 +1,10 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import type { TaskaApi } from "../api/TaskaApi";
 import type { AuthShellEntrance } from "../components/AuthShell";
 import type { User } from "../domain/types";
+import { isMfaRequired } from "../lib/adminCodeText";
 import { useMutation } from "../hooks/useMutation";
 import { useTheme, type Theme } from "../hooks/useTheme";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
@@ -47,6 +48,8 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
   // Synchronous, so a reload with a session never shows the form for a frame.
   const [session, setSession] = useState<Session>(() => (api.hasSession() ? "stored" : "none"));
   const [expired, setExpired] = useState(false);
+  /** Moved when a session is dropped under the sign-in card, so the card is drawn afresh — its step forgotten. */
+  const [signInRound, setSignInRound] = useState(0);
   const host = useMemo<AdminHost>(() => ({ api }), [api]);
   const me = useMemo(() => meQueryOptions(api), [api]);
 
@@ -62,6 +65,19 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
       }),
     [api, queryClient],
   );
+
+  // A web session opened without the emailed code — a role raised under a
+  // live session — answers the role read with 403 `MFA_REQUIRED` (R8): the
+  // console drops it, locally (there is no route that ends a web session),
+  // and the sign-in comes back with the expired session's notice, not the
+  // «couldn't check» card.
+  const dropUncoded = useCallback(() => {
+    void api.logout().catch(() => undefined);
+    queryClient.clear();
+    setExpired(true);
+    setSignInRound((round) => round + 1);
+    setSession("none");
+  }, [api, queryClient]);
 
   const signOut = useMutation({
     mutationFn: () => api.logout(),
@@ -86,6 +102,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
       <AdminSignIn
         api={api}
         expired={expired}
+        key={signInRound}
         onSignedIn={() => {
           setExpired(false);
           setSession("opened");
@@ -94,8 +111,12 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
         // failure, which is the gate's to draw (R3 (c)) and not the sign-in's.
         readRole={() =>
           queryClient.fetchQuery(me).then(
-            () => undefined,
-            () => undefined,
+            () => true,
+            (error: unknown) => {
+              if (!isMfaRequired(error)) return true;
+              dropUncoded();
+              return false;
+            },
           )
         }
         theme={theme}
@@ -106,7 +127,13 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
 
   return (
     <AdminHostContext.Provider value={host}>
-      <AdminGate cardProps={cardProps} me={me} opened={session === "opened"} productUrl={productUrl} />
+      <AdminGate
+        cardProps={cardProps}
+        me={me}
+        onMfaRequired={dropUncoded}
+        opened={session === "opened"}
+        productUrl={productUrl}
+      />
     </AdminHostContext.Provider>
   );
 }
@@ -126,9 +153,12 @@ function AdminGate({
   me,
   opened,
   cardProps,
+  onMfaRequired,
   productUrl,
 }: {
   me: ReturnType<typeof meQueryOptions>;
+  /** The role read answered 403 `MFA_REQUIRED` (R8): the app drops the session. */
+  onMfaRequired: () => void;
   /** The session was opened on the sign-in card, which this gate replaces. */
   opened: boolean;
   cardProps: { theme: Theme; toggleTheme: () => void; onSignOut: () => void; signingOut: boolean };
@@ -144,6 +174,12 @@ function AdminGate({
   // on screen through «Checking» rather than losing them for its length.
   const [lastError, setLastError] = useState<Error | null>(null);
   if (meQuery.error && meQuery.error !== lastError) setLastError(meQuery.error);
+
+  // A session found at load — or re-read under one — that has no code (R8).
+  const uncoded = meQuery.error !== null && isMfaRequired(meQuery.error);
+  useEffect(() => {
+    if (uncoded) onMfaRequired();
+  }, [uncoded, onMfaRequired]);
 
   const user = meQuery.data;
   const screen: GateScreen =
@@ -164,8 +200,8 @@ function AdminGate({
   const afterCard = replaced === "sign-in" || replaced === "failed" || replaced === "refused";
   const entrance: AuthShellEntrance = afterCard ? "none" : "app";
 
-  if (user === undefined) {
-    if (failures === 0) {
+  if (user === undefined || uncoded) {
+    if (failures === 0 || uncoded) {
       // The first read of a session found at load, before any failure (R3
       // (a)): nothing drawn for the eye — not even the bar, which a refusal
       // would then replace — and a status for a screen reader, which

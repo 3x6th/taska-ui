@@ -5636,7 +5636,8 @@ From art-director's post-build verdict (APPROVE WITH NOTES; 1–4 and the copy n
 
 ### Left by TAS-526 (Taska Admin, the console as its own app at `/admin/`, 2026-12-09)
 
-Taska Admin is classic-session only until TAS-510 — see «TAS-526» in API-DIVERGENCE.
+Taska Admin was classic-session only until TAS-510; since then its build with the companies flag on signs in with a web
+session and the emailed code (DESIGN §5.8 R8, API-DIVERGENCE «TAS-510»).
 
 From api-contract-guard's post-build verdict (APPROVE WITH NOTES on `b941910`):
 
@@ -5759,8 +5760,8 @@ From art-director's pre-build ruling:
 
 From frontend-builder's build report:
 
-- **`maskEmail` in `MockTenantServer.ts` is unused** (the preview takes the server's mask) and kept behind an
-  `eslint-disable-next-line`. Delete it once TAS-510 has merged, if TAS-510 does not use it.
+- ~~**`maskEmail` in `MockTenantServer.ts` is unused**~~ — TAS-510 uses it for the admin challenge's mask; the
+  `eslint-disable-next-line` went with its rebase.
 - **R4's EXPIRED 204 on revoke has no e2e.** The backend's expiry worker bumps the version
   (`PendingInvitations.java:9-32`) only when it runs; the mock bumps it at the clock instant. A version read while PENDING
   and sent after expiry is 204 on the server until the worker runs and 412 on the mock; a version from a list read in
@@ -5825,3 +5826,33 @@ From release-reviewer's round-4 verdict (APPROVE WITH NOTES on `864a54e`):
   404 before its gates. One transport-level test each when `MockTenantServer.ts` is next touched.
 
 From release-reviewer's verdict (REQUEST CHANGES on `54aebb7`; B-1, B-2 fixed in round 2; N1–N3 too).
+
+### Left by TAS-510 (the administrator's emailed code, develop `13e240d2`, 2026-12-10)
+
+Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the unconfirmed address of every GLOBAL_ADMIN is
+[TAS-481](https://jira.ozero.dev/browse/TAS-481). Everything below is mock-backed until TAS-561, TAS-537 and TAS-481.
+
+- **Provider sign-in's `MFA_REQUIRED`.** The companies build withholds `exchangeOAuthCode` (A8), so the exchange's
+  `status: MFA_REQUIRED` + `mfaChallenge` has no UI path. When A8 lands, `/auth/callback` sends it to the same step
+  (DESIGN §4.58 «Когда»). The classic `toOAuthExchange` (`RestTaskaApi.ts` ~5481) throws a plain `Error` on that status;
+  classic issues no challenge, so it is unreachable today.
+- **Taska Admin's flag-off path has no browser coverage** (release-reviewer 1): the admin e2e server runs with the flag on;
+  classic is held by unit tests and a head-vs-base probe only. A second admin server would cost a port per run.
+- **The product dev server's `/admin/` always signs in classic**: plain `npm run dev` serves `admin/index.html` under the
+  product's config, without the admin-only switch. Only `npm run dev:admin` and the build follow the flag.
+- **Taska Admin's bundle grew 183 kB (+50 kB gzip)**: `MockTenantServer` is imported statically, also in rest builds (the
+  product does the same). A dynamic import of the mock would remove it from both.
+- **The waiting resend link's focus ring dims with the link** (art-director N3): opacity .58 takes the accent ring to
+  2.68:1 light / 2.40:1 dark, below 3:1, and §4.58 leaves focus there for up to 60 s after a resend. Settings' §4.55 R1 link
+  has the same. Shared fix: `.settings-account-resend.is-waiting:focus-visible { opacity: 1; }`.
+- **A GLOBAL_ADMIN signs in twice**: the product and Taska Admin hold separate sessions, so each needs its own code. Within
+  60 s the second start returns the same challenge; once one is verified, the other ends in 401 and then 429 (guard).
+- **A lost verify that succeeded leaves a session alive** until it expires: no receipt (B4), no route to end it (B5).
+- **A start answer Taska Admin cannot parse reads «Couldn't reach Taska»**: `MalformedAnswerError` has no status (guard).
+- **`AdminCodeStep.tsx` ~359 cites «§7 exception 4»** for `focusNonControl`; the rule is §7 «Программный фокус после
+  указателя» (exception 4 is only the ring's offset). Fix the comment when the file is next touched (art-director, round 2).
+- **The product's `backToPassword` still clears the password** that the code step's arrival already cleared, so a mutation
+  dropping the arrival clear goes unnoticed there (Taska Admin's was made testable in round 2).
+- **Billing e2e flakes under load**: `companies-billing.spec.ts` :273/:287, `companies-deleted-user.spec.ts:271`,
+  `companies-plan-change.spec.ts:105` expect the short-lived «Confirming the payment.» and see «paid» when the machine is
+  busy (mock `settlementDelayMs` 1500 / 4000); seen in TAS-510's gate, passed on `--last-failed`, untouched by the story.
