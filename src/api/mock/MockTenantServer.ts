@@ -47,7 +47,7 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v17`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v18`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -1899,8 +1899,6 @@ function confirmationCode(): string {
  * An address as MFA's challenge masks one (`startWebSession`): the first
  * character, then the domain — `maskedDestination`'s rule: «k•••@example.com».
  */
-// Unused here since the preview takes the server's mask (TAS-564 B8); left for TAS-510's MFA challenge, out of this story's scope.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, "$1•••$2");
 
 /**
