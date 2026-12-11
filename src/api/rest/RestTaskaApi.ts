@@ -361,8 +361,28 @@ interface RestProjectMember {
  * `RestProjectMembers` is — an unguarded `.map` turns a malformed 200 into a
  * `TypeError` nothing can name.
  */
+/**
+ * A project as the gateway sends it: `version` is read as `unknown` and kept
+ * only through `toProject` (TAS-531).
+ */
+type RestProject = Omit<Project, "version"> & { version?: unknown };
+
+/** A version is a decimal string without leading zeros (A113, `ProjectMapper.java:61`); anything else is none. */
+const PROJECT_VERSION = /^(0|[1-9][0-9]*)$/;
+
+/**
+ * The project as sent, with `version` validated (TAS-531, api-contract-guard
+ * B5): a decimal string survives, anything else — absent, a number, a blank,
+ * a leading zero — is `null`, and a project with `null` is never offered
+ * deletion (DESIGN.md §4.53 R1). Everything else passes through as before.
+ */
+export function toProject(raw: RestProject): Project {
+  const { version, ...rest } = raw;
+  return { ...rest, version: typeof version === "string" && PROJECT_VERSION.test(version) ? version : null };
+}
+
 interface RestProjectContext {
-  project: Project;
+  project: RestProject;
   members?: RestProjectMember[];
   labels?: RestLabel[];
   /** `ProjectIssueTypeDto[]` (backend #212); read by `toProjectIssueTypes`. */
@@ -1790,6 +1810,15 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getProjectTaskQuota").getProjectTaskQuota(tenantId, projectId);
   }
 
+  async deleteProjectIrreversibly(
+    tenantId: string,
+    projectId: string,
+    confirmation: { version: string; confirmedProjectKey: string },
+    idempotencyKey: string,
+  ): Promise<TenantOperation> {
+    return this.companies("deleteProjectIrreversibly").deleteProjectIrreversibly(tenantId, projectId, confirmation, idempotencyKey);
+  }
+
   /*
    * The account's own credentials (TAS-527): the session layer picks each
    * one's credential — none for the two recovery routes, the account session
@@ -2101,6 +2130,13 @@ export class RestTaskaApi implements TaskaApi {
       // TAS-528: a bare GET — no key, no `If-Match`, nothing cached by hand.
       getProjectTaskQuota: (bearer, tenantId, projectId, signal) =>
         send(`${tenantPath(tenantId)}/projects/${this.segment(projectId)}/task-quota`, {}, bearer, signal),
+      // TAS-531: the permanent deletion — one key per confirmed intent, the version as last read, the body exactly two keys.
+      deleteProjectIrreversibly: (bearer, tenantId, projectId, version, confirmedProjectKey, idempotencyKey) =>
+        send(
+          `${tenantPath(tenantId)}/projects/${this.segment(projectId)}/deletion`,
+          { method: "POST", body: { confirmed: true, confirmedProjectKey }, headers: { ...key(idempotencyKey), ...ifMatch(version) } },
+          bearer,
+        ),
       // TAS-527. Bodies rebuilt field by field in the blueprint's order, so a
       // retry with the same key sends the same bytes; the optional
       // `currentPassword` left out rather than sent empty. The two recovery
@@ -2341,8 +2377,8 @@ export class RestTaskaApi implements TaskaApi {
    * wrong, and it reaches the caller as one.
    */
   async listProjects(): Promise<Project[]> {
-    const response = await this.request<{ items: Project[] }>("/projects");
-    return response.items;
+    const response = await this.request<{ items: RestProject[] }>("/projects");
+    return response.items.map(toProject);
   }
 
   /**
@@ -2356,8 +2392,8 @@ export class RestTaskaApi implements TaskaApi {
    * which is a different thing from never having had one, and `color: ""`
    * fails the schema's hex pattern outright.
    */
-  createProject(input: CreateProjectInput): Promise<Project> {
-    return this.request<Project>("/projects", {
+  async createProject(input: CreateProjectInput): Promise<Project> {
+    const created = await this.request<RestProject>("/projects", {
       method: "POST",
       body: {
         projectKey: input.projectKey,
@@ -2366,10 +2402,11 @@ export class RestTaskaApi implements TaskaApi {
         ...(input.color ? { color: input.color } : {}),
       },
     });
+    return toProject(created);
   }
 
-  getProject(projectId: string): Promise<Project> {
-    return this.request<Project>(`/projects/${projectId}`);
+  async getProject(projectId: string): Promise<Project> {
+    return toProject(await this.request<RestProject>(`/projects/${projectId}`));
   }
 
   /**
@@ -2386,8 +2423,8 @@ export class RestTaskaApi implements TaskaApi {
    * blank one as `null`, the same clear the dialog sends explicitly. And no key
    * beyond the three: the gateway answers an unknown one with a 400.
    */
-  updateProject(projectId: string, input: UpdateProjectInput): Promise<Project> {
-    return this.request<Project>(`/projects/${this.segment(projectId)}`, {
+  async updateProject(projectId: string, input: UpdateProjectInput): Promise<Project> {
+    const saved = await this.request<RestProject>(`/projects/${this.segment(projectId)}`, {
       method: "PATCH",
       body: {
         ...(input.name !== undefined ? { name: input.name } : {}),
@@ -2395,6 +2432,7 @@ export class RestTaskaApi implements TaskaApi {
         ...(input.color !== undefined ? { color: input.color } : {}),
       },
     });
+    return toProject(saved);
   }
 
   /**
@@ -2409,8 +2447,8 @@ export class RestTaskaApi implements TaskaApi {
    * the caller decides what to keep from it, and the edit dialog keeps only
    * `archivedAt`.
    */
-  archiveProject(projectId: string): Promise<Project> {
-    return this.request<Project>(`/projects/${this.segment(projectId)}`, { method: "DELETE" });
+  async archiveProject(projectId: string): Promise<Project> {
+    return toProject(await this.request<RestProject>(`/projects/${this.segment(projectId)}`, { method: "DELETE" }));
   }
 
   /**
@@ -2447,7 +2485,7 @@ export class RestTaskaApi implements TaskaApi {
     }
     const workflows: ProjectContext["workflows"] = Object.fromEntries(entries);
     return {
-      project: response.project,
+      project: toProject(response.project),
       role: toProjectRole(response.project.currentUserRole),
       members: (response.members ?? [])
         .filter((member) => Boolean(member.userId))

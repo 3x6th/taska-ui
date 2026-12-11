@@ -5856,3 +5856,49 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
 - **Billing e2e flakes under load**: `companies-billing.spec.ts` :273/:287, `companies-deleted-user.spec.ts:271`,
   `companies-plan-change.spec.ts:105` expect the short-lived «Confirming the payment.» and see «paid» when the machine is
   busy (mock `settlementDelayMs` 1500 / 4000); seen in TAS-510's gate, passed on `--last-failed`, untouched by the story.
+
+- **A 403 `MFA_REQUIRED` from a company route never says «sign in again» in the product** (release-reviewer, TAS-531's
+  rebase onto TAS-510): `MFA_REQUIRED` is not one of the product's closing codes (`webSession.ts` `CLOSING_CODES`), so a
+  write shows its generic refusal with the code as the server's words and a read shows its own failure; the session
+  drops only at the next renewal (401). Reachable only for a GLOBAL_ADMIN raised under a live session. Either close the
+  session on it in the product transport too, or give it its own sentence.
+
+### Left by TAS-531 (permanent project deletion, companies build, develop `13e240d2`, 2026-12-10)
+
+- **Lost 202, then a list re-read** (release-reviewer N2, guard): the server hides the project from the 202, so the
+  row leaves `["projects"]`; the step turns into the «unlisted» edit view with the art-director's sentence, and after
+  closing there is no deletion line — the open intent stays in the tab's memory with nothing on screen. Closes with
+  A192 (`deletions[]` with `operationId`, TAS-565). Fallback if A192 slips past flag-on: a «couldn't confirm» line on
+  `/projects` from the tab's record whose button re-sends the frozen intent (same key, `If-Match`, body).
+- **Mock replay order** (guard note 3): the mock compares the idempotency receipt before re-checking role and
+  restriction; develop re-checks first while the project exists (`ProjectDeletions.java:84-95`). Differs only for a
+  mismatched replay by an actor who lost the role (mock 409, develop 403).
+- **Mock storage key**: TAS-564 merged first with `taska.mockServer.v18`, TAS-531 had v19 — on the rebase the key and
+  the record moved to **v20**, joining both (TAS-564 added fields, TAS-531 the `projectDeletions` store).
+- **FAILED is not producible on the mock**, and develop never sends it (A194); the line's FAILED state is covered by
+  the store's unit tests only.
+- **Each poll costs develop a wasted tenant-service hop** (`TenantOperationController.java:55-59`); with several
+  deletions running it is one read per deletion per tick — A192 would fold it into the list read.
+- **The stand's malformed-UUID 400 carries `requestId: null` in the body** (the header has it); classic answers a raw
+  `UNAVAILABLE` (moot after TAS-561).
+- **No list of archived projects** (A193): the archived board is the only door to deleting an archived project.
+- **The archive line without the door** (today's build, pre-existing): the bottom of its focus ring is still clipped
+  by `.columns-area`'s background; the door row got `position:relative; z-index:1`, the lone line did not.
+- **«Taska can't restore it» in the archive strip vs native restore** (TAS-540) — the wording predates restore.
+- **Flaky under load** (seen in the builder's first gate, green on rerun and in the orchestrator's gate):
+  `e2e/focus-ring.spec.ts:394`, `e2e/members.spec.ts:102`, `e2e/watchers.spec.ts:143`.
+- **Flag-on is blocked** by TAS-565 A190 (a deletion progresses only for companies in
+  `taska.projects.deletion-tenants`, empty by default) and TAS-537; not measured on the gateway yet.
+- **The deletion store keeps polling after the company closes** (guard re-verdict note 1): `CompanyGate.tsx:253`
+  attaches the record above the `closed` return (`:318`), so after closure a poll takes the account path and gets 404
+  `OPERATION_NOT_FOUND` — the line goes «unreadable» until «Check again». The comment at `projectDeletions.ts:262-264`
+  claims closure detaches; it doesn't. Fix: attach only while `entry.status === "open"`, plus a gate-level test that a
+  closure stops `getTenantOperation`.
+- **`isComposing` before the Enter-repeat guard** in the step's `onKeyDown` (art-director nit): no practical
+  difference today; R8 says composition is ignored for Enter.
+- **The unlisted lost-202 sentence has no browser frame**: the mock never re-reads the list while the step is open,
+  so it is pinned by `ProjectDeletionStep.test.tsx` only.
+- **No mock-level test for `MFA_REQUIRED` on the deletion routes** (release-reviewer, rebase onto TAS-510): the text
+  mapping is pinned (`projectDeletionText.test.ts`), but nothing drives `deleteProjectIrreversibly` or the deletion
+  branch of `getTenantOperation` with `adminSessionsUncoded: true` — a reorder of the route's checks would pass. One case
+  in `MockTenantServer.projectDeletion.test.ts`: GLOBAL_ADMIN plus the hook → 403, no deletion stored.

@@ -14,7 +14,7 @@ const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
 export const B2B = `http://localhost:${PORT + 2}`;
 
 /** The companies mock's shared record (`MOCK_SERVER_KEY`), copied like the ids: one literal to bump with its version. */
-export const MOCK_SERVER_KEY = "taska.mockServer.v18";
+export const MOCK_SERVER_KEY = "taska.mockServer.v20";
 
 /** TAS-513: the fixture invoices' ids (`MOCK_INVOICE_IDS`). */
 export const INVOICE = {

@@ -17,14 +17,28 @@ import { useCopied } from "../hooks/useCopied";
  * caller's own type carries it — the admin block sets 11.5px, the board's
  * one-line detail sets 11px, and neither needs a variant here.
  */
-export function RequestId({ value }: { value: string }) {
+export function RequestId({
+  value,
+  label = "Request ID:",
+  name = "request id",
+}: {
+  value: string;
+  /**
+   * What the id is, before it — an operation's detail line (TAS-531, DESIGN.md
+   * §4.53 N2: «MANUAL_REVIEW · operation {id}») copies its id by this same
+   * recipe rather than a second copy of these rules.
+   */
+  label?: string;
+  /** The id's name in the button's label: «Copy {name} {value}». */
+  name?: string;
+}) {
   const [copyState, copy] = useCopied();
 
   return (
     <span className="request-id-line">
-      <span>Request ID:</span>
+      <span>{label}</span>
       <button
-        aria-label={`Copy request id ${value}`}
+        aria-label={`Copy ${name} ${value}`}
         className="request-id"
         onClick={() => copy(value)}
         type="button"

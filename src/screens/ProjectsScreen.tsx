@@ -12,6 +12,7 @@ import { useCompanyName } from "../hooks/useCompanies";
 import { useCompanyAddress } from "../lib/companyAddress";
 import { EditProjectModal } from "../components/EditProjectModal";
 import { ErrorNote } from "../components/ErrorNote";
+import { RequestId } from "../components/RequestId";
 import { Modal } from "../components/Modal";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { TopBar } from "../components/TopBar";
@@ -22,7 +23,21 @@ import { PROJECT_STATS_KEY, projectStatsQueryOptions } from "../lib/boardQuery";
 import { companyWriteRefusalText } from "../lib/companyRestrictions";
 import { computedProjectColor, keyBadgeStyle, labelColorChoices } from "../lib/format";
 import { deletedPerson } from "../lib/people";
+import { focusNonControl } from "../lib/inputModality";
+import { useProjectDeletionStore, useProjectDeletions, type ProjectDeletion } from "../lib/projectDeletions";
 import { QUOTA_WRITE_META } from "./company/companyPlan";
+import {
+  CHECK_AGAIN,
+  MANUAL_REVIEW_DETAIL,
+  deletedStatus,
+  deletingConsequence,
+  deletingFact,
+  failedDetail,
+  failedSentence,
+  manualReviewConsequence,
+  manualReviewStatus,
+  unreadableSentence,
+} from "./projectDeletionText";
 import type { ScreenProps } from "./App";
 
 export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: ScreenProps) {
@@ -121,6 +136,51 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
   const statsUnread = useUnanswered(statsQuery);
 
   /**
+   * The tab's own deletions in this company (TAS-531, DESIGN.md §4.53 R5–R8):
+   * one line each between the heading and the grid, from the tab's record —
+   * the list no longer carries the project. Empty in today's build.
+   */
+  const deletionStore = useProjectDeletionStore();
+  const deletions = useProjectDeletions();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const deletionsRef = useRef<HTMLDivElement>(null);
+  /** A deletion that ended while focus was in its line: the heading takes it once the line is gone (R6). */
+  const focusHeading = useRef(false);
+  useEffect(() => {
+    if (deletionStore === null) return;
+    return deletionStore.onOutcome((outcome) => {
+      const key = outcome.deletion.projectKey;
+      if (outcome.kind === "succeeded") {
+        // Matched on the data attribute rather than built into a selector, so an id needs no escaping.
+        const line = [...(deletionsRef.current?.querySelectorAll<HTMLElement>("[data-deletion-project]") ?? [])].find(
+          (node) => node.dataset.deletionProject === outcome.deletion.projectId,
+        );
+        if (line?.contains(document.activeElement)) focusHeading.current = true;
+        setStatus(deletedStatus(key));
+      } else if (outcome.kind === "failed") {
+        setStatus(failedSentence(key));
+      } else {
+        setStatus(manualReviewStatus(key));
+      }
+    });
+  }, [deletionStore]);
+  useEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    focusNonControl(headingRef.current);
+  }, [deletions]);
+  // The lines `FAILED` drew go when the page is left (R6) — after a tick, so StrictMode's rehearsal unmount lets nothing go.
+  const releaseTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (deletionStore === null) return;
+    if (releaseTimer.current !== null) window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = null;
+    return () => {
+      releaseTimer.current = window.setTimeout(() => deletionStore.releaseShown(), 0);
+    };
+  }, [deletionStore]);
+
+  /**
    * The open dialog's row, resolved against the live list every render, so
    * its own optimistic patch and a rename from elsewhere both reach it.
    *
@@ -205,11 +265,16 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
         </p>
         <div className="projects-heading">
           <div>
-            <h1>Projects</h1>
+            {/* A place focus is put when a deletion whose line held it is done (R6, §7 exception 4); never a Tab stop. */}
+            <h1 ref={headingRef} tabIndex={-1}>
+              Projects
+            </h1>
             {/* The count says what is on screen and, when that is not all of
                 them, what it is out of. "2 projects" under an active filter
                 would be a claim about the account rather than about the
-                filter. */}
+                filter. The noun agrees with the last number said — the
+                total, filtered or not: «1 project», «1 of 1 project»; unknown
+                stays «projects». */}
             <p>
               {projectsUnread.unanswered ? (
                 <Unknown />
@@ -218,7 +283,8 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
               ) : (
                 projects.length
               )}{" "}
-              projects · {companyId !== null ? (companyName ?? "Company") : (meQuery.data?.displayName ?? "Member")}
+              {!projectsUnread.unanswered && projects.length === 1 ? "project" : "projects"} ·{" "}
+              {companyId !== null ? (companyName ?? "Company") : (meQuery.data?.displayName ?? "Member")}
             </p>
           </div>
           <div className="projects-heading-actions">
@@ -238,6 +304,14 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
             </button>
           </div>
         </div>
+
+        {deletions.length > 0 ? (
+          <div className="projects-deletions" ref={deletionsRef}>
+            {deletions.map((deletion) => (
+              <DeletionLine company={companyName} deletion={deletion} key={deletion.projectId} />
+            ))}
+          </div>
+        ) : null}
 
         {projectsUnread.unanswered ? (
           <ApiNotice error={projectsUnread.error}>The project list could not be loaded.</ApiNotice>
@@ -303,6 +377,71 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
         />
       ) : null}
     </main>
+  );
+}
+
+/**
+ * One deletion this tab started (TAS-531, DESIGN.md §4.53 R5, R6): a line in
+ * the archive line's recipe while it runs — no box, no icon, no motion, not a
+ * live region; the page's status says its ends. «Check again» once the window
+ * has passed or its read was refused; a `MANUAL_REVIEW` keeps its operation's
+ * id to copy; a read refused or a `FAILED` become a note (§5.6, no live).
+ */
+function DeletionLine({ deletion, company }: { deletion: ProjectDeletion; company: string | null }) {
+  const store = useProjectDeletionStore();
+  const lineRef = useRef<HTMLParagraphElement>(null);
+  const key = deletion.projectKey;
+  const { phase, operation } = deletion;
+  // Focus asked for by the 202 or by a «Check again» that found it running (R8): taken once the line is drawn.
+  useEffect(() => {
+    if (store?.takeFocus(deletion.projectId)) focusNonControl(lineRef.current);
+  });
+  useEffect(() => {
+    if (phase === "failed") store?.markShown(deletion.projectId);
+  }, [phase, store, deletion.projectId]);
+
+  const checkAgain =
+    phase === "stopped" || phase === "unreadable" ? (
+      <button
+        aria-disabled={deletion.checking || undefined}
+        className="projects-deletion-check"
+        onClick={() => store?.checkAgain(deletion.projectId)}
+        type="button"
+      >
+        {CHECK_AGAIN}
+      </button>
+    ) : null;
+
+  if (phase === "failed") {
+    return (
+      <div className="projects-deletion" data-deletion-project={deletion.projectId}>
+        <ErrorNote detail={<RequestId label={failedDetail(operation.failureCode)} name="operation id" value={operation.id} />}>
+          {failedSentence(key)}
+        </ErrorNote>
+      </div>
+    );
+  }
+  if (phase === "unreadable") {
+    return (
+      <div className="projects-deletion" data-deletion-project={deletion.projectId}>
+        <ErrorNote requestId={deletion.requestId}>{unreadableSentence(key)}</ErrorNote>
+        {checkAgain}
+      </div>
+    );
+  }
+  return (
+    <div className="projects-deletion" data-deletion-project={deletion.projectId}>
+      <p className="projects-deletion-line" ref={lineRef} tabIndex={-1}>
+        <strong>{deletingFact(key)}</strong>
+        {phase === "manual-review" ? manualReviewConsequence(company) : deletingConsequence(company)}
+      </p>
+      {checkAgain}
+      {phase === "manual-review" ? (
+        <p className="projects-deletion-detail">
+          <RequestId label={MANUAL_REVIEW_DETAIL} name="operation id" value={operation.id} />
+        </p>
+      ) : null}
+    </div>
   );
 }
 

@@ -34,7 +34,7 @@ test("AC1: two tabs keep their own companies; switching one leaves the other's c
   const globex = await context.newPage();
   await globex.goto(companyPath(COMPANY.globex));
   await expect(keys(globex)).toHaveText(["OPS"]);
-  await expect(subtitle(globex)).toHaveText("1 projects · Globex");
+  await expect(subtitle(globex)).toHaveText("1 project · Globex");
   await expect(globex).toHaveTitle("Globex — Taska");
 
   await switchCompany(globex, "Initech", isMobile);

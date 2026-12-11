@@ -12,7 +12,7 @@ import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
  * docs/ai/API-DIVERGENCE.md «TAS-505»): the order of checks, the receipts,
  * the platform's flag, the content gate, the access, the lifecycle clock and
  * the archive itself — and the store staying additive on the shared record
- * (`taska.mockServer.v18` since TAS-564, v17 since TAS-559, v16 since TAS-556, v15 since TAS-516, v14 since TAS-514, v13 since TAS-515, v12 since TAS-513, v11 since TAS-544, v10 since TAS-509, v9 since TAS-503, v8 since TAS-529, v7 since TAS-508; Export bumps nothing).
+ * (`taska.mockServer.v20` since TAS-531 joined v18 and v19, v19 since TAS-531, v18 since TAS-564, v17 since TAS-559, v16 since TAS-556, v15 since TAS-516, v14 since TAS-514, v13 since TAS-515, v12 since TAS-513, v11 since TAS-544, v10 since TAS-509, v9 since TAS-503, v8 since TAS-529, v7 since TAS-508; Export bumps nothing).
  */
 
 const NW = MOCK_TENANT_IDS.northwind;
@@ -82,8 +82,8 @@ describe("the routes", () => {
     await expect(api.downloadTenantExport(NW, NO_SUCH)).rejects.toBeInstanceOf(TenancyUnavailableError);
   });
 
-  it("stays additive on taska.mockServer.v18: a record without the exports reads them as none, and takes one", async () => {
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v18");
+  it("stays additive on taska.mockServer.v20: a record without the exports reads them as none, and takes one", async () => {
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v20");
     const { api, local } = await inCompany("anna@example.com", NW);
     edit(local, (state) => {
       delete (state as Record<string, unknown>).exports;
@@ -92,10 +92,10 @@ describe("the routes", () => {
     const made = await api.createTenantExport(NW, { includeAttachments: false }, key());
     expect(made).toMatchObject({ tenantId: NW, state: "QUEUED" });
     expect(storedExports(local)).toHaveLength(1);
-    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(17);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}").v).toBe(20);
   });
 
-  it("a v17 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
+  it("a v20 record another branch's build wrote — tenants, but a required store missing or misshapen — is read as absent and reseeded", async () => {
     const cases: ReadonlyArray<readonly [string | null, unknown]> = [
       [null, undefined],
       ["activity", undefined],
@@ -131,7 +131,7 @@ describe("the routes", () => {
     }
   });
 
-  it("TAS-503's three stores arrived with the v9 bump, TAS-509's two with v10 and TAS-544's one with v11, TAS-513's four with v12, TAS-515's one with v13, TAS-514's two with v14 and TAS-516's three with v15 (v16 and v17 added none): a v17 record lacking or misshaping any of them is another build's, and is reseeded", async () => {
+  it("TAS-503's three stores arrived with the v9 bump, TAS-509's two with v10 and TAS-544's one with v11, TAS-513's four with v12, TAS-515's one with v13, TAS-514's two with v14 and TAS-516's three with v15 (v16, v17 and v18 added none) and TAS-531's one with v19 (v20 joined v18 and v19 and added none): a v20 record lacking or misshaping any of them is another build's, and is reseeded", async () => {
     const cases: ReadonlyArray<readonly [string, unknown]> = [
       ["accounts", undefined],
       ["accounts", {}],
@@ -165,6 +165,8 @@ describe("the routes", () => {
       ["periods", {}],
       ["disputes", undefined],
       ["disputes", {}],
+      ["projectDeletions", undefined],
+      ["projectDeletions", {}],
     ];
     for (const [store, value] of cases) {
       const { local } = browser();
@@ -191,6 +193,8 @@ describe("the routes", () => {
       expect([saved.wireReceipts?.length, saved.refunds?.length], label).toEqual([2, 2]);
       // TAS-516's seed again: the three payment facts and their periods (Cyberdyne's one, Soylent's two), Soylent's two disputes.
       expect([saved.paymentFacts?.length, saved.periods?.length, saved.disputes?.length], label).toEqual([3, 3, 2]);
+      // TAS-531's store, empty again.
+      expect(saved.projectDeletions, label).toEqual([]);
     }
   });
 });

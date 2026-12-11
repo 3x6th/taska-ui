@@ -74,6 +74,9 @@ import { ApiNotice } from "../components/ApiNotice";
 import { Avatar } from "../components/Avatar";
 import { ColorSwatches } from "../components/ColorSwatches";
 import { EditProjectModal } from "../components/EditProjectModal";
+import { DeleteProjectModal } from "../components/ProjectDeletionStep";
+import { useProjectDeletionStore } from "../lib/projectDeletions";
+import { DELETE_PROJECT } from "./projectDeletionText";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ErrorNote } from "../components/ErrorNote";
 import { LabelChip, PriorityBars, TypeChip } from "../components/IssueBits";
@@ -443,6 +446,8 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
   const [managingLabels, setManagingLabels] = useState(false);
   const [managingMembers, setManagingMembers] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
+  /** The archived board's «Delete project» dialog (TAS-531, DESIGN.md §4.53 R2b). */
+  const [deletingProject, setDeletingProject] = useState(false);
   const [managingWorkflows, setManagingWorkflows] = useState(false);
   const [managingIssueTypes, setManagingIssueTypes] = useState(false);
   // What `NotificationsBell` hands to `useTriggerAnchor`: the bell's own box
@@ -595,6 +600,17 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
   // issue but reserves creating, renaming and deleting the project's labels for
   // its ADMIN. The server enforces both; this only decides what is offered.
   const isProjectAdmin = !archived && role === "ADMIN";
+  /**
+   * The archived board's door to the permanent deletion (TAS-531, DESIGN.md
+   * §4.53 R1, R2b): the exception to §5.7's «no writes» — deletion is the
+   * project's fate, not a write into it. The companies build only, its ADMIN
+   * only, and only with a version to send; otherwise the line is as it was.
+   */
+  const deletionStore = useProjectDeletionStore();
+  const canDeleteArchived =
+    archived && role === "ADMIN" && boardCompanyId !== null && deletionStore !== null && typeof project?.version === "string";
+  /** The 202, from either door (R6): the board is left for `/projects`, whose deletion line takes focus. */
+  const leaveForProjects = () => navigate("/projects", { replace: true });
   // issue-service's `watch-issue-roles` (ADMIN, MEMBER), which it checks against
   // the reader's own role when they watch or unwatch themselves — a rule the
   // contract does not state (TAS-226). The same two roles as `canEdit` today,
@@ -992,7 +1008,7 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
    * next Tab would start over from the top. Otherwise — an opener gone for
    * another reason, a role re-read that took "New" with it — the back button.
    */
-  const dialogOpen = creating || managingLabels || editingProject || managingMembers || managingWorkflows;
+  const dialogOpen = creating || managingLabels || editingProject || managingMembers || managingWorkflows || deletingProject;
   const dialogWasOpen = useRef(dialogOpen);
   useEffect(() => {
     const closed = dialogWasOpen.current && !dialogOpen;
@@ -1532,7 +1548,17 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
           archived project is not a failure. A state found on opening, not an
           answer to anything, so not a live region; `tabIndex=-1` makes it the
           place focus is put when the board turns read-only under the reader. */}
-      {archivedAt ? (
+      {archivedAt && canDeleteArchived ? (
+        // R2b: the line and «Delete project» in one row; the line keeps its own width, the row its margins.
+        <div className="board-archive-row">
+          <p className="board-archive-line" ref={archiveLineRef} tabIndex={-1}>
+            <strong>Archived on {archivedOnDay(archivedAt)}.</strong> This board and its issues are read-only.
+          </p>
+          <button className="secondary-button compact-button board-archive-delete" onClick={() => setDeletingProject(true)} type="button">
+            {DELETE_PROJECT}
+          </button>
+        </div>
+      ) : archivedAt ? (
         <p className="board-archive-line" ref={archiveLineRef} tabIndex={-1}>
           <strong>Archived on {archivedOnDay(archivedAt)}.</strong> This board and its issues are read-only.
         </p>
@@ -1793,6 +1819,19 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
             focusArchiveLine.current = true;
           }}
           onClose={() => setEditingProject(false)}
+          // TAS-531: the 202 leaves the board for `/projects` (R6).
+          onDeleted={leaveForProjects}
+          project={project}
+        />
+      ) : null}
+
+      {/* Not gated on the role again: a re-read that took it leaves the dialog with its refusal and «Close» (R9). */}
+      {deletingProject && project && boardCompanyId !== null ? (
+        <DeleteProjectModal
+          company={boardCompany}
+          companyId={boardCompanyId}
+          onAccepted={leaveForProjects}
+          onClose={() => setDeletingProject(false)}
           project={project}
         />
       ) : null}

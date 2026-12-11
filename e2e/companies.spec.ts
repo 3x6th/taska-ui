@@ -183,7 +183,7 @@ test("«All companies» is 44 high at 820 and narrower, like the rows above it",
 test("a paused company opens, reads, and refuses a write on that write alone", async ({ page }) => {
   await inCompany(page, "Initech", COMPANY.initech);
   await expect(page.locator("button.project-card .key-badge")).toHaveText(["HLP"]);
-  await expect(page.locator(".projects-heading p")).toHaveText("1 projects · Initech");
+  await expect(page.locator(".projects-heading p")).toHaveText("1 project · Initech");
   await page.getByRole("button", { name: "New project" }).click();
   const dialog = page.getByRole("dialog", { name: "New project" });
   await dialog.getByRole("textbox", { name: "Key", exact: true }).fill("NEW");

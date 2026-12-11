@@ -31,6 +31,8 @@ import { COMPANY_QUOTAS_KEY } from "../screens/company/companyMembersQuery";
 import { COMPANY_ENTITLEMENT_KEY, refreshAfterRefusal, type CompanyMutationMeta } from "../screens/company/companyPlan";
 import { closeCreationAttempts } from "../api/checkoutAttempt";
 import { notifyAttempts } from "../screens/company/companyBilling";
+import { ProjectDeletionsContext } from "../lib/projectDeletions";
+import { useProjectDeletionRecord } from "./projectDeletionRecord";
 
 /*
  * The company session of a tab (TAS-500): the address names a company, this
@@ -245,6 +247,11 @@ export function CompanyGate({
   const accountReadsClient = session.client;
   useEffect(() => taskaApi.onAccountChanged(() => refreshAccountReads(accountReadsClient)), [accountReadsClient]);
 
+  // The tab's own deletions of this company's projects (TAS-531, DESIGN.md
+  // §4.53 R7): above the session's client, so a re-selected session keeps them,
+  // and gone with this company — the gate is drawn anew for another one.
+  const deletions = useProjectDeletionRecord(companyId, session.client);
+
   // What makes the tab read its plan again (TAS-512, api-contract-guard B4):
   // a write refused READ_ONLY, CAPABILITY_DISABLED or QUOTA_EXCEEDED anywhere
   // under this company (`refreshAfterRefusal`), and a `Tenant` answer whose
@@ -415,9 +422,11 @@ export function CompanyGate({
     );
   }
   return (
-    <QueryClientProvider client={session.client} key={session.generation}>
-      <Outlet />
-    </QueryClientProvider>
+    <ProjectDeletionsContext.Provider value={deletions}>
+      <QueryClientProvider client={session.client} key={session.generation}>
+        <Outlet />
+      </QueryClientProvider>
+    </ProjectDeletionsContext.Provider>
   );
 }
 

@@ -574,6 +574,26 @@ describe("filtering the project list", () => {
     expect(screen.getByText(/^1 of 3 projects/)).toBeVisible();
   });
 
+  it("says one project in the singular, filtered or not — and every other count as it was", async () => {
+    // Deleting a project (TAS-531) makes a list of one routine: it read «1 projects · …».
+    archiveElsewhere("project-b");
+    archiveElsewhere("project-c");
+    renderProjects();
+    expect(await screen.findByText("1 project · Anna Ivanova")).toBeVisible();
+
+    await filterBy("alp");
+    expect(screen.getByText("1 of 1 project · Anna Ivanova")).toBeVisible();
+    await filterBy("zzz");
+    expect(screen.getByText("0 of 1 project · Anna Ivanova")).toBeVisible();
+  });
+
+  it("keeps the plural for every count but one", async () => {
+    renderProjects();
+    expect(await screen.findByText("3 projects · Anna Ivanova")).toBeVisible();
+    await filterBy("bet");
+    expect(screen.getByText("1 of 3 projects · Anna Ivanova")).toBeVisible();
+  });
+
   it("says a filter matched nothing, which is not an account with no projects", async () => {
     renderProjects();
     await findCard("Alpha");

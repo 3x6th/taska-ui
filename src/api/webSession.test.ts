@@ -159,6 +159,11 @@ function fakeTransport() {
     getProjectTaskQuota: vi.fn<B2bTransport["getProjectTaskQuota"]>(async (_bearer, _tenantId, projectId) => ({
       kind: "TASK_LIFETIME", projectId, used: "47", reserved: "0", limit: "50", unlimited: false, version: "48",
     })),
+    // TAS-531.
+    deleteProjectIrreversibly: vi.fn<B2bTransport["deleteProjectIrreversibly"]>(async (_bearer, tenantId, projectId) => ({
+      id: "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f", type: "PROJECT_DELETE", state: "RUNNING", tenantId, resourceId: projectId,
+      createdAt: "2026-12-10T10:00:00Z", updatedAt: "2026-12-10T10:00:00Z",
+    })),
     // TAS-527.
     requestPasswordRecovery: vi.fn<B2bTransport["requestPasswordRecovery"]>(async () => ({ accepted: true, retryAfterSeconds: 60 })),
     completePasswordRecovery: vi.fn<B2bTransport["completePasswordRecovery"]>(async () => undefined),
