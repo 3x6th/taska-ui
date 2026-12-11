@@ -5857,6 +5857,12 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   `companies-plan-change.spec.ts:105` expect the short-lived «Confirming the payment.» and see «paid» when the machine is
   busy (mock `settlementDelayMs` 1500 / 4000); seen in TAS-510's gate, passed on `--last-failed`, untouched by the story.
 
+- **A 403 `MFA_REQUIRED` from a company route never says «sign in again» in the product** (release-reviewer, TAS-531's
+  rebase onto TAS-510): `MFA_REQUIRED` is not one of the product's closing codes (`webSession.ts` `CLOSING_CODES`), so a
+  write shows its generic refusal with the code as the server's words and a read shows its own failure; the session
+  drops only at the next renewal (401). Reachable only for a GLOBAL_ADMIN raised under a live session. Either close the
+  session on it in the product transport too, or give it its own sentence.
+
 ### Left by TAS-531 (permanent project deletion, companies build, develop `13e240d2`, 2026-12-10)
 
 - **Lost 202, then a list re-read** (release-reviewer N2, guard): the server hides the project from the 202, so the
@@ -5892,3 +5898,7 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   difference today; R8 says composition is ignored for Enter.
 - **The unlisted lost-202 sentence has no browser frame**: the mock never re-reads the list while the step is open,
   so it is pinned by `ProjectDeletionStep.test.tsx` only.
+- **No mock-level test for `MFA_REQUIRED` on the deletion routes** (release-reviewer, rebase onto TAS-510): the text
+  mapping is pinned (`projectDeletionText.test.ts`), but nothing drives `deleteProjectIrreversibly` or the deletion
+  branch of `getTenantOperation` with `adminSessionsUncoded: true` — a reorder of the route's checks would pass. One case
+  in `MockTenantServer.projectDeletion.test.ts`: GLOBAL_ADMIN plus the hook → 403, no deletion stored.
