@@ -2220,7 +2220,7 @@ Everything below is the entry as it stood, in the past tense.
     lands, `/auth/callback` sends it to the same step (BACKLOG «Left by TAS-510»).
 - **Mock:** the companies mock models `AdminMfaStore`: 600 s that a resend never extends, 5 attempts, 3 resends 60 s apart,
   the same start key returning the same challenge. Codes go to the stand-in inbox `taska.mockMailbox.v1` as `ADMIN_LOGIN_CODE`;
-  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` gets no bump of its own (v18 since TAS-564).
+  challenges live additively in `taska.mockAccounts.v1`, and `taska.mockServer` gets no bump of its own (v18 since TAS-564, v20 since TAS-531 joined it with v19).
   A GLOBAL_ADMIN session opened
   without the code is refused as the gateway refuses it: 403 `MFA_REQUIRED`, legacy envelope on the `authorize()` routes and
   `PUT /account/password`, Problem elsewhere, and renewal 401 `TOKEN_REVOKED`. The hooks in `taska.mockTenantHooks` are
