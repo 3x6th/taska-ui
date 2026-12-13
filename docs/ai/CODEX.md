@@ -12,6 +12,10 @@ and appends a labelled runtime binding. Do not edit the generated files.
 `npm run harness:check` checks exact generation and parses every TOML file.
 It runs offline in `npm run check` and CI. Python 3.11+ is required.
 
+The project config in `.codex/config.toml` defaults the orchestrator to
+`gpt-6.3-astra` with high reasoning effort. In a new session in the trusted
+project, check that the model picker shows GPT-6.3-Astra and High.
+
 Native Codex roles inherit the parent's model; `opus` in Claude's metadata is
 not a Codex model. The isolated launcher ignores user configuration and selects
 `gpt-6.1-sol` explicitly; `TASKA_CODEX_MODEL` can select another available model.
