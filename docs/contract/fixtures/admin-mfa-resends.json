@@ -1,0 +1,28 @@
+{
+  "legacy": {
+    "challengeId": "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
+    "purpose": "ADMIN_LOGIN",
+    "expiresAt": "2026-12-10T10:10:00Z",
+    "delivery": "EMAIL",
+    "maskedDestination": "m***@example.test",
+    "retryAfterSeconds": 60
+  },
+  "start": {
+    "challengeId": "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
+    "purpose": "ADMIN_LOGIN",
+    "expiresAt": "2026-12-10T10:10:00Z",
+    "delivery": "EMAIL",
+    "maskedDestination": "m***@example.test",
+    "retryAfterSeconds": 60,
+    "resendsRemaining": 3
+  },
+  "lastResend": {
+    "challengeId": "8f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b",
+    "purpose": "ADMIN_LOGIN",
+    "expiresAt": "2026-12-10T10:10:00Z",
+    "delivery": "EMAIL",
+    "maskedDestination": "m***@example.test",
+    "retryAfterSeconds": 60,
+    "resendsRemaining": 0
+  }
+}

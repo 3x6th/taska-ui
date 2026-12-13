@@ -2201,8 +2201,14 @@ Everything below is the entry as it stood, in the past tense.
     `INVALID_MFA_CHALLENGE`, with no attempts left. The UI says one sentence naming every cause («…may have expired, run out
     of attempts or already been used — start over.»; a stale challenge reads as expired) and always offers Start over;
     it never reads the local clock against `expiresAt` to call a 401 "expired". Removal: TAS-566 B1.
-  - *No resends count.* `MfaChallenge` has no `resendsRemaining`; the client does not count, so the "no more codes" state
-    never shows. Removal: TAS-566 B2.
+  - *Resends remaining (TAS-566 B2).* The `13e240d2` snapshot omits the count. On develop
+    [`3ac8b344`](https://github.com/VladislavYurin/taska-backend/blob/3ac8b344568627b9f0bae3f3e7bc41ec6f4cdcc6/api-gateway/src/main/resources/static/openapi.yml#L10626-L10666),
+    `MfaChallengeDto` requires an integer `resendsRemaining` from 0 to 3 on the challenge branch of
+    `startWebSession` and on a successful `resendAdminMfa`. The [synthetic responses](../contract/fixtures/admin-mfa-resends.json)
+    reproduce the gap at UI `81c67178`. Both paths use `toAdminMfaChallenge`, which drops the count.
+    Keep accepting the legacy response with an unknown count. Preserve a reported zero even with a positive
+    `retryAfterSeconds` — the last code was sent and no further resend is available. Close B2 when both
+    paths and the mock retain the count and the code step uses it. Contract check only, no stand measurement.
   - *`MFA_RETRY_LATER` with no wait and no reason.* 429 carries only `code`; "wait 60 s", "three resends used" and, on start,
     "attempts used up until expiry" are one answer. On start the UI says "Wait a few minutes" with no number; on resend it
     falls back to the house 60 s (§4.31). Removal: TAS-566 B3.
