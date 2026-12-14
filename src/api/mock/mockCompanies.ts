@@ -193,6 +193,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   setAutopayConsent: "session",
   getMeta: "account",
   listProjects: "tenant-read",
+  // TAS-592 (§4.59 R9): the store's projects, and `MockTenantServer.serve` adds the company's deletions.
+  listProjectsWithDeletions: "tenant-read",
   createProject: "tenant-write",
   getProject: "tenant-read",
   updateProject: "tenant-write",

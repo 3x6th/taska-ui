@@ -356,6 +356,42 @@ describe("the operation", () => {
   });
 });
 
+describe("GET /projects' deletions (TAS-592, §4.59 R9; develop 38459ba2)", () => {
+  it("the route is a company read, the deletions added by the server", () => {
+    expect(MOCK_COMPANY_ROUTES.listProjectsWithDeletions).toBe("tenant-read");
+  });
+
+  it("names an unfinished deletion to its initiator and to the company's admins, never to a member; done, it goes", async () => {
+    const { local, hooks } = storage();
+    hooks({ projectDeletion: { steps: 100, stepMs: 3_600_000 } });
+    const { api: sofiaApi, version } = await sofiaAsWebAdmin(local);
+    const operation = await sofiaApi.deleteProjectIrreversibly(NW, WEB, { version, confirmedProjectKey: "WEB" }, key());
+    const running = { projectId: WEB, projectKey: "WEB", name: null, operationId: operation.id, state: "RUNNING", failureCode: null };
+    const sofiaList = await sofiaApi.listProjectsWithDeletions();
+    expect(sofiaList.deletions).toEqual([running]);
+    // Never among the items, and `listProjects` is the same answer's items.
+    expect(sofiaList.items.map((project) => project.id)).not.toContain(WEB);
+    expect((await sofiaApi.listProjects()).map((project) => project.id)).toEqual(sofiaList.items.map((project) => project.id));
+    const anna = await inCompany("anna@example.com", local);
+    expect((await anna.listProjectsWithDeletions()).deletions).toEqual([running]);
+    const tom = await inCompany("tom@example.com", local);
+    expect((await tom.listProjectsWithDeletions()).deletions).toEqual([]);
+    // Retrying a dependency: the code; checked by hand: MANUAL_REVIEW; done: none.
+    hooks({ projectDeletion: { steps: 0, outcome: "STALL", retrying: true } });
+    expect((await anna.listProjectsWithDeletions()).deletions).toEqual([{ ...running, failureCode: "DEPENDENCY_UNAVAILABLE" }]);
+    hooks({ projectDeletion: { steps: 0, outcome: "MANUAL_REVIEW" } });
+    expect((await anna.listProjectsWithDeletions()).deletions).toEqual([{ ...running, state: "MANUAL_REVIEW", failureCode: "INVALID_STATE" }]);
+  });
+
+  it("a SUCCEEDED deletion is named to nobody", async () => {
+    const { local, hooks } = storage();
+    hooks({ projectDeletion: { steps: 0 } });
+    const anna = await inCompany("anna@example.com", local);
+    await anna.deleteProjectIrreversibly(NW, WEB, { version: await versionOf(anna, WEB), confirmedProjectKey: "WEB" }, key());
+    expect((await anna.listProjectsWithDeletions()).deletions).toEqual([]);
+  });
+});
+
 describe("the record", () => {
   it("is v19's own store (v20 since it joined TAS-564's v18), written on acceptance and on the end", async () => {
     const { local, hooks } = storage();

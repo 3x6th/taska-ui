@@ -1311,9 +1311,36 @@ describe("RestTaskaApi project writes", () => {
   });
 
   it("reads an empty project list as an empty list", async () => {
-    const { result } = await call({ items: [] }, (api) => api.listProjects());
+    const { result } = await call({ items: [], deletions: [] }, (api) => api.listProjects());
 
     expect(result).toEqual([]);
+  });
+
+  // TAS-592 (§4.59 R9): `deletions` is required (the contract; `ProjectMapper.java:88` sets it in both builds).
+  it("reads the list's deletions with it, one request; without a deletions list the answer is broken", async () => {
+    const wire = {
+      items: [],
+      deletions: [
+        { projectId: "p-1", projectKey: "WEB", name: "Website", operationId: "op-1", state: "RUNNING" },
+        { projectId: "p-2", projectKey: "MOB", operationId: "op-2", state: "RUNNING", failureCode: "DEPENDENCY_UNAVAILABLE" },
+        { projectId: "p-3", projectKey: "OPS", operationId: "op-3", state: "MANUAL_REVIEW", failureCode: "INVALID_STATE" },
+        { projectId: "p-4", projectKey: "NEW", operationId: "op-4", state: "PAUSED" },
+        { projectId: "p-5", operationId: "op-5", state: "RUNNING" },
+      ],
+    };
+    const { result, fetchStub } = await call(wire, (api) => api.listProjectsWithDeletions());
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      items: [],
+      deletions: [
+        { projectId: "p-1", projectKey: "WEB", name: "Website", operationId: "op-1", state: "RUNNING", failureCode: null },
+        { projectId: "p-2", projectKey: "MOB", name: null, operationId: "op-2", state: "RUNNING", failureCode: "DEPENDENCY_UNAVAILABLE" },
+        { projectId: "p-3", projectKey: "OPS", name: null, operationId: "op-3", state: "MANUAL_REVIEW", failureCode: "INVALID_STATE" },
+      ],
+    });
+    for (const body of [{ items: [] }, { items: [], deletions: null }, { items: [], deletions: {} }]) {
+      await expect(call(body, (api) => api.listProjects())).rejects.toMatchObject({ name: "MalformedProjectListError" });
+    }
   });
 
   it("PATCHes the project path with only the fields it was given", async () => {

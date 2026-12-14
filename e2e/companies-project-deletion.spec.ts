@@ -278,17 +278,27 @@ test("today's build: no deletion anywhere, and no call is made", async ({ page }
 });
 
 test.describe("a fresh page", () => {
-  test("a reload forgets the tab's line, and the project stays gone", async ({ page }) => {
+  // TAS-592 (§4.59 R9): the list's `deletions` — the tab's own line is never drawn twice; after a reload the
+  // list's line takes its place, in `--fg-2` with nothing to press, and says a retry and a check by hand.
+  test("a reload forgets the tab's line; the list's «Deleting WEB…» stands in its place, and the project stays gone", async ({ page }) => {
     await inCompany(page, "Northwind", NW);
     await setHooks(page, { projectDeletion: { steps: 100, stepMs: 3_600_000 } });
     const step = await openStepFromCard(page, "Web App", "WEB");
     await step.getByLabel("Type WEB to confirm").fill("WEB");
     await answer(step).click();
-    await expect(deletionLine(page)).toBeVisible();
+    await expect(deletionLine(page)).toHaveText(DELETING_WEB);
+    await expect(page.locator(".projects-deletion-summary")).toHaveCount(0);
     await page.reload();
     await expect(page.locator(".project-card.skeleton-card")).toHaveCount(0);
     await expect(page.locator("button.project-card").first()).toBeVisible();
     await expect(projectCard(page, "Web App")).toHaveCount(0);
-    await expect(deletionLine(page)).toHaveCount(0);
+    await expect(deletionLine(page)).toHaveText("Deleting WEB…");
+    await expect(page.locator(".projects-deletions").getByRole("button")).toHaveCount(0);
+    await setHooks(page, { projectDeletion: { steps: 0, outcome: "STALL", retrying: true } });
+    await page.reload();
+    await expect(deletionLine(page)).toHaveText("Deleting WEB… still retrying");
+    await setHooks(page, { projectDeletion: { steps: 0, outcome: "MANUAL_REVIEW" } });
+    await page.reload();
+    await expect(deletionLine(page)).toHaveText("WEB · Deletion needs a check by Taska’s operators.");
   });
 });

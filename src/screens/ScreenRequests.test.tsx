@@ -126,6 +126,8 @@ function respond(path: string, search = new URLSearchParams()): unknown {
   }
   if (path === "/projects") {
     return {
+      // Required since develop `38459ba2` (TAS-592, §4.59 R9); none here.
+      deletions: [],
       items: projectIds.map((id, index) => ({
         id,
         projectKey: index === 0 ? "TAS" : `P${index}`,

@@ -160,6 +160,7 @@ import type {
   QuotaSnapshot,
 } from "../tenantMembers";
 import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
+import { parseProjectDeletions, type ProjectList } from "../projectList";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { PRODUCT_WEB_SESSION, WebSessionClient, type B2bTransport, type LockManagerLike, type WebSessionProfile } from "../webSession";
@@ -2450,8 +2451,13 @@ export class RestTaskaApi implements TaskaApi {
    * wrong, and it reaches the caller as one.
    */
   async listProjects(): Promise<Project[]> {
-    const response = await this.request<{ items: RestProject[] }>("/projects");
-    return response.items.map(toProject);
+    return (await this.listProjectsWithDeletions()).items;
+  }
+
+  /** TAS-592 (§4.59 R9): the same `GET /projects`, its `deletions` read too (`parseProjectDeletions`). */
+  async listProjectsWithDeletions(): Promise<ProjectList> {
+    const response = await this.request<{ items: RestProject[]; deletions?: unknown }>("/projects");
+    return { items: response.items.map(toProject), deletions: parseProjectDeletions(response.deletions) };
   }
 
   /**

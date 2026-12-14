@@ -47,6 +47,7 @@ import type {
   ProjectTaskQuota,
   QuotaSnapshot,
 } from "./tenantMembers";
+import type { ProjectList } from "./projectList";
 import type { CompanyActivityPage, ListTenantActivityParams } from "./tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "./tenantInvitations";
 import type {
@@ -2310,6 +2311,15 @@ export interface TaskaApi {
   getMeta(): Promise<EnumDictionaries>;
 
   listProjects(): Promise<Project[]>;
+  /**
+   * `GET /projects` whole (TAS-592, DESIGN.md §4.59 R9): the projects
+   * `listProjects` answers, and `deletions` — the company's unfinished
+   * permanent deletions, which the server shows to their initiator and to the
+   * company's admins (`RUNNING`, or `MANUAL_REVIEW`). One request; required by
+   * the contract in both builds, so an answer without a `deletions` list
+   * rejects (`MalformedProjectListError`). The classic mock answers none.
+   */
+  listProjectsWithDeletions(): Promise<ProjectList>;
   createProject(input: CreateProjectInput): Promise<Project>;
   /**
    * `GET /projects/{projectId}` — the project alone, membership-checked (a

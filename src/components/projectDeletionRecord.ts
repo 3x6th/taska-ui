@@ -1,6 +1,7 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { taskaApi } from "../api/client";
+import { dropDeletionSummary } from "../lib/projectDeletionSummaries";
 import { PROJECT_STATS_KEY } from "../lib/projectStatsKey";
 import { ProjectDeletionStore } from "../lib/projectDeletions";
 import { companyTenantKey } from "../screens/company/companyGeneral";
@@ -21,6 +22,9 @@ import { COMPANY_QUOTAS_KEY } from "../screens/company/companyMembersQuery";
  * - `SUCCEEDED`: the company's usage, its state, the list and the stats read
  *   again — the usage is never lowered on the client;
  * - `FAILED`: the list read again.
+ *
+ * At either end the deletion's summary from the list's last answer goes at
+ * once (TAS-592, §4.59 R9: `dropDeletionSummary`).
  */
 
 /** A query of the project being deleted: its id second in the key, or an issue read by a key of its prefix. */
@@ -53,12 +57,14 @@ function createRecord(companyId: string, initialClient: QueryClient) {
       void client.invalidateQueries({ queryKey: PROJECT_STATS_KEY });
       forgetting.push(forgetProject(client, deletion.projectId, deletion.projectKey));
     },
-    succeeded: () => {
+    succeeded: (deletion) => {
+      dropDeletionSummary(client, deletion.projectId);
       for (const queryKey of [COMPANY_QUOTAS_KEY, companyTenantKey(companyId), ["projects"], PROJECT_STATS_KEY]) {
         void client.invalidateQueries({ queryKey });
       }
     },
-    failed: () => {
+    failed: (deletion) => {
+      dropDeletionSummary(client, deletion.projectId);
       void client.invalidateQueries({ queryKey: ["projects"] });
     },
   });

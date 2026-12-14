@@ -80,7 +80,7 @@ function blueprintGateway(override?: (sent: Sent) => Response | Promise<Response
     }
     if (path.startsWith("/auth/tenant-sessions/")) return new Response(null, { status: 204 });
     if (path === "/auth/web-sessions/current") return new Response(null, { status: 204 });
-    if (path === "/projects") return json(200, { items: [] });
+    if (path === "/projects") return json(200, { items: [], deletions: [] });
     if (path === "/users/me") return json(200, { userId: ANNA, email: "anna@example.com", displayName: "Anna", status: "ACTIVE" });
     return json(404, { code: "NOT_FOUND", message: `No static resource api/v1${path}` });
   });

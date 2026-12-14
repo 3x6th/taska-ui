@@ -15370,3 +15370,9 @@ a.settings-account-trigger {
   color: var(--fg);
   font-size: 12.5px;
 }
+
+/* TAS-592 (§4.59 R9): a deletion the list names and this tab does not follow
+   — the line's recipe, all of it `--fg-2`, nothing to press. */
+.projects-deletion-summary {
+  color: var(--fg-2);
+}

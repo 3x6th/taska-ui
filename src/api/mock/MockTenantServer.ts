@@ -4250,7 +4250,41 @@ export class MockTenantServer {
     const counted = this.meetQuota(grant.tenantId, operation, args, store);
     const answer = await run(store);
     counted?.();
+    if (operation === "listProjectsWithDeletions") return this.withProjectDeletions(grant.tenantId, grant.userId, answer) as T;
     return answer;
+  }
+
+  /**
+   * `GET /projects`' `deletions` (TAS-592, DESIGN.md §4.59 R9; develop
+   * `38459ba2`, the contract's `listMyProjects`): the company's deletions not
+   * yet done — `RUNNING`, its `failureCode` while it retries, or
+   * `MANUAL_REVIEW` — shown to the one who asked for it and to the company's
+   * admins and owner, to nobody else. The key is the project's (the one the
+   * deletion confirmed); the name is left out, as the contract allows.
+   */
+  private withProjectDeletions(tenantId: string, userId: string, answer: unknown): unknown {
+    const deletions = this.read((state) => {
+      const tenant = state.tenants.find((item) => item.id === tenantId);
+      const role = state.memberships.find((item) => item.tenantId === tenantId && item.userId === userId)?.role;
+      const admin = tenant?.ownerId === userId || role === "TENANT_ADMIN";
+      return state.projectDeletions.flatMap((deletion) => {
+        if (deletion.tenantId !== tenantId || deletion.phase !== "DELETING") return [];
+        if (deletion.actorId !== userId && !admin) return [];
+        const operation = state.operations.find((item) => item.id === deletion.operationId);
+        if (operation === undefined || (operation.state !== "RUNNING" && operation.state !== "MANUAL_REVIEW")) return [];
+        return [
+          {
+            projectId: deletion.projectId,
+            projectKey: deletion.keyText,
+            name: null,
+            operationId: deletion.operationId,
+            state: operation.state,
+            failureCode: operation.failureCode ?? null,
+          },
+        ];
+      });
+    });
+    return { ...(answer as object), deletions };
   }
 
   /**

@@ -113,6 +113,7 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "../billing";
+import type { ProjectList } from "../projectList";
 import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import {
@@ -10899,6 +10900,11 @@ export class MockTaskaApi implements TaskaApi {
 
   async listProjects(): Promise<Project[]> {
     return wait(this.store.listProjects());
+  }
+
+  /** TAS-592 (§4.59 R9): the classic mock has no permanent deletion, so none; the companies mock adds its own. */
+  async listProjectsWithDeletions(): Promise<ProjectList> {
+    return { items: await this.listProjects(), deletions: [] };
   }
 
   async createProject(input: CreateProjectInput): Promise<Project> {
