@@ -37,7 +37,13 @@ import {
   type DeletionChannelName,
   type DeletionPrerequisites,
 } from "./accountDeletion";
-import { AdminMfaUnconfirmedError, adminMfaOutcomeUnknown, toAdminMfaChallenge, type AdminMfaChallenge } from "./adminMfa";
+import {
+  AdminMfaUnconfirmedError,
+  adminMfaChallengeReason,
+  adminMfaOutcomeUnknown,
+  toAdminMfaChallenge,
+  type AdminMfaChallenge,
+} from "./adminMfa";
 import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons } from "./errors";
 import { SessionExpiredSignal, WorkspaceClosedSignal } from "./session";
 import type {
@@ -981,10 +987,14 @@ export class WebSessionClient {
           this.lostVerify = { challengeId, code, key };
           throw error;
         }
-        // The server answers a key it has seen 401 without looking at the code
-        // — the lost press may have signed in, or spent an attempt: unknown,
-        // and said so (DESIGN.md §4.58), for as long as the same code is sent.
-        if (again && apiErrorFacts(error).status === 401) throw new AdminMfaUnconfirmedError(apiErrorFacts(error).requestId);
+        // A 401 with no reason to a key the server has seen — an older server
+        // — leaves it unknown whether the lost press signed in or spent an
+        // attempt, and says so (DESIGN.md §4.58) for as long as the same code
+        // is sent. Since develop `38459ba2` the lost success is 409
+        // `MFA_ALREADY_VERIFIED` and a lost refusal names its reason (TAS-592).
+        if (again && apiErrorFacts(error).status === 401 && adminMfaChallengeReason(error) === null) {
+          throw new AdminMfaUnconfirmedError(apiErrorFacts(error).requestId);
+        }
         this.lostVerify = null;
         throw error;
       }

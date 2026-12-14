@@ -32,6 +32,21 @@ describe("Taska Admin's sign-in refusals", () => {
     expect(text("soon")).toBe("Too many sign-in attempts. Try again in a minute.");
   });
 
+  it("words the code's 429 with the wait it names, and the lock of 403 ACCOUNT_LOCKED (TAS-592, §4.59 R6)", () => {
+    const later = (details: Record<string, string> | null) => new ApiError("MFA_RETRY_LATER", "MFA_RETRY_LATER", 429, "req", undefined, details);
+    expect(signInRefusal(later({ code: "MFA_RETRY_LATER", retryAfterSeconds: "30" }))).toEqual({
+      kind: "code",
+      text: "Taska can’t send another sign-in code yet. Try again in 30 seconds.",
+    });
+    expect(signInRefusal(later(null))).toEqual({
+      kind: "code",
+      text: "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again.",
+    });
+    const until = "2099-01-01T10:00:00Z";
+    const locked = new ApiError("Locked", "ACCOUNT_LOCKED", 403, "req", undefined, { code: "ACCOUNT_LOCKED", lockedUntil: until });
+    expect(signInRefusal(locked)).toEqual({ kind: "locked", until: new Date(until) });
+  });
+
   it("tells no answer at all apart from a refusal", () => {
     expect(signInRefusal(new TypeError("Failed to fetch"))).toEqual({ kind: "unreachable" });
     expect(signInRefusal(new ApiError("Invalid credentials", "UNAUTHENTICATED", 401))).toEqual({ kind: "refused", message: "Invalid credentials" });

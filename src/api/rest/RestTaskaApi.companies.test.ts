@@ -1152,6 +1152,7 @@ const CHALLENGE = {
   delivery: "EMAIL",
   maskedDestination: "m•••@example.com",
   retryAfterSeconds: 60,
+  resendsRemaining: 3,
 };
 const VERIFY = `/api/v1/auth/mfa/challenges/${CHALLENGE.challengeId}/verify`;
 const RESEND = `/api/v1/auth/mfa/challenges/${CHALLENGE.challengeId}/resend`;

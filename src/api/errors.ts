@@ -481,6 +481,8 @@ export function isTransitionConflict(error: unknown): boolean {
 export function isAccountLocked(error: unknown): boolean {
   const { code, status, details } = apiErrorFacts(error);
   if (code === "PERMISSION_DENIED" && (status === 403 || status === null)) return true;
+  // TAS-592: `ACCOUNT_LOCKED`, as the Problem's code or `details.code`, since develop `38459ba2`.
+  if (status === 403 && refusalCode(error) === "ACCOUNT_LOCKED") return true;
   // TAS-510 (api-contract-guard, note 1): `POST /auth/web-sessions` answers a
   // locked account with a Problem — 403 `SCOPE_DENIED` and `details.lockedUntil`
   // (develop `13e240d2`, `RestErrorMapper`), a code that names no lock (ask

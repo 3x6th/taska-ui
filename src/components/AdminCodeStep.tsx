@@ -7,22 +7,21 @@ import {
   ADMIN_CODE_EMPTY_TEXT,
   ADMIN_CODE_FORMAT_TEXT,
   ADMIN_CODE_MAILBOX_HINT,
+  ADMIN_CODE_NO_MORE_CODES_TEXT,
   ADMIN_CODE_RESEND_DEAD_TEXT,
   ADMIN_CODE_START_OVER_LABEL,
   ADMIN_CODE_TITLE,
-  ADMIN_CODE_UNCONFIRMED_TEXT,
   ADMIN_CODE_UNVERIFIED_TEXT,
   ADMIN_CODE_UNVERIFIED_TITLE,
-  ADMIN_CODE_VERIFY_FAILED_TEXT,
   ADMIN_CODE_VERIFY_LABEL,
-  ADMIN_CODE_VERIFY_LOST_TEXT,
   ADMIN_CODE_VERIFYING_LABEL,
-  ADMIN_CODE_WRONG_TEXT,
+  adminCodeResendsLeft,
   adminCodeResentStatus,
   adminCodeSentText,
   adminResendRefusal,
   adminResendWaitSeconds,
   adminVerifyRefusal,
+  adminVerifyRefusalText,
   type AdminResendRefusal,
   type AdminVerifyRefusal,
 } from "../lib/adminCodeText";
@@ -92,6 +91,8 @@ export function AdminCodeStep({
   const [now, setNow] = useState(arrivedAt);
   /** The wait was an early 429's (§4.56 S1): the hint says «Too many attempts.» before it. */
   const [tooMany, setTooMany] = useState(false);
+  /** A resend's 429 `RESEND_LIMIT` (TAS-592, §4.59 R6): no more codes, whatever the last answer counted. */
+  const [limitReached, setLimitReached] = useState(false);
   const [announcement, setAnnouncement] = useState<{ key: number; text: string } | null>(null);
   const [focus, setFocus] = useState<{ target: "code" | "code-select" } | null>({ target: "code" });
   const attempts = useRef(0);
@@ -117,6 +118,8 @@ export function AdminCodeStep({
     if (focus.target === "code-select") codeRef.current?.select();
   }, [focus]);
 
+  /** `resendsRemaining` of the latest answer (§4.59 R6): at 0, Send a new code is gone and a sentence stands in its place. */
+  const resendsLeft = limitReached ? 0 : current.challenge.resendsRemaining;
   const counting = now < resendAt;
   // Once a second while the wait runs, on the second's edge (§4.31's countdown, ForgotPasswordScreen's timer).
   useEffect(() => {
@@ -171,8 +174,8 @@ export function AdminCodeStep({
       }
       attempts.current += 1;
       setNote({ attempt: attempts.current, error, verify: kind, resend: null });
-      // The code stays, selected, to retype at once.
-      if (kind === "wrong") setFocus({ target: "code-select" });
+      // A wrong code stays, selected, to retype at once (§4.59 R6).
+      if (kind === "mismatch") setFocus({ target: "code-select" });
       return;
     }
     try {
@@ -198,11 +201,20 @@ export function AdminCodeStep({
       setTooMany(false);
       startCountdown(next.retryAfterSeconds);
       announce(adminCodeResentStatus(next.maskedDestination));
+      // The last code this sign-in may send: the button under focus goes, so Code — where the new code is typed — takes it.
+      if (next.resendsRemaining === 0) setFocus({ target: "code" });
     } catch (error) {
       if (!mounted.current) return;
       const kind = adminResendRefusal(error);
       if (kind === "unverified") {
         setUnverified({ requestId: apiErrorFacts(error).requestId });
+        return;
+      }
+      if (kind === "limit") {
+        // The server's count, not ours: the button goes, the sentence stands in its place and is said once.
+        setLimitReached(true);
+        announce(ADMIN_CODE_NO_MORE_CODES_TEXT);
+        setFocus({ target: "code" });
         return;
       }
       if (kind === "tooMany") {
@@ -228,12 +240,16 @@ export function AdminCodeStep({
 
   if (unverified !== null) return <AdminCodeUnverified onBack={onStartOver} requestId={unverified.requestId} />;
 
-  const marked = missing !== null || note?.verify === "wrong";
+  // §4.59 R6: of the server's refusals only a wrong code (`CODE_MISMATCH`) marks Code.
+  const mismatch = note?.verify === "mismatch";
+  const marked = missing !== null || mismatch;
   const hint =
     missing === "empty" ? (
       ADMIN_CODE_EMPTY_TEXT
     ) : missing === "format" ? (
       ADMIN_CODE_FORMAT_TEXT
+    ) : resendsLeft === 0 ? (
+      ADMIN_CODE_NO_MORE_CODES_TEXT
     ) : counting ? (
       <>
         {tooMany ? RESEND_TOO_MANY_LEAD : RESEND_WAIT_LEAD} <span className="auth-countdown">{formatCountdown(resendAt - now)}</span>.
@@ -258,7 +274,7 @@ export function AdminCodeStep({
       <div className="field">
         <label htmlFor={codeId}>Code</label>
         <input
-          aria-describedby={[sentId, hintId, note?.verify === "wrong" ? lineId : null].filter(Boolean).join(" ")}
+          aria-describedby={[sentId, hintId, mismatch ? lineId : null].filter(Boolean).join(" ")}
           aria-invalid={marked || undefined}
           autoComplete="one-time-code"
           className="settings-account-code"
@@ -283,16 +299,20 @@ export function AdminCodeStep({
         </p>
         {/* §4.1's two kinds of `aria-disabled`: in flight while anything is
             out (no fade), unavailable while the wait runs. Either way it keeps
-            its Tab stop, and the handler refuses (§4.56 S1). */}
-        <button
-          aria-describedby={hintId}
-          aria-disabled={counting || busy || undefined}
-          className={`admin-note-link settings-account-forgot settings-account-resend${counting && !busy ? " is-waiting" : ""}`}
-          onClick={() => void sendNewCode()}
-          type="button"
-        >
-          {RESEND_LABEL}
-        </button>
+            its Tab stop, and the handler refuses (§4.56 S1). With none left
+            (§4.59 R6) there is no button — the hint above says so. */}
+        {resendsLeft > 0 ? (
+          <button
+            aria-describedby={hintId}
+            aria-disabled={counting || busy || undefined}
+            className={`admin-note-link settings-account-forgot settings-account-resend${counting && !busy ? " is-waiting" : ""}`}
+            onClick={() => void sendNewCode()}
+            type="button"
+          >
+            {RESEND_LABEL}
+            {counting ? null : ` ${adminCodeResendsLeft(resendsLeft)}`}
+          </button>
+        ) : null}
       </div>
       {/* `aria-disabled`, not `disabled` (§4.21): a submit that disabled itself would drop focus to <body>. */}
       <button aria-disabled={busy || undefined} className="primary-button auth-submit" type="submit">
@@ -326,19 +346,13 @@ function AdminCodeNote({
   // Words only from something that answered: a request that never reached the server has the browser's.
   const words = status !== null ? message : null;
   const sentence =
-    note.verify === "wrong"
-      ? ADMIN_CODE_WRONG_TEXT
-      : note.verify === "unconfirmed"
-        ? ADMIN_CODE_UNCONFIRMED_TEXT
-        : note.verify === "lost"
-          ? ADMIN_CODE_VERIFY_LOST_TEXT
-          : note.verify !== null
-            ? ADMIN_CODE_VERIFY_FAILED_TEXT
-            : note.resend === "dead"
-              ? ADMIN_CODE_RESEND_DEAD_TEXT
-              : note.resend === "lost"
-                ? CODE_RESEND_LOST_TEXT
-                : RESEND_FAILED_TEXT;
+    note.verify !== null && note.verify !== "unverified" && note.verify !== "format"
+      ? adminVerifyRefusalText(note.verify, note.error)
+      : note.resend === "dead"
+        ? ADMIN_CODE_RESEND_DEAD_TEXT
+        : note.resend === "lost"
+          ? CODE_RESEND_LOST_TEXT
+          : RESEND_FAILED_TEXT;
   const withWords = (note.verify === "failed" || note.resend === "failed") && words !== null;
   return (
     <ErrorNote id={id} live="alert" requestId={requestId} serverWords={withWords ? words : null}>

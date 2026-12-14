@@ -48,6 +48,7 @@ const { fakeApi, state } = vi.hoisted(() => {
               expiresAt: "2026-12-10T10:10:00Z",
               maskedDestination: "m•••@example.com",
               retryAfterSeconds: 60,
+              resendsRemaining: 3,
             },
           }
         : { status: "SIGNED_IN" as const, userId: "anna" };
@@ -178,16 +179,16 @@ describe("signing in to the companies build", () => {
     await waitFor(() => expect(screen.getByLabelText("Password", { selector: "input" })).toHaveFocus());
   });
 
-  it("a wrong code is the one 401's sentence, with the code kept and focus back in Code", async () => {
+  it("a wrong code counts the attempts left, with the code kept and focus back in Code (TAS-592, §4.59 R6)", async () => {
     state.admin = true;
-    state.verifyError = refusal(401, "INVALID_MFA_CHALLENGE");
+    state.verifyError = refusal(401, "INVALID_MFA_CHALLENGE", { code: "INVALID_MFA_CHALLENGE", reason: "CODE_MISMATCH", attemptsRemaining: "4" });
     const { wrapper, go } = companiesHarness({ path: "/login" });
     render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
     await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
     await submit();
     fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "12345678" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^That code didn’t work\./);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code isn’t right. 4 attempts left.");
     expect(screen.getByLabelText("Code")).toHaveValue("12345678");
     expect(screen.getByLabelText("Code")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText("Code")).toHaveFocus();
@@ -196,6 +197,9 @@ describe("signing in to the companies build", () => {
 
   it.each([
     [refusal(429, "MFA_RETRY_LATER"), "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again."],
+    // TAS-592 (§4.59 R6): the wait the 429 names, §4.31's {wait}.
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "45" }), "Taska can’t send another sign-in code yet. Try again in 45 seconds."],
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "540" }), "Taska can’t send another sign-in code yet. Try again in 9 minutes."],
     [refusal(401, "INVALID_MFA_CHALLENGE"), "Sign-in didn’t finish. Sign in again."],
     [refusal(403, "MFA_REQUIRED"), "Sign-in didn’t finish. Sign in again."],
   ])("words a web sign-in's own refusal of the password (%s)", async (error, sentence) => {
@@ -206,6 +210,15 @@ describe("signing in to the companies build", () => {
     await submit();
     expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
     expect(screen.getByText(/rid-/)).toBeInTheDocument();
+  });
+
+  it("draws the lock for 403 ACCOUNT_LOCKED and its lockedUntil (TAS-592, §4.59 R6)", async () => {
+    state.signInError = refusal(403, "ACCOUNT_LOCKED", { code: "ACCOUNT_LOCKED", lockedUntil: new Date(Date.now() + 10 * 60_000).toISOString() });
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Account is locked until .+Try again later\.$/);
   });
 
   it("draws the lock at any 403 with details.lockedUntil — the Problem's SCOPE_DENIED", async () => {

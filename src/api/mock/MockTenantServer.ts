@@ -1811,7 +1811,11 @@ interface AccountsState {
    * codes went to, the current code's digest and every earlier one's, ten
    * minutes from issue on the lifecycle clock (never extended), the failed
    * attempts (five), the resends (three, 60 s apart) and when the last code
-   * went out, and when it was verified. Absent in a record written before.
+   * went out, and when it was verified. TAS-592 (develop `38459ba2`): the
+   * verify keys a wrong code was refused under (`rejectedKeys`, a replay of
+   * one is the same refusal and spends nothing) and the key that verified it
+   * (`verifiedKey`, whose replay is 409 `MFA_ALREADY_VERIFIED`). Absent in a
+   * record written before.
    */
   adminChallenges: Record<
     string,
@@ -1826,14 +1830,16 @@ interface AccountsState {
       attempts: number;
       resends: number;
       verifiedAt?: number;
+      rejectedKeys?: string[];
+      verifiedKey?: string;
     }
   >;
   /**
-   * TAS-510: the keys the three routes saw, `{start|verify|resend}:{key}` →
-   * the challenge: a start's key is the challenge's attempt id; a verify's,
-   * once answered with a status, replays 401 without the code being looked
-   * at; a resend's, once accepted, the challenge as it is. Absent in a
-   * record written before.
+   * TAS-510: the keys two routes saw, `{start|resend}:{key}` → the
+   * challenge: a start's key is the challenge's attempt id; a resend's, once
+   * accepted, the challenge as it is. A verify's are the challenge's own
+   * since TAS-592 (`rejectedKeys`, `verifiedKey`). Absent in a record written
+   * before.
    */
   adminMfaKeys: Record<string, { challengeId: string; at: number }>;
 }
@@ -2024,6 +2030,27 @@ const accountRefusal = (status: number, code: string, retryAfterSeconds: number 
     // A 429 names its wait twice, as the gateway does: `Retry-After` and `details.retryAfterSeconds`.
     retryAfterSeconds === null ? null : { retryAfterSeconds: String(retryAfterSeconds) },
   );
+
+/**
+ * TAS-592 (develop `38459ba2`, `AdminMfaStore.invalid`): 401
+ * `INVALID_MFA_CHALLENGE` naming why in `details.reason` — and, for a wrong
+ * code, the attempts left as a string.
+ */
+const challengeRefusal = (reason: "CODE_MISMATCH" | "ATTEMPTS_EXHAUSTED" | "EXPIRED" | "CONSUMED" | "STALE", attemptsRemaining?: number) =>
+  new MockProblemError(401, "INVALID_MFA_CHALLENGE", "INVALID_MFA_CHALLENGE", [], null, [], {
+    code: "INVALID_MFA_CHALLENGE",
+    reason,
+    ...(attemptsRemaining === undefined ? {} : { attemptsRemaining: String(attemptsRemaining) }),
+  });
+
+/** A 429 `MFA_RETRY_LATER` naming its wait (`Retry-After` and `details.retryAfterSeconds`, a string), or `RESEND_LIMIT` with none. */
+const mfaRetryLater = (seconds: number | "RESEND_LIMIT") =>
+  seconds === "RESEND_LIMIT"
+    ? new MockProblemError(429, "MFA_RETRY_LATER", "MFA_RETRY_LATER", [], null, [], { code: "MFA_RETRY_LATER", reason: "RESEND_LIMIT" })
+    : new MockProblemError(429, "MFA_RETRY_LATER", "MFA_RETRY_LATER", [], seconds, [], {
+        code: "MFA_RETRY_LATER",
+        retryAfterSeconds: String(seconds),
+      });
 
 /**
  * The gateway's words for a violation's code at develop `55021b13`
@@ -4245,8 +4272,8 @@ export class MockTenantServer {
    * only one, and an address changed through TAS-527 signs in instead of the
    * old one. A GLOBAL_ADMIN gets an `MfaChallenge` and no session, its code
    * in the stand-in inbox (TAS-510, `adminChallenge`). A locked account is
-   * the gateway's Problem since develop `13e240d2`: 403 `SCOPE_DENIED` with
-   * `details.lockedUntil`.
+   * the gateway's Problem: 403 `ACCOUNT_LOCKED` with `details.lockedUntil`
+   * since develop `38459ba2` (TAS-592; `SCOPE_DENIED` at `13e240d2`).
    */
   private async startWebSession(input: LoginInput, key: string): Promise<unknown> {
     await this.delay("startWebSession");
@@ -4258,8 +4285,12 @@ export class MockTenantServer {
       } catch (error) {
         const { code, details } = apiErrorFacts(error);
         if (code === "UNAUTHENTICATED") throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid credentials");
+        // TAS-592 (develop `38459ba2`): 403 `ACCOUNT_LOCKED`, the code in `details` too, with `lockedUntil`.
         if (code === "PERMISSION_DENIED" && details !== null && Object.hasOwn(details, "lockedUntil")) {
-          throw new MockProblemError(403, "SCOPE_DENIED", "SCOPE_DENIED", [], null, [], { lockedUntil: details.lockedUntil });
+          throw new MockProblemError(403, "ACCOUNT_LOCKED", "ACCOUNT_LOCKED", [], null, [], {
+            code: "ACCOUNT_LOCKED",
+            lockedUntil: details.lockedUntil,
+          });
         }
         throw error;
       }
@@ -4300,14 +4331,14 @@ export class MockTenantServer {
    * `13e240d2`, `AdminMfaStore`; api-contract-guard §1a, §6). The address
    * first: unconfirmed (the hook) is 403 `MFA_DESTINATION_UNVERIFIED`. Then
    * the key, which is the challenge's attempt id: seen before, its challenge
-   * while that is live — no mail — and 401 `INVALID_MFA_CHALLENGE` once it has
-   * ended (verified, expired, out of attempts, or the account no longer an
-   * administrator), so starting again takes a new key. A new key: the
-   * account's live challenge if it has one (same id, code and attempts; no
-   * mail); 429 `MFA_RETRY_LATER` while its latest is out of attempts and not
-   * expired, or while its last code went out less than 60 s ago — a verified
-   * challenge's included; else a new challenge, its code mailed to the
-   * stand-in inbox. No refusal names a wait.
+   * while that is live — no mail; 429 `MFA_RETRY_LATER` until it expires
+   * while it is out of attempts; else 401 `INVALID_MFA_CHALLENGE` with why
+   * (`EXPIRED`, `CONSUMED`), so starting again takes a new key. A new key:
+   * the account's live challenge if it has one (same id, code and attempts;
+   * no mail); 429 `MFA_RETRY_LATER` while its last code went out less than
+   * 60 s ago — a verified challenge's included — or, out of attempts, until
+   * it expires; else a new challenge, its code mailed to the stand-in inbox.
+   * Every 429 names its wait (TAS-592, develop `38459ba2`).
    */
   private adminChallenge(accounts: AccountsState, userId: string, email: string, key: string): unknown {
     if (this.hooks().mfaDestinationUnverified === true) throw accountRefusal(403, "MFA_DESTINATION_UNVERIFIED");
@@ -4315,9 +4346,9 @@ export class MockTenantServer {
     const seen = accounts.adminMfaKeys[`start:${key}`];
     if (seen !== undefined) {
       const challenge = accounts.adminChallenges[seen.challengeId];
-      if (challenge === undefined || challenge.userId !== userId || !this.adminChallengeLive(challenge)) {
-        throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
-      }
+      if (challenge === undefined || challenge.userId !== userId) throw challengeRefusal("STALE");
+      if (this.adminChallengeExhausted(challenge)) throw mfaRetryLater(this.secondsUntil(challenge.expiresAt));
+      this.adminChallengeCheck(challenge, null);
       return this.adminChallengeView(seen.challengeId, challenge);
     }
     const latest = Object.entries(accounts.adminChallenges)
@@ -4329,8 +4360,9 @@ export class MockTenantServer {
         accounts.adminMfaKeys[`start:${key}`] = { challengeId, at: this.now() };
         return this.adminChallengeView(challengeId, challenge);
       }
-      const exhausted = challenge.verifiedAt === undefined && challenge.attempts >= CHALLENGE_ATTEMPTS && at < challenge.expiresAt;
-      if (exhausted || at < challenge.sentAt + RESEND_WAIT_MS) throw accountRefusal(429, "MFA_RETRY_LATER");
+      let next = challenge.sentAt + RESEND_WAIT_MS;
+      if (this.adminChallengeExhausted(challenge) && challenge.expiresAt > next) next = challenge.expiresAt;
+      if (at < next) throw mfaRetryLater(this.secondsUntil(next));
     }
     const challengeId = uuid();
     const code = confirmationCode();
@@ -4355,30 +4387,61 @@ export class MockTenantServer {
     return challenge.verifiedAt === undefined && challenge.attempts < CHALLENGE_ATTEMPTS && this.lifecycleNow() < challenge.expiresAt;
   }
 
-  /** `MfaChallenge`: the deadline as issued, the server's mask, and the wait before a resend from now, rounded up. */
+  /** Out of attempts and not yet expired (`AdminMfaStore.exhausted`). */
+  private adminChallengeExhausted(challenge: AccountsState["adminChallenges"][string]): boolean {
+    return challenge.verifiedAt === undefined && challenge.attempts >= CHALLENGE_ATTEMPTS && this.lifecycleNow() < challenge.expiresAt;
+  }
+
+  /**
+   * `AdminMfaStore.rejection` at develop `38459ba2` (TAS-592), for a challenge
+   * of an account still a GLOBAL_ADMIN: expired, `EXPIRED`; verified — 409
+   * `MFA_ALREADY_VERIFIED` to the verify key that verified it, else
+   * `CONSUMED`; out of attempts, `ATTEMPTS_EXHAUSTED`.
+   */
+  private adminChallengeCheck(challenge: AccountsState["adminChallenges"][string], verifyKey: string | null): void {
+    if (this.lifecycleNow() >= challenge.expiresAt) throw challengeRefusal("EXPIRED");
+    if (challenge.verifiedAt !== undefined) {
+      if (verifyKey !== null && verifyKey === challenge.verifiedKey) throw accountRefusal(409, "MFA_ALREADY_VERIFIED");
+      throw challengeRefusal("CONSUMED");
+    }
+    if (challenge.attempts >= CHALLENGE_ATTEMPTS) throw challengeRefusal("ATTEMPTS_EXHAUSTED");
+  }
+
+  /** Whole seconds from the lifecycle clock to `at`, rounded up, never below one (a 429's `Retry-After`). */
+  private secondsUntil(at: number): number {
+    return Math.max(1, Math.ceil((at - this.lifecycleNow()) / 1000));
+  }
+
+  /**
+   * `MfaChallenge`: the deadline as issued, the server's mask, the resends
+   * left (TAS-592) and the wait before a resend from now, rounded up — 0 once
+   * none are left, as `AdminMfaStore.response` answers it.
+   */
   private adminChallengeView(challengeId: string, challenge: AccountsState["adminChallenges"][string]) {
+    const resendsRemaining = Math.max(0, EMAIL_RESENDS - challenge.resends);
     return {
       challengeId,
       purpose: "ADMIN_LOGIN",
       expiresAt: new Date(challenge.expiresAt).toISOString(),
       delivery: "EMAIL",
       maskedDestination: maskEmail(challenge.email),
-      retryAfterSeconds: Math.max(0, Math.ceil((challenge.sentAt + RESEND_WAIT_MS - this.lifecycleNow()) / 1000)),
+      retryAfterSeconds:
+        resendsRemaining === 0 ? 0 : Math.max(0, Math.ceil((challenge.sentAt + RESEND_WAIT_MS - this.lifecycleNow()) / 1000)),
+      resendsRemaining,
     };
   }
 
   /**
    * The challenge a verify or a resend names, for the account it was issued
    * to while that account is still a GLOBAL_ADMIN; else 401
-   * `INVALID_MFA_CHALLENGE`, as an unknown id is. Its address confirmed —
-   * else 403 `MFA_DESTINATION_UNVERIFIED`, before whether it is still live.
+   * `INVALID_MFA_CHALLENGE` `STALE`, as an unknown id is. Its address
+   * confirmed — else 403 `MFA_DESTINATION_UNVERIFIED`, before whether it is
+   * still live.
    */
   private adminChallengeOf(accounts: AccountsState, challengeId: string) {
     const challenge = accounts.adminChallenges[challengeId];
     const profile = challenge === undefined ? null : this.accountStore.accountProfile(challenge.userId);
-    if (challenge === undefined || profile?.globalRole !== "GLOBAL_ADMIN") {
-      throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
-    }
+    if (challenge === undefined || profile?.globalRole !== "GLOBAL_ADMIN") throw challengeRefusal("STALE");
     if (this.hooks().mfaDestinationUnverified === true) throw accountRefusal(403, "MFA_DESTINATION_UNVERIFIED");
     return challenge;
   }
@@ -4390,11 +4453,13 @@ export class MockTenantServer {
    * digits (400 `INVALID_MFA_CODE`) — before the challenge is looked up. Then
    * the challenge's account and address (`adminChallengeOf`: 401, or 403
    * `MFA_DESTINATION_UNVERIFIED`), as develop `13e240d2` locks the user
-   * before anything else (`AdminMfaStore.withChallenge`). A key already
-   * answered with a status is 401 again and the code is not looked at, after
-   * a success too (no receipt, ask B4). Not live, 401; a wrong code spends an
-   * attempt, 401.
-   * The right one verifies the challenge and opens a WEB_GLOBAL session with
+   * before anything else (`AdminMfaStore.withChallenge`). Then, at develop
+   * `38459ba2` (TAS-592), why it can no longer verify (`adminChallengeCheck`:
+   * 401 with a reason, or 409 `MFA_ALREADY_VERIFIED` to the key that verified
+   * it). A key a wrong code was refused under answers the same refusal and
+   * spends nothing; a wrong code spends an attempt — 401 `CODE_MISMATCH` with
+   * the attempts left, `ATTEMPTS_EXHAUSTED` at the fifth. The right one
+   * verifies the challenge and opens a WEB_GLOBAL session with
    * `mfaVerified`. `loseAnswer` drops the answer after all of it happened.
    */
   private async verifyAdminMfa(challengeId: string, code: string, key: string): Promise<unknown> {
@@ -4411,15 +4476,16 @@ export class MockTenantServer {
         // The account and its address first — the server locks the user
         // (`AdminMfaStore.lockUser`) before it reads the challenge's keys.
         const challenge = this.adminChallengeOf(accounts, challengeId);
-        const spent = `verify:${key}`;
-        if (accounts.adminMfaKeys[spent] !== undefined) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
-        accounts.adminMfaKeys[spent] = { challengeId, at: this.now() };
-        if (!this.adminChallengeLive(challenge)) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+        this.adminChallengeCheck(challenge, key);
+        const wrong = (remaining: number) => (remaining === 0 ? challengeRefusal("ATTEMPTS_EXHAUSTED") : challengeRefusal("CODE_MISMATCH", remaining));
+        if ((challenge.rejectedKeys ?? []).includes(key)) throw wrong(CHALLENGE_ATTEMPTS - challenge.attempts);
         if (challenge.code !== digest(code)) {
           challenge.attempts += 1;
-          throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+          challenge.rejectedKeys = [...(challenge.rejectedKeys ?? []), key];
+          throw wrong(CHALLENGE_ATTEMPTS - challenge.attempts);
         }
         challenge.verifiedAt = this.lifecycleNow();
+        challenge.verifiedKey = key;
         const session: StoredSession = {
           id: uuid(),
           kind: "WEB_GLOBAL",
@@ -4441,11 +4507,12 @@ export class MockTenantServer {
    * TAS-510: `POST /auth/mfa/challenges/{challengeId}/resend` — public, no
    * body. The key canonical; one that was accepted before answers the
    * challenge as it now is, with no mail, while it is live. Then the
-   * challenge (`adminChallengeOf`); not live, 401; three resends already, or
-   * less than 60 s since the last code — 429 `MFA_RETRY_LATER`, alike and
-   * with no wait. Else a new code, never an earlier one, mailed; the old one
-   * is wrong from now on; the deadline and the attempts stay. A refused
-   * resend keeps no key.
+   * challenge (`adminChallengeOf`); not live, 401 with why; three resends
+   * already — 429 `MFA_RETRY_LATER` `RESEND_LIMIT`, no wait; less than 60 s
+   * since the last code — the same 429 naming the seconds left (TAS-592,
+   * develop `38459ba2`). Else a new code, never an earlier one, mailed; the
+   * old one is wrong from now on; the deadline and the attempts stay. A
+   * refused resend keeps no key.
    */
   private async resendAdminMfa(challengeId: string, key: string): Promise<unknown> {
     const operation = "resendAdminMfa";
@@ -4455,12 +4522,11 @@ export class MockTenantServer {
     if (refusal) throw refusal;
     const answer = this.accountsWrite((accounts) => {
       const challenge = this.adminChallengeOf(accounts, challengeId);
-      if (!this.adminChallengeLive(challenge)) throw accountRefusal(401, "INVALID_MFA_CHALLENGE");
+      this.adminChallengeCheck(challenge, null);
       const seen = accounts.adminMfaKeys[`resend:${key}`];
       if (seen !== undefined && seen.challengeId === challengeId) return this.adminChallengeView(challengeId, challenge);
-      if (challenge.resends >= EMAIL_RESENDS || this.lifecycleNow() < challenge.sentAt + RESEND_WAIT_MS) {
-        throw accountRefusal(429, "MFA_RETRY_LATER");
-      }
+      if (challenge.resends >= EMAIL_RESENDS) throw mfaRetryLater("RESEND_LIMIT");
+      if (this.lifecycleNow() < challenge.sentAt + RESEND_WAIT_MS) throw mfaRetryLater(this.secondsUntil(challenge.sentAt + RESEND_WAIT_MS));
       let code = confirmationCode();
       while (challenge.codes.includes(digest(code))) code = confirmationCode();
       challenge.code = digest(code);

@@ -63,6 +63,7 @@ const ADMIN_CHALLENGE = {
   delivery: "EMAIL",
   maskedDestination: "m•••@example.com",
   retryAfterSeconds: 60,
+  resendsRemaining: 3,
 };
 
 function signedIn(local: MemoryStorage, tag = "g0") {

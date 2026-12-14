@@ -1289,7 +1289,7 @@ function LoginFailure({ error }: { error: unknown }) {
           <span>Try again later.</span>
         </span>
       ) : firstStep !== null && firstStep !== "unverified" ? (
-        adminFirstStepText(firstStep)
+        adminFirstStepText(firstStep, error)
       ) : (
         (message ?? "Sign-in failed.")
       )}

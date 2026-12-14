@@ -68,6 +68,16 @@ const refusal = async (promise: Promise<unknown>) => {
   return { status: apiErrorFacts(error).status, code: refusalCode(error) };
 };
 const wrong = (code: string) => (code === "00000000" ? "11111111" : "00000000");
+/** The refusal with its `details` — the reason, the attempts left, the wait (TAS-592, develop `38459ba2`). */
+const refusalDetails = async (promise: Promise<unknown>) => {
+  const error = await promise.then(
+    () => {
+      throw new Error("expected a refusal");
+    },
+    (caught: unknown) => caught,
+  );
+  return { status: apiErrorFacts(error).status, code: refusalCode(error), details: apiErrorFacts(error).details };
+};
 
 async function challenge(api: TaskaApi) {
   const answer = await api.signIn(MARK);
@@ -150,42 +160,106 @@ describe("a GLOBAL_ADMIN's emailed code in the companies mock (TAS-510)", () => 
     await expect(refusal(transport.startWebSession(MARK, KEYS[2]))).resolves.toEqual({ status: 429, code: "MFA_RETRY_LATER" });
   });
 
-  it("answers a verify key already answered with 401 without looking at the code — after a success too", async () => {
+  it("answers a refused verify key with the same refusal, spending nothing, and the key that verified with 409 (TAS-592)", async () => {
     const { transport, local } = server();
     const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
     const right = lastCode(local);
-    await expect(refusal(transport.verifyAdminMfa(challengeId, wrong(right), KEYS[1]))).resolves.toEqual({
+    const mismatch = (left: string) => ({
       status: 401,
       code: "INVALID_MFA_CHALLENGE",
+      details: { code: "INVALID_MFA_CHALLENGE", reason: "CODE_MISMATCH", attemptsRemaining: left },
     });
-    // The same key with the right code: 401, the code unread.
-    await expect(refusal(transport.verifyAdminMfa(challengeId, right, KEYS[1]))).resolves.toEqual({ status: 401, code: "INVALID_MFA_CHALLENGE" });
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, wrong(right), KEYS[1]))).resolves.toEqual(mismatch("4"));
+    // The same key with the right code: the same refusal, the code unread, no attempt spent.
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, right, KEYS[1]))).resolves.toEqual(mismatch("4"));
     await expect(transport.verifyAdminMfa(challengeId, right, KEYS[2])).resolves.toMatchObject({ accessToken: expect.any(String) });
-    await expect(refusal(transport.verifyAdminMfa(challengeId, right, KEYS[2]))).resolves.toEqual({ status: 401, code: "INVALID_MFA_CHALLENGE" });
+    // The key that verified: confirmed, and no tokens a second time.
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, right, KEYS[2]))).resolves.toEqual({
+      status: 409,
+      code: "MFA_ALREADY_VERIFIED",
+      details: null,
+    });
+    // Any other key: the code was used.
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, right, KEYS[3]))).resolves.toMatchObject({
+      status: 401,
+      details: { reason: "CONSUMED" },
+    });
+  });
+
+  it("counts the attempts down to ATTEMPTS_EXHAUSTED at the fifth wrong code; the start is then 429 until it expires (TAS-592)", async () => {
+    let now = Date.parse("2026-12-10T10:00:00Z");
+    const { transport, local } = server(() => now);
+    const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
+    const right = lastCode(local);
+    const left: unknown[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const answer = await refusalDetails(transport.verifyAdminMfa(challengeId, wrong(right), crypto.randomUUID()));
+      left.push(answer.details?.attemptsRemaining);
+    }
+    expect(left).toEqual(["4", "3", "2", "1"]);
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, wrong(right), crypto.randomUUID()))).resolves.toMatchObject({
+      status: 401,
+      details: { reason: "ATTEMPTS_EXHAUSTED" },
+    });
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, right, crypto.randomUUID()))).resolves.toMatchObject({
+      details: { reason: "ATTEMPTS_EXHAUSTED" },
+    });
+    now += 30_000;
+    // A new start waits out the exhausted challenge — ten minutes from issue, 570 s left.
+    await expect(refusalDetails(transport.startWebSession(MARK, KEYS[1]))).resolves.toEqual({
+      status: 429,
+      code: "MFA_RETRY_LATER",
+      details: { code: "MFA_RETRY_LATER", retryAfterSeconds: "570" },
+    });
+  });
+
+  it("names EXPIRED past the ten minutes, and STALE for an unknown challenge (TAS-592)", async () => {
+    let now = Date.parse("2026-12-10T10:00:00Z");
+    const { transport, local } = server(() => now);
+    const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
+    now += 10 * 60_000;
+    await expect(refusalDetails(transport.verifyAdminMfa(challengeId, lastCode(local), KEYS[1]))).resolves.toMatchObject({
+      status: 401,
+      details: { reason: "EXPIRED" },
+    });
+    await expect(refusalDetails(transport.resendAdminMfa(challengeId, KEYS[2]))).resolves.toMatchObject({ status: 401, details: { reason: "EXPIRED" } });
+    const unknown = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    await expect(refusalDetails(transport.verifyAdminMfa(unknown, "12345678", KEYS[3]))).resolves.toMatchObject({ status: 401, details: { reason: "STALE" } });
   });
 
   it("resends a new code after the minute, makes the old one wrong, keeps the deadline, and stops at three", async () => {
     let now = Date.parse("2026-12-10T10:00:00Z");
     const { transport, local } = server(() => now);
     const first = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string; expiresAt: string };
+    expect(first).toMatchObject({ resendsRemaining: 3, retryAfterSeconds: 60 });
     const old = lastCode(local);
-    await expect(refusal(transport.resendAdminMfa(first.challengeId, KEYS[1]))).resolves.toEqual({ status: 429, code: "MFA_RETRY_LATER" });
-    now += 60_000;
+    now += 15_000;
+    // TAS-592: the 429 names the seconds left.
+    await expect(refusalDetails(transport.resendAdminMfa(first.challengeId, KEYS[1]))).resolves.toEqual({
+      status: 429,
+      code: "MFA_RETRY_LATER",
+      details: { code: "MFA_RETRY_LATER", retryAfterSeconds: "45" },
+    });
+    now += 45_000;
     const resent = (await transport.resendAdminMfa(first.challengeId, KEYS[1])) as { expiresAt: string; retryAfterSeconds: number };
-    expect(resent).toMatchObject({ challengeId: first.challengeId, expiresAt: first.expiresAt, retryAfterSeconds: 60 });
+    expect(resent).toMatchObject({ challengeId: first.challengeId, expiresAt: first.expiresAt, retryAfterSeconds: 60, resendsRemaining: 2 });
     expect(lastCode(local)).not.toBe(old);
     // The same accepted key answers the challenge as it is, with no mail.
     await transport.resendAdminMfa(first.challengeId, KEYS[1]);
     expect(codes(local)).toHaveLength(2);
     await expect(refusal(transport.verifyAdminMfa(first.challengeId, old, KEYS[2]))).resolves.toEqual({ status: 401, code: "INVALID_MFA_CHALLENGE" });
+    let last: unknown = null;
     for (const key of [KEYS[2], KEYS[3]]) {
       now += 60_000;
-      await transport.resendAdminMfa(first.challengeId, key);
+      last = await transport.resendAdminMfa(first.challengeId, key);
     }
+    // None left: no wait to count either.
+    expect(last).toMatchObject({ resendsRemaining: 0, retryAfterSeconds: 0 });
     now += 60_000;
-    await expect(refusal(transport.resendAdminMfa(first.challengeId, "4f5e3a5c-8b6d-4eaf-8a7b-5c6d7e8f9a0b"))).resolves.toEqual({
+    await expect(refusalDetails(transport.resendAdminMfa(first.challengeId, "4f5e3a5c-8b6d-4eaf-8a7b-5c6d7e8f9a0b"))).resolves.toEqual({
       status: 429,
       code: "MFA_RETRY_LATER",
+      details: { code: "MFA_RETRY_LATER", reason: "RESEND_LIMIT" },
     });
   });
 
@@ -206,14 +280,14 @@ describe("a GLOBAL_ADMIN's emailed code in the companies mock (TAS-510)", () => 
     await expect(refusal(transport.resendAdminMfa(challengeId, KEYS[3]))).resolves.toEqual(unverified);
   });
 
-  it("loses a verify's answer after the session opened: the same key again is then 401 (ask B4)", async () => {
+  it("loses a verify's answer after the session opened: the same key again is 409 MFA_ALREADY_VERIFIED (TAS-592)", async () => {
     const { transport, local } = server();
     const { challengeId } = (await transport.startWebSession(MARK, KEYS[0])) as { challengeId: string };
     hooks(local, { loseAnswer: ["verifyAdminMfa"] });
     await expect(transport.verifyAdminMfa(challengeId, lastCode(local), KEYS[1])).rejects.toBeInstanceOf(TypeError);
     await expect(refusal(transport.verifyAdminMfa(challengeId, lastCode(local), KEYS[1]))).resolves.toEqual({
-      status: 401,
-      code: "INVALID_MFA_CHALLENGE",
+      status: 409,
+      code: "MFA_ALREADY_VERIFIED",
     });
   });
 
@@ -231,11 +305,11 @@ describe("a GLOBAL_ADMIN's emailed code in the companies mock (TAS-510)", () => 
     expect(codes(local)).toEqual([]);
   });
 
-  it("answers a locked account's password with the gateway's 403 SCOPE_DENIED and its deadline", async () => {
+  it("answers a locked account's password with the gateway's 403 ACCOUNT_LOCKED and its deadline (TAS-592)", async () => {
     const { api } = app();
     const caught = await api.signIn({ email: "omar@example.com", password: "x" }).catch((error: unknown) => error);
-    expect(apiErrorFacts(caught)).toMatchObject({ status: 403, details: { lockedUntil: expect.any(String) } });
-    expect(refusalCode(caught)).toBe("SCOPE_DENIED");
+    expect(apiErrorFacts(caught)).toMatchObject({ status: 403, details: { code: "ACCOUNT_LOCKED", lockedUntil: expect.any(String) } });
+    expect(refusalCode(caught)).toBe("ACCOUNT_LOCKED");
   });
 
   it("checks the account's address before the key: a spent key of an unconfirmed address is 403, not 401 (guard finding 1)", async () => {
