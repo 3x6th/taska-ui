@@ -4729,6 +4729,8 @@ TAS-516 — споры и история возвратов, только чте
 
 
 ### 4.53 Безвозвратное удаление проекта (TAS-531)
+> С develop `38459ba2` идущие удаления приходят в списке проектов, код неизвестной операции — `RESOURCE_NOT_FOUND`: §4.59 R9.
+
 Только сборка компаний (`VITE_TASKA_TENANTS`). Без флага не меняется ничего: ни строки, ни кнопки, ни запроса, ни
 состояния. Решение art-director до сборки (R1–R12 с поправкой после чтения провода), сведённое с api-contract-guard
 (`docs/ai/reviews/TAS-531-*`; `API-DIVERGENCE.md` «TAS-531»; бэк-аски A190–A194 в TAS-565). Операция — `POST
@@ -5276,6 +5278,8 @@ R10 → S8; «503 … кроме `POLICY_NOT_CONFIGURED`» и `notReady` → S6;
 `ErrorNote`, фокус → S11.
 
 ### 4.58 Код входа администратора (TAS-510)
+> Ответы TAS-566 (причина отказа кода, остаток попыток и повторов, ожидание, `MFA_ALREADY_VERIFIED`, `ACCOUNT_LOCKED`) и выход через шлюз — §4.59 R1–R3, R6; где ниже «аск B1–B6», действует §4.59.
+
 Второй фактор веб-входа `GLOBAL_ADMIN` (D240, D243, D245; backend TAS-328, develop `b2f5317b`, на стенде с `13e240d2`).
 Решение оркестратора по pre-build api-contract-guard (`docs/ai/reviews/TAS-510/api-contract-guard-prebuild.md`,
 API-DIVERGENCE «TAS-510»); рецепты — существующие (§4.27, §4.42, §4.55, §4.56 S1), новых токенов, движения и паттернов нет.
@@ -5382,6 +5386,8 @@ Password. Блок «почта не подтверждена» — его `h1`,
 
 
 ### 4.57 Приглашения по гейтвею и ответы TAS-563, develop `13e240d2` (TAS-564)
+> Ответы TAS-567 и TAS-599 (причины по `x-error-reasons`, `projectIds`, `resendAvailableAt`, фильтр состояния, причины предпросмотра) — §4.59 R7; где ниже «аск C-…», действует R7.
+
 Решение art-director до сборки (R1–R15, `docs/ai/reviews/TAS-564/art-director-prebuild.md`), сведённое с pre-build
 api-contract-guard (B1–B11; `docs/ai/reviews/TAS-564/api-contract-guard-prebuild.md`, API-DIVERGENCE «TAS-564»). Приглашения
 (TAS-335/336/339) теперь в гейтвее, и часть правил §4.38 и §4.44 стояла на blueprint, который сервер не повторил; бэк ответил на
@@ -5546,6 +5552,113 @@ least 12 characters.», «Отказ сервера по паролю — его
 → R7; `SENDER_PERMISSION_LOST` → R8. §4.45: «Зачем», лид и «отключение — только строки без компании» → R12. §4.54: «`max` не
 двигает» → R14. §4.55 R6: «нет канала» → R13. §4.56: S6 (неготовые каналы в списке) → R13; S10 → R14; S11 (кто получает
 Disconnect, (b), (c), (d)) → R12. §5.9 «Отключение»: указатель на S11 → R12.
+
+### 4.59 Выход через шлюз и ответы develop `38459ba2` (TAS-592)
+Догонка контракта с `13e240d2` до `38459ba2` (2026-12-14): обе копии контракта перезакреплены, из 52 новых операций
+шлюза в работе только MVP FREE (API-DIVERGENCE «TAS-592», там же список исключённых платных операций). Решение
+оркестратора; рецепты существующие (§4.27, §4.31, §4.42, §4.53, §4.55, §4.56 S1, §4.57, §4.58, §5.6, §5.8), новых
+токенов, движения и паттернов нет. Сборка без флага компаний меняется только в R4, R5 и R10; всё остальное — за
+`VITE_TASKA_TENANTS` и веб-сессией Taska Admin (§5.8 R8).
+
+**R1. Выход завершает сессию на сервере** (сборка компаний и Taska Admin в режиме веб-сессии; backend TAS-566, PR #376).
+Log out шлёт один `DELETE /api/v1/auth/web-sessions/current` с bearer **сессии аккаунта** (WEB_GLOBAL — не сессии
+компании вкладки; её bearer шлюз отклоняет `SESSION_REQUIRED`) и `Idempotency-Key` на нажатие; 204 гасит и сессии
+компаний под ней (каскад сервера), поэтому отдельного `revokeTenantSession` при выходе нет. Выход без выбранной
+компании — тот же запрос. Остальные входы аккаунта (другие браузеры) действительны — UI не обещает обратного. Запись
+сессии удаляется локально **при любом исходе**: выход никогда не оставляет читателя внутри. Пока запрос в полёте —
+рецепт «в полёте» у кнопки выхода (надпись «Signing out», `aria-disabled`), запрос ограничен 8 с; дольше — как «без
+статуса» (R2).
+- *Истёкший доступ.* 401 на выходе при живом refresh — одна ротация аккаунта под замком (как у любой команды
+  аккаунта), затем тот же `DELETE` с тем же ключом; отказ ротации 401 — сессии уже нет, выход тихий.
+- *Сестринские вкладки.* Видят исчезновение записи (`storage`) и закрывают компанию, как раньше; их сессии компаний уже
+  погашены каскадом, поэтому их поздние ответы 401 ведут в ветку истёкшей сессии §5.1, не в повтор.
+- *Смена компании в полёте.* Выход сдвигает эпоху: переключение отменяется, ответ на него — `WorkspaceClosedError`;
+  сессия компании, выпущенная под этой сессией аккаунта, гаснет каскадом.
+
+**R2. Ошибки выхода.** 204 и 401 после R1 — обычный экран входа, без строки. Без статуса, 408, 5xx, 403, 404 и прочее —
+экран входа и под заголовком карточки строка `.auth-text` `--fg-2`: «You’re signed out on this device. Taska couldn’t
+confirm the session ended on the server — it ends on its own when it expires.» + строка id §5.6, когда шлюз ответил.
+Строка живёт до следующего входа или перезагрузки, в хранилище не пишется. Повтора выхода нет: учётных данных на
+устройстве уже нет.
+
+**R3. Taska Admin.** Тот же R1–R2 на ключах и замке консоли (§5.8 R8); без флага компаний консоль выходит classic, как
+раньше. Сессия администратора гасится так же — 204 означает, что повторный вход снова потребует код §4.58.
+
+**R4. `TENANT_REQUIRED` (обе сборки; backend TAS-584, TAS-585).** Запись в задачах и проектах без проверенного контекста
+компании — 400 с `details.code` `TENANT_REQUIRED` (на classic-стенде с этим коммитом так отвечает **каждая** запись).
+Оптимистичная правка откатывается; отказ — в обычном месте ошибки записи: «This change wasn’t saved. Taska’s server now
+accepts changes only inside a company.» + id. Одна фраза для всех поверхностей, без слов сервера и без повтора.
+
+**R5. Classic-вход на native-стенде** (сборка без флага; `POST /auth/login`, `POST /auth/refresh` → 403 с
+`details.code` или `details.reason` `SESSION_REQUIRED`). Вход: `ErrorNote` «This Taska server now signs in through
+companies. Reload the page to get the current version.» + id. Обновление токена с этим отказом — ветка истёкшей сессии
+§5.1 и та же фраза на экране входа. Внутренности classic-обновления не меняются (они у TAS-590/591).
+
+**R6. Код администратора — ответы TAS-566** (обновляет §4.58; где §4.58 говорит «аск B1–B6», действует это).
+- 401 `INVALID_MFA_CHALLENGE` по `details.reason`: `CODE_MISMATCH` — «That code isn’t right. {n} attempts left.»
+  (`attemptsRemaining`, 1 — «1 attempt left.»), Code `aria-invalid`, значение выделено, следующий Verify — новый ключ;
+  `ATTEMPTS_EXHAUSTED` — «Too many wrong codes. Start over to get a new code.»; `EXPIRED` — «This code has expired.
+  Start over to get a new code.»; `CONSUMED` — «This code was already used. Start over to sign in again.»; `STALE` и
+  без причины — прежняя фраза §4.58. Кроме `CODE_MISMATCH` поле не помечается, Verify остаётся, Start over — главный путь.
+- 409 `MFA_ALREADY_VERIFIED` (повтор тем же ключом после потерянного успеха) — «This sign-in was already confirmed, but
+  the answer didn’t reach this page. Start over to sign in again.» + id; токены сервер повторно не отдаёт.
+- Повтор: `resendsRemaining` из последнего ответа. Состояние «можно» — «Send a new code» и после него «({n} left)»;
+  0 — кнопки нет, на её месте «No more codes can be sent for this sign-in. Start over to get a new one.».
+  429 `MFA_RETRY_LATER`: с `details.retryAfterSeconds` (или `Retry-After`) — отсчёт от этого числа вместо запасных 60 с;
+  `details.reason` `RESEND_LIMIT` — состояние «0».
+- Первый шаг: 429 `MFA_RETRY_LATER` с ожиданием — «Taska can’t send another sign-in code yet. Try again in {wait}.»
+  (формат ожидания §4.31); без числа — прежняя фраза. 403 `ACCOUNT_LOCKED` — раскладка блокировки §4.27 / §5.8 R2 по
+  `lockedUntil`; правило «`lockedUntil` при любом коде» остаётся для classic-ответов.
+
+**R7. Приглашения — ответы TAS-567, TAS-599** (обновляет §4.57).
+- Причины отказов — по `x-error-reasons` операции; фраза на каждую известную причину, слова сервера — только в ветке по
+  умолчанию. Новые: `OWNER_PAUSE`, `PLATFORM_BLOCK`, `PAYMENT_DISPUTE`, `PAYMENT_EXPIRED`, `OVER_QUOTA` — фразы
+  ограничений компании §4.38; `INVITATIONS` — «Invitations are turned off for this company.»; `INVITATION_ADMIN_REQUIRED` —
+  «Only company admins can manage invitations.»; `INVITATION_PROJECT_DUPLICATE` — как `INVITATION_INPUT`; 422
+  `INVITATION_EXPIRED` на повторе — «This invitation has expired. Revoke it and send a new one.»; 422 `QUOTA_EXCEEDED` —
+  фраза мест §4.57.
+- `INVITATION_PROJECT_UNAVAILABLE` с `details.projectIds` — эти строки проектов помечаются (рецепт поля с ошибкой), фраза
+  над списком «Some projects can’t be added. Remove the marked ones.».
+- Нарушение адреса — `violations` `email` `FORMAT` под Email; вывод «`INVITATION_INPUT` — это Email» снимается.
+- `resendAvailableAt` строки PENDING — Resend удерживается до этого момента без запроса (отсчёт §4.57 R3); 429 остаётся
+  запасным путём.
+- Открытые приглашения — два чтения с `state=PENDING` и `state=EXPIRED` вместо обхода всей истории.
+- `/join`: `acceptanceBlockedReasons` предпросмотра называет причину (фразы ограничений §4.38, `TENANT_DELETING` — «This
+  company is being deleted.»); 403 `READ_ONLY` с `reasons` на приёме — те же фразы; 409 `INVALID_STATE`
+  `MEMBERSHIP_SUSPENDED` — «Your membership in {company} is suspended. Ask a company admin to restore it.», приглашение
+  цело. Пароль нового аккаунта: `details.reason` `PASSWORD_*` — фраза правила под Password вместо вывода «пустой 400 — это
+  пароль».
+
+**R8. Бесплатная компания** (`POST /tenants`). 422 `CONFIRMATION_REQUIRED` — «Confirm your email address before creating
+a free company.» и ссылка «Confirm email» в Account › Email (смена почты на свой же адрес подтверждает его, TAS-567);
+409 `FREE_ELIGIBILITY_USED` — «This account has already created its free company.». Оба — `ErrorNote` формы создания.
+
+**R9. Удаление проекта — ответы TAS-565** (обновляет §4.53). Идущие удаления приходят в `deletions` списка `GET /projects`:
+после перезагрузки и у другого администратора на месте проекта — строка «Deleting {key}…» (`RUNNING`, при `failureCode`
+— «…still retrying») или «Deletion needs a check by Taska’s operators.» (`MANUAL_REVIEW`), без действий, `--fg-2`.
+Опрос операции — только у инициатора, как раньше; 404 `RESOURCE_NOT_FOUND` операции — «This deletion can’t be found any
+more.» Архивные проекты — `includeArchived=true` там, где экран их уже показывает; новой двери нет.
+
+**R10. Фото профиля** (обе сборки; TAS-366, TAS-554). `avatarUpload` из `/users/me`: `allowed=false` — Upload
+недоступен (рецепт disabled) с причиной под ним: `AVATAR_UPLOAD` в `disabledFlags` — «Photo uploads are turned off.»,
+`unavailable` — «Photo uploads aren’t available right now.»; размер и типы — из `maxSizeBytes` и `contentTypes`, не
+из констант. 400 `AVATAR_SIZE_INVALID` — «The photo must be {size} or smaller.» по `maxSizeBytes`; 403
+`CAPABILITY_DISABLED` — фраза «turned off».
+
+**R11. Экспорт** (TAS-372). Кнопка запуска экспорта следует элементу `export.create` возможностей компании (§4.46):
+нет — кнопки нет, причина — фразой ограничений; 403 `CAPABILITY_DISABLED` с `EXPORT` в `disabledFlags` — «Exports are
+turned off for this company.».
+
+**R12. Taska Admin в режиме веб-сессии** (TAS-346, TAS-485). Чтения Data, Events, Audit и повтор события идут с
+заголовком `X-Admin-Scope: PLATFORM` (только в режиме веб-сессии; classic его не шлёт). Block и Unblock в Users — та же
+модалка (§5.8), но запрос другой: чтение `getGlobalAccount` за `version`, затем `changeGlobalAccount` (`BLOCK` / `UNBLOCK`,
+причина из поля, `confirmed: true`, `If-Match` с версией); 412 — «This account changed since you opened it. Close and try
+again.»; 409 `LAST_ADMIN` — «The last active platform administrator can’t be blocked.». Смена глобальной роли и прочее
+TAS-485 — не здесь (TAS-530).
+
+**Не в этом проходе** (у каждого своя задача): удаление компании `deleteTenant` (TAS-506), каталог компаний администратора
+`listAdministrativeTenants` (TAS-521), аккаунты и роли в Taska Admin (TAS-530), административные разрешения (TAS-511),
+фото чужого аккаунта администратором; биллинг (API-DIVERGENCE «TAS-592»).
 
 ## 5. Patterns
 
