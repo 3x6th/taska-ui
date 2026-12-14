@@ -5902,3 +5902,23 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   mapping is pinned (`projectDeletionText.test.ts`), but nothing drives `deleteProjectIrreversibly` or the deletion
   branch of `getTenantOperation` with `adminSessionsUncoded: true` — a reorder of the route's checks would pass. One case
   in `MockTenantServer.projectDeletion.test.ts`: GLOBAL_ADMIN plus the hook → 403, no deletion stored.
+
+### Left by TAS-590 and TAS-591 (UI-01: the classic session and the companies audit, 2026-12-14)
+
+- **The login and refresh schemas mark no field `required`** (frontend-builder, release-reviewer 3): at develop
+  `38459ba2` `LoginResponseDto` and `RefreshResponseDto` list `accessToken`, `refreshToken`, `expiresIn` with no
+  `required`. The client now refuses an answer without both tokens (TAS-590). A backend ask for
+  `required: [accessToken, refreshToken]` is worth one line on the next contract story; classic retires with TAS-561, so
+  no ticket of its own.
+- **Three sign-in answers still throw a plain `Error` with a client sentence** (release-reviewer 3): `toOAuthExchange`,
+  `completeOAuthSignup` and the company `createSession`. The token pair is already checked before anything is stored, so
+  nothing half-written is possible; only the wording differs from «Sign-in failed.». Route them through
+  `MalformedAnswerError`.
+- **A malformed 2xx company session is dropped without a revoke** (frontend-builder): it dies with its parent account
+  session. Revoke it best-effort like `revokeQuietly` does.
+- **The web account family detects «rotated elsewhere» by comparing access-token strings** in the shared record
+  (frontend-builder): if the server ever returned the same string on rotation, one extra rotation would follow, bounded.
+  The classic client uses a generation counter since TAS-591; the record has no field for one.
+- **A late request's direct retry may be the first to meet a refused renewed pair** (release-reviewer 2, within
+  TAS-591's spec): then the session ends without a refresh attempt; which of a wave's requests sees the refusal first
+  decides between a refresh and an expiry. Acceptable while the backend's refresh is a fresh pair.
