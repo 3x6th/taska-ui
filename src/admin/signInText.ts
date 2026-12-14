@@ -1,3 +1,4 @@
+import { MalformedAnswerError } from "../api/accountCredentials";
 import { apiErrorFacts, isAccountLocked } from "../api/errors";
 import { lockedUntilOf } from "../lib/accountLock";
 import { adminFirstStepRefusal, adminFirstStepText } from "../lib/adminCodeText";
@@ -19,7 +20,9 @@ import { retryAfterSeconds } from "../lib/retryAfter";
  * - `unreachable` — no answer at all: a thrown `TypeError` from `fetch` carries
  *   neither a status nor a code;
  * - `refused` — anything else, in the server's own words, as the product's
- *   sign-in prints them.
+ *   sign-in prints them. A 200 this build could not read as a session
+ *   (`MalformedAnswerError`, TAS-590) is one: the server answered, so it is
+ *   «Sign-in failed.», never «Couldn’t reach Taska».
  */
 export type SignInRefusal =
   | { kind: "locked"; until: Date }
@@ -35,7 +38,7 @@ export function signInRefusal(error: unknown): SignInRefusal {
   const firstStep = adminFirstStepRefusal(error);
   if (firstStep === "retryLater" || firstStep === "again") return { kind: "code", text: adminFirstStepText(firstStep) };
   if (status === 429 || code === "RESOURCE_EXHAUSTED") return { kind: "tooMany", seconds: retryAfterSeconds(error) };
-  if (status === null && code === null) return { kind: "unreachable" };
+  if (status === null && code === null && !(error instanceof MalformedAnswerError)) return { kind: "unreachable" };
   return { kind: "refused", message: message ?? "Sign-in failed." };
 }
 

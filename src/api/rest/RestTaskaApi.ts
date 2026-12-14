@@ -70,7 +70,7 @@ import {
   LEGACY_TENANCY,
 } from "../TaskaApi";
 import type { AdminMfaChallenge } from "../adminMfa";
-import type { DeliveryAcknowledgement, EmailChangeChallenge } from "../accountCredentials";
+import { MalformedAnswerError, type DeliveryAcknowledgement, type EmailChangeChallenge } from "../accountCredentials";
 import type {
   AccountDeletionChallenge,
   AccountDeletionOperation,
@@ -1226,7 +1226,17 @@ export class RestTaskaApi implements TaskaApi {
   private accessToken: string | null;
   private refreshTokenValue: string | null;
   private refreshInFlight: { authVersion: number; promise: Promise<boolean> } | null = null;
+  /** Which session (account) is current: moved by `login`, `logout` and the OAuth sign-ins, never by a refresh. */
   private authVersion = 0;
+  /**
+   * Which pair of that session is current: moved by every `setTokens`, a
+   * refresh's included (TAS-591). A request carries both out; a 401 on one
+   * whose session is still current but whose pair has been renewed since was
+   * refused for the old access token, and is retried with the new one rather
+   * than starting another refresh. A counter, not the token itself: two
+   * renewals may legitimately hand back the same string.
+   */
+  private pairGeneration = 0;
   private readonly sessionExpired = new SessionExpiredSignal();
 
   private readonly baseUrl: string;
@@ -1263,14 +1273,25 @@ export class RestTaskaApi implements TaskaApi {
     this.refreshTokenValue = this.webSession ? null : window.localStorage.getItem(this.tokenKeys.refresh);
   }
 
+  /**
+   * `POST /auth/login`. A 200 that is not a whole pair — no body, an empty
+   * object, a token missing, empty or not a string — is no session (TAS-590):
+   * nothing is stored, so neither this tab nor a reload reads one, and the call
+   * rejects with `MalformedAnswerError`, which the sign-in form prints as
+   * «Sign-in failed.» like the web session's own malformed answer. Whatever
+   * pair was there before is left as it was found.
+   */
   async login(input: LoginInput): Promise<AuthTokens> {
     if (this.webSession) throw new TenancyUnavailableError("login");
     const authVersion = ++this.authVersion;
-    const tokens = await this.request<AuthTokens>("/auth/login", {
-      method: "POST",
-      body: input,
-      skipAuth: true,
-    });
+    const tokens = toSessionTokens(
+      await this.request<unknown>("/auth/login", {
+        method: "POST",
+        body: input,
+        skipAuth: true,
+      }),
+    );
+    if (tokens === null) throw new MalformedAnswerError();
     if (authVersion === this.authVersion) {
       this.setTokens(tokens);
     }
@@ -1368,14 +1389,23 @@ export class RestTaskaApi implements TaskaApi {
     return tokens;
   }
 
+  /**
+   * `POST /auth/refresh`. A 200 that is not a whole pair is refused as
+   * `login` refuses one (TAS-590): nothing stored, `MalformedAnswerError`. Under
+   * `tryRefresh` that is a refresh that failed — the session ends once
+   * (`expireSession`) and the request that saw the 401 rejects with it.
+   */
   async refresh(refreshToken = this.refreshTokenValue ?? ""): Promise<AuthTokens> {
     if (this.webSession) throw new TenancyUnavailableError("refresh");
     const authVersion = this.authVersion;
-    const tokens = await this.request<AuthTokens>("/auth/refresh", {
-      method: "POST",
-      body: { refreshToken },
-      skipAuth: true,
-    });
+    const tokens = toSessionTokens(
+      await this.request<unknown>("/auth/refresh", {
+        method: "POST",
+        body: { refreshToken },
+        skipAuth: true,
+      }),
+    );
+    if (tokens === null) throw new MalformedAnswerError();
     if (authVersion === this.authVersion) {
       this.setTokens(tokens);
     }
@@ -4100,6 +4130,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   private setTokens(tokens: AuthTokens) {
+    this.pairGeneration += 1;
     this.accessToken = tokens.accessToken;
     this.refreshTokenValue = tokens.refreshToken;
     window.localStorage.setItem(this.tokenKeys.access, tokens.accessToken);
@@ -4672,8 +4703,10 @@ export class RestTaskaApi implements TaskaApi {
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*
-    // session, not whichever one is current when the response finally lands.
+    // session, not whichever one is current when the response finally lands —
+    // and *this* pair of it (TAS-591).
     const authVersion = this.authVersion;
+    const pairGeneration = this.pairGeneration;
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers: {
@@ -4690,6 +4723,15 @@ export class RestTaskaApi implements TaskaApi {
     // retry that came back 401 again. Each of those used to fall through
     // silently and leave the UI signed out with no way to say so.
     if (response.status === 401 && !options.skipAuth) {
+      // The same session, whose pair was renewed after this request left
+      // (TAS-591): the refusal was of the access token the renewal replaced.
+      const renewedSince = authVersion === this.authVersion && pairGeneration !== this.pairGeneration;
+      // So the request goes once more with the current pair — no second
+      // refresh for one wave of refusals. Unless a refresh is under way, which
+      // it then waits for below, as every other refusal of the wave does.
+      if (!isRetry && renewedSince && this.accessToken && this.refreshInFlight?.authVersion !== authVersion) {
+        return this.exchange<T>(path, options, true);
+      }
       // Retrying a current-user mutation with a different account's credentials
       // would apply the old account's action to the newly signed-in one. Check
       // both sides of the refresh await: the account can change at either wait.
@@ -4697,7 +4739,11 @@ export class RestTaskaApi implements TaskaApi {
           && (await this.tryRefresh()) && authVersion === this.authVersion) {
         return this.exchange<T>(path, options, true);
       }
-      this.expireSession(authVersion);
+      // A retry is never retried. Refused again, it ends the session — unless
+      // the pair it went with has been replaced meanwhile: then the refusal is
+      // that pair's and says nothing of the current one, and only the request
+      // fails.
+      if (!(isRetry && renewedSince)) this.expireSession(authVersion);
     }
 
     return this.readAnswer<T>(response);
