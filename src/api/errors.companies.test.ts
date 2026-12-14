@@ -148,9 +148,15 @@ describe("the B2B refusal classifier (B6)", () => {
     );
   });
 
-  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13) and the admin code's four (TAS-510), and none of the gateway's gRPC names", () => {
-    expect(B2B_ERROR_CODES).toHaveLength(40);
+  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13), the admin code's four (TAS-510) and TAS-592's four, and none of the gateway's gRPC names", () => {
+    expect(B2B_ERROR_CODES).toHaveLength(44);
     for (const code of [
+      // TAS-592: `ErrorCodeDto` at develop `38459ba2`.
+      "ACCOUNT_LOCKED",
+      "MFA_ALREADY_VERIFIED",
+      "PROJECT_DELETING",
+      "ISSUE_TYPE_OPERATION_PENDING",
+      "TENANT_REQUIRED",
       "EMAIL_IN_USE",
       "OPERATOR_REQUIRED",
       "ACCOUNT_MISMATCH",

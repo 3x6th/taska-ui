@@ -37,8 +37,10 @@ import {
 } from "../lib/inviteLink";
 import {
   NAME_HINT,
+  SESSION_REQUIRED_SIGN_IN_TEXT,
   SIGNUP_CLOSED_TEXT,
   inAppPath,
+  isClassicSignInRetired,
   oauthReturnTo,
   providerRefusalFromState,
   providerRefusalText,
@@ -1261,7 +1263,10 @@ function LoginFailure({ error }: { error: unknown }) {
   // instead of going on promising a moment that has gone. No timer wakes it —
   // the reader retrying is what re-renders this, and that is the moment it
   // matters.
-  const lockedUntil = isAccountLocked(error) ? lockedUntilOf(error) : null;
+  // Today's build against a trusted-mode server (TAS-592, §4.59 R5): a 403
+  // `PERMISSION_DENIED` too, so it is read before the lock, which owns that code here.
+  const retired = isClassicSignInRetired(error);
+  const lockedUntil = !retired && isAccountLocked(error) ? lockedUntilOf(error) : null;
   // A web sign-in's own answers (TAS-510, §4.58 «Первый шаг»): a code that
   // cannot be sent yet, and a role that changed between the password and the
   // answer. The lock, at any code, is read first.
@@ -1273,7 +1278,9 @@ function LoginFailure({ error }: { error: unknown }) {
   // id with the sentence since §5.6 asked for it. Mock mode never carries one.
   return (
     <ErrorNote live="alert" requestId={requestId}>
-      {lockedUntil ? (
+      {retired ? (
+        SESSION_REQUIRED_SIGN_IN_TEXT
+      ) : lockedUntil ? (
         // Two lines, the second centred under the first, per the story. The
         // centring is `.auth-lock`'s own — `ErrorNote` is shared with the issue
         // panel and the project dialogs and sets no alignment for anyone.

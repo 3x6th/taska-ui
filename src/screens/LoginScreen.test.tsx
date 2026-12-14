@@ -943,6 +943,33 @@ describe("LoginScreen, the sign-in refusal", () => {
   });
 });
 
+describe("LoginScreen, a trusted-mode server refuses today's sign-in (TAS-592, §4.59 R5)", () => {
+  afterEach(() => {
+    refuseWith(undefined);
+  });
+
+  it.each([
+    ["details.code", { code: "SESSION_REQUIRED" }],
+    ["details.reason", { reason: "SESSION_REQUIRED" }],
+  ])("403 PERMISSION_DENIED with %s SESSION_REQUIRED says to reload, never the lock or the server's words", async (_name, details) => {
+    refuseWith(new ApiError("Web session required", "PERMISSION_DENIED", 403, "req-native", undefined, details));
+    renderLogin();
+    signIn();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This Taska server now signs in through companies. Reload the page to get the current version.");
+    expect(screen.queryByText("Web session required")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Account is locked/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy request id req-native" })).toBeVisible();
+  });
+
+  it("a Problem's own SESSION_REQUIRED reads the same", async () => {
+    refuseWith(new ApiError("Web session required", "SESSION_REQUIRED", 403, "req-problem"));
+    renderLogin();
+    signIn();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^This Taska server now signs in through companies\./);
+  });
+});
+
 /**
  * The provider buttons (§4.31): real links to the start, under Sign in and
  * Create account, in the client's order.

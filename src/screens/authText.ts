@@ -8,6 +8,7 @@ import {
   STATE_INVALID_REASON,
   apiErrorFacts,
   hasRefusalReason,
+  refusalCode,
 } from "../api/errors";
 import type { OAuthProvider } from "../domain/types";
 import { DEFAULT_SIGNED_IN_ROUTE } from "../components/RequireSession";
@@ -32,6 +33,19 @@ export const NAME_HINT = "Shown to the people you work with. You can change it l
  * and above the tabs once the methods it re-read have taken the tab away.
  */
 export const SIGNUP_CLOSED_TEXT = "Taska isn’t open for new accounts right now. Ask a Taska admin to invite you.";
+
+/**
+ * Today's build signing in against a server in the trusted mode (TAS-592,
+ * DESIGN.md §4.59 R5): `POST /auth/login` answers 403 with `SESSION_REQUIRED`
+ * — as the Problem's code, or as `details.code` / `details.reason` — before it
+ * looks at the account. The companies build is the one that signs in there.
+ */
+export const SESSION_REQUIRED_SIGN_IN_TEXT = "This Taska server now signs in through companies. Reload the page to get the current version.";
+
+/** Whether a classic sign-in was refused for that reason — by the code, never the words. */
+export function isClassicSignInRetired(error: unknown): boolean {
+  return apiErrorFacts(error).status === 403 && refusalCode(error) === "SESSION_REQUIRED";
+}
 
 /** The provider as a word — for the three this build knows; a code it does not know is printed as it came (§6). */
 export function providerName(provider: string | null | undefined): string | null {

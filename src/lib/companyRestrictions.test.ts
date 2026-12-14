@@ -7,8 +7,10 @@ import {
   reasonedRefusal,
   reasonsDifferFrom,
   restrictionPhrase,
+  TENANT_REQUIRED_SENTENCE,
   writeRefusalText,
 } from "./companyRestrictions";
+import { refusalWords } from "./projectArchive";
 
 /*
  * TAS-512's words in the workspace (DESIGN.md §4.34, §4.35, §4.40;
@@ -55,6 +57,28 @@ describe("§4.35's reason phrase", () => {
       "A payment for Umbrella is disputed, so it was not transferred.",
     );
     expect(reasonedRefusal(refusal(403, "READ_ONLY"), "Umbrella", "it was not transferred.")).toBeNull();
+  });
+});
+
+describe("a write without a verified company context (TAS-592, §4.59 R4)", () => {
+  // As issue-service and project-service answer it at develop `38459ba2`: the legacy envelope, `details.code`.
+  const classic = (message: string) =>
+    Object.assign(new Error(message), { status: 400, code: "FAILED_PRECONDITION", requestId: "rid-1", details: { code: "TENANT_REQUIRED" } });
+
+  it("says R4's one sentence on every surface, never the server's words", () => {
+    const issue = classic("Issue writes require verified tenant context");
+    const project = classic("Project writes require verified tenant context");
+    expect(TENANT_REQUIRED_SENTENCE).toBe("This change wasn’t saved. Taska’s server now accepts changes only inside a company.");
+    for (const error of [issue, project]) {
+      expect(writeRefusalText(error, null)).toBe(TENANT_REQUIRED_SENTENCE);
+      expect(refusalWords(error)).toBe(TENANT_REQUIRED_SENTENCE);
+    }
+    expect(companyWriteRefusalText(issue, "issue", { company: null, projectKey: "TAS" })).toBe(TENANT_REQUIRED_SENTENCE);
+    expect(companyWriteRefusalText(project, "project", { company: null })).toBe(TENANT_REQUIRED_SENTENCE);
+    // A Problem's top-level code reads the same.
+    expect(writeRefusalText(refusal(400, "TENANT_REQUIRED"), "Northwind")).toBe(TENANT_REQUIRED_SENTENCE);
+    // The words alone are not the refusal.
+    expect(writeRefusalText(new Error("Issue writes require verified tenant context"), null)).toBeNull();
   });
 });
 
