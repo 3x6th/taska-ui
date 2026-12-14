@@ -47,7 +47,7 @@ import {
  * revoked one, a suspended membership or a paused company is refused here the
  * way the blueprint says the gateway will refuse it.
  *
- * **Shared by every tab** through `localStorage` `taska.mockServer.v20`: the
+ * **Shared by every tab** through `localStorage` `taska.mockServer.v21`: the
  * companies, memberships, sessions and tokens — since TAS-501 the FREE
  * ledger, the creations' operations and their durable receipts, since TAS-502
  * the invitations, the seat limits, the membership generation and the member
@@ -141,7 +141,7 @@ import {
  * untouched and enforces nothing.
  */
 
-export const MOCK_SERVER_KEY = "taska.mockServer.v20";
+export const MOCK_SERVER_KEY = "taska.mockServer.v21";
 
 /**
  * `localStorage` key for the server's test hooks, as JSON — the seam
@@ -1695,8 +1695,9 @@ type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, 
  * — the bank receipts and the refunds — with the bump, and v15 (TAS-516) its
  * three — the payment facts, the paid periods and the disputes — with the
  * bump, v16 (TAS-556), v17 (TAS-559) and v18 (TAS-564) none, v19 (TAS-531)
- * its one — the projects' permanent deletions — with the bump, and v20 (both
- * joined) none, so a record under the same key
+ * its one — the projects' permanent deletions — with the bump, v20 (both
+ * joined) none, and v21 (TAS-592) none — its account facts (`freeConfirmed`)
+ * are read with a default — so a record under the same key
  * that lacks one, or holds it in another shape, was written by another
  * branch's build (api-contract-guard, release-reviewer N1, merge train) and is
  * read as absent: reseeded. Keyed by the type, so a store added to `ServerState`
