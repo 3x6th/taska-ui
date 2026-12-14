@@ -182,6 +182,15 @@ export interface StartRefusal extends RefusalNote {
  * §4.46's start table, read by `reasons`, then by the code; `null` for a
  * refusal the shell speaks of (a moved context, a closing code).
  */
+/** §4.59 R11: 403 `CAPABILITY_DISABLED` naming `EXPORT` in `disabledFlags`. */
+export const EXPORTS_OFF_TEXT = "Exports are turned off for this company.";
+
+/** `details.disabledFlags`, comma-separated as `ErrorDetails` carries a list. */
+function disabledFlagsOf(error: unknown): string[] {
+  const { details } = apiErrorFacts(error);
+  return details !== null && Object.hasOwn(details, "disabledFlags") ? details.disabledFlags.split(",").map((flag) => flag.trim()) : [];
+}
+
 export function startRefusal(error: unknown, company: string | null, readyShown: boolean): StartRefusal | null {
   if (isShellsRefusal(error)) return null;
   const plain = (text: string, words: string | null = null): StartRefusal => ({ ...note(error, text, words), keepKey: false, waitSeconds: null });
@@ -200,6 +209,10 @@ export function startRefusal(error: unknown, company: string | null, readyShown:
     };
   }
   const code = refusalCode(error);
+  // TAS-592 (§4.59 R11): `EXPORT` among `disabledFlags` — the company's exports are off.
+  if (code === "CAPABILITY_DISABLED" && disabledFlagsOf(error).includes("EXPORT")) {
+    return plain(readyShown ? `${EXPORTS_OFF_TEXT} The ready one can still be downloaded until it expires.` : EXPORTS_OFF_TEXT);
+  }
   if (code === "CAPABILITY_DISABLED") {
     return plain(
       readyShown

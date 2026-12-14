@@ -112,6 +112,14 @@ describe("a start's refusal (§4.46 «Старт»)", () => {
     );
   });
 
+  it("EXPORT among disabledFlags: «Exports are turned off for this company.» (TAS-592, §4.59 R11)", () => {
+    const off = Object.assign(refusal(403, "CAPABILITY_DISABLED"), { details: { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD, EXPORT" } });
+    expect(startRefusal(off, "Northwind", false)?.text).toBe("Exports are turned off for this company.");
+    expect(startRefusal(off, "Northwind", true)?.text).toBe(
+      "Exports are turned off for this company. The ready one can still be downloaded until it expires.",
+    );
+  });
+
   it("SCOPE_DENIED never says «only admins»; INVALID_STATE has its own sentence", () => {
     expect(startRefusal(refusal(403, "SCOPE_DENIED"), "Northwind", false)?.text).toBe("You can’t start an export in Northwind.");
     expect(startRefusal(refusal(409, "INVALID_STATE"), "Northwind", false)?.text).toBe("An export can’t be started right now.");
