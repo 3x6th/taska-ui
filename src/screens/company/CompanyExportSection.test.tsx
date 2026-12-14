@@ -442,7 +442,7 @@ describe("Start (§4.46 «Старт», ruling 6)", () => {
     const start = startButton();
     start.focus();
     fireEvent.click(start);
-    const text = "Taska has turned off company exports for now, so this one was not started. The ready one can still be downloaded until it expires.";
+    const text = "Exports are turned off for this company. The ready one can still be downloaded until it expires.";
     expect(await inStart().findByText(text)).toBeInTheDocument();
     expect(document.querySelector(".company-export-start-failure .error-note")).not.toBeNull();
     expect(said()).toBe(text);

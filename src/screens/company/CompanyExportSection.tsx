@@ -6,7 +6,9 @@ import type { Export } from "../../api/tenantExports";
 import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ApiNotice } from "../../components/ApiNotice";
 import { ErrorNote } from "../../components/ErrorNote";
-import { useCompanyName } from "../../hooks/useCompanies";
+import { capabilityOf } from "../../api/billing";
+import { useCompanyMarker, useCompanyName } from "../../hooks/useCompanies";
+import { companyDurationsOptions } from "./companyBilling";
 import { useCompanyAddress } from "../../lib/companyAddress";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { formatBytes } from "../../lib/plans";
@@ -38,6 +40,7 @@ import {
   undecidedDownloadNote,
   type RefusalNote,
   type StatusWords,
+  exportStartWithheld,
 } from "./companyExportText";
 import {
   cancelExportDownload,
@@ -150,6 +153,15 @@ function startDrawn(phase: Phase, slot: Slot): boolean {
 
 function CompanyExport({ companyId }: { companyId: string }) {
   const company = useCompanyName(companyId);
+  // TAS-592 (§4.59 R11): Start export follows the company's `export.create`, read as Billing reads its
+  // durations; until it answers, or when it cannot be read, the button stays and the server decides.
+  const capabilities = useQuery(companyDurationsOptions(companyId));
+  const marker = useCompanyMarker(companyId);
+  const startWithheld = exportStartWithheld(
+    capabilityOf(capabilities.data, "export.create"),
+    company,
+    marker === "blocked" ? ["PLATFORM_BLOCK"] : marker === "paused" ? ["OWNER_PAUSE"] : [],
+  );
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const meId = me.data?.id ?? null;
   const meSettled = me.isSuccess || me.isError;
@@ -926,34 +938,41 @@ function CompanyExport({ companyId }: { companyId: string }) {
         {startShown ? (
           <div className={blockShown ? "company-export-start is-ruled" : "company-export-start"} ref={startRef}>
             {readyShown ? <p className="company-export-replace">{REPLACE_TEXT}</p> : null}
-            <label className="token-access-option company-export-option">
-              <input
-                aria-describedby={descriptionId}
-                aria-disabled={creating || pickingUp || undefined}
-                aria-labelledby={titleId}
-                checked={includeAttachments}
-                onChange={(event) => onChoice(event.target.checked)}
-                type="checkbox"
-              />
-              <span>
-                <span className="token-access-title" id={titleId}>
-                  {ATTACHMENTS_LABEL}
-                </span>
-                <span className="token-access-description" id={descriptionId}>
-                  {ATTACHMENTS_DESCRIPTION}
-                </span>
-              </span>
-            </label>
-            <div className="company-export-start-row">
-              <button
-                aria-disabled={creating || pickingUp || waiting || undefined}
-                className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating && !pickingUp ? " is-waiting" : ""}`}
-                onClick={() => void start()}
-                type="button"
-              >
-                {startLabel}
-              </button>
-            </div>
+            {startWithheld !== null ? (
+              // No button, and why (§4.59 R11): nothing to press, `--fg` — a fact about the company.
+              <p className="company-export-withheld">{startWithheld}</p>
+            ) : (
+              <>
+                <label className="token-access-option company-export-option">
+                  <input
+                    aria-describedby={descriptionId}
+                    aria-disabled={creating || pickingUp || undefined}
+                    aria-labelledby={titleId}
+                    checked={includeAttachments}
+                    onChange={(event) => onChoice(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>
+                    <span className="token-access-title" id={titleId}>
+                      {ATTACHMENTS_LABEL}
+                    </span>
+                    <span className="token-access-description" id={descriptionId}>
+                      {ATTACHMENTS_DESCRIPTION}
+                    </span>
+                  </span>
+                </label>
+                <div className="company-export-start-row">
+                  <button
+                    aria-disabled={creating || pickingUp || waiting || undefined}
+                    className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating && !pickingUp ? " is-waiting" : ""}`}
+                    onClick={() => void start()}
+                    type="button"
+                  >
+                    {startLabel}
+                  </button>
+                </div>
+              </>
+            )}
             {startNote !== null ? (
               <div className="company-export-start-failure" ref={startFailureRef}>
                 <ErrorNote key={startNote.at} requestId={startNote.requestId} serverWords={startNote.words}>

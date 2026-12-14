@@ -9,6 +9,7 @@ import {
   toAutopayConsentResult,
   toCheckout,
   toCompanyDurations,
+  capabilityOf,
   toInvoice,
   toInvoiceDetail,
   toInvoicePage,
@@ -314,12 +315,32 @@ describe("a refund (TAS-514, decision 6)", () => {
 describe("the company's durations (TAS-514 Q3)", () => {
   it("keeps the wire reconciliation target only as an integer 1..31 536 000 — never a default", () => {
     const of = (target: unknown) => toCompanyDurations({ tenantId: "t", durationsSeconds: { WIRE_RECONCILIATION_TARGET_SECONDS: target }, expiresAt: "2026-11-11T09:00:30Z", items: [{}] });
-    expect(of(86400)).toEqual({ tenantId: "t", wireReconciliationTargetSeconds: 86400, expiresAt: "2026-11-11T09:00:30Z" });
+    expect(of(86400)).toEqual({ tenantId: "t", wireReconciliationTargetSeconds: 86400, expiresAt: "2026-11-11T09:00:30Z", capabilities: [] });
     expect(of(1)?.wireReconciliationTargetSeconds).toBe(1);
     expect(of(31_536_000)?.wireReconciliationTargetSeconds).toBe(31_536_000);
     for (const bad of [0, -5, 31_536_001, 1.5, "86400", null]) expect(of(bad)?.wireReconciliationTargetSeconds, String(bad)).toBeNull();
     expect(toCompanyDurations({ tenantId: "t" })?.wireReconciliationTargetSeconds).toBeNull();
     expect(toCompanyDurations("ok")).toBeNull();
+  });
+
+  it("reads items (TAS-592, §4.59 R11): an element with an action and `allowed`, its lists as strings; anything else dropped", () => {
+    const read = toCompanyDurations({
+      tenantId: "t",
+      items: [
+        { action: "export.create", allowed: false, denialCodes: ["CAPABILITY_DISABLED"], restrictions: [], disabledFlags: ["EXPORT", 7] },
+        { action: "pat.create", allowed: true, denialCodes: [], restrictions: [] },
+        { action: "", allowed: true },
+        { action: "member.read" },
+        "export.create",
+      ],
+    });
+    expect(read?.capabilities).toEqual([
+      { action: "export.create", allowed: false, denialCodes: ["CAPABILITY_DISABLED"], restrictions: [], disabledFlags: ["EXPORT"] },
+      { action: "pat.create", allowed: true, denialCodes: [], restrictions: [], disabledFlags: [] },
+    ]);
+    expect(capabilityOf(read ?? undefined, "export.create")?.allowed).toBe(false);
+    expect(capabilityOf(read ?? undefined, "invite.create")).toBeNull();
+    expect(toCompanyDurations({ tenantId: "t", items: "none" })?.capabilities).toEqual([]);
   });
 });
 

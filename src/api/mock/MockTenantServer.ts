@@ -7051,8 +7051,13 @@ export class MockTenantServer {
    * with its session; `durationsSeconds` the two public durations —
    * `WIRE_RECONCILIATION_TARGET_SECONDS` 86 400 unless the
    * `reconciliationTargetSeconds` hook changes it or (`null`) leaves it out,
-   * `UNPAID_CREATION_WINDOW_SECONDS` the creation window. `expiresAt` 30 s on;
-   * no `items` (A30).
+   * `UNPAID_CREATION_WINDOW_SECONDS` the creation window. `expiresAt` 30 s on.
+   * `items` (TAS-592, §4.59 R11): `export.create` only, as develop `38459ba2`
+   * evaluates it (`TenantCapabilities.exportCreate`) — `SCOPE_DENIED` for a
+   * company that is not ACTIVE, or paused or blocked while content is not read
+   * under a restriction, with no `restrictions`; then the platform's flag
+   * (`exportEnabled: false`) — `CAPABILITY_DISABLED` with `disabledFlags`
+   * [`EXPORT`]; otherwise allowed.
    */
   private async getTenantCapabilities(bearer: string | null, tenantId: string): Promise<unknown> {
     await this.delay("getTenantCapabilities");
@@ -7075,11 +7080,21 @@ export class MockTenantServer {
           ...(target === null ? {} : { WIRE_RECONCILIATION_TARGET_SECONDS: target }),
         },
         expiresAt: new Date(now + 30_000).toISOString(),
-        items: [],
+        items: [this.exportCreateCapability(tenant)],
       };
     });
     if (this.takeLostAnswer("getTenantCapabilities")) throw new TypeError("Failed to fetch");
     return answer;
+  }
+
+  /** `export.create`'s element (`getTenantCapabilities`). */
+  private exportCreateCapability(tenant: StoredTenant): unknown {
+    const restrictions = this.restrictionsOf(tenant);
+    const restricted = restrictions.includes("OWNER_PAUSE") || restrictions.includes("PLATFORM_BLOCK");
+    const element = { action: "export.create", allowed: false, denialCodes: [] as string[], restrictions: [] as string[] };
+    if (tenant.lifecycle !== "ACTIVE" || (restricted && !this.contentReadUnderRestriction())) return { ...element, denialCodes: ["SCOPE_DENIED"] };
+    if (this.hooks().exportEnabled === false) return { ...element, denialCodes: ["CAPABILITY_DISABLED"], disabledFlags: ["EXPORT"] };
+    return { ...element, allowed: true };
   }
 
   /** `Refund` as the blueprint has it — the SLA set only once the evidence is complete. Its receipt is never on the wire. */

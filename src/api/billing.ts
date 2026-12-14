@@ -637,6 +637,36 @@ export interface CompanyDurations {
   tenantId: string | null;
   wireReconciliationTargetSeconds: number | null;
   expiresAt: string | null;
+  /** `items` (TAS-592, §4.59 R11): what the session may do, as the server evaluated it; `[]` when none were read. */
+  capabilities: CompanyCapability[];
+}
+
+/** One `TenantCapabilityDto`: an action, whether it is allowed, and why not. */
+export interface CompanyCapability {
+  action: string;
+  allowed: boolean;
+  denialCodes: string[];
+  restrictions: string[];
+  disabledFlags: string[];
+}
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : [];
+
+/** An element with no action or no `allowed` names nothing and is dropped. */
+function toCapability(wire: unknown): CompanyCapability[] {
+  const row = objectOf(wire);
+  const action = row === null ? null : text(row.action);
+  if (row === null || action === null || typeof row.allowed !== "boolean") return [];
+  return [
+    {
+      action,
+      allowed: row.allowed,
+      denialCodes: strings(row.denialCodes),
+      restrictions: strings(row.restrictions),
+      disabledFlags: strings(row.disabledFlags),
+    },
+  ];
 }
 
 /** A wire `Capabilities`, or `null` for a body that is not an object. */
@@ -650,8 +680,13 @@ export function toCompanyDurations(wire: unknown): CompanyDurations | null {
     wireReconciliationTargetSeconds:
       typeof target === "number" && Number.isInteger(target) && target >= 1 && target <= WIRE_RECONCILIATION_TARGET_MAX_S ? target : null,
     expiresAt: instant(row.expiresAt),
+    capabilities: Array.isArray(row.items) ? row.items.flatMap(toCapability) : [],
   };
 }
+
+/** The element for `action`, or `null` when the answer carried none. */
+export const capabilityOf = (durations: CompanyDurations | undefined, action: string): CompanyCapability | null =>
+  durations?.capabilities.find((item) => item.action === action) ?? null;
 
 /**
  * What the document route answered, before it is accepted (the session layer

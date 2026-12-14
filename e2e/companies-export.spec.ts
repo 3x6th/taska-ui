@@ -94,7 +94,8 @@ test("exports switched off: a new start is refused with the flag's sentence, and
   await setHooks(page, { exportStepMs: 0, exportEnabled: false });
   const again = page.getByRole("button", { name: "Start a new export" });
   await again.click();
-  const sentence = "Taska has turned off company exports for now, so this one was not started. The ready one can still be downloaded until it expires.";
+  // §4.59 R11: with or without `EXPORT` among `disabledFlags` — the mock, as tenant-service, names none.
+  const sentence = "Exports are turned off for this company. The ready one can still be downloaded until it expires.";
   await expect(startNote(page)).toContainText(sentence);
   await expect(hiddenStatus(page)).toHaveText(sentence);
   await expect(again).toBeFocused();
@@ -104,6 +105,13 @@ test("exports switched off: a new start is refused with the flag's sentence, and
   await page.getByRole("button", { name: "Download archive" }).click();
   expect((await saving).suggestedFilename()).toMatch(/\.zip$/);
   expect(await storedExports(page)).toHaveLength(1);
+});
+
+test("export.create refused on arrival: no Start, the reason in its place (TAS-592, §4.59 R11)", async ({ page }) => {
+  await openExport(page, { exportEnabled: false });
+  await expect(page.locator(".company-export-withheld")).toHaveText("Exports are turned off for this company.");
+  await expect(page.getByRole("button", { name: /^Start/ })).toHaveCount(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
 });
 
 test("at expiresAt the page reads once more: Expired, the date it could be downloaded until, and a primary new start", async ({ page }) => {

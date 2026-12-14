@@ -1,7 +1,8 @@
 import { apiErrorFacts, isB2bErrorCode, isWorkspaceClosed, refusalCode, refusalReasons, refusalRetryAfter } from "../../api/errors";
 import type { Export } from "../../api/tenantExports";
 import { CLOSING_CODES } from "../../api/webSession";
-import { restrictionClause } from "../../lib/companyRestrictions";
+import type { CompanyCapability } from "../../api/billing";
+import { firstKnownRestriction, restrictionClause } from "../../lib/companyRestrictions";
 import { formatWait } from "../authText";
 import { formatDeadline } from "../companySetupText";
 import { formatBytes } from "../../lib/plans";
@@ -185,10 +186,26 @@ export interface StartRefusal extends RefusalNote {
 /** §4.59 R11: 403 `CAPABILITY_DISABLED` naming `EXPORT` in `disabledFlags`. */
 export const EXPORTS_OFF_TEXT = "Exports are turned off for this company.";
 
-/** `details.disabledFlags`, comma-separated as `ErrorDetails` carries a list. */
-function disabledFlagsOf(error: unknown): string[] {
-  const { details } = apiErrorFacts(error);
-  return details !== null && Object.hasOwn(details, "disabledFlags") ? details.disabledFlags.split(",").map((flag) => flag.trim()) : [];
+/**
+ * TAS-592 (§4.59 R11): Start export follows the company's `export.create`.
+ * Allowed, or not carried (the read failed or has not answered) — the button,
+ * and the server stays the judge. Otherwise no button, and why: the flag off
+ * (`CAPABILITY_DISABLED`) — exports are off; a restriction the element names
+ * — or, when it names none, the company's own — its clause (§4.35);
+ * anything else — the scope's sentence, as a refused
+ * start says it.
+ */
+export function exportStartWithheld(
+  capability: CompanyCapability | null,
+  company: string | null,
+  /** The company's own, for an element that names none (tenant-service's `exportCreate` never does). */
+  companyRestrictions: readonly string[] = [],
+): string | null {
+  if (capability === null || capability.allowed) return null;
+  if (capability.denialCodes.includes("CAPABILITY_DISABLED")) return EXPORTS_OFF_TEXT;
+  const restriction = firstKnownRestriction(capability.restrictions.length > 0 ? capability.restrictions : companyRestrictions);
+  if (restriction !== null) return `${restrictionClause(restriction, company)}, so its work can’t be exported right now.`;
+  return `You can’t start an export in ${companyInside(company)}.`;
 }
 
 export function startRefusal(error: unknown, company: string | null, readyShown: boolean): StartRefusal | null {
@@ -209,16 +226,10 @@ export function startRefusal(error: unknown, company: string | null, readyShown:
     };
   }
   const code = refusalCode(error);
-  // TAS-592 (§4.59 R11): `EXPORT` among `disabledFlags` — the company's exports are off.
-  if (code === "CAPABILITY_DISABLED" && disabledFlagsOf(error).includes("EXPORT")) {
-    return plain(readyShown ? `${EXPORTS_OFF_TEXT} The ready one can still be downloaded until it expires.` : EXPORTS_OFF_TEXT);
-  }
+  // TAS-592 (§4.59 R11): with `EXPORT` among `disabledFlags` or without it — the route has that one flag, and
+  // tenant-service sends none (API-DIVERGENCE «TAS-592»).
   if (code === "CAPABILITY_DISABLED") {
-    return plain(
-      readyShown
-        ? "Taska has turned off company exports for now, so this one was not started. The ready one can still be downloaded until it expires."
-        : "Taska has turned off company exports for now, so this one was not started.",
-    );
+    return plain(readyShown ? `${EXPORTS_OFF_TEXT} The ready one can still be downloaded until it expires.` : EXPORTS_OFF_TEXT);
   }
   if (code === "SCOPE_DENIED") return plain(`You can’t start an export in ${companyInside(company)}.`);
   if (code === "INVALID_STATE" && apiErrorFacts(error).status === 409) return plain("An export can’t be started right now.");

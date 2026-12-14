@@ -445,6 +445,17 @@ describe("the owner's three reads (§7.6–7.8)", () => {
     expect((await api.getTenantCapabilities(CY)).wireReconciliationTargetSeconds).toBeNull();
   });
 
+  // TAS-592 (§4.59 R11; develop 38459ba2 `TenantCapabilities.exportCreate`): the flag off names EXPORT; no restrictions ever.
+  it("export.create: allowed; the platform's flag off — CAPABILITY_DISABLED [EXPORT]; a pause — SCOPE_DENIED, naming no restriction", async () => {
+    const { api, setHooks } = await inCyberdyne();
+    const element = async () => (await api.getTenantCapabilities(CY)).capabilities.find((item) => item.action === "export.create");
+    expect(await element()).toEqual({ action: "export.create", allowed: true, denialCodes: [], restrictions: [], disabledFlags: [] });
+    setHooks({ exportEnabled: false });
+    expect(await element()).toEqual({ action: "export.create", allowed: false, denialCodes: ["CAPABILITY_DISABLED"], restrictions: [], disabledFlags: ["EXPORT"] });
+    setHooks({ restrict: { [CY]: ["OWNER_PAUSE"] }, contentReadUnderRestriction: false });
+    expect(await element()).toEqual({ action: "export.create", allowed: false, denialCodes: ["SCOPE_DENIED"], restrictions: [], disabledFlags: [] });
+  });
+
   it("refunds newest first, by keyset pages", async () => {
     const { api, setHooks } = await inCyberdyne();
     setHooks({ ...confirm("r-25", "2500"), returnUnallocated: ["r-25"] });

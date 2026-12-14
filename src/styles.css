@@ -15376,3 +15376,13 @@ a.settings-account-trigger {
 .projects-deletion-summary {
   color: var(--fg-2);
 }
+
+/* TAS-592 (§4.59 R11): Start export withheld by `export.create` — the reason
+   in the button's place, a fact about the company in `--fg`, nothing to press. */
+.company-export-withheld {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
