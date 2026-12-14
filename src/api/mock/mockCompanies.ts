@@ -1,8 +1,25 @@
 import { appUrl } from "../../lib/appLinks";
+import type { UserStatusChange } from "../../domain/types";
+import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
 import { TenancyUnavailableError } from "../errors";
-import { ACCOUNT_SESSION_TENANCY, ACCOUNT_SESSION_WITHHELD_OPERATIONS, B2B_TENANCY, type LoginInput, type TaskaApi } from "../TaskaApi";
+import {
+  UnreadableGlobalAccountError,
+  globalAccountIfMatch,
+  globalAccountStatusChange,
+  toGlobalAccount,
+  type GlobalAccountAction,
+} from "../globalAccounts";
+import { newIdempotencyKey } from "../tenantCreation";
+import {
+  ACCOUNT_SESSION_TENANCY,
+  ACCOUNT_SESSION_WITHHELD_OPERATIONS,
+  B2B_TENANCY,
+  isRetryableOutboxService,
+  type LoginInput,
+  type TaskaApi,
+} from "../TaskaApi";
 import { WebSessionClient, type LockManagerLike, type WebSessionProfile } from "../webSession";
-import { MockTaskaApi, MockTaskaStore } from "./MockTaskaApi";
+import { MockTaskaApi, MockTaskaStore, requireAdminWriteReason } from "./MockTaskaApi";
 import { MockProblemError, MockTenantServer, type MockRouteKind } from "./MockTenantServer";
 
 /*
@@ -524,6 +541,11 @@ export interface AccountSessionMockOptions extends CompaniesMockOptions {
  * the gateway does); then the method runs on the console's own store. The
  * companies' operations are refused as today's build refuses them, and so are
  * today's session routes (`ACCOUNT_SESSION_WITHHELD_OPERATIONS`).
+ *
+ * TAS-592 (§4.59 R12): the console's six platform routes name
+ * `X-Admin-Scope: PLATFORM` as the REST leg's header does, and Block and
+ * Unblock go through `getGlobalAccount` and `changeGlobalAccount` with the
+ * version in `If-Match`, two requests as on the wire.
  */
 export function createAccountSessionMockApi(options: AccountSessionMockOptions): TaskaApi {
   const local = options.local ?? window.localStorage;
@@ -542,6 +564,35 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const data = new MockTaskaApi(store, { restoreSession: false });
   const methodOf = (name: keyof TaskaApi) => (data[name] as AnyMethod).bind(data);
   const withheld: readonly string[] = ACCOUNT_SESSION_WITHHELD_OPERATIONS;
+  const platformScoped: readonly string[] = PLATFORM_SCOPED_OPERATIONS;
+  /** One console request as the account: `serve`'s session check, then `answer` on the console's store. */
+  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[]) =>
+    web.call("session", (bearer) =>
+      server.serve(
+        bearer,
+        "account",
+        operation,
+        (account) => {
+          if (!store.restoreSession(account.currentUser().id)) throw new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+          return Promise.resolve(answer());
+        },
+        args,
+      ),
+    );
+  const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
+    const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
+    const before = toGlobalAccount(await asAccount("getGlobalAccount", () => server.getGlobalAccount(store, userId), [userId]));
+    if (before === null) throw new UnreadableGlobalAccountError();
+    const answer = await asAccount(
+      "changeGlobalAccount",
+      () => server.changeGlobalAccount(store, userId, body, globalAccountIfMatch(before.version), newIdempotencyKey()),
+      [userId, body],
+    );
+    const after = toGlobalAccount(answer);
+    const change = after === null ? null : globalAccountStatusChange(before, after);
+    if (change === null) throw new UnreadableGlobalAccountError();
+    return change;
+  };
   // The account's own web session, answered by the session layer itself.
   const own: Partial<Record<keyof TaskaApi, unknown>> = {
     signIn: (input: LoginInput) => web.signIn(input),
@@ -551,6 +602,8 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
+    blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
+    unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };
 
   const api: Record<string, unknown> = {};
@@ -580,6 +633,9 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
               return Promise.resolve(methodOf(name)(...args));
             },
             args,
+            platformScoped.includes(name) && (name !== "retryOutboxEvent" || isRetryableOutboxService(String(args[0])))
+              ? ADMIN_SCOPE_PLATFORM
+              : undefined,
           ),
         );
     }

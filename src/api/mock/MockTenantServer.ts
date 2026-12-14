@@ -3631,6 +3631,29 @@ const SHARED_ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set([
   "revokeConnectedAppWithoutTenant",
 ]);
 
+/**
+ * The routes that carry `AdminReadScope` in the contract (TAS-592, §4.59 R12):
+ * a `WEB_GLOBAL` session reaches them only with `X-Admin-Scope: PLATFORM`,
+ * else 403 `PERMISSION_DENIED`, `details.code` `ADMIN_SCOPE_DENIED`
+ * (`GatewayContextFactory:393-424`); and the header anywhere else, with any
+ * other value, from a company's session or without the platform role and its
+ * code, is the same 403 before routing. The server's own list — not the
+ * client's `PLATFORM_SCOPED_OPERATIONS` — so a client that stops naming the
+ * scope, or names it everywhere, is refused here.
+ */
+const ADMIN_SCOPE_ROUTES: ReadonlySet<string> = new Set([
+  "getAdminCatalog",
+  "listAdminRows",
+  "getAdminRow",
+  "listAuditEntries",
+  "getProblematicOutboxSummary",
+  "retryOutboxEvent",
+]);
+
+/** The gateway's refusal of a platform read without the scope (`denied("ADMIN_SCOPE_DENIED")`). */
+const adminScopeDenied = () =>
+  new MockProblemError(403, "PERMISSION_DENIED", "ADMIN_SCOPE_DENIED", [], null, [], { code: "ADMIN_SCOPE_DENIED" });
+
 /** `GET` and `PATCH /users/me`: both answer the account's profile, whose `passwordSet` the `passwordUnset` hook speaks for (TAS-556). */
 const PROFILE_OPERATIONS: ReadonlySet<string> = new Set(["getCurrentUser", "updateMyDisplayName"]);
 
@@ -4061,6 +4084,68 @@ export class MockTenantServer {
   }
 
   /**
+   * `X-Admin-Scope` as `GatewayContextFactory` reads it (TAS-592, §4.59 R12):
+   * present — only `PLATFORM`, only on a platform route (a retry of `auth`,
+   * `issue` or `project`), only from a `WEB_GLOBAL` session opened with the
+   * administrator's code (here: `mfaVerified`, which only a GLOBAL_ADMIN's
+   * session carries); absent — a `WEB_GLOBAL` session's platform reads are
+   * refused. Every refusal is 403 `ADMIN_SCOPE_DENIED`.
+   */
+  private checkAdminScope(state: ServerState, bearer: string, operation: string, args: readonly unknown[], adminScope: string | undefined): void {
+    const session = this.sessionOf(state, bearer, "legacy");
+    const platformRoute =
+      ADMIN_SCOPE_ROUTES.has(operation) && (operation !== "retryOutboxEvent" || ["auth", "issue", "project"].includes(String(args[0])));
+    if (adminScope !== undefined) {
+      if (adminScope !== "PLATFORM" || !platformRoute || session.kind !== "WEB_GLOBAL" || session.mfaVerified !== true) throw adminScopeDenied();
+      return;
+    }
+    if (session.kind === "WEB_GLOBAL" && platformRoute) throw adminScopeDenied();
+  }
+
+  /**
+   * `GET /admin/accounts/{userId}` (TAS-592, §4.59 R12) over Taska Admin's
+   * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
+   * is `serve`'s, as the console's other routes.
+   */
+  getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
+    const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
+    if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
+    return account;
+  }
+
+  /**
+   * `POST /admin/accounts/{userId}/actions` with `BLOCK` or `UNBLOCK` (TAS-592,
+   * §4.59 R12), in `GlobalAccountController` and `GlobalAccountStore` order:
+   * the headers and the body (400 `VALIDATION_FAILED` — a UUID key, a quoted
+   * version, `confirmed: true`, a reason), the account (404), the version (412
+   * `VERSION_CONFLICT`), the state (409 `INVALID_STATE`), the last active
+   * platform administrator (409 `LAST_ADMIN`). `refuseNext.changeGlobalAccount`
+   * answers once after the read — a 412 there is the account changing between
+   * Taska Admin's read and its write.
+   */
+  changeGlobalAccount(
+    store: MockTaskaStore,
+    userId: string,
+    body: { action?: unknown; reason?: unknown; confirmed?: unknown },
+    ifMatch: string,
+    key: string,
+  ): { userId: string; role: string; state: string; version: string } {
+    const quoted = /^"([1-9][0-9]{0,18})"$/.exec(ifMatch);
+    const reason = typeof body.reason === "string" ? body.reason : "";
+    if (!UUID_PATTERN.test(key) || quoted === null || body.confirmed !== true || reason.trim() === "" || reason.length > 1000) {
+      throw problem(400, "VALIDATION_FAILED", "Invalid account command");
+    }
+    if (body.action !== "BLOCK" && body.action !== "UNBLOCK") throw problem(400, "VALIDATION_FAILED", "Invalid account command");
+    const before = this.getGlobalAccount(store, userId);
+    const refused = this.takeRefusal("changeGlobalAccount");
+    if (refused) throw refused;
+    if (quoted[1] !== before.version) throw problem(412, "VERSION_CONFLICT", "VERSION_CONFLICT");
+    const refusal = store.changeGlobalAccountState(userId, body.action);
+    if (refusal !== null) throw problem(409, refusal, refusal);
+    return this.getGlobalAccount(store, userId);
+  }
+
+  /**
    * One data call: the bearer checked against `kind`, then `run` on the store
    * it opens — the company's for a company route, the account's for the
    * account's own — signed in as the bearer's account.
@@ -4077,10 +4162,14 @@ export class MockTenantServer {
     operation: string,
     run: (store: MockTaskaStore) => Promise<T>,
     args: readonly unknown[] = [],
+    /** The request's `X-Admin-Scope` (TAS-592, §4.59 R12) — what the client named, or nothing. */
+    adminScope?: string,
   ): Promise<T> {
     await this.delay(operation, 0);
     const deleted = this.deletedAccountIds();
     const { grant, members, cleared } = this.read((state) => {
+      // The gateway's check, before anything a service says (`TENANT_REQUIRED` and the rest).
+      if (bearer) this.checkAdminScope(state, bearer, operation, args, adminScope);
       const granted = this.authorize(state, bearer, kind, operation);
       const tenantId = granted.tenantId;
       // The company's directory is its active members (TENANT_DIRECTORY, backend TAS-321).

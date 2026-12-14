@@ -66,6 +66,7 @@ import {
   SEARCH_QUERY_MIN_LENGTH,
   SEARCH_QUERY_TOO_SHORT_MESSAGE,
   directoryQueryLength,
+  isRetryableOutboxService,
   ACCOUNT_SESSION_TENANCY,
   B2B_TENANCY,
   LEGACY_TENANCY,
@@ -89,6 +90,16 @@ import {
   avatarSizeRefusalDetails,
   toAvatarUploadAvailability,
 } from "../avatars";
+import { ADMIN_SCOPE_HEADER, ADMIN_SCOPE_PLATFORM } from "../adminScope";
+import {
+  UnreadableGlobalAccountError,
+  globalAccountIfMatch,
+  globalAccountStatusChange,
+  toGlobalAccount,
+  type GlobalAccountAction,
+  type GlobalAccountRequest,
+} from "../globalAccounts";
+import { newIdempotencyKey } from "../tenantCreation";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
@@ -3861,7 +3872,7 @@ export class RestTaskaApi implements TaskaApi {
 
   async getAdminCatalog(): Promise<AdminCatalog> {
     if (this.web) throw new TenancyUnavailableError("getAdminCatalog");
-    const response = await this.request<RestAdminCatalog>("/readonly/catalog");
+    const response = await this.request<RestAdminCatalog>("/readonly/catalog", this.platformScope());
     // The contract marks nothing in this response required, and the gateway's
     // own mapper emits an empty object when it has no catalog. Screens read
     // these lists by walking them, so a missing one is a render crash — and
@@ -3919,6 +3930,7 @@ export class RestTaskaApi implements TaskaApi {
 
     return this.request<RestAdminRows>(
       `/readonly/${this.segment(query.service)}/${this.segment(query.table)}${this.query(search)}`,
+      this.platformScope(),
     ).then((response) => ({
       // `data` on the wire, `rows` in the domain: "data" says nothing at the
       // call site, and every field of this response is data.
@@ -3963,7 +3975,7 @@ export class RestTaskaApi implements TaskaApi {
       const value = query[key];
       if (value) search.set(key, value);
     }
-    return this.request<RestAuditEntries>(`/readonly/audit-entries${this.query(search)}`).then((response) => {
+    return this.request<RestAuditEntries>(`/readonly/audit-entries${this.query(search)}`, this.platformScope()).then((response) => {
       const entries = (response.entries ?? []).map(toAuditEntry);
       // Mapped as it arrives, in the server's order (`createdAt` desc, `id`
       // desc). Nothing here re-sorts it or slices it down to the page that was
@@ -3977,6 +3989,7 @@ export class RestTaskaApi implements TaskaApi {
     if (this.web) throw new TenancyUnavailableError("getAdminRow");
     const response = await this.request<RestAdminRow>(
       `/readonly/${this.segment(query.service)}/${this.segment(query.table)}/${this.segment(query.id)}`,
+      this.platformScope(),
     );
     // A 200 with no `data` is not "no such row" — the server would have said
     // 404 for that, and the card has its own words for it. An empty row renders
@@ -3991,7 +4004,10 @@ export class RestTaskaApi implements TaskaApi {
    */
   async getProblematicOutboxSummary(): Promise<ProblematicOutboxSummary> {
     if (this.web) throw new TenancyUnavailableError("getProblematicOutboxSummary");
-    const response = await this.request<RestProblematicOutboxSummary>("/readonly/outbox/problematic-summary");
+    const response = await this.request<RestProblematicOutboxSummary>(
+      "/readonly/outbox/problematic-summary",
+      this.platformScope(),
+    );
     return {
       // Oldest first, exactly as the server ordered them. Nothing here sorts:
       // the order is the endpoint's own semantics (§5.8), and re-sorting a list
@@ -4041,6 +4057,7 @@ export class RestTaskaApi implements TaskaApi {
    */
   async blockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("blockUser");
+    if (this.webSession) return this.changeGlobalAccountStatus(userId, "BLOCK", reason);
     return this.toUserStatusChange(
       await this.request<RestUserStatusChange>(`/admin/users/${this.segment(userId)}/block`, {
         method: "POST",
@@ -4052,12 +4069,50 @@ export class RestTaskaApi implements TaskaApi {
   /** `POST /admin/users/{userId}/unblock` — the same body and the same guard. */
   async unblockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("unblockUser");
+    if (this.webSession) return this.changeGlobalAccountStatus(userId, "UNBLOCK", reason);
     return this.toUserStatusChange(
       await this.request<RestUserStatusChange>(`/admin/users/${this.segment(userId)}/unblock`, {
         method: "POST",
         body: { reason: requireAdminWriteReason(reason) },
       }),
     );
+  }
+
+  /**
+   * Block and Unblock on Taska Admin's web session (TAS-592, DESIGN.md §4.59
+   * R12): `getGlobalAccount` for the version, then `changeGlobalAccount` with
+   * it in `If-Match` and a fresh `Idempotency-Key` — the contract keeps
+   * `/admin/users/{userId}/block` for the previous mode only. Neither route
+   * carries `AdminReadScope`. The reason is checked before either request, as
+   * on the classic routes. A 412 `VERSION_CONFLICT` — the account changed
+   * between the two — and a 409 `LAST_ADMIN` are the server's to say.
+   */
+  private async changeGlobalAccountStatus(userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> {
+    const body: GlobalAccountRequest = { action, reason: requireAdminWriteReason(reason), confirmed: true };
+    const path = `/admin/accounts/${this.segment(userId)}`;
+    const before = toGlobalAccount(await this.request<unknown>(path));
+    if (before === null) throw new UnreadableGlobalAccountError();
+    const answer = await this.request<unknown>(`${path}/actions`, {
+      method: "POST",
+      body,
+      headers: { "Idempotency-Key": newIdempotencyKey(), "If-Match": globalAccountIfMatch(before.version) },
+    });
+    const after = toGlobalAccount(answer);
+    const change = after === null ? null : globalAccountStatusChange(before, after);
+    if (change === null) throw new UnreadableGlobalAccountError();
+    return change;
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): `X-Admin-Scope: PLATFORM` on the six routes that
+   * carry `AdminReadScope`, in Taska Admin's web-session build only — its
+   * session is `WEB_GLOBAL`. Classic sends nothing; the companies build never
+   * reaches these routes (`TENANCY_WITHHELD_OPERATIONS`). Never client-wide:
+   * the gateway refuses the header on any other route with 403
+   * `ADMIN_SCOPE_DENIED` before routing (`GatewayContextFactory:393-424`).
+   */
+  private platformScope(): { headers?: Record<string, string> } {
+    return this.webSession !== null && this.web === null ? { headers: { [ADMIN_SCOPE_HEADER]: ADMIN_SCOPE_PLATFORM } } : {};
   }
 
   /**
@@ -4105,7 +4160,8 @@ export class RestTaskaApi implements TaskaApi {
     if (this.web) throw new TenancyUnavailableError("retryOutboxEvent");
     const response = await this.request<RestOutboxRetryResult>(
       `/admin/outbox/${this.segment(service)}/${this.segment(eventId)}/retry`,
-      { method: "POST", body: { reason: requireOutboxRetryReason(reason) } },
+      // The gateway takes the scope on a retry of auth, issue or project only; anything else goes without it.
+      { method: "POST", body: { reason: requireOutboxRetryReason(reason) }, ...(isRetryableOutboxService(service) ? this.platformScope() : {}) },
     );
     return {
       eventId: response.eventId,

@@ -1,4 +1,4 @@
-import { apiErrorFacts, isConflict, isMissingOrForbidden } from "../api/errors";
+import { apiErrorFacts, isConflict, isMissingOrForbidden, refusalCode } from "../api/errors";
 import { retryAfterSeconds } from "../lib/retryAfter";
 import type { AdminRow, GlobalRole, InvitationResult, UserStatus } from "../domain/types";
 
@@ -256,6 +256,25 @@ export const actionGerunds: Record<UserWriteAction, string> = {
  * request it read and refused.
  */
 export type UserWriteFailure = "conflict" | "refused" | "server" | "rejected" | "unreachable";
+
+/** §4.59 R12: `changeGlobalAccount`'s 412 — the account moved on between the read and the write. */
+export const ACCOUNT_CHANGED_TEXT = "This account changed since you opened it. Close and try again.";
+/** §4.59 R12: `changeGlobalAccount`'s 409 `LAST_ADMIN`. */
+export const LAST_PLATFORM_ADMIN_TEXT = "The last active platform administrator can’t be blocked.";
+
+/**
+ * The two answers of Block and Unblock on Taska Admin's web session that
+ * §4.59 R12 words itself (TAS-592): 412 `VERSION_CONFLICT` and 409
+ * `LAST_ADMIN`, by status and code together — the classic routes' last-admin
+ * refusal is a 400 and keeps §5.8's sentence. `null` for any other answer.
+ */
+export function globalAccountRefusalText(error: unknown): string | null {
+  const { status } = apiErrorFacts(error);
+  const code = refusalCode(error);
+  if (status === 412 && code === "VERSION_CONFLICT") return ACCOUNT_CHANGED_TEXT;
+  if (status === 409 && code === "LAST_ADMIN") return LAST_PLATFORM_ADMIN_TEXT;
+  return null;
+}
 
 export function userWriteFailure(error: unknown): UserWriteFailure {
   if (isConflict(error)) return "conflict";

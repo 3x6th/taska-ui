@@ -1,4 +1,4 @@
-import { apiErrorFacts, isMissingOrForbidden } from "../api/errors";
+import { apiErrorFacts, isMissingOrForbidden, refusalCode } from "../api/errors";
 import { RequestId } from "../components/RequestId";
 
 /**
@@ -15,8 +15,17 @@ import { RequestId } from "../components/RequestId";
  * the gateway validates filter operators and values by type, so a 400 is the
  * designed answer to a mistyped number rather than a rarity.
  */
+/**
+ * TAS-592 (§4.59 R12): 403 `ADMIN_SCOPE_DENIED` — the gateway would not open
+ * the platform scope for this session (not a global admin, no emailed code, or
+ * no `X-Admin-Scope` named). A refusal, worded as one.
+ */
+export const ADMIN_SCOPE_DENIED_TEXT =
+  "The server refused platform access for this session. Platform data is open only to a global admin who signed in with the emailed code.";
+
 export function AdminError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const refused = isMissingOrForbidden(error);
+  const scopeDenied = refusalCode(error) === "ADMIN_SCOPE_DENIED";
   // Status from the REST implementation, code from the mock — the two error
   // classes are unrelated, which is why one shared reader (src/api/errors.ts)
   // pulls both: either half alone leaves one API mode with nothing to say, and
@@ -27,15 +36,18 @@ export function AdminError({ error, onRetry }: { error: unknown; onRetry: () => 
   return (
     <div className="admin-note" role="alert">
       <p>
-        {refused
-          ? "The server refused this. Either this account is not a global admin as far as the gateway is concerned, or the table is not one it will serve."
-          : serverBroke
-            ? "The gateway failed while reading this table. Nothing is wrong with what was asked for — this is a fault on the server, and the request id below is what identifies it in the gateway log."
-            : rejected
-              ? "The gateway would not accept this request. Nothing is down: it read what was asked for and refused it, and what to change is in its own words below."
-              : "The read-only admin API could not be reached."}
+        {scopeDenied
+          ? ADMIN_SCOPE_DENIED_TEXT
+          : refused
+            ? "The server refused this. Either this account is not a global admin as far as the gateway is concerned, or the table is not one it will serve."
+            : serverBroke
+              ? "The gateway failed while reading this table. Nothing is wrong with what was asked for — this is a fault on the server, and the request id below is what identifies it in the gateway log."
+              : rejected
+                ? "The gateway would not accept this request. Nothing is down: it read what was asked for and refused it, and what to change is in its own words below."
+                : "The read-only admin API could not be reached."}
       </p>
-      {message ? <p className="admin-error-detail">{message}</p> : null}
+      {/* The scope refusal's message is its code; the sentence above says it. */}
+      {message && !scopeDenied ? <p className="admin-error-detail">{message}</p> : null}
       {/* Every error response carries X-Request-Id, and the gateway exposes it
           cross-origin — confirmed on a live 500. This area's audience is the
           one person who will go and read the gateway log, so it is where

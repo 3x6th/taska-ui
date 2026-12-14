@@ -348,12 +348,15 @@ export interface UserAvatar {
  * refetched row carries its own `updated_at` — so the section reads one source
  * for the whole table rather than patching one row's timestamp from a response
  * and the rest from a list.
+ *
+ * `null` in Taska Admin's web-session build (TAS-592, §4.59 R12): Block and
+ * Unblock answer `AdminAccountDto` there, which carries no time.
  */
 export interface UserStatusChange {
   userId: string;
   previousStatus: UserStatus;
   currentStatus: UserStatus;
-  changedAt: string;
+  changedAt: string | null;
 }
 
 /**

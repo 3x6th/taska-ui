@@ -4690,7 +4690,7 @@ describe("MockTaskaApi", () => {
       // A real instant, and nothing renders it — the section refetches the list
       // and reads the row's own timestamp there.
       expect(Object.keys(change).sort()).toEqual(["changedAt", "currentStatus", "previousStatus", "userId"]);
-      expect(new Date(change.changedAt).getUTCFullYear()).toBeGreaterThan(2000);
+      expect(new Date(change.changedAt ?? "").getUTCFullYear()).toBeGreaterThan(2000);
     });
   });
 

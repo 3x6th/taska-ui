@@ -1247,7 +1247,7 @@ const requireSearchQuery = (raw: string | undefined): string | null => {
  * only side that capped, which meant a 600-character reason was refused here
  * and sent there.
  */
-const requireAdminWriteReason = (raw: string): string => {
+export const requireAdminWriteReason = (raw: string): string => {
   const reason = raw.trim();
   if (reason === "") {
     throw new MockApiError("INVALID_ARGUMENT", ADMIN_WRITE_REASON_REQUIRED_MESSAGE);
@@ -8938,8 +8938,57 @@ export class MockTaskaStore {
   private changeUserStatus(user: StoredUser, currentStatus: UserStatus): UserStatusChange {
     const previousStatus = user.status;
     user.status = currentStatus;
+    // The account's version moves with every change of its state (TAS-592, `AdminAccountDto.version`).
+    this.accountVersions.set(user.id, this.accountVersion(user.id) + 1);
     return { userId: user.id, previousStatus, currentStatus, changedAt: now() };
   }
+
+  /** `AdminAccountDto.version` in this store: 1 until the account's state first changes. */
+  private readonly accountVersions = new Map<string, number>();
+
+  private accountVersion(userId: string): number {
+    return this.accountVersions.get(userId) ?? 1;
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): the account as `GET /admin/accounts/{userId}` states
+   * it — role, state and version, no profile — or `null` when there is no such
+   * account. The mock server answers the route from this
+   * (`MockTenantServer.getGlobalAccount`).
+   */
+  globalAccount(userId: string): { userId: string; role: "USER" | "GLOBAL_ADMIN"; state: UserStatus; version: string } | null {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return null;
+    return { userId: user.id, role: user.globalRole === "GLOBAL_ADMIN" ? "GLOBAL_ADMIN" : "USER", state: user.status, version: String(this.accountVersion(user.id)) };
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): `changeGlobalAccount`'s `BLOCK` and `UNBLOCK` after
+   * the server's version check, in `GlobalAccountStore.apply`'s order — the
+   * state, then the last active platform administrator. A refusal is named, not
+   * thrown: the mock server words it as the gateway's Problem.
+   */
+  changeGlobalAccountState(userId: string, action: "BLOCK" | "UNBLOCK"): "INVALID_STATE" | "LAST_ADMIN" | null {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return "INVALID_STATE";
+    if (action === "BLOCK") {
+      if (user.status !== "ACTIVE" && user.status !== "INVITED") return "INVALID_STATE";
+      if (user.globalRole === "GLOBAL_ADMIN" && user.status === "ACTIVE" && this.activeGlobalAdmins() <= 1) return "LAST_ADMIN";
+      this.blockedFrom.set(user.id, user.status);
+      this.changeUserStatus(user, "BLOCKED");
+      return null;
+    }
+    if (user.status !== "BLOCKED") return "INVALID_STATE";
+    // Back to the state it was blocked from (`blocked_from_status`); a block
+    // older than that column is ACTIVE for an account that can sign in, as
+    // its migration backfills it — every seeded account here.
+    this.changeUserStatus(user, this.blockedFrom.get(user.id) ?? "ACTIVE");
+    this.blockedFrom.delete(user.id);
+    return null;
+  }
+
+  /** `blocked_from_status`: what `changeGlobalAccountState`'s BLOCK found, for its UNBLOCK. */
+  private readonly blockedFrom = new Map<string, UserStatus>();
 
   /**
    * The problems summary (`GET /readonly/outbox/problematic-summary`), derived

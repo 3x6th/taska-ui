@@ -1332,3 +1332,159 @@ describe("Taska Admin's account-only web session (TAS-510, DESIGN.md §5.8 R8)",
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+/* -------------------------------------------- TAS-592: the platform scope and the global account */
+
+describe("Taska Admin names the platform scope on the six AdminReadScope routes (TAS-592, DESIGN.md §4.59 R12)", () => {
+  const ADMIN = { accountKey: "taska.admin.webSession", refreshLock: "taska.admin.webSessionRefresh", companies: false } as const;
+  const EVENT = "5f0e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b";
+  const webSessionAdmin = async () => {
+    const api = new RestTaskaApi("/api/v1", { tenancy: false, webSession: ADMIN, local: new MemoryStorage(), session: new MemoryStorage(), locks: createLocalLockManager(), events: null });
+    await api.signIn({ email: "mark@example.com", password: "x" });
+    await api.verifyAdminMfa(CHALLENGE.challengeId, "12345678");
+    return api;
+  };
+  const classicAdmin = () => {
+    window.localStorage.setItem("taska.admin.accessToken", "admin-access");
+    return new RestTaskaApi("/api/v1", { tenancy: false, tokenKeys: { access: "taska.admin.accessToken", refresh: "taska.admin.refreshToken" } });
+  };
+  /** An empty but well-formed answer for each route, so every call resolves. */
+  const answers = (request: Sent) => {
+    if (request.url.startsWith("/api/v1/readonly/audit-entries")) return json(200, { entries: [], pagination: { page: 0, size: 20, totalElements: 0, totalPages: 0 } });
+    if (request.url === "/api/v1/readonly/catalog") return json(200, { services: [] });
+    if (request.url === "/api/v1/readonly/outbox/problematic-summary") return json(200, { events: [], counts: [] });
+    if (request.url.startsWith("/api/v1/readonly/auth/users/")) return json(200, { data: { id: "u-1" } });
+    if (request.url.startsWith("/api/v1/readonly/auth/users")) return json(200, { data: [], pagination: { page: 0, size: 20, totalElements: 0, totalPages: 0 } });
+    if (request.url.endsWith("/retry")) return json(200, { eventId: EVENT, status: "NEW", attempts: 0 });
+    return undefined;
+  };
+  const routes: [string, (api: RestTaskaApi) => Promise<unknown>, RegExp][] = [
+    ["getAdminCatalog", (api) => api.getAdminCatalog(), /^GET \/api\/v1\/readonly\/catalog$/],
+    ["listAdminRows", (api) => api.listAdminRows({ service: "auth", table: "users" }), /^GET \/api\/v1\/readonly\/auth\/users(\?|$)/],
+    ["getAdminRow", (api) => api.getAdminRow({ service: "auth", table: "users", id: "u-1" }), /^GET \/api\/v1\/readonly\/auth\/users\/u-1$/],
+    ["listAuditEntries", (api) => api.listAuditEntries({}), /^GET \/api\/v1\/readonly\/audit-entries(\?|$)/],
+    ["getProblematicOutboxSummary", (api) => api.getProblematicOutboxSummary(), /^GET \/api\/v1\/readonly\/outbox\/problematic-summary$/],
+    ["retryOutboxEvent", (api) => api.retryOutboxEvent("auth", EVENT, "Kafka is back"), new RegExp(`^POST /api/v1/admin/outbox/auth/${EVENT}/retry$`)],
+  ];
+
+  it.each(routes)("%s: X-Admin-Scope PLATFORM on the web session, with its bearer", async (_name, call, route) => {
+    const { sent } = blueprintGateway((request) => {
+      if (request.url === "/api/v1/auth/web-sessions") return json(200, CHALLENGE);
+      if (request.url === VERIFY) return json(200, { ...accessSession("account-session", "g0"), mfaVerified: true });
+      return answers(request);
+    });
+    const api = await webSessionAdmin();
+    await call(api);
+    const request = sent.at(-1);
+    expect(`${request?.method} ${request?.url}`).toMatch(route);
+    expect(request?.headers["X-Admin-Scope"]).toBe("PLATFORM");
+    expect(request?.headers.Authorization).toBe("Bearer g0-access");
+  });
+
+  it("sends no X-Admin-Scope anywhere else on the web session: the profile, a product read, the global account", async () => {
+    const SOFIA = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+    const { sent } = blueprintGateway((request) => {
+      if (request.url === "/api/v1/auth/web-sessions") return json(200, CHALLENGE);
+      if (request.url === VERIFY) return json(200, { ...accessSession("account-session", "g0"), mfaVerified: true });
+      if (request.url === `/api/v1/admin/accounts/${SOFIA}`) return json(200, { userId: SOFIA, role: "USER", state: "ACTIVE", version: "1" });
+      if (request.url === `/api/v1/admin/accounts/${SOFIA}/actions`) return json(200, { userId: SOFIA, role: "USER", state: "BLOCKED", version: "2" });
+      return answers(request);
+    });
+    const api = await webSessionAdmin();
+    await api.getCurrentUser();
+    await api.listProjects().catch(() => undefined);
+    await api.blockUser(SOFIA, "Left");
+    const others = sent.filter((request) => !/\/readonly\/|\/admin\/outbox\//.test(request.url));
+    expect(others.map((request) => `${request.method} ${request.url}`)).toEqual(
+      expect.arrayContaining([
+        "GET /api/v1/users/me",
+        "GET /api/v1/projects",
+        `GET /api/v1/admin/accounts/${SOFIA}`,
+        `POST /api/v1/admin/accounts/${SOFIA}/actions`,
+      ]),
+    );
+    for (const request of others) expect(request.headers).not.toHaveProperty("X-Admin-Scope");
+  });
+
+  it.each(routes)("%s: no X-Admin-Scope in the classic build", async (_name, call, route) => {
+    const { sent } = blueprintGateway(answers);
+    await call(classicAdmin());
+    const request = sent.at(-1);
+    expect(`${request?.method} ${request?.url}`).toMatch(route);
+    expect(request?.headers).not.toHaveProperty("X-Admin-Scope");
+    expect(request?.headers.Authorization).toBe("Bearer admin-access");
+  });
+});
+
+describe("Block and Unblock on Taska Admin's web session go through the global account (TAS-592, DESIGN.md §4.59 R12)", () => {
+  const ADMIN = { accountKey: "taska.admin.webSession", refreshLock: "taska.admin.webSessionRefresh", companies: false } as const;
+  const SOFIA = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+  const account = (state: string, version: string) => ({ userId: SOFIA, role: "USER", state, version });
+  const webSessionAdmin = async () => {
+    const api = new RestTaskaApi("/api/v1", { tenancy: false, webSession: ADMIN, local: new MemoryStorage(), session: new MemoryStorage(), locks: createLocalLockManager(), events: null });
+    await api.signIn({ email: "mark@example.com", password: "x" });
+    await api.verifyAdminMfa(CHALLENGE.challengeId, "12345678");
+    return api;
+  };
+  const gateway = (action: (request: Sent) => Response) =>
+    blueprintGateway((request) => {
+      if (request.url === "/api/v1/auth/web-sessions") return json(200, CHALLENGE);
+      if (request.url === VERIFY) return json(200, { ...accessSession("account-session", "g0"), mfaVerified: true });
+      if (request.url === `/api/v1/admin/accounts/${SOFIA}`) return json(200, account("ACTIVE", "7"));
+      if (request.url === `/api/v1/admin/accounts/${SOFIA}/actions`) return action(request);
+      return undefined;
+    });
+
+  it("reads the version, then sends the action with it quoted in If-Match and a fresh key", async () => {
+    const { sent } = gateway(() => json(200, account("BLOCKED", "8")));
+    const api = await webSessionAdmin();
+    await expect(api.blockUser(SOFIA, "  Left the company  ")).resolves.toEqual({
+      userId: SOFIA,
+      previousStatus: "ACTIVE",
+      currentStatus: "BLOCKED",
+      changedAt: null,
+    });
+    const [read, write] = sent.slice(-2);
+    expect(`${read?.method} ${read?.url}`).toBe(`GET /api/v1/admin/accounts/${SOFIA}`);
+    expect(read?.headers).not.toHaveProperty("X-Admin-Scope");
+    expect(`${write?.method} ${write?.url}`).toBe(`POST /api/v1/admin/accounts/${SOFIA}/actions`);
+    expect(write?.body).toEqual({ action: "BLOCK", reason: "Left the company", confirmed: true });
+    expect(write?.headers["If-Match"]).toBe('"7"');
+    expect(write?.headers["Idempotency-Key"]).toMatch(UUID);
+    expect(write?.headers).not.toHaveProperty("X-Admin-Scope");
+    expect(paths(sent).some((line) => line.includes("/admin/users/"))).toBe(false);
+  });
+
+  it("unblocks the same way, and refuses a blank reason before either request", async () => {
+    const { sent } = gateway((request) => json(200, account((request.body as { action: string }).action === "UNBLOCK" ? "ACTIVE" : "BLOCKED", "9")));
+    const api = await webSessionAdmin();
+    const before = sent.length;
+    await expect(api.unblockUser(SOFIA, "   ")).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    expect(sent.length).toBe(before);
+    await api.unblockUser(SOFIA, "Back");
+    expect((sent.at(-1)?.body as { action: string }).action).toBe("UNBLOCK");
+  });
+
+  it("carries 412 VERSION_CONFLICT and 409 LAST_ADMIN as the server's Problems", async () => {
+    let answer = problem(412, "VERSION_CONFLICT");
+    gateway(() => answer);
+    const api = await webSessionAdmin();
+    const stale = await api.blockUser(SOFIA, "Why").catch((error: unknown) => error);
+    expect(apiErrorFacts(stale)).toMatchObject({ status: 412 });
+    expect(refusalCode(stale)).toBe("VERSION_CONFLICT");
+    answer = problem(409, "LAST_ADMIN");
+    const last = await api.blockUser(SOFIA, "Why").catch((error: unknown) => error);
+    expect(apiErrorFacts(last)).toMatchObject({ status: 409 });
+    expect(refusalCode(last)).toBe("LAST_ADMIN");
+  });
+
+  it("keeps the classic build on /admin/users/{userId}/block", async () => {
+    const { sent } = blueprintGateway((request) =>
+      request.url.endsWith("/block") ? json(200, { userId: SOFIA, previousStatus: "ACTIVE", currentStatus: "BLOCKED", changedAt: "2026-12-14T09:00:00Z" }) : undefined,
+    );
+    window.localStorage.setItem("taska.admin.accessToken", "admin-access");
+    const api = new RestTaskaApi("/api/v1", { tenancy: false, tokenKeys: { access: "taska.admin.accessToken", refresh: "taska.admin.refreshToken" } });
+    await api.blockUser(SOFIA, "Why");
+    expect(paths(sent)).toEqual([`POST /api/v1/admin/users/${SOFIA}/block`]);
+  });
+});
