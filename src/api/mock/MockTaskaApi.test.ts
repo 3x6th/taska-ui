@@ -4516,19 +4516,17 @@ describe("MockTaskaApi", () => {
       expect(rows.find((row) => row.id === id)?.status).toBe("BLOCKED");
     });
 
-    it("blocks an invited account, and unblocking it makes it active rather than invited", async () => {
+    it("blocks an invited account, and unblocking it returns it to invited (TAS-592, §4.59 R12)", async () => {
       const id = await findByStatus("INVITED");
 
       await expect(api.blockUser(id, "Invitation sent to the wrong address")).resolves.toMatchObject({
         previousStatus: "INVITED",
         currentStatus: "BLOCKED",
       });
-      // The backend does not restore the invite state, and the mock must not
-      // invent a kinder rule than the server's — the confirmation dialog says
-      // this out loud precisely because it is surprising.
+      // develop `38459ba2`: the unblock restores what the block found (`blocked_from_status`).
       await expect(api.unblockUser(id, "Address corrected")).resolves.toMatchObject({
         previousStatus: "BLOCKED",
-        currentStatus: "ACTIVE",
+        currentStatus: "INVITED",
       });
     });
 

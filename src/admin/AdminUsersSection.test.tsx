@@ -257,7 +257,10 @@ describe("the admin Users section", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Block Leo Fischer" });
     expect(within(dialog).getByText("INVITED → BLOCKED")).toBeVisible();
-    expect(within(dialog).getByText(/the invitation is not restored/i)).toBeVisible();
+    // TAS-592 (§4.59 R12): an unblock returns the status from before the block (`statusAfterUnblock`).
+    expect(
+      within(dialog).getByText("This account was invited and has never signed in. Unblocking it later returns it to invited."),
+    ).toBeVisible();
     expect(within(dialog).getByText("leo@example.com")).toBeVisible();
   });
 

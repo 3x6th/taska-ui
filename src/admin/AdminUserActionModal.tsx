@@ -140,8 +140,7 @@ export function AdminUserActionModal({
             and each is printed only when it is true. */}
         {action === "block" && from === "INVITED" ? (
           <p className="admin-write-note">
-            This account was invited and has never signed in. Unblocking it later makes it active — the invitation
-            is not restored.
+            This account was invited and has never signed in. Unblocking it later returns it to invited.
           </p>
         ) : null}
         {/* What "locked" means, because nothing on screen says it and the two

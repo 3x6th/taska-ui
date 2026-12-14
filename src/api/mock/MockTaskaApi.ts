@@ -8841,16 +8841,17 @@ export class MockTaskaStore {
       // line is why (`isConflict`, src/api/errors.ts).
       throw new MockApiError("FAILED_PRECONDITION", "Cannot block the last active global admin");
     }
+    this.blockedFrom.set(user.id, user.status);
     return this.changeUserStatus(user, "BLOCKED");
   }
 
   /**
    * `POST /admin/users/{userId}/unblock`. Legal from `BLOCKED` and from
-   * nothing else, and it always lands on `ACTIVE`.
-   *
-   * An `INVITED` account that was blocked therefore comes back **active**, not
-   * invited: the backend does not restore the invite state, and the section
-   * says so in the confirmation rather than pretending otherwise here.
+   * nothing else. Since develop `38459ba2` (TAS-592, §4.59 R12) it lands on the
+   * status the block found (`blocked_from_status`) — an `INVITED` account that
+   * was blocked comes back invited — as `changeGlobalAccountState`'s UNBLOCK
+   * does; a block older than that column is `ACTIVE`, as its migration
+   * backfills it.
    */
   unblockUser(userId: string, reason: string): UserStatusChange {
     const user = this.adminUser(userId, reason);
@@ -8858,7 +8859,9 @@ export class MockTaskaStore {
       // ABORTED for the same reason as in `blockUser` above.
       throw new MockApiError("ABORTED", `Cannot unblock user with current status: ${user.status}`);
     }
-    return this.changeUserStatus(user, "ACTIVE");
+    const back = this.blockedFrom.get(user.id) ?? "ACTIVE";
+    this.blockedFrom.delete(user.id);
+    return this.changeUserStatus(user, back);
   }
 
   /**

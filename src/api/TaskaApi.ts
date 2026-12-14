@@ -3818,12 +3818,12 @@ export interface TaskaApi {
   /**
    * `POST /admin/users/{userId}/unblock`, with the same body, the same role
    * gate and the same refusals as `blockUser`, except for the transition it
-   * allows: **only** `BLOCKED` → `ACTIVE`.
+   * allows: **only** from `BLOCKED`.
    *
-   * The invite state is not restored by it. An `INVITED` account that was
-   * blocked comes back as `ACTIVE`, not as `INVITED` — that is the backend's
-   * own semantics, and the UI says so in the confirmation rather than working
-   * around it.
+   * Since develop `38459ba2` (TAS-592, DESIGN.md §4.59 R12) it returns the
+   * status the account was blocked from (`blocked_from_status`,
+   * `statusAfterUnblock`): an `INVITED` account that was blocked comes back
+   * `INVITED`, and the confirmation says so.
    */
   unblockUser(userId: string, reason: string): Promise<UserStatusChange>;
 
