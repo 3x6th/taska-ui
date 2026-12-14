@@ -1196,7 +1196,18 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
   };
 
   const queryClient = useQueryClient();
-  const heldNow = ctx.resendHeld(invitation.id);
+  // §4.59 R7: held until the server's `resendAvailableAt` without a request — the clock moves at that instant —
+  // and, as the fallback, for the wait a 429 named (§4.57 R3).
+  const availableAt = invitation.resendAvailableAt === null ? Number.NaN : Date.parse(invitation.resendAvailableAt);
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (Number.isNaN(availableAt)) return;
+    const wait = availableAt - Date.now();
+    if (wait >= 2 ** 31 - 1) return;
+    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(wait, 0) + 1);
+    return () => window.clearTimeout(timer);
+  }, [availableAt]);
+  const heldNow = ctx.resendHeld(invitation.id) || (!Number.isNaN(availableAt) && availableAt > clock);
   const resend = useMutation({
     mutationFn: (key: string) => taskaApi.resendTenantInvitation(ctx.companyId, invitation.id, key),
     onSuccess: async (answer) => {
@@ -1231,7 +1242,7 @@ function PendingRow({ invitation, ctx }: { invitation: Invitation; ctx: Section 
   const busy = resend.isPending || revoke.isPending;
 
   const sendResend = () => {
-    // Held after a 429 (§4.57 R3): the press sends nothing, focus stays, the note stays.
+    // Held — until `resendAvailableAt` (§4.59 R7) or after a 429 (§4.57 R3): the press sends nothing, focus stays, the note stays.
     if (busy || heldNow) return;
     ctx.clearRefusal();
     const signature = `resend:${invitation.id}`;

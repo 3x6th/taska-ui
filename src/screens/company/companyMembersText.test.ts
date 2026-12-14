@@ -40,6 +40,7 @@ const invitation = (overrides: Partial<Invitation> = {}): Invitation => ({
   state: "PENDING",
   issuedAt: "2026-11-05T10:30:00Z",
   lastSentAt: null,
+  resendAvailableAt: null,
   expiresAt: "2026-11-12T10:30:00Z",
   createdBy: "anna",
   projectGrants: [],
@@ -179,9 +180,23 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     );
     expect(memberRefusalWords("remove", refusal(404, "RESOURCE_NOT_FOUND"), who).text).toBe("Priya Nair is no longer in Umbrella.");
     expect(memberRefusalWords("resend", refusal(404, "RESOURCE_NOT_FOUND"), who).text).toBe("This invitation no longer exists.");
-    expect(memberRefusalWords("resend", refusal(422, "INVITATION_EXPIRED"), who).text).toBe(
-      "The invitation to kai@example.com has expired, so nothing was sent. Invite them again.",
+    // §4.59 R7: a Resend's 422 says what to do.
+    expect(memberRefusalWords("resend", refusal(422, "INVITATION_EXPIRED", { reasons: ["INVITATION_EXPIRED"] }), who).text).toBe(
+      "This invitation has expired. Revoke it and send a new one.",
     );
+    // §4.59 R7: INVITATION_ADMIN_REQUIRED and the INVITATIONS flag, on Resend and Revoke; restrictions by §4.35's clause.
+    for (const action of ["resend", "revoke"] as const) {
+      expect(memberRefusalWords(action, refusal(403, "SCOPE_DENIED", { reasons: ["INVITATION_ADMIN_REQUIRED"] }), who).text).toBe(
+        "Only company admins can manage invitations.",
+      );
+      expect(memberRefusalWords(action, refusal(403, "READ_ONLY", { reasons: ["OWNER_PAUSE", "PAYMENT_DISPUTE"] }), who).text).toBe(
+        "Umbrella is paused, so invitations can’t be changed.",
+      );
+    }
+    expect(memberRefusalWords("resend", refusal(403, "CAPABILITY_DISABLED", { reasons: ["INVITATIONS"] }), who).text).toBe(
+      "Invitations are turned off for this company.",
+    );
+    expect(memberRefusalWords("resend", refusal(403, "SCOPE_DENIED"), who).text).toBe("Only company admins can change invitations.");
     expect(memberRefusalWords("suspend", refusal(403, "READ_ONLY"), who).text).toBe("Members can’t be changed right now.");
     // TAS-512: a known reason in the refusal names itself — the clause of §4.35.
     expect(memberRefusalWords("role", refusal(403, "READ_ONLY", { reasons: ["OVER_QUOTA"] }), who).text).toMatch(/ is over its plan’s limits, so members can’t be changed\.$/);
@@ -321,11 +336,36 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     });
     // 503 POLICY_NOT_CONFIGURED: the invitations are not configured — definite, not «couldn’t confirm».
     expect(inviteRefusalWords(refusal(503, "POLICY_NOT_CONFIGURED"), known)).toEqual({ text: "Invitations can’t be sent right now.", words: null });
-    // §4.57 R2: the 400s by reason, and SCOPE_DENIED.
-    expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] }), known)).toEqual({
-      text: "Taska didn’t accept this email address.",
-      words: null,
-    });
+    // §4.59 R7: the address by its field — the service's `email` FORMAT, with INVITATION_INPUT among the reasons.
+    expect(
+      inviteRefusalWords(
+        refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], violations: [{ field: "email", code: "FORMAT", message: "Invalid format" }] }),
+        known,
+      ),
+    ).toEqual({ text: "Taska didn’t accept this email address.", words: null });
+    // INVITATION_INPUT with no field, and a project granted twice: the general sentence (the inference is gone).
+    for (const reason of ["INVITATION_INPUT", "INVITATION_PROJECT_DUPLICATE"]) {
+      expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED", { reasons: [reason] }), known), reason).toEqual({
+        text: "Taska didn’t accept this email or one of the chosen projects.",
+        words: null,
+      });
+    }
+    // §4.59 R7: 403s by reason — the admin's, the flag's, and the restrictions' (§4.35).
+    expect(inviteRefusalWords(refusal(403, "SCOPE_DENIED", { reasons: ["INVITATION_ADMIN_REQUIRED"] }), known).text).toBe(
+      "Only company admins can manage invitations.",
+    );
+    expect(inviteRefusalWords(refusal(403, "CAPABILITY_DISABLED", { reasons: ["INVITATIONS"] }), known).text).toBe(
+      "Invitations are turned off for this company.",
+    );
+    for (const [reason, text] of [
+      ["PLATFORM_BLOCK", "Taska has blocked Northwind, so invitations can’t be sent."],
+      ["OWNER_PAUSE", "Northwind is paused, so invitations can’t be sent."],
+      ["PAYMENT_DISPUTE", "A payment for Northwind is disputed, so invitations can’t be sent."],
+      ["PAYMENT_EXPIRED", "Northwind’s paid period has ended, so invitations can’t be sent."],
+      ["OVER_QUOTA", "Northwind is over its plan’s limits, so invitations can’t be sent."],
+    ]) {
+      expect(inviteRefusalWords(refusal(403, "READ_ONLY", { reasons: [reason] }), known).text, reason).toBe(text);
+    }
     expect(
       inviteRefusalWords(
         refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"], violations: [{ field: "projectGrants.projectId", message: "x" }] }),
@@ -336,7 +376,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       text: "Taska didn’t accept this email or one of the chosen projects.",
       words: null,
     });
-    // INVITATION_INPUT is the address only when it names no field (TAS-564 P3): with a violation, the general sentence.
+    // A violation of another field is never the address: the general sentence.
     const gatewayField = { violations: [{ field: "projectGrants", code: "FORMAT", message: "Invalid format" }] };
     for (const error of [
       refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], ...gatewayField }),
@@ -364,25 +404,37 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     );
   });
 
-  it("what an invite refusal re-reads or marks (§4.57 R2)", () => {
+  it("what an invite refusal re-reads or marks (§4.57 R2, §4.59 R7)", () => {
     const lists = { members: true, invitations: true, quotas: true };
-    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["MEMBER_ALREADY_EXISTS"] }))).toEqual({ reread: lists, projects: false, email: false });
-    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ALREADY_PENDING"] }))).toEqual({ reread: lists, projects: false, email: false });
-    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }))).toEqual({ reread: null, projects: false, email: false });
-    expect(inviteRefusalFollowUp(refusal(403, "SCOPE_DENIED"))).toEqual({ reread: { members: true }, projects: false, email: false });
-    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] }))).toEqual({ reread: null, projects: false, email: true });
-    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"] }))).toEqual({
-      reread: null,
-      projects: true,
-      email: false,
-    });
-    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED"))).toEqual({ reread: null, projects: false, email: false });
-    // With a violation it is not the address (TAS-564 P3): Email is not marked.
+    const none = { reread: null, projects: false, email: false, projectIds: [] };
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["MEMBER_ALREADY_EXISTS"] }))).toEqual({ ...none, reread: lists });
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["INVITATION_ALREADY_PENDING"] }))).toEqual({ ...none, reread: lists });
+    expect(inviteRefusalFollowUp(refusal(409, "INVALID_STATE", { reasons: ["TENANT_INACTIVE"] }))).toEqual(none);
+    expect(inviteRefusalFollowUp(refusal(403, "SCOPE_DENIED"))).toEqual({ ...none, reread: { members: true } });
+    // §4.59 R7: Email is marked by its field, never by INVITATION_INPUT alone.
+    expect(
+      inviteRefusalFollowUp(
+        refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], violations: [{ field: "email", code: "FORMAT", message: "Invalid format" }] }),
+      ),
+    ).toEqual({ ...none, email: true });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] }))).toEqual(none);
+    // §4.59 R7: the rows details.projectIds names (comma-separated), and the projects read again.
+    expect(
+      inviteRefusalFollowUp(
+        refusal(400, "VALIDATION_FAILED", {
+          reasons: ["INVITATION_PROJECT_UNAVAILABLE"],
+          details: { code: "VALIDATION_FAILED", projectIds: "p-1, p-2,," },
+        }),
+      ),
+    ).toEqual({ ...none, projects: true, projectIds: ["p-1", "p-2"] });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_PROJECT_UNAVAILABLE"] }))).toEqual({ ...none, projects: true });
+    expect(inviteRefusalFollowUp(refusal(400, "VALIDATION_FAILED"))).toEqual(none);
+    // A violation of another field is not the address: Email is not marked.
     expect(
       inviteRefusalFollowUp(
         refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], violations: [{ field: "role", code: "FORMAT", message: "Invalid format" }] }),
       ),
-    ).toEqual({ reread: null, projects: false, email: false });
+    ).toEqual(none);
   });
 
   it("resend's status keeps the expiry as sent", () => {

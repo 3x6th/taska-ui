@@ -32,11 +32,21 @@ export const companyMembersOptions = (tenantId: string) =>
     retry: retryUnanswered,
   });
 
-/** A company admin's read only: never asked for anybody else (B8). */
+/**
+ * A company admin's read only: never asked for anybody else (B8). The open
+ * invitations only — two filtered reads, `state=PENDING` then `state=EXPIRED`
+ * (develop `38459ba2`, DESIGN.md §4.59 R7), each in the server's order, all
+ * pages — instead of walking the whole history for the two groups the
+ * section draws.
+ */
 export const companyInvitationsOptions = (tenantId: string) =>
   queryOptions({
     queryKey: COMPANY_INVITATIONS_KEY,
-    queryFn: () => readAllPages((params) => taskaApi.listTenantInvitations(tenantId, params)),
+    queryFn: async () => {
+      const pending = await readAllPages((params) => taskaApi.listTenantInvitations(tenantId, { ...params, state: "PENDING" }));
+      const expired = await readAllPages((params) => taskaApi.listTenantInvitations(tenantId, { ...params, state: "EXPIRED" }));
+      return [...pending, ...expired];
+    },
     retry: retryUnanswered,
   });
 

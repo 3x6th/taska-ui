@@ -128,6 +128,7 @@ import {
   type InvitationPage,
   type KnownMembershipRole,
   type ListCompanyPageParams,
+  type ListInvitationPageParams,
   type Membership,
   type MembershipPage,
   type ProjectTaskQuota,
@@ -306,8 +307,8 @@ export interface B2bTransport {
   removeTenantMember(bearer: string | null, tenantId: string, userId: string, version: string, idempotencyKey: string): Promise<unknown>;
   /** `POST /tenants/{tenantId}/leave` `{confirmed: true}` with the key, **no `If-Match`** (the blueprint's; ask A20) — 202 `Operation`. */
   leaveTenant(bearer: string | null, tenantId: string, idempotencyKey: string): Promise<unknown>;
-  /** `GET /tenants/{tenantId}/invitations?cursor&limit` — 200 `InvitationPage`. */
-  listTenantInvitations(bearer: string | null, tenantId: string, params: ListCompanyPageParams, signal: AbortSignal): Promise<unknown>;
+  /** `GET /tenants/{tenantId}/invitations?state&cursor&limit` — 200 `InvitationPage`. */
+  listTenantInvitations(bearer: string | null, tenantId: string, params: ListInvitationPageParams, signal: AbortSignal): Promise<unknown>;
   /** `POST /tenants/{tenantId}/invitations` `{email, role, projectGrants}` with the key — 201 `Invitation`. */
   createTenantInvitation(bearer: string | null, tenantId: string, input: CreateInvitationInput, idempotencyKey: string): Promise<unknown>;
   /** `POST /tenants/{tenantId}/invitations/{invitationId}/resend`, no body, the key only — 200 `Invitation`. */
@@ -1553,7 +1554,7 @@ export class WebSessionClient {
     }
   }
 
-  async listTenantInvitations(tenantId: string, params: ListCompanyPageParams = {}): Promise<InvitationPage> {
+  async listTenantInvitations(tenantId: string, params: ListInvitationPageParams = {}): Promise<InvitationPage> {
     return toInvitationPage(
       await this.inCompany(tenantId, (bearer, signal) => this.transport.listTenantInvitations(bearer, tenantId, params, signal), {
         read: true,

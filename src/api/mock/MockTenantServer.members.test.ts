@@ -211,13 +211,18 @@ describe("seats: an invitation holds one, resend takes none, revoke and expiry f
     const foreign = await caught(
       api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [{ projectId: MOCK_PROJECT_IDS.ops, role: "MEMBER" }] }, key()),
     );
-    // develop `13e240d2` (TAS-564 B2): the field without an index, and the reason the sentence is chosen by.
+    // develop `38459ba2` (TAS-599): the field without an index, the reason, and the unavailable ids in `details.projectIds`.
     expect(facts(foreign)).toEqual({ status: 400, code: "VALIDATION_FAILED" });
     expect(refusalViolations(foreign).map((item) => item.field)).toEqual(["projectGrants.projectId"]);
     expect(refusalReasons(foreign)).toEqual(["INVITATION_PROJECT_UNAVAILABLE"]);
-    // A bad address: no field, the reason only (develop `13e240d2`).
+    expect(apiErrorFacts(foreign).details?.projectIds).toBe(MOCK_PROJECT_IDS.ops);
+    // A bad address: `email` FORMAT, with the reason (develop `38459ba2`).
     const bad = await caught(api.createTenantInvitation(NW, { email: "no-at-sign", role: "MEMBER", projectGrants: [] }, key()));
-    expect([facts(bad), refusalViolations(bad), refusalReasons(bad)]).toEqual([{ status: 400, code: "VALIDATION_FAILED" }, [], ["INVITATION_INPUT"]]);
+    expect([facts(bad), refusalViolations(bad), refusalReasons(bad)]).toEqual([
+      { status: 400, code: "VALIDATION_FAILED" },
+      [{ field: "email", code: "FORMAT", message: "Invalid format" }],
+      ["INVITATION_INPUT"],
+    ]);
     const member = await caught(api.createTenantInvitation(NW, { email: "Sofia@Example.com", role: "MEMBER", projectGrants: [] }, key()));
     expect([facts(member), refusalReasons(member)]).toEqual([{ status: 409, code: "INVALID_STATE" }, ["MEMBER_ALREADY_EXISTS"]]);
     await api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [] }, key());
@@ -264,11 +269,11 @@ describe("seats: an invitation holds one, resend takes none, revoke and expiry f
     expect(await violation({ ...base, email: "  " })).toEqual(on("email", "REQUIRED"));
     expect(await violation({ ...base, email: `${"a".repeat(243)}@example.com` })).toEqual(on("email", "FORMAT"));
     expect(await violation({ ...base, email: "", role: "OWNER" })).toEqual(on("role", "FORMAT"));
-    // What the gateway passes on and the service refuses: no field, [INVITATION_INPUT].
+    // What the gateway passes on and the service refuses (develop `38459ba2`): a project twice, on its field.
     expect(await violation({ ...base, projectGrants: [grant(web), grant(web, "VIEWER")] })).toEqual([
       { status: 400, code: "VALIDATION_FAILED" },
-      [],
-      ["INVITATION_INPUT"],
+      [{ field: "projectGrants.projectId", code: "INVALID_VALUE", message: "Invalid value" }],
+      ["INVITATION_PROJECT_DUPLICATE"],
     ]);
   });
 
@@ -406,18 +411,28 @@ describe("restriction policies (NORMAL, RECOVERY, LEAVE, DIRECTORY)", () => {
     expect(facts(await caught(api.removeTenantMember(NW, tom, "1", key())))).toEqual({ status: 403, code: "READ_ONLY" });
   });
 
-  // develop `13e240d2` (TAS-564 P1): `TenantInvitations.mutate` checks the admin only; resend's `rotate`
-  // then refuses a company that is not ACTIVE or carries any restriction, with reasons of its own.
-  it("a paused company's admin revokes an invitation and frees its seat; Resend is 403 READ_ONLY [TENANT_RESTRICTED], before the invitation's state", async () => {
+  // develop `38459ba2` (TAS-567, TAS-599): Resend's NORMAL profile refuses any restriction, naming each, before the
+  // invitation is read; Revoke's RECOVERY profile refuses a pause, a block and a dispute, and lets an ended paid
+  // period or a company over its limits through.
+  it("Resend is 403 READ_ONLY naming the restrictions before the invitation's state; Revoke is refused by a pause, a block or a dispute only", async () => {
     const { api, local } = await inCompany("anna@example.com", NW);
-    for (const restriction of ["OWNER_PAUSE", "PLATFORM_BLOCK", "PAYMENT_DISPUTE"]) {
+    for (const restriction of ["OWNER_PAUSE", "PLATFORM_BLOCK", "PAYMENT_DISPUTE", "PAYMENT_EXPIRED"]) {
       hooks(local, { restrict: { [NW]: [restriction] } });
       for (const id of [MOCK_INVITATION_IDS.kai, MOCK_INVITATION_IDS.zoe]) {
         const resent = await caught(api.resendTenantInvitation(NW, id, key()));
-        expect([facts(resent), refusalReasons(resent)], `${restriction} ${id}`).toEqual([{ status: 403, code: "READ_ONLY" }, ["TENANT_RESTRICTED"]]);
+        expect([facts(resent), refusalReasons(resent)], `${restriction} ${id}`).toEqual([{ status: 403, code: "READ_ONLY" }, [restriction]]);
       }
     }
-    hooks(local, { restrict: { [NW]: ["OWNER_PAUSE"] } });
+    hooks(local, { restrict: { [NW]: ["OVER_QUOTA", "OWNER_PAUSE", "PLATFORM_BLOCK"] } });
+    const all = await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, key()));
+    expect(refusalReasons(all)).toEqual(["PLATFORM_BLOCK", "OWNER_PAUSE", "OVER_QUOTA"]);
+    expect(apiErrorFacts(all).details?.reason).toBe("PLATFORM_BLOCK");
+    for (const restriction of ["OWNER_PAUSE", "PLATFORM_BLOCK", "PAYMENT_DISPUTE"]) {
+      hooks(local, { restrict: { [NW]: [restriction] } });
+      const revoked = await caught(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key()));
+      expect([facts(revoked), refusalReasons(revoked)], restriction).toEqual([{ status: 403, code: "READ_ONLY" }, [restriction]]);
+    }
+    hooks(local, { restrict: { [NW]: ["PAYMENT_EXPIRED", "OVER_QUOTA"] } });
     await expect(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key())).resolves.toBeUndefined();
     expect((await invitations(api)).find((item) => item.id === MOCK_INVITATION_IDS.kai)?.state).toBe("REVOKED");
     expect(await seats(api)).toEqual({ used: 4n, reserved: 0n, limit: 5n });
@@ -425,14 +440,14 @@ describe("restriction policies (NORMAL, RECOVERY, LEAVE, DIRECTORY)", () => {
 
   // develop `13e240d2`: `mutate` replays the key's receipt (`readMutation`) before `rotate`'s `admin(…, true)`
   // gates, so the same key's retry under a pause is its earlier 200 (release-reviewer's note 2 on 55483d3).
-  it("a Resend's same-key retry under OWNER_PAUSE replays its 200; a new key is 403 READ_ONLY [TENANT_RESTRICTED]", async () => {
+  it("a Resend's same-key retry under OWNER_PAUSE replays its 200; a new key is 403 READ_ONLY [OWNER_PAUSE]", async () => {
     const { api, local } = await inCompany("anna@example.com", NW);
     const sent = key();
     const first = await api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, sent);
     hooks(local, { restrict: { [NW]: ["OWNER_PAUSE"] } });
     await expect(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, sent)).resolves.toEqual(first);
     const fresh = await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, key()));
-    expect([facts(fresh), refusalReasons(fresh)]).toEqual([{ status: 403, code: "READ_ONLY" }, ["TENANT_RESTRICTED"]]);
+    expect([facts(fresh), refusalReasons(fresh)]).toEqual([{ status: 403, code: "READ_ONLY" }, ["OWNER_PAUSE"]]);
   });
 
   it("a company that is not ACTIVE: Resend is 409 INVALID_STATE [TENANT_INACTIVE]; Revoke still goes through", async () => {
@@ -601,5 +616,61 @@ describe("parity points (§7)", () => {
       key(),
     );
     expect(created.projectGrants).toEqual([{ projectId: MOCK_TENANT_PROJECT_IDS.umbrellaResearch, role: "VIEWER" }]);
+  });
+});
+
+describe("develop 38459ba2's invitation answers (TAS-567, TAS-599; DESIGN.md §4.59 R7)", () => {
+  it("state filters before paging, the cursor bound to it; a bad state is 400", async () => {
+    const { api } = await inCompany("anna@example.com", NW);
+    const all = await invitations(api);
+    const pending = await readAllPages((params) => api.listTenantInvitations(NW, { ...params, state: "PENDING" }));
+    const expired = await readAllPages((params) => api.listTenantInvitations(NW, { ...params, state: "EXPIRED" }));
+    expect(pending.map((item) => item.id)).toEqual(all.filter((item) => item.state === "PENDING").map((item) => item.id));
+    expect(expired.map((item) => item.id)).toEqual(all.filter((item) => item.state === "EXPIRED").map((item) => item.id));
+    expect(pending.length).toBeGreaterThan(0);
+    expect(expired.length).toBeGreaterThan(0);
+    // One a page: the next page of PENDING is still PENDING, and an unfiltered cursor does not carry over.
+    const first = await api.listTenantInvitations(NW, { state: "EXPIRED", limit: 1 });
+    expect(first.items.map((item) => item.state)).toEqual(["EXPIRED"]);
+    if (first.nextCursor !== null) {
+      expect(facts(await caught(api.listTenantInvitations(NW, { cursor: first.nextCursor, limit: 1 })))).toEqual({ status: 400, code: "VALIDATION_FAILED" });
+    }
+    expect(facts(await caught(api.listTenantInvitations(NW, { state: "REVOKED" as never })))).toEqual({ status: 400, code: "VALIDATION_FAILED" });
+  });
+
+  it("resendAvailableAt: a PENDING one's issue or last resend plus 60 s; none for any other state", async () => {
+    const { api } = await inCompany("anna@example.com", NW);
+    await api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key());
+    const created = await api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [] }, key());
+    expect(Date.parse(created.resendAvailableAt ?? "") - Date.parse(created.issuedAt ?? "")).toBe(60_000);
+    const rows = await invitations(api);
+    expect(rows.find((item) => item.id === MOCK_INVITATION_IDS.kai)?.resendAvailableAt).toBeNull();
+    expect(rows.find((item) => item.id === MOCK_INVITATION_IDS.zoe)?.resendAvailableAt).toBeNull();
+  });
+
+  it("a create replay answers the same invitation as it is now, without a new one", async () => {
+    const { api } = await inCompany("anna@example.com", NW);
+    await api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key());
+    const sent = key();
+    const input = { email: "lin@example.com", role: "MEMBER" as const, projectGrants: [] };
+    const created = await api.createTenantInvitation(NW, input, sent);
+    await api.revokeTenantInvitation(NW, created.id, created.version ?? "", key());
+    const replayed = await api.createTenantInvitation(NW, input, sent);
+    expect([replayed.id, replayed.state]).toEqual([created.id, "REVOKED"]);
+    expect((await invitations(api)).filter((item) => item.email === "lin@example.com")).toHaveLength(1);
+  });
+
+  it("INVITATION_ADMIN_REQUIRED for a member; INVITATIONS off refuses an invite and a Resend, not a Revoke", async () => {
+    const member = await inCompany("sofia@example.com", NW);
+    const scope = await caught(member.api.listTenantInvitations(NW));
+    expect([facts(scope), refusalReasons(scope)]).toEqual([{ status: 403, code: "SCOPE_DENIED" }, ["INVITATION_ADMIN_REQUIRED"]]);
+    const { api, local } = await inCompany("anna@example.com", NW);
+    await api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.zoe, "1", key()).catch(() => undefined);
+    hooks(local, { platformFlags: { INVITATIONS: false } });
+    const resent = await caught(api.resendTenantInvitation(NW, MOCK_INVITATION_IDS.kai, key()));
+    expect([facts(resent), refusalReasons(resent)]).toEqual([{ status: 403, code: "CAPABILITY_DISABLED" }, ["INVITATIONS"]]);
+    await expect(api.revokeTenantInvitation(NW, MOCK_INVITATION_IDS.kai, "1", key())).resolves.toBeUndefined();
+    const invite = await caught(api.createTenantInvitation(NW, { email: "lin@example.com", role: "MEMBER", projectGrants: [] }, key()));
+    expect([facts(invite), refusalReasons(invite)]).toEqual([{ status: 403, code: "CAPABILITY_DISABLED" }, ["INVITATIONS"]]);
   });
 });

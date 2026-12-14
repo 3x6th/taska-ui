@@ -153,6 +153,7 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
@@ -1772,7 +1773,7 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("leaveTenant").leaveTenant(tenantId, idempotencyKey);
   }
 
-  async listTenantInvitations(tenantId: string, params: ListCompanyPageParams = {}): Promise<InvitationPage> {
+  async listTenantInvitations(tenantId: string, params: ListInvitationPageParams = {}): Promise<InvitationPage> {
     return this.companies("listTenantInvitations").listTenantInvitations(tenantId, params);
   }
 
@@ -2029,8 +2030,10 @@ export class RestTaskaApi implements TaskaApi {
     const key = (idempotencyKey: string) => ({ "Idempotency-Key": idempotencyKey });
     const ifMatch = (version: string) => ({ "If-Match": `"${version}"` });
     const tenantPath = (tenantId: string) => `/tenants/${this.segment(tenantId)}`;
-    const page = (params: ListCompanyPageParams) => {
+    const page = (params: ListCompanyPageParams | ListInvitationPageParams) => {
       const search = new URLSearchParams();
+      // `GET …/invitations`' filter (develop `38459ba2`); the other lists have none.
+      if ("state" in params && params.state !== undefined) search.set("state", params.state);
       if (params.cursor !== undefined) search.set("cursor", params.cursor);
       if (params.limit !== undefined) search.set("limit", String(params.limit));
       return this.query(search);

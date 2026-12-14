@@ -529,6 +529,8 @@ describe("members, invitations and seats on the wire (TAS-502, api-contract-guar
     await api.setTenantMemberState(NORTHWIND, MEMBER, "SUSPENDED", "4", KEY);
     await expect(api.removeTenantMember(NORTHWIND, MEMBER, "4", KEY)).resolves.toMatchObject({ id: "op-1", state: "PENDING" });
     await api.listTenantInvitations(NORTHWIND, { cursor: "c1", limit: 100 });
+    // §4.59 R7: the filter first, as develop `38459ba2` names it.
+    await api.listTenantInvitations(NORTHWIND, { state: "EXPIRED", limit: 100 });
     await api.createTenantInvitation(
       NORTHWIND,
       { email: "kai@example.com", role: "MEMBER", projectGrants: [{ projectId: PROJECT_ID, role: "VIEWER" }] },
@@ -553,6 +555,7 @@ describe("members, invitations and seats on the wire (TAS-502, api-contract-guar
     expect(remove?.body).toBeUndefined();
     expect(remove?.headers["Content-Type"]).toBeUndefined();
     expect(at("GET", "/invitations?cursor=c1&limit=100")?.headers).toMatchObject(company);
+    expect(at("GET", "/invitations?state=EXPIRED&limit=100")?.headers).toMatchObject(company);
     const invite = sent.find((request) => request.method === "POST" && request.url === `/api/v1/tenants/${NORTHWIND}/invitations`);
     expect(invite?.headers).toMatchObject({ ...company, "Idempotency-Key": KEY });
     expect(invite?.headers["If-Match"]).toBeUndefined();
@@ -978,6 +981,8 @@ const previewWire = {
   expiresAt: "2026-11-27T14:32:00Z",
   requiresAccount: false,
   acceptanceOpen: true,
+  // develop `38459ba2` (TAS-567): why acceptance is closed; empty while it is open.
+  acceptanceBlockedReasons: [],
 };
 const acceptanceWire = {
   membership: { id: "m-9", tenantId: NORTHWIND, userId: MEMBER, role: "MEMBER", state: "ACTIVE", isOwner: false, email: "kai@example.com", version: "1" },

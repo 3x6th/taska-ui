@@ -40,6 +40,7 @@ const invitation = (id: string, overrides: Partial<Invitation> = {}): Invitation
   state: "PENDING",
   issuedAt: "2026-11-05T10:00:00Z",
   lastSentAt: null,
+  resendAvailableAt: null,
   expiresAt: "2026-11-12T10:00:00Z",
   createdBy: "anna",
   projectGrants: [],

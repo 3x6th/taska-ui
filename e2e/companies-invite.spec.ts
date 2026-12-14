@@ -252,17 +252,17 @@ test("dead links: expired, revoked, unknown, already accepted, incomplete, and n
   );
 });
 
-test("a paused and a blocked company: the preview says so before any form (§4.57 R6); the invitation is not used up", async ({ page }) => {
-  for (const [token, company, masked] of [
-    [TOKEN.ines, "Initech", "i"],
-    [TOKEN.hana, "Hooli", "h"],
+test("a paused and a blocked company: the preview names why before any form (§4.57 R6, §4.59 R7); the invitation is not used up", async ({ page }) => {
+  for (const [token, company, masked, clause] of [
+    [TOKEN.ines, "Initech", "i", "Initech is paused"],
+    [TOKEN.hana, "Hooli", "h", "Taska has blocked Hooli"],
   ] as const) {
     await page.goto(joinUrl(token));
     await expect(heading(page)).toHaveText(`You’re invited to join ${company}`);
     await expect(heading(page)).not.toBeFocused();
     await expect(page.locator(".join-company .auth-text")).toHaveText([
       new RegExp(`^This invitation is for ${masked}\\*\\*\\*@example\\.com and expires [A-Z][a-z]{2} \\d{1,2}, \\d{2}:\\d{2}\\.$`),
-      `${company} can’t take new members right now. Your invitation isn’t used up — open it again from your email later.`,
+      `${clause}, so no one can join it right now. Your invitation isn’t used up — open it again from your email later.`,
     ]);
     await expect(page.getByLabel("Name")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Join|Create account/ })).toHaveCount(0);
@@ -271,7 +271,7 @@ test("a paused and a blocked company: the preview says so before any form (§4.5
   }
 });
 
-test("a company paused after the preview: the accept's 403 has no reasons — the general sentence, the form kept", async ({ page }) => {
+test("a company paused after the preview: the accept's 403 names the pause (§4.59 R7), the form kept", async ({ page }) => {
   await page.goto(joinUrl(TOKEN.lena));
   await expect(heading(page)).toHaveText("You’re invited to join Umbrella");
   await setHooks(page, { restrict: { [COMPANY.umbrella]: ["OWNER_PAUSE"] } });
@@ -279,18 +279,18 @@ test("a company paused after the preview: the accept's 403 has no reasons — th
   const create = page.getByRole("button", { name: "Create account and join" });
   await create.click();
   await expect(page.getByRole("alert")).toHaveText(
-    /^Umbrella can’t take new members right now, so you didn’t join\. Your invitation isn’t used up — it still expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/,
+    /^Umbrella is paused, so no one can join it right now\. Your invitation isn’t used up — it still expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/,
   );
   await expect(create).toBeFocused();
   await expect(page.getByLabel("Name")).toHaveValue("Lena Petrova");
   await expect(page.getByText("You joined")).toHaveCount(0);
 });
 
-test("the password policy's fieldless 400: the rule under New password, the field marked and focused (§4.57 R9)", async ({ page }) => {
+test("the password policy's 400 names its rule: the rule under New password, the field marked and focused (§4.57 R9, §4.59 R7)", async ({ page }) => {
   await page.goto(joinUrl(TOKEN.lena));
   await expect(heading(page)).toHaveText("You’re invited to join Umbrella");
   await page.getByLabel("Name").fill("Lena Petrova");
-  // Past the client's 12, short of the policy: the server's refusal, with no field.
+  // Past the client's 12, short of the policy: the server's refusal, `password` with PASSWORD_UPPER_REQUIRED.
   await page.getByLabel("New password").fill("a long enough password");
   await page.getByLabel("I agree to Taska’s terms of service.").check();
   await page.getByRole("button", { name: "Create account and join" }).click();

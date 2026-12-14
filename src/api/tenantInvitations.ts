@@ -23,12 +23,23 @@ export const INVITATION_TOKEN_MAX = 512;
 /**
  * `AcceptInvitationRequest.password`'s bounds — the blueprint's minimum, not the platform's 8 (§4.27). In code points.
  * The gateway checks only these (field `password`); auth-service then applies the account policy
- * (`PasswordValidator` at develop `13e240d2`: an uppercase letter, a digit, a symbol, at most 72 UTF-8 bytes) and
- * refuses with a 400 that names no field (TAS-564 B6) — the client restates that policy in the hint, as the
+ * (`PasswordValidator`: an uppercase letter, a digit, a symbol, at most 72 UTF-8 bytes). Since develop `38459ba2`
+ * (TAS-599) each refusal marks `password` in `violations` and names its rule in `details.reason` —
+ * `PASSWORD_LENGTH`, `PASSWORD_UTF8_LIMIT`, `PASSWORD_UPPER_REQUIRED`, `PASSWORD_DIGIT_REQUIRED`,
+ * `PASSWORD_SPECIAL_REQUIRED` (`JOIN_PASSWORD_REASONS`). The client restates the policy in the hint, as the
  * recovery does (`NEW_PASSWORD_HINT`), and never checks it itself.
  */
 export const JOIN_PASSWORD_MIN = 12;
 export const JOIN_PASSWORD_MAX = 128;
+
+/** The password rules a refused new account names (`AcceptInvitationRequest.password`, develop `38459ba2`). */
+export const JOIN_PASSWORD_REASONS: readonly string[] = [
+  "PASSWORD_LENGTH",
+  "PASSWORD_UTF8_LIMIT",
+  "PASSWORD_UPPER_REQUIRED",
+  "PASSWORD_DIGIT_REQUIRED",
+  "PASSWORD_SPECIAL_REQUIRED",
+];
 
 /** `AcceptInvitationRequest.displayName`'s maximum, in code points after trimming — 128 since develop `51aeb232` (TAS-556; it was 120). */
 export const JOIN_DISPLAY_NAME_MAX = 128;
@@ -49,6 +60,13 @@ export const JOIN_DISPLAY_NAME_MAX = 128;
  * an ended paid period does not close it. `false` draws the closed card before
  * the form; anything but a boolean is `null`, and the screen does what it did
  * before the field existed (the form, and the refusal on Join).
+ *
+ * `acceptanceBlockedReasons` (develop `38459ba2`, TAS-599, required there):
+ * what stops the acceptance — `OWNER_PAUSE`, `PLATFORM_BLOCK`,
+ * `PAYMENT_DISPUTE`, `TENANT_DELETING`, `TENANT_INACTIVE`, kept open — empty
+ * when `acceptanceOpen` is `true`. The closed card names the first known one
+ * (DESIGN.md §4.59 R7). Not a list on the wire: `[]`, and the card says what
+ * it said before the field existed.
  */
 export interface TenantInvitationPreview {
   tenantName: string | null;
@@ -56,6 +74,7 @@ export interface TenantInvitationPreview {
   expiresAt: string | null;
   requiresAccount: boolean;
   acceptanceOpen: boolean | null;
+  acceptanceBlockedReasons: readonly string[];
 }
 
 /**
@@ -184,6 +203,9 @@ export function toTenantInvitationPreview(wire: unknown): TenantInvitationPrevie
     expiresAt: text(row.expiresAt),
     requiresAccount: row.requiresAccount,
     acceptanceOpen: typeof row.acceptanceOpen === "boolean" ? row.acceptanceOpen : null,
+    acceptanceBlockedReasons: Array.isArray(row.acceptanceBlockedReasons)
+      ? row.acceptanceBlockedReasons.filter((reason): reason is string => typeof reason === "string" && reason !== "")
+      : [],
   };
 }
 

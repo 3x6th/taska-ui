@@ -3939,6 +3939,21 @@ h1 {
   accent-color: var(--accent);
 }
 
+/* §4.59 R7: the projects an `INVITATION_PROJECT_UNAVAILABLE` named — the
+   field-with-error recipe: the sentence in `--fg` over the list, the box takes
+   the `--danger` edge from `aria-invalid`. */
+.company-invite-marked {
+  margin: 0 0 4px;
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.company-invite-project-label input[aria-invalid="true"]:not(:focus-visible) {
+  outline: 1px solid var(--danger);
+  outline-offset: 1px;
+}
+
 .company-invite-project-name {
   overflow: hidden;
   color: var(--fg);

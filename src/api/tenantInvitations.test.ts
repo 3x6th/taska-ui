@@ -25,6 +25,7 @@ describe("the preview", () => {
       expiresAt: "2026-11-27T14:32:00Z",
       requiresAccount: true,
       acceptanceOpen: true,
+      acceptanceBlockedReasons: [],
     };
     expect(toTenantInvitationPreview(wire)).toEqual(wire);
     expect(toTenantInvitationPreview({ ...wire, requiresAccount: false })?.requiresAccount).toBe(false);
@@ -42,6 +43,7 @@ describe("the preview", () => {
       expiresAt: null,
       requiresAccount: false,
       acceptanceOpen: null,
+      acceptanceBlockedReasons: [],
     });
     expect(toTenantInvitationPreview({ invitedEmailMasked: "  a•••@x  ", requiresAccount: true })?.invitedEmailMasked).toBe("  a•••@x  ");
   });
@@ -52,6 +54,18 @@ describe("the preview", () => {
     expect(toTenantInvitationPreview({ ...wire, acceptanceOpen: false })?.acceptanceOpen).toBe(false);
     for (const value of ["false", 0, null, undefined]) {
       expect(toTenantInvitationPreview({ ...wire, acceptanceOpen: value })?.acceptanceOpen, String(value)).toBeNull();
+    }
+  });
+
+  // §4.59 R7 (develop `38459ba2`): the reasons as sent, kept open; anything but a list is none.
+  it("reads acceptanceBlockedReasons as a list of codes, else empty", () => {
+    const wire = { tenantName: "Northwind", invitedEmailMasked: "k***@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true };
+    expect(
+      toTenantInvitationPreview({ ...wire, acceptanceOpen: false, acceptanceBlockedReasons: ["OWNER_PAUSE", "", 7, "SOMETHING_NEW"] })
+        ?.acceptanceBlockedReasons,
+    ).toEqual(["OWNER_PAUSE", "SOMETHING_NEW"]);
+    for (const value of ["OWNER_PAUSE", null, undefined]) {
+      expect(toTenantInvitationPreview({ ...wire, acceptanceBlockedReasons: value })?.acceptanceBlockedReasons, String(value)).toEqual([]);
     }
   });
 });

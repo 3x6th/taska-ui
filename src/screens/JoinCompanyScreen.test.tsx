@@ -409,8 +409,16 @@ describe("a new account", () => {
     );
   });
 
-  it("a fieldless 400 is the password's: the R9 sentence with the id, the field marked and focused, a new key next time (TAS-564 B6, §4.57 R9)", async () => {
-    const policy = new MockProblemError(400, "VALIDATION_FAILED", "Пароль должен содержать цифру");
+  it("a PASSWORD_* rule is the password's: the R9 sentence with the id, the field marked and focused, a new key next time (§4.57 R9, §4.59 R7)", async () => {
+    const policy = new MockProblemError(
+      400,
+      "VALIDATION_FAILED",
+      "Пароль должен содержать цифру",
+      ["PASSWORD_DIGIT_REQUIRED"],
+      null,
+      [{ field: "password", code: "FORMAT", message: "Invalid format" }],
+      { code: "VALIDATION_FAILED", field: "password", reason: "PASSWORD_DIGIT_REQUIRED", violation: "FORMAT" },
+    );
     const answers = [() => Promise.reject(policy), () => Promise.resolve(acceptance())];
     state.accept = () => (answers.shift() as () => Promise<unknown>)();
     renderJoin();
@@ -429,6 +437,17 @@ describe("a new account", () => {
     press("Create account and join");
     await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
     expect(state.accepts[1].key).not.toBe(state.accepts[0].key);
+  });
+
+  it("a fieldless 400 is no longer read as the password: «didn’t accept these details», the field unmarked (§4.59 R7)", async () => {
+    state.accept = () => Promise.reject(new MockProblemError(400, "VALIDATION_FAILED", "Некорректный запрос"));
+    renderJoin();
+    await screen.findByRole("button", { name: "Create account and join" });
+    fill("Kai", "a long enough password");
+    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    press("Create account and join");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Taska didn’t accept these details.");
+    expect(screen.getByLabelText("New password")).not.toHaveAttribute("aria-invalid");
   });
 
   it("a new account whose membership is not ACTIVE: the other title and sentence, and Sign in to /login with no company to open (TAS-564 B7, §4.57 R11)", async () => {

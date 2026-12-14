@@ -94,6 +94,7 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
@@ -10697,7 +10698,7 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("leaveTenant");
   }
 
-  async listTenantInvitations(_tenantId: string, _params?: ListCompanyPageParams): Promise<InvitationPage> {
+  async listTenantInvitations(_tenantId: string, _params?: ListInvitationPageParams): Promise<InvitationPage> {
     throw new TenancyUnavailableError("listTenantInvitations");
   }
 

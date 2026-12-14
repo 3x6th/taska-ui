@@ -316,6 +316,7 @@ const joinPreview = {
   expiresAt: "2026-11-27T14:32:00Z",
   requiresAccount: true,
   acceptanceOpen: true,
+  acceptanceBlockedReasons: [],
 };
 
 function Join() {

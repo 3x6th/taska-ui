@@ -46,6 +46,7 @@ import {
   acceptRefusalText,
   accountReadyText,
   closedLead,
+  closedTail,
   codePoints,
   finalRefusalCard,
   grantedByName,
@@ -422,7 +423,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   } else if (view === "unusable") {
     body = refusalView(UNUSABLE_PREVIEW_CARD);
   } else if (view === "closed" && answer !== null && usablePreview(answer)) {
-    // `acceptanceOpen: false` (TAS-564 B3, §4.57 R6): a pause or a block, said before the form — Join
+    // `acceptanceOpen: false` (TAS-564 B3, §4.57 R6; its reasons §4.59 R7): a pause, a block, a dispute or a deletion, said before the form — Join
     // would be refused. An answer, not a failure: no session line, no form, no note, no id. The token
     // and the preview stay held, so Back and forward draw the same card; nothing is sent.
     body = (
@@ -431,7 +432,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
           {invitedTitle(answer.tenantName)}
         </h1>
         <Facts expiresAt={answer.expiresAt} masked={answer.invitedEmailMasked} />
-        <p className="auth-text">{previewClosedText(answer.tenantName)}</p>
+        <p className="auth-text">{previewClosedText(answer.tenantName, answer.acceptanceBlockedReasons)}</p>
         {ghostOut}
       </div>
     );
@@ -455,9 +456,13 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
           serverWords={refusalServerWords(outcome.result, outcome.error)}
         >
           {outcome.result.kind === "closed" ? (
-            <>
-              {closedLead(outcome.result.reasons, tenantName)} {CLOSED_TAIL_BEFORE_DATE} <ExpiryTime expiresAt={answer.expiresAt} />.
-            </>
+            closedTail(outcome.result.reasons) ? (
+              <>
+                {closedLead(outcome.result.reasons, tenantName)} {CLOSED_TAIL_BEFORE_DATE} <ExpiryTime expiresAt={answer.expiresAt} />.
+              </>
+            ) : (
+              closedLead(outcome.result.reasons, tenantName)
+            )
           ) : (
             acceptRefusalText(outcome.result, tenantName, outcome.kind)
           )}

@@ -41,6 +41,7 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
@@ -1815,8 +1816,11 @@ export interface TaskaApi {
    * refusal closes the company (§4.35 is never drawn for one's own leaving).
    */
   leaveTenant(tenantId: string, idempotencyKey: string): Promise<TenantOperation | null>;
-  /** `GET /tenants/{tenantId}/invitations` — a company admin's read only (`TENANT_ADMIN_OR_ADMIN_READ`). */
-  listTenantInvitations(tenantId: string, params?: ListCompanyPageParams): Promise<InvitationPage>;
+  /**
+   * `GET /tenants/{tenantId}/invitations` — a company admin's read only (`TENANT_ADMIN_OR_ADMIN_READ`);
+   * `state` filters by the effective state before paging (develop `38459ba2`).
+   */
+  listTenantInvitations(tenantId: string, params?: ListInvitationPageParams): Promise<InvitationPage>;
   /** `POST /tenants/{tenantId}/invitations` — 201 `Invitation`; 422 `QUOTA_EXCEEDED` when no seat is free. */
   createTenantInvitation(tenantId: string, input: CreateInvitationInput, idempotencyKey: string): Promise<Invitation>;
   /** `POST /tenants/{tenantId}/invitations/{invitationId}/resend` — 200 `Invitation`; `expiresAt` unchanged, no seat taken. */
