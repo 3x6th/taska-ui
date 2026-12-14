@@ -87,6 +87,19 @@ review sharpened two: A192's `deletions[]` must carry `operationId` — it is th
 finds the deletion again (develop's same-key replay already returns it); A194 should state the order for a new key on
 a project being deleted — 403, 412, 422, then 409 `PROJECT_DELETING` (`ProjectDeletions.java:103-127`).
 
+**Update at develop `38459ba2` (TAS-592, 2026-12-14).** Read in code by the orchestrator against the operation-level diff,
+not measured (the stand is classic until TAS-561). Eighty-five of the blueprint's ninety operations are in the gateway's
+`openapi.yml`. [TAS-565](https://jira.ozero.dev/browse/TAS-565), [TAS-566](https://jira.ozero.dev/browse/TAS-566) and
+[TAS-567](https://jira.ozero.dev/browse/TAS-567) are Done. **Answered:** **A190–A194** (A194 short of the refusal order
+for a new key); TAS-566 **B1–B7**, sign-out on the server among them (ask **A4** closed by `revokeWebSession`);
+**C-1…C-14** (C-5 for the invitation email only); **A181** (`export.create`); **BA2** (TAS-573 published the six
+controller-only company routes); **A22** in its other half (the `state` filter); **A23** (English messages); **NEW-5** (`ErrorCodeDto` and
+`CapabilityDenialCode` are one list of 44). **Not re-checked in this pass:** **A158** (TAS-482), **N4**, A127 (the join
+URL on the stand), A136 (terms). New: the export start's `CAPABILITY_DISABLED` without
+`disabledFlags` (the contract promises `EXPORT`), `avatarUpload` sent only when the profile has it — both read as the
+code says, not re-asked. `API-DIVERGENCE.md` «TAS-592» lists what was built and the twenty-nine paid operations left out
+on purpose. The table rows below keep their `a0499412` verdicts; the paragraphs above override them.
+
 Verdicts:
 
 - **ANSWERED** — merged code or the contract settles the ask; the row says which way and whether only at gRPC level.

@@ -2292,6 +2292,16 @@ Everything below is the entry as it stood, in the past tense.
     to the contract's 2 000 000-byte limit when it is absent.
   - `POST /tenants` checks `CONFIRMATION_REQUIRED` before the FREE ledger (`FreeIdentityRpc.java:73-98`): an unconfirmed
     account that already used its free company hears «confirm your email» first.
+- **Contract says less than the code — invitations** (read by frontend-builder in round 2; Compensation: none, each
+  goes to the default sentence or is read as the code sends it):
+  - `PASSWORD_REQUIRED` is sent on the new account's password (`auth-service` `PasswordValidator.java:41,62`) but is not
+    among the yml's `PASSWORD_*` reasons; the UI says the password rule sentence (§4.57 R9) for it as for the others.
+  - The preview's `acceptanceBlockedReasons` can carry `PENDING_FIRST_PAYMENT` (`TenantInvitationAcceptanceService.java:71-72`,
+    evaluated under `INVITE_ACCEPT`), which `InvitationPreview`'s enum does not list — the default «can't join right now».
+  - `revokeTenantInvitation`'s 409 `TENANT_INACTIVE` happens only for an administrative session
+    (`TenantInvitations.java:348,361`); the yml says any caller.
+  - `export.create` never fills `restrictions`; a paused or blocked company answers `SCOPE_DENIED` in the element
+    (`TenantCapabilities.java:384-405`), so the UI names the company's own pause or block for it (§4.59 R11).
 - **Unblock restores the pre-block status** in both modes (`AdminUserManagementServiceImpl.statusAfterUnblock`,
   `blockedFromStatus`; an unactivated account goes back to INVITED). Taska Admin's note said «makes it active» — a false
   claim about the server, fixed in this story with both mocks (§4.59 R12).
@@ -2349,6 +2359,8 @@ Everything below is the entry as it stood, in the past tense.
   console's reads and one `/admin/users` write under a web session.
 
 ### TAS-564: company invitations and the native sign-in are on the gateway (develop `13e240d2`), companies build only — what the UI shows as the server says it
+
+> **At develop `38459ba2` (TAS-592):** TAS-567 (PR #377, `6a7adad`) answered C-1…C-14, C-6 being TAS-566's B6: English messages and every invitation operation's reasons in `x-error-reasons` (C-1); `acceptanceBlockedReasons` on the preview and `reasons` on the accept 403, `TENANT_DELETING` among them (C-2); `PASSWORD_*` reasons on the new account's password (C-3); a `state` filter on the list (C-4); the invitation email in English with the company's name (C-5 — the other notification emails are still Russian, not the UI's); a create replay returns the live row (C-7); 409 `INVALID_STATE` `MEMBERSHIP_SUSPENDED` without spending the invitation (C-8); one error-code list, 44 codes in both (C-9); an unresolved author is left out instead of named in Russian (C-10; the client already maps a missing author to `null`); `resendAvailableAt` (C-11); `details.projectIds` (C-12); `email` `FORMAT` and `INVITATION_PROJECT_DUPLICATE` (C-13); required fields in declaration order (C-14). The UI reads them (DESIGN §4.59 R7); the guesses below — `INVITATION_INPUT` as the email, the 50-page walk, a nameless 400 as the password — are history.
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `13e240d2` (2026-12-10, TAS-564). The reading is
   api-contract-guard's pre-build pass of 2026-12-10 in the backend code at that commit (invitations TAS-335/336/339,
@@ -2447,6 +2459,8 @@ Everything below is the entry as it stood, in the past tense.
   with C-3; the full-history walk with C-4.
 
 ### TAS-531: permanent project deletion is on the gateway (develop `13e240d2`), companies build only — completion needs an operator setting, the yml says less than the code
+
+> **At develop `38459ba2` (TAS-592):** TAS-565 answered A190–A194: the recovery finds companies with pending deletions itself (`ProjectDeletionDirectory`), so a deletion progresses without the operator list (A190 — the stand can complete one); `PROJECT_DELETING` and `ISSUE_TYPE_OPERATION_PENDING` are in `ErrorCodeDto`, a lost operation is 404 `RESOURCE_NOT_FOUND` (A191); `GET /projects` carries in-flight `deletions[]` with `operationId` and `state` `RUNNING` / `MANUAL_REVIEW` (A192); `includeArchived` lists archived projects (A193 — no screen of the companies build lists them, so the UI does not send it); `If-Match` required and the three states in the yml (A194 — the order of refusals for a new key on a project being deleted is still not stated). The UI reads them (DESIGN §4.59 R9); the completion bullet below is history.
 
 - **Endpoints:** `POST /api/v1/tenants/{tenantId}/projects/{projectId}/deletion` (`deleteProjectIrreversibly`) and
   `GET /api/v1/tenants/{tenantId}/operations/{operationId}` (`getTenantOperation`) in `openapi.yml` at `55021b13`,
@@ -3857,6 +3871,8 @@ Everything below is the entry as it stood, in the past tense.
   without a match is an empty page.
 
 ### TAS-505: the company's work export ships ahead of the gateway, on the B2B blueprint
+
+> **At develop `38459ba2` (TAS-592):** the export routes are on the gateway and `export.create` is in the company's capabilities (A181 answered). The start's `CAPABILITY_DISABLED` carries no `disabledFlags`, though the capabilities text promises `EXPORT` (`TenantExports.java:225`) — «TAS-592». The UI follows `export.create` and says «Exports are turned off for this company.» either way (DESIGN §4.59 R11).
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, identical for these at `a0499412` — the
   TAS-537 re-pin changes nothing here; none in `openapi.yml`): `POST /api/v1/tenants/{tenantId}/exports`
