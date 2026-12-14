@@ -5902,3 +5902,33 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   mapping is pinned (`projectDeletionText.test.ts`), but nothing drives `deleteProjectIrreversibly` or the deletion
   branch of `getTenantOperation` with `adminSessionsUncoded: true` — a reorder of the route's checks would pass. One case
   in `MockTenantServer.projectDeletion.test.ts`: GLOBAL_ADMIN plus the hook → 403, no deletion stored.
+
+### Left by TAS-590 and TAS-591 (UI-01: the classic session and the companies audit, 2026-12-14)
+
+- **The login and refresh schemas mark no field `required`** (frontend-builder, release-reviewer 3): at develop
+  `38459ba2` `LoginResponseDto` and `RefreshResponseDto` list `accessToken`, `refreshToken`, `expiresIn` with no
+  `required`. The client now refuses an answer without both tokens (TAS-590). A backend ask for
+  `required: [accessToken, refreshToken]` is worth one line on the next contract story; classic retires with TAS-561, so
+  no ticket of its own.
+- **Three sign-in answers still throw a plain `Error` with a client sentence** (release-reviewer 3): `toOAuthExchange`,
+  `completeOAuthSignup` and the company `createSession`. The token pair is already checked before anything is stored, so
+  nothing half-written is possible; only the wording differs from «Sign-in failed.». Route them through
+  `MalformedAnswerError`.
+- **A malformed 2xx company session is dropped without a revoke** (frontend-builder): it dies with its parent account
+  session. Revoke it best-effort like `revokeQuietly` does.
+- **The web account family detects «rotated elsewhere» by comparing access-token strings** in the shared record
+  (frontend-builder): if the server ever returned the same string on rotation, one extra rotation would follow, bounded.
+  The classic client uses a generation counter since TAS-591; the record has no field for one.
+- **A late request's direct retry may be the first to meet a refused renewed pair** (release-reviewer 2, within
+  TAS-591's spec): then the session ends without a refresh attempt; which of a wave's requests sees the refusal first
+  decides between a refresh and an expiry. Measured on develop `38459ba2` (api-contract-guard): a freshly minted classic
+  access token is refused only on a `password_version` mismatch or a missing user (`AuthServiceImpl.java:326-339`), and
+  the only writer of `password_version` revokes the whole refresh chain (`PasswordRecoveryStore.java:417,443`) — a
+  refresh would have failed too. Revisit only if the backend ever refuses a fresh access token for another reason.
+- **`MalformedAnswerError` drops the request id** (api-contract-guard 2): the gateway sets `X-Request-Id` on every
+  answer, 200s included (`GatewayRequestExecutor.java:52`, exposed by CORS), but an unreadable sign-in or refresh answer
+  reaches `ErrorNote` with none. Read the header onto the error where it is built. Pre-existing pattern; unreachable on
+  develop.
+- **No test pins «logout while a sign-in is out stores nothing»** (release-reviewer round 2, note 1): if `logout()`
+  stopped moving `signInVersion`, all 32 classic-session tests would still pass. The code is right (probed); one short
+  case in `RestTaskaApi.classicSession.test.ts`.

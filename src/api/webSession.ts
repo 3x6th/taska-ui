@@ -920,7 +920,7 @@ export class WebSessionClient {
         return { status: "ADMIN_MFA_REQUIRED", challenge };
       }
       const session = toAccessSession(answer);
-      if (session === null || session.tenantId !== null) throw new Error("The sign-in answer held no account session.");
+      if (session === null || session.tenantId !== null) throw new MalformedAnswerError();
       this.takeAccountSession(session);
       return { status: "SIGNED_IN", userId: session.userId };
     });
