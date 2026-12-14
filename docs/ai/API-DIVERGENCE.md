@@ -35,6 +35,22 @@ it says so in its own first paragraph when it does, because closing a heading
 is cheaper than splitting an entry and the reader has to be told which.
 
 
+### TAS-601 · Email registration on the native stand (TAS-537, 2026-12-14)
+
+- **Endpoints.** `GET /api/v1/auth/methods` advertises `signupEnabled: true`.
+  `POST /api/v1/auth/signup` intentionally returns the same 202 for every
+  address. The response alone cannot establish that the email was delivered.
+- **Observed.** Three fresh test aliases received 202. No activation message
+  was found in the receiving mailbox, including spam. Client request IDs are
+  recorded in [TAS-601](https://jira.ozero.dev/browse/TAS-601).
+- **Backend at 38459ba2.** `EmailSignupTransaction` queues `USER_INVITED`.
+  In `tenant-storage` the notification service disables the classic Kafka
+  listener and invitation scheduler. `NativeNotificationEvents.account`
+  rejects that event. A company invitation is a separate flow.
+- **Compensation: none.** The UI keeps the uniform “Check your email” response.
+  Resume TAS-537 after private signup delivery works. Confirm the link,
+  activation and web sign-in for both owners before testing company isolation.
+
 ### Closed by TAS-154: `GET /projects/{projectId}` answers 200
 
 - **Endpoint:** `GET /api/v1/projects/{projectId}`

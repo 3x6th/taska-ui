@@ -12,6 +12,8 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 ## Conscious decisions to revisit
 
+- ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.
+
 - ~~**Existing TAS-145 pending pin is stale (observed during TAS-387, 2026-10-23)**~~ —
   **closed by TAS-149** the same day: #155 merged (`ed064ade`) and the extract was deleted.
 
