@@ -33,6 +33,10 @@ coverage/
 test-results/
 playwright-report/
 blob-report/
+# The companies switch-over rehearsal's output (e2e-stand/README.md): results,
+# screenshots with the run's addresses on them. Kept out of test-results/,
+# which every default e2e run wipes.
+rehearsal-results/
 
 # Local env
 .env
