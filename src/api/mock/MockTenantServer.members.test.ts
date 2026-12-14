@@ -619,6 +619,19 @@ describe("parity points (§7)", () => {
   });
 });
 
+describe("the membership change's answer (TAS-592 item D: TenantMembershipChangeDto)", () => {
+  it("a role and a state change answer the membership without the profile — the name and the address empty", async () => {
+    const { api } = await inCompany("anna@example.com", NW);
+    const sofiaRow = (await members(api)).find((item) => item.userId === sofia);
+    const role = await api.setTenantMemberRole(NW, sofia, "TENANT_ADMIN", sofiaRow?.version ?? "", key());
+    expect(role).toMatchObject({ userId: sofia, role: "TENANT_ADMIN", displayName: null, email: null });
+    const suspended = await api.setTenantMemberState(NW, sofia, "SUSPENDED", role.version ?? "", key());
+    expect(suspended).toMatchObject({ userId: sofia, state: "SUSPENDED", displayName: null, email: null });
+    // The list still names them.
+    expect((await members(api)).find((item) => item.userId === sofia)).toMatchObject({ email: "sofia@example.com" });
+  });
+});
+
 describe("develop 38459ba2's invitation answers (TAS-567, TAS-599; DESIGN.md §4.59 R7)", () => {
   it("state filters before paging, the cursor bound to it; a bad state is 400", async () => {
     const { api } = await inCompany("anna@example.com", NW);

@@ -5124,7 +5124,7 @@ export class MockTenantServer {
       }
       if (tenant.ownerId === userId) throw problem(409, "OWNER_MEMBERSHIP_PROTECTED", "The owner's membership is protected");
       this.checkVersion(version, target.version);
-      if (target.role === role) return receipt.keep(this.wireMembership(state, tenant, target));
+      if (target.role === role) return receipt.keep(this.wireMembershipChange(state, tenant, target));
       if (target.role === "TENANT_ADMIN" && this.otherActiveAdmins(state, tenantId, userId) === 0) {
         throw problem(409, "LAST_ADMIN", "The last active admin cannot be demoted");
       }
@@ -5134,7 +5134,7 @@ export class MockTenantServer {
       tenant.generation += 1;
       if (role === "MEMBER") this.revokeInvitationsBy(state, tenant, userId);
       this.recordActivity(state, tenantId, "ROLE_CHANGED", this.activityActor(session.userId), this.activityMember(userId), { fromRole, toRole: role });
-      return receipt.keep(this.wireMembership(state, tenant, target));
+      return receipt.keep(this.wireMembershipChange(state, tenant, target));
     });
   }
 
@@ -5185,7 +5185,7 @@ export class MockTenantServer {
         this.activityActor(session.userId),
         this.activityMember(userId),
       );
-      return receipt.keep(this.wireMembership(state, tenant, target));
+      return receipt.keep(this.wireMembershipChange(state, tenant, target));
     });
   }
 
@@ -7873,6 +7873,26 @@ export class MockTenantServer {
   }
 
   /** `Membership` as the blueprint has it (its to-be — develop sends no profile, TAS-321); never `avatarPath`. */
+  /**
+   * The role's and the state's answer (`TenantMembershipChangeDto`, develop
+   * `38459ba2`; TAS-592 item D): the membership without the profile —
+   * `displayName` and `email` empty, no deletion mark — as tenant-service
+   * answers it without asking auth-service; Members reads the list again.
+   */
+  private wireMembershipChange(state: ServerState, tenant: StoredTenant, membership: StoredMembership): unknown {
+    return {
+      id: membership.id,
+      tenantId: membership.tenantId,
+      userId: membership.userId,
+      role: membership.role,
+      state: this.membershipState(state, membership.tenantId, membership.userId) ?? membership.state,
+      isOwner: tenant.ownerId === membership.userId,
+      version: String(membership.version),
+      displayName: "",
+      email: "",
+    };
+  }
+
   private wireMembership(state: ServerState, tenant: StoredTenant, membership: StoredMembership): unknown {
     // A deleted account (TAS-529): the membership and the mark — no name, no
     // address (ask A122's second option, which the blueprint cannot express).
