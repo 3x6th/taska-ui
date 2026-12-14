@@ -384,3 +384,116 @@ describe("one refresh per wave of 401s, however late a refusal lands (TAS-591)",
     expect(api.hasSession()).toBe(true);
   });
 });
+
+describe("an expired session stays expired; a sign-in's pair is its own (UI-01, release-reviewer note 1)", () => {
+  beforeEach(() => {
+    window.localStorage.setItem(KEYS.access, "old-access");
+    window.localStorage.setItem(KEYS.refresh, "old-refresh");
+  });
+
+  it("once the session is declared expired, the refresh still in flight revives nothing: its pair is dropped, its waiters are not retried, the expiry is said once, and the next sign-in stores its pair", async () => {
+    const aRetry = pending();
+    const secondRefresh = pending();
+    const sent: Array<string | undefined> = [];
+    let refreshes = 0;
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/login")) return answer(200, pair("signed"));
+      if (isRefresh(url)) {
+        refreshes += 1;
+        return refreshes === 1 ? answer(200, pair("r1")) : secondRefresh.promise;
+      }
+      sent.push(authorization(init));
+      // 1 A, refused; 2 A's retry on r1, held; 3 C on r1, refused; then by bearer.
+      if (sent.length === 1 || sent.length === 3) return denied();
+      if (sent.length === 2) return aRetry.promise;
+      return authorization(init) === "Bearer signed-access" ? answer(200, me) : denied();
+    });
+    vi.stubGlobal("fetch", fetch);
+    const api = new RestTaskaApi();
+    const expired = vi.fn();
+    api.onSessionExpired(expired);
+
+    const requestA = api.getCurrentUser();
+    await vi.waitFor(() => expect(sent).toEqual(["Bearer old-access", "Bearer r1-access"]));
+    const requestC = api.getCurrentUser();
+    await vi.waitFor(() => expect(refreshCalls(fetch)).toHaveLength(2));
+
+    // A's retry is refused on the pair the second refresh has not yet replaced: the session is declared expired.
+    aRetry.resolve(denied());
+    await expect(requestA).rejects.toMatchObject({ status: 401 });
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual({ access: null, refresh: null });
+
+    // Only now does the second refresh answer, with a working pair.
+    secondRefresh.resolve(answer(200, pair("r2")));
+
+    await expect(requestC).rejects.toMatchObject({ status: 401 });
+    expect(sent).toEqual(["Bearer old-access", "Bearer r1-access", "Bearer r1-access"]);
+    expect(stored()).toEqual({ access: null, refresh: null });
+    expect(api.hasSession()).toBe(false);
+    expect(new RestTaskaApi().hasSession()).toBe(false);
+    // The next read goes with nothing, starts nothing and announces nothing more.
+    await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 401 });
+    expect(sent.at(-1)).toBeUndefined();
+    expect(refreshCalls(fetch)).toHaveLength(2);
+    expect(expired).toHaveBeenCalledTimes(1);
+
+    await api.login({ email: "anna@example.com", password: "correct" });
+    expect(stored()).toEqual({ access: "signed-access", refresh: "signed-refresh" });
+    await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "anna@example.com" });
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("an expiry of the outgoing pair while a sign-in is out does not cost the sign-in its pair", async () => {
+    const signIn = pending();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/auth/login")) return signIn.promise;
+      return denied();
+    });
+    vi.stubGlobal("fetch", fetch);
+    const api = new RestTaskaApi();
+    const expired = vi.fn();
+    api.onSessionExpired(expired);
+
+    const login = api.login({ email: "anna@example.com", password: "correct" });
+    // A read that leaves while the sign-in is out, on the old pair: refused, its refresh refused — the old pair expires.
+    await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 401 });
+    expect(expired).toHaveBeenCalledTimes(1);
+
+    signIn.resolve(answer(200, pair("signed")));
+
+    await expect(login).resolves.toMatchObject({ accessToken: "signed-access" });
+    expect(stored()).toEqual({ access: "signed-access", refresh: "signed-refresh" });
+    expect(api.hasSession()).toBe(true);
+  });
+
+  it("a refresh of the outgoing pair that answers after a sign-in stored its pair neither writes over it nor retries its request with it", async () => {
+    const signIn = pending();
+    const oldRefresh = pending();
+    const sent: Array<string | undefined> = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/login")) return signIn.promise;
+      if (isRefresh(url)) return oldRefresh.promise;
+      sent.push(authorization(init));
+      return authorization(init) === "Bearer signed-access" ? answer(200, me) : denied();
+    });
+    vi.stubGlobal("fetch", fetch);
+    const api = new RestTaskaApi();
+    const expired = vi.fn();
+    api.onSessionExpired(expired);
+
+    const login = api.login({ email: "anna@example.com", password: "correct" });
+    // A read on the old pair leaves while the sign-in is out; its refresh hangs.
+    const read = api.getCurrentUser();
+    await vi.waitFor(() => expect(refreshCalls(fetch)).toHaveLength(1));
+    signIn.resolve(answer(200, pair("signed")));
+    await login;
+
+    oldRefresh.resolve(answer(200, pair("old-renewed")));
+
+    await expect(read).rejects.toMatchObject({ status: 401 });
+    expect(sent).toEqual(["Bearer old-access"]);
+    expect(stored()).toEqual({ access: "signed-access", refresh: "signed-refresh" });
+    expect(expired).not.toHaveBeenCalled();
+  });
+});
