@@ -697,6 +697,15 @@ export interface MockTenantHooks {
    * opened without the code is.
    */
   adminSessionsUncoded?: boolean;
+  /**
+   * TAS-592 (develop `38459ba2`, `FreeIdentityRpc`; DESIGN.md §4.59 R8): the
+   * accounts, by address, whose address is not confirmed for a free company —
+   * an account created before the proof existed (no backfill). A FREE
+   * `POST /tenants` is 422 `CONFIRMATION_REQUIRED` until the account confirms
+   * its own address (an email change to it, `freeConfirmed`) or a new one.
+   * Unset, every address is confirmed.
+   */
+  freeUnconfirmed?: string[];
   projectDeletion?: { steps?: number; stepMs?: number; outcome?: string; retrying?: boolean };
 }
 
@@ -1747,6 +1756,12 @@ interface AccountsState {
   passwords: Record<string, string>;
   /** Account → its confirmed new address. */
   emails: Record<string, string>;
+  /**
+   * TAS-592: the accounts whose current address an email change confirmed —
+   * their own address again, or a new one — so it is confirmed for a free
+   * company whatever `freeUnconfirmed` says. Absent in a record written before.
+   */
+  freeConfirmed: Record<string, true>;
   /** A recovery link, by the digest of its token: single use, 15 minutes on the lifecycle clock. */
   recoveries: Record<string, { userId: string; expiresAt: number; usedAt?: number }>;
   /**
@@ -4712,8 +4727,10 @@ export class MockTenantServer {
    * replays the company **as it is now** (a deleted one, or one the reader is
    * no longer an active member of, is 404 `TENANT_NOT_FOUND`), with another
    * body is 409 `IDEMPOTENCY_CONFLICT`; then the name (the shared rule) and a
-   * `PUBLISHED` plan, both 400 `VALIDATION_FAILED` without violations; then
-   * the FREE ledger, 409 `FREE_ELIGIBILITY_USED`. A FREE company starts
+   * `PUBLISHED` plan, both 400 `VALIDATION_FAILED` without violations; then,
+   * for FREE, the address confirmed for it — 422 `CONFIRMATION_REQUIRED`
+   * (TAS-592, `freeUnconfirmed`) — and the FREE ledger, 409
+   * `FREE_ELIGIBILITY_USED`. A FREE company starts
    * PROVISIONING; a paid one AWAITING_PAYMENT with the 30-day deadline and
    * `PENDING_FIRST_PAYMENT`, and never touches the ledger. The operation is
    * answered as develop answers it — PENDING, `updatedAt = createdAt` — on
@@ -4744,6 +4761,9 @@ export class MockTenantServer {
       const plan = MOCK_PLANS.find((item) => item.id === input.planVersionId && item.state === "PUBLISHED");
       if (!plan) throw problem(400, "VALIDATION_FAILED", "Invalid request");
       const free = plan.kind === "FREE";
+      if (free && !this.freeAddressConfirmed(grant.userId)) {
+        throw new MockProblemError(422, "CONFIRMATION_REQUIRED", "CONFIRMATION_REQUIRED", [], null, [], { code: "CONFIRMATION_REQUIRED" });
+      }
       if (free && state.freeLedger[grant.userId] !== undefined) {
         throw problem(409, "FREE_ELIGIBILITY_USED", "The free company allowance has been used");
       }
@@ -7767,8 +7787,11 @@ export class MockTenantServer {
    * `newEmail`, `REQUIRED` blank, else `FORMAT`); the caller re-authenticated
    * (`emailChangeReauthenticate`: a 400 on `currentPassword`, or 403
    * `REAUTHENTICATION_REQUIRED`); then the command phase: the address free, or
-   * 409 `EMAIL_IN_USE`, kept. 201 `EmailChangeChallenge`, the code mailed to
-   * the new address; a new start supersedes the account's open ones.
+   * 409 `EMAIL_IN_USE`, kept — the account's own address too, unless it is not
+   * yet confirmed for a free company (TAS-592, TAS-561 in `EMAIL-CHANGE.md` at
+   * develop `38459ba2`), when the code goes to it and confirming it confirms
+   * it. 201 `EmailChangeChallenge`, the code mailed to the new address; a new
+   * start supersedes the account's open ones.
    */
   private async requestAccountEmailChange(bearer: string, body: { newEmail: string; currentPassword?: string }, key: string): Promise<unknown> {
     const operation = "requestAccountEmailChange";
@@ -7785,7 +7808,9 @@ export class MockTenantServer {
         if (receipt.replay !== undefined) return receipt.replay;
         this.emailChangeReauthenticate(state, accounts, session, body.currentPassword);
         return receipt.command(() => {
-          if (this.accountStore.accountByEmail(newEmail) !== null) throw accountRefusal(409, "EMAIL_IN_USE");
+          const holder = this.accountStore.accountByEmail(newEmail);
+          const ownUnconfirmed = holder !== null && holder.userId === session.userId && !this.freeAddressConfirmed(session.userId);
+          if (holder !== null && !ownUnconfirmed) throw accountRefusal(409, "EMAIL_IN_USE");
           const at = this.lifecycleNow();
           // Only the account's open email changes: a deletion code stays as it was (B5e).
           for (const challenge of Object.values(accounts.challenges)) {
@@ -7882,9 +7907,18 @@ export class MockTenantServer {
           const challenge = this.openChallenge(accounts, body.challengeId, session.userId, "CHANGE_EMAIL");
           this.checkCode(challenge, body.code);
           const newEmail = challenge.newEmail ?? "";
-          if (this.accountStore.accountByEmail(newEmail) !== null) throw accountRefusal(409, "EMAIL_IN_USE");
+          const holder = this.accountStore.accountByEmail(newEmail);
+          // TAS-592: the own address, not yet confirmed for a free company — confirmed now, nothing else changes.
+          if (holder !== null && holder.userId === session.userId && !this.freeAddressConfirmed(session.userId)) {
+            challenge.closedAt = this.now();
+            accounts.freeConfirmed[session.userId] = true;
+            return null;
+          }
+          if (holder !== null) throw accountRefusal(409, "EMAIL_IN_USE");
           challenge.closedAt = this.now();
           accounts.emails[session.userId] = newEmail;
+          // The new address is confirmed for a free company in the same step.
+          accounts.freeConfirmed[session.userId] = true;
           this.applyEmail(session.userId, newEmail);
           return null;
         });
@@ -7913,6 +7947,18 @@ export class MockTenantServer {
       retryAfterSeconds: this.resendWaitSeconds(challenge),
       resendsRemaining: Math.max(0, EMAIL_RESENDS - (challenge.revision ?? 0)),
     };
+  }
+
+  /**
+   * TAS-592: the account's current address is confirmed for a free company —
+   * unless `freeUnconfirmed` names it and no email change has confirmed it
+   * since.
+   */
+  private freeAddressConfirmed(userId: string): boolean {
+    const listed = this.hooks().freeUnconfirmed;
+    const email = this.accountStore.accountProfile(userId)?.email.toLowerCase() ?? null;
+    if (listed === undefined || email === null || !listed.some((item) => item.toLowerCase() === email)) return true;
+    return this.readAccounts().freeConfirmed[userId] === true;
   }
 
   /** 403 `OPERATOR_REQUIRED` for a Taska administrator, before anything else of the email change (guard 2.5c). */
@@ -8454,6 +8500,7 @@ export class MockTenantServer {
           v: 1,
           passwords: state.passwords ?? {},
           emails: state.emails ?? {},
+          freeConfirmed: state.freeConfirmed ?? {},
           recoveries: state.recoveries ?? {},
           challenges: state.challenges ?? {},
           receipts: state.receipts ?? {},
@@ -8472,6 +8519,7 @@ export class MockTenantServer {
       v: 1,
       passwords: {},
       emails: {},
+      freeConfirmed: {},
       recoveries: {},
       challenges: {},
       receipts: {},

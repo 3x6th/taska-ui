@@ -5,7 +5,15 @@ import type { TaskaApi, WorkspaceClosedEvent, WorkspacePendingEvent } from "../T
 import { readAllPlans } from "../tenants";
 import { createLocalLockManager } from "../webSession";
 import { MOCK_ACCOUNT_IDS, MockTaskaStore } from "./MockTaskaApi";
-import { MOCK_PLAN_IDS, MOCK_SERVER_KEY, MOCK_TENANT_HOOKS_KEY, MOCK_TENANT_IDS, MockTenantServer } from "./MockTenantServer";
+import {
+  MOCK_MAILBOX_KEY,
+  MOCK_PLAN_IDS,
+  MOCK_SERVER_KEY,
+  MOCK_TENANT_HOOKS_KEY,
+  MOCK_TENANT_IDS,
+  MockTenantServer,
+  type MockMailboxEntry,
+} from "./MockTenantServer";
 import { MOCK_COMPANY_ROUTES, createCompaniesMockApi } from "./mockCompanies";
 
 /*
@@ -59,6 +67,51 @@ describe("the catalogue", () => {
     ]);
     await expect(api.listBillingPlans({ limit: 100 })).resolves.toMatchObject({ nextCursor: null });
     await expect(api.listBillingPlans({ limit: 0 })).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+  });
+});
+
+describe("a FREE company needs a confirmed address (TAS-592, develop 38459ba2; §4.59 R8)", () => {
+  const lastChangeCode = (local: MemoryStorage) =>
+    (JSON.parse(local.getItem(MOCK_MAILBOX_KEY) ?? "[]") as MockMailboxEntry[]).filter((mail) => mail.kind === "EMAIL_CHANGE_CODE").at(-1);
+
+  it("422 CONFIRMATION_REQUIRED before the ledger, a paid plan untouched; the own address confirmed by an email change opens it", async () => {
+    const { open, hooks, local } = browser();
+    hooks({ freeUnconfirmed: ["tom@example.com"] });
+    const { api } = open();
+    await signedIn(api, "tom@example.com");
+    const refused = await caught(api.createTenant({ name: "Free Co", planVersionId: MOCK_PLAN_IDS.free }, key()));
+    expect(apiErrorFacts(refused)).toMatchObject({ status: 422, code: "CONFIRMATION_REQUIRED" });
+    expect(refusalCode(refused)).toBe("CONFIRMATION_REQUIRED");
+
+    // The own address: a code to it, and confirming it changes nothing but the proof.
+    const challenge = await api.requestAccountEmailChange("tom@example.com", "x", key());
+    const mail = lastChangeCode(local);
+    expect(mail).toMatchObject({ to: "tom@example.com", challengeId: challenge.challengeId });
+    await api.confirmAccountEmailChange(challenge.challengeId, mail?.code ?? "", key());
+    await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "tom@example.com" });
+
+    await expect(api.createTenant({ name: "Free Co", planVersionId: MOCK_PLAN_IDS.free }, key())).resolves.toMatchObject({
+      tenant: { name: "Free Co", lifecycle: "PROVISIONING" },
+    });
+    // Confirmed now: the own address again is 409 EMAIL_IN_USE, as for anyone whose address is confirmed.
+    await expect(api.requestAccountEmailChange("tom@example.com", "x", key())).rejects.toMatchObject({ status: 409, code: "EMAIL_IN_USE" });
+  });
+
+  it("the unconfirmed check comes before FREE_ELIGIBILITY_USED; an account no hook names is confirmed", async () => {
+    const { open, hooks } = browser();
+    hooks({ freeUnconfirmed: ["anna@example.com"] });
+    const { api } = open();
+    await signedIn(api, "anna@example.com");
+    await expect(api.createTenant({ name: "Free Co", planVersionId: MOCK_PLAN_IDS.free }, key())).rejects.toMatchObject({
+      status: 422,
+      code: "CONFIRMATION_REQUIRED",
+    });
+    hooks({});
+    await expect(api.createTenant({ name: "Free Co", planVersionId: MOCK_PLAN_IDS.free }, key())).rejects.toMatchObject({
+      status: 409,
+      code: "FREE_ELIGIBILITY_USED",
+    });
+    await expect(api.requestAccountEmailChange("anna@example.com", "x", key())).rejects.toMatchObject({ status: 409, code: "EMAIL_IN_USE" });
   });
 });
 

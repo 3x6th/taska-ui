@@ -17,6 +17,7 @@ import {
   DEAD_CODE_TEXT,
   DELETION_ZONE_TEXT,
   EMAIL_CHANGED_TEXT,
+  EMAIL_CONFIRMED_TEXT,
   EMAIL_CHANGE_LOST_TEXT,
   EMAIL_IN_USE_TEXT,
   EMAIL_TAKEN_TEXT,
@@ -185,7 +186,7 @@ export function SettingsAccountSection() {
                 email={user.email}
                 noPassword={noPassword}
                 onCancel={() => closeForm("email", false)}
-                onDone={() => finished("email", EMAIL_CHANGED_TEXT)}
+                onDone={(own) => finished("email", own ? EMAIL_CONFIRMED_TEXT : EMAIL_CHANGED_TEXT)}
                 onPending={setBusy}
               />
             ) : null}
@@ -321,7 +322,9 @@ function ForgotCurrentPassword({ email }: { email: string | null }) {
  * Change email, Start over and Cancel. A dead code (422
  * `CONFIRMATION_EXPIRED`, 404) and an address another account took meanwhile
  * (409 `EMAIL_IN_USE`, R2) take the code step's field and buttons for «Start
- * over» and «Cancel».
+ * over» and «Cancel». The account's own address is sent as typed (TAS-592,
+ * §4.59 R8): the server confirms it when it is not yet confirmed for a free
+ * company, else refuses it 409 `EMAIL_IN_USE` like any taken address.
  */
 function EmailChangeForm({
   email,
@@ -334,7 +337,8 @@ function EmailChangeForm({
   /** `passwordSet === false` (§4.55 R5): no Current password. */
   noPassword: boolean;
   onCancel: () => void;
-  onDone: () => void;
+  /** `own` — the confirmed address was the account's own (§4.59 R8): confirmed, not changed. */
+  onDone: (own: boolean) => void;
   onPending: (pending: boolean) => void;
 }) {
   const [step, setStep] = useState<"start" | "code" | "dead" | "taken">("start");
@@ -467,7 +471,7 @@ function EmailChangeForm({
       confirmKeys.answered();
       setCode("");
       setChallenge(null);
-      onDone();
+      onDone(newEmail.trim().toLowerCase() === email.trim().toLowerCase());
     },
     onError: (error) => {
       // §4.56 S4: no answer, a 408 or a 5xx (the gateway's deadline is 504) —

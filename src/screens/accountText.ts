@@ -167,6 +167,12 @@ export const isReauthenticationRequired = (error: unknown) =>
   apiErrorFacts(error).status === 403 && refusalCode(error) === "REAUTHENTICATION_REQUIRED";
 
 export const EMAIL_CHANGED_TEXT = "Email changed. Sign in with the new address from now on.";
+/**
+ * TAS-592 (§4.59 R8, backend TAS-561): the code went to the account's own
+ * address, not yet confirmed for a free company — the address stays, and is
+ * confirmed now.
+ */
+export const EMAIL_CONFIRMED_TEXT = "Email confirmed.";
 export const PASSWORD_CHANGED_TEXT = "Password changed.";
 
 /**

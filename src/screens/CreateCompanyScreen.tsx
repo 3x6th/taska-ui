@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
 import {
@@ -13,7 +13,7 @@ import {
 import { trimTenantName, withoutControlCharacters, TENANT_NAME_MAX, type CreateTenantResult, type Tenant } from "../api/tenants";
 import { AuthShell } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
-import { useDocumentTitle } from "../hooks/useCompanies";
+import { useCompanies, useDocumentTitle } from "../hooks/useCompanies";
 import {
   COMPANIES_ROUTE,
   TENANTS_QUERY_KEY,
@@ -36,7 +36,7 @@ import {
   plansQueryOptions,
 } from "../lib/plans";
 import type { ScreenProps } from "./App";
-import { creationRefusal, type CreationRefusal } from "./createCompanyText";
+import { CREATION_CONFIRM_EMAIL_LINK, creationRefusal, type CreationRefusal } from "./createCompanyText";
 
 /** What a navigation to `/companies/new` may carry (§4.36): the company address it was opened from. */
 export interface CreateCompanyRouteState extends ContinuedShellState {
@@ -66,6 +66,9 @@ function tabStorage(): Storage | null {
  * itself. A 202 puts the company into the reader's list in the same frame and
  * moves the tab to its address with a replace; a refusal never draws one.
  */
+/** Settings › Account outside a company's prefix: `ResolveCompanyAddress` takes it into one (§4.33). */
+const ACCOUNT_EMAIL_ROUTE = "/settings/account";
+
 export function CreateCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -75,6 +78,13 @@ export function CreateCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const from = typeof state.from === "string" && splitCompanyRoute(state.from) !== null ? state.from : null;
   const me = useQuery({ queryKey: ["me"], queryFn: () => taskaApi.getCurrentUser() });
   const plans = useQuery(plansQueryOptions(taskaApi));
+  /**
+   * TAS-592 (§4.59 R8): «Confirm email» goes to Settings › Account, which is
+   * inside a company — offered only to a reader who has one to open it in. A
+   * reader with none has no Account › Email in this build (reported, not
+   * invented here).
+   */
+  const hasCompany = (useCompanies().data?.length ?? 0) > 0;
   const userId = me.data?.id ?? null;
 
   const formId = useId();
@@ -446,6 +456,16 @@ export function CreateCompanyScreen({ theme, toggleTheme }: ScreenProps) {
             serverWords={refusal.outcome.serverWords}
           >
             {refusal.outcome.text}
+            {refusal.outcome.kind === "confirm-email" && hasCompany ? (
+              <>
+                {" "}
+                {/* Settings › Account lives under a company: the address resolves
+                    into the tab's or the last one, or the picker (§4.33). */}
+                <Link className="admin-note-link" to={ACCOUNT_EMAIL_ROUTE}>
+                  {CREATION_CONFIRM_EMAIL_LINK}
+                </Link>
+              </>
+            ) : null}
           </ErrorNote>
         ) : null}
 
