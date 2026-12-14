@@ -35,6 +35,38 @@ it says so in its own first paragraph when it does, because closing a heading
 is cheaper than splitting an entry and the reader has to be told which.
 
 
+### TAS-602 · Global administrator opening an owned company (TAS-537, 2026-12-14)
+
+- **Observed in Chrome on the native stand.** An active `GLOBAL_ADMIN` appeared
+  as Owner in Members. Projects listed one project. Opening its board showed
+  “Page not found”. The board uses this screen for both a missing and a
+  forbidden `GET /api/v1/projects/{projectId}/context` (§4.18). The exact HTTP
+  status was unavailable. The project remained listed.
+- **Other reads in that session** (GET under `/api/v1`). The profile showed the
+  account name and role. Its `/users/me/notification-preferences` read showed
+  “Current company membership required”. Both `/users/me/access-tokens` and
+  `/users/me/connected-apps` showed `PERMISSION_DENIED`. The plan read
+  (`/tenants/{tenantId}/billing/entitlement`) failed while usage loaded.
+  [TAS-602](https://jira.ozero.dev/browse/TAS-602) records the four request IDs.
+- **Backend evidence at develop `38459ba2`.** The stand served the same OpenAPI
+  file. `POST /auth/tenant-sessions` accepts only `tenantId` in the body.
+  After MFA, `WebSessionStore.openTenant` selects an administrative session
+  without a membership generation even for an owner. Notifications and
+  entitlement call `ManagedDomainReads.actorMembership`, which requires a
+  matching generation. With the same simulated active owner record, the real
+  method returned “Current company membership required” for the administrative
+  session and accepted a member session with the matching version.
+- **Local policy check, separate from the live observations.** With a synthetic
+  administrative web session for one company, `AuthRpcTrustBackend.validWebAdminTarget`
+  allowed the project list, context and workflow reads. It denied
+  `readProjectLabels` (required by `TenantProjectApi.context`) and both personal
+  lists. The stage configuration at `6080e657` also lists only `WEB_GLOBAL`
+  for `ListConnectedApps`. Settings uses the selected company's `WEB_TENANT`.
+  The failing RPCs still need confirmation in server traces.
+- **Compensation: none.** Retest the existing project and all four reads after
+  TAS-602, including after refresh. Check a regular owner separately. This
+  observation covers one account and does not complete the two-company probe.
+
 ### TAS-601 · Email registration on the native stand (TAS-537, 2026-12-14)
 
 - **Endpoints.** `GET /api/v1/auth/methods` advertises `signupEnabled: true`.
