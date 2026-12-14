@@ -6,6 +6,7 @@ import {
   CALLBACK_LANDING_PATH,
   CONNECT_LANDING_PATH,
   JOIN_LANDING_PATH,
+  RESET_PASSWORD_LANDING_PATH,
   callbackLanding,
   landingPaths,
   writeCallbackLanding,
@@ -53,7 +54,12 @@ describe("the callback landing build step", () => {
     writeFileSync(join(outDir, "index.html"), built);
 
     expect(landingPaths({ companies: false })).toEqual([CALLBACK_LANDING_PATH]);
-    expect(landingPaths({ companies: true })).toEqual([CALLBACK_LANDING_PATH, JOIN_LANDING_PATH, CONNECT_LANDING_PATH]);
+    expect(landingPaths({ companies: true })).toEqual([
+      CALLBACK_LANDING_PATH,
+      JOIN_LANDING_PATH,
+      CONNECT_LANDING_PATH,
+      RESET_PASSWORD_LANDING_PATH,
+    ]);
     for (const path of landingPaths({ companies: true })) writeLanding(outDir, path);
 
     expect(readFileSync(join(outDir, "connect/index.html")).equals(built)).toBe(true);
@@ -73,9 +79,13 @@ describe("the callback landing build step", () => {
     expect(existsSync(join(outDir, CALLBACK_LANDING_PATH))).toBe(true);
     expect(existsSync(join(outDir, JOIN_LANDING_PATH))).toBe(false);
     expect(existsSync(join(outDir, CONNECT_LANDING_PATH))).toBe(false);
+    // TAS-592: the password-recovery email's landing, the companies build only.
+    expect(existsSync(join(outDir, RESET_PASSWORD_LANDING_PATH))).toBe(false);
     run(callbackLanding({ companies: true }));
     expect(readFileSync(join(outDir, JOIN_LANDING_PATH)).equals(built)).toBe(true);
     expect(readFileSync(join(outDir, CONNECT_LANDING_PATH)).equals(built)).toBe(true);
+    expect(readFileSync(join(outDir, "reset-password/index.html")).equals(built)).toBe(true);
+    expect(existsSync(join(outDir, "404.html"))).toBe(false);
     expect(writeJoinLanding(outDir)).toBe(join(outDir, JOIN_LANDING_PATH));
   });
 });

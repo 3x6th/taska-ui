@@ -30,7 +30,13 @@ import type { Plugin } from "vite";
  * invitation's email links to `/join?token=…` (ask A127), and src/main.tsx
  * takes the token out before the router mounts (src/lib/companyInviteLink.ts).
  * TAS-544 adds a third, `connect/index.html`, also the companies build only.
- * Today's build writes neither.
+ * TAS-592 adds a fourth, `reset-password/index.html`, the companies build
+ * only: auth-service emails the password-recovery link as
+ * `https://taska.ozero.dev/reset-password?token=…` (develop `38459ba2`,
+ * `RecoveryConfiguration` — never a `#/` address, which `RecoverySecrets`
+ * forbids), and src/main.tsx takes the token out before the router mounts
+ * (src/lib/recoveryLink.ts), at `/reset-password/` too. Today's build writes
+ * none of the three.
  */
 export const CALLBACK_LANDING_PATH = "auth/callback/index.html";
 
@@ -39,6 +45,9 @@ export const JOIN_LANDING_PATH = "join/index.html";
 
 /** `/connect` (TAS-544): written only by the companies build (`VITE_TASKA_TENANTS=true`). */
 export const CONNECT_LANDING_PATH = "connect/index.html";
+
+/** The password-recovery link's landing (TAS-592) — the companies build only. */
+export const RESET_PASSWORD_LANDING_PATH = "reset-password/index.html";
 
 /** Copies `<outDir>/index.html` to `<outDir>/<path>` and throws unless the two are byte-equal. */
 export function writeLanding(outDir: string, path: string): string {
@@ -63,20 +72,21 @@ export function writeJoinLanding(outDir: string): string {
 }
 
 /**
- * The landings a build writes: the callback always; `/join` (TAS-503) and
- * `/connect` (TAS-544) only in the companies build.
+ * The landings a build writes: the callback always; `/join` (TAS-503),
+ * `/connect` (TAS-544) and `/reset-password` (TAS-592) only in the companies
+ * build.
  */
 export function landingPaths(options: { companies: boolean }): string[] {
   return options.companies
-    ? [CALLBACK_LANDING_PATH, JOIN_LANDING_PATH, CONNECT_LANDING_PATH]
+    ? [CALLBACK_LANDING_PATH, JOIN_LANDING_PATH, CONNECT_LANDING_PATH, RESET_PASSWORD_LANDING_PATH]
     : [CALLBACK_LANDING_PATH];
 }
 
 /**
  * The build step: after every file is written, the landing copies. Build only
  * — the dev server serves the page itself. `companies` is the build flag
- * (`VITE_TASKA_TENANTS === "true"`): without it there is no `/join` or
- * `/connect` at all, not even a file (api-contract-guard B6).
+ * (`VITE_TASKA_TENANTS === "true"`): without it there is no `/join`,
+ * `/connect` or `/reset-password` at all, not even a file (api-contract-guard B6).
  */
 export function callbackLanding(options: { companies: boolean } = { companies: false }): Plugin {
   let outDir = "dist";
