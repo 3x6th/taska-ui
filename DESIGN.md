@@ -5566,8 +5566,8 @@ Log out шлёт один `DELETE /api/v1/auth/web-sessions/current` с bearer *
 компаний под ней (каскад сервера), поэтому отдельного `revokeTenantSession` при выходе нет. Выход без выбранной
 компании — тот же запрос. Остальные входы аккаунта (другие браузеры) действительны — UI не обещает обратного. Запись
 сессии удаляется локально **при любом исходе**: выход никогда не оставляет читателя внутри. Пока запрос в полёте —
-рецепт «в полёте» у кнопки выхода (надпись «Signing out», `aria-disabled`), запрос ограничен 8 с; дольше — как «без
-статуса» (R2).
+рецепт «в полёте» у кнопки выхода (её прежняя надпись «Logging out…», `aria-disabled`), запрос ограничен 8 с; дольше —
+как «без статуса» (R2).
 - *Истёкший доступ.* 401 на выходе при живом refresh — одна ротация аккаунта под замком (как у любой команды
   аккаунта), затем тот же `DELETE` с тем же ключом; отказ ротации 401 — сессии уже нет, выход тихий.
 - *Сестринские вкладки.* Видят исчезновение записи (`storage`) и закрывают компанию, как раньше; их сессии компаний уже
@@ -5576,7 +5576,7 @@ Log out шлёт один `DELETE /api/v1/auth/web-sessions/current` с bearer *
   сессия компании, выпущенная под этой сессией аккаунта, гаснет каскадом.
 
 **R2. Ошибки выхода.** 204 и 401 после R1 — обычный экран входа, без строки. Без статуса, 408, 5xx, 403, 404 и прочее —
-экран входа и под заголовком карточки строка `.auth-text` `--fg-2`: «You’re signed out on this device. Taska couldn’t
+экран входа и под заголовком карточки строка `.auth-notice`: «You’re signed out on this device. Taska couldn’t
 confirm the session ended on the server — it ends on its own when it expires.» + строка id §5.6, когда шлюз ответил.
 Строка живёт до следующего входа или перезагрузки, в хранилище не пишется. Повтора выхода нет: учётных данных на
 устройстве уже нет.
@@ -5630,14 +5630,20 @@ companies. Reload the page to get the current version.» + id. Обновлен�
   пароль».
 
 **R8. Бесплатная компания** (`POST /tenants`). 422 `CONFIRMATION_REQUIRED` — «Confirm your email address before creating
-a free company.» и ссылка «Confirm email» в Account › Email (смена почты на свой же адрес подтверждает его, TAS-567);
-409 `FREE_ELIGIBILITY_USED` — «This account has already created its free company.». Оба — `ErrorNote` формы создания.
+a free company.» и ссылка «Confirm email»; 409 `FREE_ELIGIBILITY_USED` — «This account has already created its free
+company.». Оба — `ErrorNote` формы создания. Смена почты на свой же неподтверждённый адрес подтверждает его (TAS-567);
+после неё — строка «Email confirmed.».
+- *Куда ведёт «Confirm email».* Всегда на `/account` (вне компаний, есть у каждого, в том числе у читателя без компании —
+  главный случай: первая бесплатная компания), фокус на заголовке секции Email. `/account` получает первой секцией
+  **Email** — тот же блок смены почты §4.55, что в Settings › Account (один компонент на два места, команды идут с сессией
+  аккаунта), над «Access tokens» и «Connected apps». Страница становится общей страницей аккаунта: `h1` «Account»,
+  заголовок документа «Account — Taska», ссылка на неё в списке компаний — «Account». Остальное на странице не меняется.
 
 **R9. Удаление проекта — ответы TAS-565** (обновляет §4.53). Идущие удаления приходят в `deletions` списка `GET /projects`:
 после перезагрузки и у другого администратора на месте проекта — строка «Deleting {key}…» (`RUNNING`, при `failureCode`
 — «…still retrying») или «Deletion needs a check by Taska’s operators.» (`MANUAL_REVIEW`), без действий, `--fg-2`.
 Опрос операции — только у инициатора, как раньше; 404 `RESOURCE_NOT_FOUND` операции — «This deletion can’t be found any
-more.» Архивные проекты — `includeArchived=true` там, где экран их уже показывает; новой двери нет.
+more.» `includeArchived` не используется: в сборке компаний ни один экран не перечисляет архивные проекты, новой двери нет.
 
 **R10. Фото профиля** (обе сборки; TAS-366, TAS-554). `avatarUpload` из `/users/me`: `allowed=false` — Upload
 недоступен (рецепт disabled) с причиной под ним: `AVATAR_UPLOAD` в `disabledFlags` — «Photo uploads are turned off.»,
@@ -5646,15 +5652,19 @@ more.» Архивные проекты — `includeArchived=true` там, гд�
 `CAPABILITY_DISABLED` — фраза «turned off».
 
 **R11. Экспорт** (TAS-372). Кнопка запуска экспорта следует элементу `export.create` возможностей компании (§4.46):
-нет — кнопки нет, причина — фразой ограничений; 403 `CAPABILITY_DISABLED` с `EXPORT` в `disabledFlags` — «Exports are
-turned off for this company.».
+нет — кнопки нет, причина — фразой ограничений; 403 `CAPABILITY_DISABLED` на запуске экспорта — «Exports are turned off
+for this company.» с `EXPORT` в `disabledFlags` или без него (контракт обещает флаг, tenant-service его не шлёт —
+API-DIVERGENCE «TAS-592»; у этой операции один флаг, так что это прочтение кода маршрута, а не догадка).
 
 **R12. Taska Admin в режиме веб-сессии** (TAS-346, TAS-485). Чтения Data, Events, Audit и повтор события идут с
 заголовком `X-Admin-Scope: PLATFORM` (только в режиме веб-сессии; classic его не шлёт). Block и Unblock в Users — та же
 модалка (§5.8), но запрос другой: чтение `getGlobalAccount` за `version`, затем `changeGlobalAccount` (`BLOCK` / `UNBLOCK`,
 причина из поля, `confirmed: true`, `If-Match` с версией); 412 — «This account changed since you opened it. Close and try
-again.»; 409 `LAST_ADMIN` — «The last active platform administrator can’t be blocked.». Смена глобальной роли и прочее
-TAS-485 — не здесь (TAS-530).
+again.»; 409 `LAST_ADMIN` — «The last active platform administrator can’t be blocked.»; 403 `ADMIN_SCOPE_DENIED` —
+своя фраза отказа консоли. Заметка модалки о приглашённом аккаунте говорит то, что делает сервер в обоих режимах:
+разблокировка возвращает статус до блокировки, приглашённый аккаунт снова приглашённый (`statusAfterUnblock`) —
+«This account was invited and has never signed in. Unblocking it later returns it to invited.». Смена глобальной роли
+и прочее TAS-485 — не здесь (TAS-530).
 
 **Не в этом проходе** (у каждого своя задача): удаление компании `deleteTenant` (TAS-506), каталог компаний администратора
 `listAdministrativeTenants` (TAS-521), аккаунты и роли в Taska Admin (TAS-530), административные разрешения (TAS-511),
