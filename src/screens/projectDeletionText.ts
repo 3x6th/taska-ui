@@ -171,6 +171,9 @@ export const manualReviewConsequence = (company: string | null) =>
 /** The detail of a deletion Taska checks by hand: the state and the operation, copied by its id (N2). */
 export const MANUAL_REVIEW_DETAIL = "MANUAL_REVIEW · operation";
 
+/** TAS-592 (§4.59 R9): the operation's read answered 404 `RESOURCE_NOT_FOUND`. */
+export const DELETION_NOT_FOUND_TEXT = "This deletion can’t be found any more.";
+
 /** Its operation could not be read (400, 403, 404): nothing is concluded (R5). */
 export const unreadableSentence = (key: string) => `Taska can’t read how the deletion of ${key} is going, so it can’t say whether it’s done.`;
 

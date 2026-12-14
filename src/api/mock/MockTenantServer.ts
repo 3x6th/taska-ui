@@ -4933,13 +4933,14 @@ export class MockTenantServer {
       if (!UUID_PATTERN.test(operationId)) throw problem(400, "VALIDATION_FAILED", "operationId must be a UUID");
       // TAS-531 (develop `TenantOperationController.java:38-77`, `ProjectDeletions.java:218-223`): a project
       // deletion's operation is project-service's — read by whoever asked for it or by a company admin
-      // (`implicitAdmin`); anybody else gets its 404, a code outside the contract's dictionary (A191).
+      // (`implicitAdmin`); anybody else gets its 404 — `RESOURCE_NOT_FOUND` since develop `38459ba2`
+      // (`ProjectDeletions.java:210-228`, TAS-565; `OPERATION_NOT_FOUND` before, A191).
       const deletion = state.projectDeletions.find((item) => item.operationId === operationId && item.tenantId === tenantId);
       const deleting = deletion === undefined ? undefined : state.operations.find((item) => item.id === operationId);
       if (deletion !== undefined && deleting !== undefined) {
         const role = state.memberships.find((item) => item.tenantId === tenantId && item.userId === session.userId)?.role;
         const admin = tenant.ownerId === session.userId || role === "TENANT_ADMIN";
-        if (deletion.actorId !== session.userId && !admin) throw problem(404, "OPERATION_NOT_FOUND", "Operation not found");
+        if (deletion.actorId !== session.userId && !admin) throw problem(404, "RESOURCE_NOT_FOUND", "Operation not found");
         if (!TERMINAL_OPERATION_STATES.has(deleting.state)) {
           deletion.reads += 1;
           this.advanceProjectDeletion(state, deletion, deleting);

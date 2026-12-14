@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../api/errors";
 import type { TenantOperation } from "../api/tenants";
 import { POLL_LIMIT_MS, pollDelay } from "../screens/companySetupText";
 import { answerLeftOpen } from "./intentKey";
@@ -45,6 +45,8 @@ export interface ProjectDeletion {
   checking: boolean;
   /** The refused read's request id, for `unreadable`. */
   requestId: string | null;
+  /** `unreadable` by a 404 `RESOURCE_NOT_FOUND` (TAS-592, §4.59 R9): the operation is no longer there. */
+  notFound?: boolean;
 }
 
 /** An outcome the page says, if it is the one on screen (R6). */
@@ -269,7 +271,10 @@ export class ProjectDeletionStore {
         return;
       }
       // 400, 403, 404 — a code outside the dictionary included, told by its status (R5): nothing concluded.
-      this.update(projectId, { phase: "unreadable", checking: false, requestId: apiErrorFacts(error).requestId });
+      // A 404 `RESOURCE_NOT_FOUND` says the operation is gone (§4.59 R9).
+      const { requestId, status } = apiErrorFacts(error);
+      const notFound = status === 404 && refusalCode(error) === "RESOURCE_NOT_FOUND";
+      this.update(projectId, { phase: "unreadable", checking: false, requestId, notFound });
       return;
     }
     this.reading.delete(projectId);

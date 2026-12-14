@@ -37,6 +37,7 @@ import {
   manualReviewConsequence,
   manualReviewStatus,
   unreadableSentence,
+  DELETION_NOT_FOUND_TEXT,
 } from "./projectDeletionText";
 import type { ScreenProps } from "./App";
 
@@ -424,7 +425,7 @@ function DeletionLine({ deletion, company }: { deletion: ProjectDeletion; compan
   if (phase === "unreadable") {
     return (
       <div className="projects-deletion" data-deletion-project={deletion.projectId}>
-        <ErrorNote requestId={deletion.requestId}>{unreadableSentence(key)}</ErrorNote>
+        <ErrorNote requestId={deletion.requestId}>{deletion.notFound === true ? DELETION_NOT_FOUND_TEXT : unreadableSentence(key)}</ErrorNote>
         {checkAgain}
       </div>
     );

@@ -302,7 +302,7 @@ describe("its key while it is deleted", () => {
 });
 
 describe("the operation", () => {
-  it("is read by its actor and by a company admin; anybody else gets OPERATION_NOT_FOUND", async () => {
+  it("is read by its actor and by a company admin; anybody else gets RESOURCE_NOT_FOUND (TAS-592, develop 38459ba2)", async () => {
     const { local, hooks } = storage();
     hooks({ projectDeletion: { steps: 100, stepMs: 3_600_000 } });
     const { api: sofiaApi, version } = await sofiaAsWebAdmin(local);
@@ -311,7 +311,7 @@ describe("the operation", () => {
     const anna = await inCompany("anna@example.com", local);
     expect((await anna.getTenantOperation(NW, operation.id)).id).toBe(operation.id);
     const tomApi = await inCompany("tom@example.com", local);
-    expect(facts(await caught(tomApi.getTenantOperation(NW, operation.id)))).toEqual({ status: 404, code: "OPERATION_NOT_FOUND" });
+    expect(facts(await caught(tomApi.getTenantOperation(NW, operation.id)))).toEqual({ status: 404, code: "RESOURCE_NOT_FOUND" });
   });
 
   it("SUCCEEDED after the hook's reads: the project and everything in it go, and its place is released", async () => {
