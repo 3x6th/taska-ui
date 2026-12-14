@@ -171,12 +171,15 @@ test("another company's connection is disconnected from this company's Settings 
 
 test("/account from the picker: every token and app outside every company, revoke there, and back to the picker", async ({ page }) => {
   await signedIn(page);
-  await page.getByRole("link", { name: "Tokens and apps" }).click();
+  await page.getByRole("link", { name: "Account", exact: true }).click();
   await expect(page).toHaveURL(`${B2B}/account`);
-  await expect(page).toHaveTitle("Tokens and apps — Taska");
+  await expect(page).toHaveTitle("Account — Taska");
   // The same card, its contents changed in place.
   await expect(page.locator(".auth-card")).toHaveCount(1);
-  await expect(page.getByRole("heading", { level: 1, name: "Tokens and apps" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeFocused();
+  // §4.59 R8: Email first, the account's address in it, then the tokens and the apps.
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Email", /^Access tokens/, /^Connected apps/]);
+  await expect(page.locator(".account-email .settings-account-email")).toHaveText("anna@example.com");
   const tokens = page.getByRole("list", { name: /^Access tokens/ });
   await expect(tokens.getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("button", { name: "Create token" })).toHaveCount(0);
@@ -207,10 +210,10 @@ test("an address under a company leaves its prefix for /account, on a fresh load
   await signedIn(page);
   await page.goto(companyPath(COMPANY.northwind, "/account"));
   await expect(page).toHaveURL(`${B2B}/account`);
-  await expect(page.getByRole("heading", { level: 1, name: "Tokens and apps" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible();
   await expect(page.locator(".auth-card-wrap.is-app-entrance")).toHaveCount(1);
   // The first screen of the tab takes no focus.
-  await expect(page.getByRole("heading", { level: 1, name: "Tokens and apps" })).not.toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Account" })).not.toBeFocused();
 });
 
 /**
@@ -223,7 +226,7 @@ async function accountHoldingInitech(page: Page) {
   await inCompany(page, "Initech", COMPANY.initech);
   await page.goto(`${B2B}/companies`);
   await expect(companyRow(page, /^Initech/)).toHaveAttribute("aria-current", "true");
-  await page.getByRole("link", { name: "Tokens and apps" }).click();
+  await page.getByRole("link", { name: "Account", exact: true }).click();
   await expect(page).toHaveURL(`${B2B}/account`);
   await expect(page.getByRole("list", { name: /^Access tokens/ }).getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("list", { name: /^Connected apps/ }).getByRole("listitem")).toHaveCount(3);
@@ -231,7 +234,9 @@ async function accountHoldingInitech(page: Page) {
   await setHooks(page, { suspend: [{ tenantId: COMPANY.initech, userId: ANNA }] });
 }
 
-const sectionStatus = (page: Page, section: number) => page.locator(".account-section").nth(section).locator(".visually-hidden[role=status]");
+/** The tokens' (0) or the apps' (1) hidden status — after the Email section (§4.59 R8). */
+const sectionStatus = (page: Page, section: number) =>
+  page.locator(".account-section:not(.account-email)").nth(section).locator(".visually-hidden[role=status]");
 
 test("/account: a revoke still lands when the held company closes while it is out (B1)", async ({ page }) => {
   await accountHoldingInitech(page);

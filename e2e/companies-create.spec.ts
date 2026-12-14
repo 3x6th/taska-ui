@@ -304,12 +304,12 @@ test("the switcher's «Create a company» opens the form, and Cancel comes back 
   await expect(page.locator("button.project-card .key-badge")).toHaveText(["TAS", "WEB", "MOB"]);
 });
 
-test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «Confirm email»; confirming the own address in Settings › Account lets the free company through", async ({
+test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «Confirm email»; confirming the own address on /account lets the free company through", async ({
   page,
 }) => {
   await page.goto(`${B2B}/login`);
   await setHooks(page, { freeUnconfirmed: ["tom@example.com"], provisioning: { stepMs: 0 } });
-  // Tom in Umbrella, then the form from there: the tab holds a company for Settings › Account to open in.
+  // Tom in Umbrella, then the form from there; `/account` is outside every company either way.
   await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
   await page.goto(`${B2B}/companies/new`);
   await expect(freePlan(page)).toBeChecked();
@@ -320,7 +320,8 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   expect(await tabRecord(page)).toBeNull();
 
   await alert.getByRole("link", { name: "Confirm email" }).click();
-  await expect(page).toHaveURL(companyPath(COMPANY.umbrella, "/settings/account"));
+  await expect(page).toHaveURL(`${B2B}/account`);
+  await expect(page.getByRole("heading", { level: 2, name: "Email" })).toBeFocused();
   await page.getByRole("button", { name: "Change email" }).click();
   await page.getByLabel("New email").fill("tom@example.com");
   await page.getByLabel("Current password", { exact: true }).fill("anything");
@@ -333,6 +334,7 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   await page.getByLabel("Code").fill(code);
   await page.getByRole("button", { name: "Change email" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Email confirmed." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change email" })).toBeFocused();
 
   await page.goto(`${B2B}/companies/new`);
   await nameField(page).fill("Tom Free");

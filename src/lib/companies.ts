@@ -31,14 +31,15 @@ export const JOIN_COMPANY_ROUTE = "/join";
 export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE || pathname === `${JOIN_COMPANY_ROUTE}/`;
 
 /**
- * «Tokens and apps» (§4.45, TAS-509): the reader's tokens and connected apps
- * outside every company — revoke and disconnect with the account session, so a
- * reader who lost their last company can still end them.
+ * «Account» (§4.45, TAS-509; §4.59 R8, TAS-592): the reader's email, and their
+ * tokens and connected apps outside every company — revoke and disconnect with
+ * the account session, so a reader who lost their last company can still end
+ * them, and one with none yet can confirm their address for a free company.
  */
 export const ACCOUNT_ROUTE = "/account";
 
 /** `/account`'s document title (§4.34, §4.45). */
-export const ACCOUNT_DOCUMENT_TITLE = "Tokens and apps — Taska";
+export const ACCOUNT_DOCUMENT_TITLE = "Account — Taska";
 
 /**
  * Router state of a move from one card of the sign-in shell to another across

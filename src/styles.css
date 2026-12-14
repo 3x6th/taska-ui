@@ -13890,7 +13890,7 @@ button.attachment-open:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
-/* `/companies`' foot: «Tokens and apps» (TAS-509, §4.33), «Log out», then
+/* `/companies`' foot: «Account» (TAS-509, §4.33; §4.59 R8), «Log out», then
    «Delete account» (TAS-508, R17), centred side by side; a card too narrow
    for the three wraps rather than clips. */
 .companies-footer-actions {
@@ -13907,7 +13907,7 @@ button.attachment-open:hover:not(:disabled) {
   text-decoration: none;
 }
 
-/* ---------- Tokens and apps outside every company (TAS-509, §4.45) ----------
+/* ---------- Account: email, tokens and apps outside every company (TAS-509, §4.45; §4.59 R8) ----------
    The picker's card with Settings' rows inside it: the rows sit on the card's
    `--surface`, their question strip on `--surface-2` — two grounds, as in a
    dialog. No new token; nothing enters but the card itself (§3). */
@@ -15352,4 +15352,21 @@ a.settings-account-trigger {
   .join-terms {
     min-height: 44px;
   }
+}
+
+/* `/account`'s Email section (TAS-592, §4.59 R8): Settings › Account's row
+   under the page's §4.38 section label — no row padding of its own, the
+   address the section's content in `--fg`, and the success line kept out of
+   the flow while empty (`.settings-account-success:empty`). */
+.account-email {
+  position: relative;
+}
+
+.account-email-row {
+  padding: 4px 0 0;
+}
+
+.account-email .settings-account-email {
+  color: var(--fg);
+  font-size: 12.5px;
 }

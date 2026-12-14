@@ -10,6 +10,8 @@ import { AccountScreen } from "./AccountScreen";
  * addendum ruling 4, api-contract-guard B3; §4.57 R12): `/account` — every
  * token and connected app of the reader, revoke, Disconnect on every
  * connection (TAS-564 B9), nothing to create, and the way back to the picker.
+ * Since TAS-592 (§4.59 R8) «Account», its first section Email — Settings ›
+ * Account's row — and «Confirm email»'s landing on its heading.
  */
 
 const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
@@ -18,6 +20,7 @@ const CLAUDE = "4c7dd987-4192-4b58-a16c-55bb07c01a28";
 const { api } = vi.hoisted(() => ({
   api: {
     getCurrentUser: vi.fn(),
+    requestAccountEmailChange: vi.fn(),
     listAccessTokens: vi.fn(),
     revokeAccessToken: vi.fn(),
     createTenantAccessToken: vi.fn(),
@@ -66,8 +69,8 @@ describe("/account", () => {
   it("draws both lists under their headings, with counts and company lines, and nothing to create", async () => {
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
-    expect(screen.getByRole("heading", { level: 1, name: "Tokens and apps" })).not.toHaveFocus();
-    expect(document.title).toBe("Tokens and apps — Taska");
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).not.toHaveFocus();
+    expect(document.title).toBe("Account — Taska");
     expect(
       screen.getByText(
         "Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.",
@@ -86,7 +89,29 @@ describe("/account", () => {
   it("takes focus on its heading when it comes from the picker", async () => {
     const { wrapper } = companiesHarness({ path: "/account", state: { focusHeading: true } });
     render(<AccountScreen {...props} />, { wrapper });
-    expect(screen.getByRole("heading", { level: 1, name: "Tokens and apps" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toHaveFocus();
+  });
+
+  it("puts Email first — the account's address and Change email — above the tokens and the apps (§4.59 R8)", async () => {
+    const { wrapper } = companiesHarness({ path: "/account" });
+    render(<AccountScreen {...props} />, { wrapper });
+    expect(await screen.findByText("anna@example.com")).toBeVisible();
+    await screen.findByRole("list", { name: "Access tokens 1" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual(["Email", "Access tokens 1", "Connected apps 2"]);
+    // Settings › Account's form in the trigger's place; Cancel gives it back, and the trigger takes focus.
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    expect(screen.getByLabelText("New email")).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Change email" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change email" })).toHaveFocus());
+    expect(api.requestAccountEmailChange).not.toHaveBeenCalled();
+  });
+
+  it("takes focus on the Email heading when «Confirm email» brings the reader (§4.59 R8)", () => {
+    const { wrapper } = companiesHarness({ path: "/account", state: { focusEmail: true } });
+    render(<AccountScreen {...props} />, { wrapper });
+    expect(screen.getByRole("heading", { level: 2, name: "Email" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).not.toHaveFocus();
   });
 
   it("revokes a token and, with the section's last row gone, puts focus on the section's heading", async () => {

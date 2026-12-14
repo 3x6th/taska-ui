@@ -10,11 +10,14 @@ import { focusNonControl } from "../lib/inputModality";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import type { ScreenProps } from "./App";
 import { CompanyConnectedApps, ConnectedAppsLoading } from "./settings/CompanyConnectedApps";
+import { AccountEmail } from "./settings/SettingsAccountSection";
 import { AccessTokens, TokensLoading } from "./settings/SettingsTokensSection";
 
 /** What a navigation to `/account` may carry: from the picker, the heading takes focus (§7 exception 4). */
 export interface AccountRouteState {
   focusHeading?: boolean;
+  /** From «Confirm email» (TAS-592, §4.59 R8): the Email section's heading takes focus instead. */
+  focusEmail?: boolean;
 }
 
 const NOTHING_UNSEEN: ReadonlySet<string> = new Set();
@@ -39,6 +42,11 @@ const ignore = () => {};
  * `account` placement: the company line, the confirmation strip, the refusal
  * note and each section's hidden status — under each section's `h2`, with no
  * lead, no Connect an AI agent or app, and no «never shown» line.
+ *
+ * Since TAS-592 (§4.59 R8) the page is the account's page, «Account»: its
+ * first section is Email — Settings › Account's own row (`AccountEmail`), so
+ * a reader with no company can confirm their address for a free company.
+ * «Confirm email» on the creation form lands on its heading.
  */
 export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
   const location = useLocation();
@@ -48,15 +56,39 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
   /** The tokens section's one persistent status region (§5.6): a revoke's answer. */
   const [said, setSaid] = useState<{ text: string; seq: number } | null>(null);
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
+  // The Email section (§4.59 R8): as in Settings › Account, the form in the
+  // trigger's place, the trigger refused while a write is out, focus back on
+  // it when the form gives way — the ring after a success, not after Cancel.
+  const emailHeading = useRef<HTMLHeadingElement>(null);
+  const emailTrigger = useRef<HTMLButtonElement>(null);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailSaid, setEmailSaid] = useState<{ key: number; text: string } | null>(null);
+  const [emailRefocus, setEmailRefocus] = useState<{ visible: boolean } | null>(null);
 
   useDocumentTitle(ACCOUNT_DOCUMENT_TITLE);
   useEffect(() => {
-    // From the picker, the heading — the ring only after the keyboard (§7
-    // «Программный фокус после указателя»); the first screen of a tab, none.
-    if (state.focusHeading) focusNonControl(heading.current);
+    // From «Confirm email», the Email heading; from the picker, the page's —
+    // the ring only after the keyboard (§7 «Программный фокус после
+    // указателя»); the first screen of a tab, none.
+    if (state.focusEmail) focusNonControl(emailHeading.current ?? heading.current);
+    else if (state.focusHeading) focusNonControl(heading.current);
     // On arrival only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    const trigger = emailTrigger.current;
+    if (emailRefocus === null || !trigger) return;
+    if (!emailRefocus.visible) {
+      trigger.focus();
+      return;
+    }
+    try {
+      trigger.focus({ focusVisible: true });
+    } catch {
+      trigger.focus();
+    }
+  }, [emailRefocus]);
 
   const user = me.data ?? null;
 
@@ -64,7 +96,7 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
     <AuthShell entrance="app" theme={theme} toggleTheme={toggleTheme}>
       <div className="account-card">
         <h1 className="auth-title" ref={heading} tabIndex={-1}>
-          Tokens and apps
+          Account
         </h1>
         <p className="account-lead">
           Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a
@@ -89,6 +121,38 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
           </div>
         ) : (
           <>
+            <section className="account-section account-email">
+              <div className="settings-row account-email-row">
+                <AccountEmail
+                  busy={emailBusy}
+                  headingRef={emailHeading}
+                  loadFailed={me.isError}
+                  onCancel={() => {
+                    setEmailOpen(false);
+                    setEmailRefocus({ visible: false });
+                  }}
+                  onDone={(text) => {
+                    setEmailSaid((last) => ({ key: (last?.key ?? 0) + 1, text }));
+                    setEmailOpen(false);
+                    setEmailRefocus({ visible: true });
+                  }}
+                  onOpen={() => {
+                    setEmailSaid(null);
+                    setEmailRefocus(null);
+                    setEmailOpen(true);
+                  }}
+                  onPending={setEmailBusy}
+                  open={emailOpen}
+                  placement="account"
+                  triggerRef={emailTrigger}
+                  user={user ?? undefined}
+                />
+              </div>
+              {/* Mounted with the section: «Email changed.» / «Email confirmed.» is a change to announce (B11). */}
+              <p className="settings-account-success" role="status">
+                {emailSaid ? <span key={emailSaid.key}>{emailSaid.text}</span> : null}
+              </p>
+            </section>
             <section className="account-section">
               {user ? (
                 // Keyed by account: one account's tokens are never drawn under another's.

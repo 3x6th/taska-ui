@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { MalformedAnswerError, type EmailChangeChallenge } from "../../api/accountCredentials";
 import { apiErrorFacts, reportable } from "../../api/errors";
 import { taskaApi } from "../../api/client";
+import type { User } from "../../domain/types";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useMutation } from "../../hooks/useMutation";
 import { usePressKeys } from "../../hooks/usePressKeys";
@@ -155,41 +156,18 @@ export function SettingsAccountSection() {
         </p>
         <ul className="settings-rows">
           <li className="settings-row">
-            <div className="settings-row-text">
-              <h2 className="settings-row-title">Email</h2>
-              {user ? (
-                <p className="settings-row-description settings-account-email">{user.email}</p>
-              ) : meQuery.isError ? (
-                // A state found on arrival, not an answer to a press: not live.
-                <p className="settings-account-unloaded">Your email could not be loaded.</p>
-              ) : (
-                <p aria-busy="true" className="settings-row-description">
-                  <span aria-hidden="true" className="value-skeleton settings-account-skeleton" />
-                  <span className="visually-hidden">Loading your email</span>
-                </p>
-              )}
-            </div>
-            {/* An account with no password changes it too, within 5 minutes of a sign-in (§4.55 R5). */}
-            {user && open !== "email" ? (
-              <button
-                aria-disabled={busy || undefined}
-                className="secondary-button compact-button settings-account-trigger"
-                onClick={() => openForm("email")}
-                ref={emailTrigger}
-                type="button"
-              >
-                Change email
-              </button>
-            ) : null}
-            {user && open === "email" ? (
-              <EmailChangeForm
-                email={user.email}
-                noPassword={noPassword}
-                onCancel={() => closeForm("email", false)}
-                onDone={(own) => finished("email", own ? EMAIL_CONFIRMED_TEXT : EMAIL_CHANGED_TEXT)}
-                onPending={setBusy}
-              />
-            ) : null}
+            <AccountEmail
+              busy={busy}
+              loadFailed={meQuery.isError}
+              onCancel={() => closeForm("email", false)}
+              onDone={(text) => finished("email", text)}
+              onOpen={() => openForm("email")}
+              onPending={setBusy}
+              open={open === "email"}
+              placement="settings"
+              triggerRef={emailTrigger}
+              user={user}
+            />
           </li>
           {user && noPassword ? (
             // No password yet (§4.42 «Пароля нет», TAS-556): the change needs
@@ -274,6 +252,98 @@ export function SettingsAccountSection() {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * The Email row (§4.55; TAS-592, DESIGN.md §4.59 R8): the address
+ * `GET /users/me` answered, «Change email», and the two-step form in the
+ * trigger's place — one component in two places. In Settings › Account
+ * (`placement="settings"`) it is the first of the section's rows; on
+ * `/account` (`placement="account"`) it is the first section, under a heading
+ * in the page's section recipe that «Confirm email» focuses. The caller holds
+ * which form is open, the write in flight, where focus goes when the form
+ * gives way, and the success line («Email changed.» / «Email confirmed.»);
+ * the commands go with the account session in both places.
+ */
+export function AccountEmail({
+  placement,
+  user,
+  loadFailed,
+  open,
+  busy,
+  onOpen,
+  onCancel,
+  onDone,
+  onPending,
+  triggerRef,
+  headingRef,
+}: {
+  placement: "settings" | "account";
+  /** `GET /users/me`'s answer, while there is one. */
+  user: User | undefined;
+  /** The account could not be read and nothing is cached. */
+  loadFailed: boolean;
+  open: boolean;
+  /** A write of this or another form is out: the trigger refuses (§4.1). */
+  busy: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  /** The success line to show: the address changed, or the own address confirmed (§4.59 R8). */
+  onDone: (text: string) => void;
+  onPending: (pending: boolean) => void;
+  triggerRef: Ref<HTMLButtonElement>;
+  /** `/account`: the heading «Confirm email» focuses (`tabIndex=-1`). */
+  headingRef?: Ref<HTMLHeadingElement>;
+}) {
+  // No password yet (§4.42 «Пароля нет»): `false` only.
+  const noPassword = user?.passwordSet === false;
+  return (
+    <>
+      <div className="settings-row-text">
+        <h2
+          className={placement === "account" ? "account-section-title" : "settings-row-title"}
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+        >
+          Email
+        </h2>
+        {user ? (
+          <p className="settings-row-description settings-account-email">{user.email}</p>
+        ) : loadFailed ? (
+          // A state found on arrival, not an answer to a press: not live.
+          <p className="settings-account-unloaded">Your email could not be loaded.</p>
+        ) : (
+          <p aria-busy="true" className="settings-row-description">
+            <span aria-hidden="true" className="value-skeleton settings-account-skeleton" />
+            <span className="visually-hidden">Loading your email</span>
+          </p>
+        )}
+      </div>
+      {/* An account with no password changes it too, within 5 minutes of a sign-in (§4.55 R5). */}
+      {user && !open ? (
+        <button
+          aria-disabled={busy || undefined}
+          className="secondary-button compact-button settings-account-trigger"
+          onClick={() => {
+            if (!busy) onOpen();
+          }}
+          ref={triggerRef}
+          type="button"
+        >
+          Change email
+        </button>
+      ) : null}
+      {user && open ? (
+        <EmailChangeForm
+          email={user.email}
+          noPassword={noPassword}
+          onCancel={onCancel}
+          onDone={(own) => onDone(own ? EMAIL_CONFIRMED_TEXT : EMAIL_CHANGED_TEXT)}
+          onPending={onPending}
+        />
+      ) : null}
+    </>
   );
 }
 

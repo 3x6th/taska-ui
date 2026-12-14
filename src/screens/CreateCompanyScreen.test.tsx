@@ -322,7 +322,7 @@ describe("Create a company", () => {
     expect(state.calls).toHaveLength(1);
   });
 
-  it("an address not confirmed for FREE: its sentence and the id, «Confirm email» to Settings › Account for a reader with a company (TAS-592, §4.59 R8)", async () => {
+  it("an address not confirmed for FREE: its sentence and the id, «Confirm email» to /account (TAS-592, §4.59 R8)", async () => {
     state.tenants = [{ id: "t-1", name: "Initech", lifecycle: "ACTIVE", restrictions: [], version: "1" }];
     state.answer = () => Promise.reject(refusal(422, "CONFIRMATION_REQUIRED"));
     renderForm();
@@ -333,21 +333,21 @@ describe("Create a company", () => {
     expect(alert).toHaveTextContent("Confirm your email address before creating a free company. Confirm email");
     expect(screen.getByText("rid-CONFIRMATION_REQUIRED")).toBeInTheDocument();
     expect(screen.queryByText("server words")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Confirm email" })).toHaveAttribute("href", expect.stringMatching(/\/settings\/account$/));
+    expect(screen.getByRole("link", { name: "Confirm email" })).toHaveAttribute("href", "/account");
     // The attempt is closed: the next press is a new one, the choice kept.
     expect(window.sessionStorage.getItem(TENANT_CREATION_KEY)).toBeNull();
     expect(screen.getByRole("radio", { name: "Free" })).toBeChecked();
   });
 
-  it("a reader with no company gets the sentence and no link — there is no Account › Email outside a company", async () => {
+  it("a reader with no company gets «Confirm email» too — `/account` is every reader's (§4.59 R8)", async () => {
     state.tenants = [];
     state.answer = () => Promise.reject(refusal(422, "CONFIRMATION_REQUIRED"));
     renderForm();
     await waitFor(() => expect(radios()).toHaveLength(2));
     fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Acme" } });
     fireEvent.click(screen.getByRole("button", { name: "Create company" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Confirm your email address before creating a free company\.$/);
-    expect(screen.queryByRole("link", { name: "Confirm email" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Confirm your email address before creating a free company. Confirm email");
+    expect(screen.getByRole("link", { name: "Confirm email" })).toHaveAttribute("href", "/account");
   });
 
   it("a refusal after the form has gone still closes the attempt, and remembers FREE used (release-reviewer B1)", async () => {

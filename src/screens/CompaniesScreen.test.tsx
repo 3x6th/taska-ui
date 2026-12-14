@@ -188,7 +188,7 @@ describe("Choose a company", () => {
   });
 });
 
-describe("Tokens and apps in the footer (TAS-509, §4.33, §4.45)", () => {
+describe("Account in the footer (TAS-509, §4.33, §4.45; named so by §4.59 R8)", () => {
   const footerActions = () => [...document.querySelectorAll(".companies-footer-actions > *")].map((node) => [node.tagName, node.textContent]);
 
   it("sits beside Log out in every state of the card — a list, none, only closed ones, a failed read", async () => {
@@ -204,12 +204,12 @@ describe("Tokens and apps in the footer (TAS-509, §4.33, §4.45)", () => {
       const { unmount } = render(<CompaniesScreen {...props} />, { wrapper });
       await waitFor(() => expect(screen.queryByText("Loading your companies")).toBeNull());
       expect(footerActions()).toEqual([
-        ["A", "Tokens and apps"],
+        ["A", "Account"],
         ["BUTTON", "Log out"],
         ["A", "Delete account"],
       ]);
       // A real address, so a modifier opens it in a new tab.
-      expect(screen.getByRole("link", { name: "Tokens and apps" })).toHaveAttribute("href", "/account");
+      expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
       unmount();
     }
   });
@@ -220,8 +220,8 @@ describe("Tokens and apps in the footer (TAS-509, §4.33, §4.45)", () => {
     render(<CompaniesScreen {...props} />, { wrapper });
     await screen.findByRole("list", { name: "Companies" });
     const order = [...document.querySelectorAll("a, button")].map((node) => node.textContent);
-    expect(order.indexOf("Tokens and apps")).toBeGreaterThan(order.indexOf("Create a company"));
-    expect(order.indexOf("Log out")).toBeGreaterThan(order.indexOf("Tokens and apps"));
+    expect(order.indexOf("Account")).toBeGreaterThan(order.indexOf("Create a company"));
+    expect(order.indexOf("Log out")).toBeGreaterThan(order.indexOf("Account"));
   });
 });
 
