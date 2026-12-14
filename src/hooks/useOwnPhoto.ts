@@ -2,7 +2,14 @@ import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react
 import { useMutation } from "./useMutation";
 import { useState } from "react";
 import { taskaApi } from "../api/client";
-import { AVATAR_ACCEPTED_SUMMARY, AVATAR_MAX_SIZE_BYTES, avatarRefusalKind, type AvatarRefusalKind } from "../api/avatars";
+import {
+  avatarLimits,
+  avatarRefusalKind,
+  avatarSizeInvalidCeiling,
+  avatarTypesSummary,
+  type AvatarLimits,
+  type AvatarRefusalKind,
+} from "../api/avatars";
 import { apiErrorFacts, isUndeployedRoute, refusalCode } from "../api/errors";
 import { objectStoreUploadFailure } from "../api/objectStore";
 import { UNDEPLOYED_ROUTE_MESSAGE } from "../api/TaskaApi";
@@ -206,6 +213,20 @@ export const PHOTO_MAYBE_SAVED = "Your photo may or may not have been saved. Cho
  */
 export const PHOTO_UPLOADS_OFF = "Photo uploads are turned off for now, so your photo was not changed.";
 
+/** §4.59 R10: 400 `AVATAR_SIZE_INVALID` on leg 1 or the confirm — the ceiling it names (else the profile's). */
+export const photoTooLargeText = (maxSizeBytes: number) => `The photo must be ${formatFileSize(maxSizeBytes)} or smaller.`;
+
+/**
+ * A definite refusal of leg 1 or the confirm that §4.59 R10 words itself: the
+ * size the server names, or uploads turned off. `null` for any other.
+ */
+function photoRefusalNotice(error: unknown, limits: AvatarLimits): PhotoNotice | null {
+  const ceiling = avatarSizeInvalidCeiling(error, limits.maxSizeBytes);
+  if (ceiling !== null) return { text: photoTooLargeText(ceiling), error };
+  if (refusalCode(error) === "CAPABILITY_DISABLED") return { text: PHOTO_UPLOADS_OFF, error };
+  return null;
+}
+
 /**
  * The reader's own photo, written (TAS-220): the three-leg upload and the
  * optimistic remove. Moved out of the profile menu with TAS-380, when the
@@ -314,7 +335,8 @@ export function useOwnPhoto(user: User | undefined) {
    * describe a step after the write and would read as a verdict beside them.
    */
   const afterFailedConfirm = async (before: User | undefined, error: unknown): Promise<PhotoNotice | null> => {
-    if (refusalCode(error) === "CAPABILITY_DISABLED") return { text: PHOTO_UPLOADS_OFF, error };
+    const definite = photoRefusalNotice(error, avatarLimits(before));
+    if (definite !== null) return definite;
     let answer: User | null;
     try {
       answer = await taskaApi.getCurrentUser();
@@ -371,9 +393,11 @@ export function useOwnPhoto(user: User | undefined) {
     // and `File.type` is the browser's, so this is not a duplicate of it — and
     // both refusals here are decidable without a request, which is why neither
     // ever becomes one.
-    const refusal = avatarRefusalKind(candidate);
+    // The profile's own limits (TAS-592, §4.59 R10), else the fallback ones.
+    const limits = avatarLimits(before);
+    const refusal = avatarRefusalKind(candidate, limits);
     if (refusal) {
-      setNotice({ text: refusalText(refusal, file) });
+      setNotice({ text: refusalText(refusal, file, limits) });
       return;
     }
 
@@ -385,7 +409,7 @@ export function useOwnPhoto(user: User | undefined) {
       ticket = await taskaApi.createAvatarUploadUrl(candidate);
     } catch (error) {
       setUploading(false);
-      setNotice({ text: writeFailureText(error, "saved"), error });
+      setNotice(photoRefusalNotice(error, limits) ?? { text: writeFailureText(error, "saved"), error });
       return;
     }
 
@@ -535,15 +559,15 @@ function restoreOwnFaces(queryClient: QueryClient, userId: string, before: OwnFa
  * two arms ever travels over the wire, and a person holding an image is owed
  * its name and a size they can compare with the limit stated just above.
  */
-function refusalText(kind: AvatarRefusalKind, file: File) {
+function refusalText(kind: AvatarRefusalKind, file: File, limits: AvatarLimits) {
   if (kind === "type") {
-    return `${file.name} is not a type this product accepts. Choose a ${AVATAR_ACCEPTED_SUMMARY} image.`;
+    return `${file.name} is not a type this product accepts. Choose a ${avatarTypesSummary(limits.contentTypes)} image.`;
   }
   if (kind === "empty") {
     return `${file.name} is empty, so there is nothing to upload.`;
   }
   const size = formatFileSize(file.size);
-  const ceiling = formatFileSize(AVATAR_MAX_SIZE_BYTES);
+  const ceiling = formatFileSize(limits.maxSizeBytes);
   return size === ceiling
     ? `${file.name} is just over ${ceiling}, which is the largest photo this product accepts.`
     : `${file.name} is ${size}. The largest photo this product accepts is ${ceiling}.`;

@@ -2601,6 +2601,13 @@ h1 {
   cursor: progress;
 }
 
+/* §4.59 R10: uploads off for this session — §4.1's unavailable recipe, as the
+   other `.is-unavailable` buttons wear it; its reason is the hint under it. */
+.settings-photo-actions .is-unavailable[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
 /* §4.16's ghost-destructive, moved with the controls: no border, `--fg-2` at
    rest, `--surface-2` and `--danger` under the pointer, 29 tall beside the
    compact button so the pair shares one line. */

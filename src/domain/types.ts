@@ -263,6 +263,25 @@ export interface User {
    * «Пароля нет»); only `false` is «none».
    */
   passwordSet?: boolean | null;
+  /**
+   * `avatarUpload` from `GET /users/me` (`AvatarUploadAvailabilityDto`, TAS-592
+   * at develop `38459ba2`, DESIGN.md §4.59 R10): whether this session may
+   * upload a photo, why not, and the server's own size and type limits.
+   * Absent when the answer did not carry a whole one — an older gateway, or
+   * the profile read failed — and then the photo control falls back to
+   * `AVATAR_MAX_SIZE_BYTES` and the three types.
+   */
+  avatarUpload?: AvatarUploadAvailability;
+}
+
+/** `AvatarUploadAvailabilityDto`, narrowed: every field is required by the contract. */
+export interface AvatarUploadAvailability {
+  allowed: boolean;
+  disabledFlags: readonly string[];
+  maxSizeBytes: number;
+  contentTypes: readonly string[];
+  /** The source of the current configuration could not be read. */
+  unavailable: boolean;
 }
 
 /**

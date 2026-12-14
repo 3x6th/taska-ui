@@ -65,7 +65,8 @@ async function openMyProfile(page: Page) {
   await trigger(page).click();
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings\/profile$/);
-  await expect(profile(page).getByText("Up to 2 MB. JPEG, PNG or WebP.")).toBeVisible();
+  // 2000000 bytes since develop `38459ba2` (TAS-592), in the product's binary units.
+  await expect(profile(page).getByText("Up to 1.9 MB. JPEG, PNG or WebP.")).toBeVisible();
 }
 
 /**
@@ -404,12 +405,11 @@ test("refuses a type and a size before spending a request, in the reader's terms
   ).toBeVisible();
   await expect(trigger(page).locator("img")).toHaveCount(0);
 
-  // 3 MB: over the 2 MB the schema declares and auth-service enforces (the two
-  // agree since backend TAS-222). Refusing it here is the difference between a
-  // sentence and a round trip that comes back "Invalid request parameters".
+  // 3 MB: over the 2000000 bytes `/users/me` states in `avatarUpload` (TAS-592).
+  // Refusing it here is the difference between a sentence and a round trip.
   await choose(page, "huge.png", Buffer.alloc(3 * 1024 * 1024));
   await expect(
-    profile(page).getByText("huge.png is 3 MB. The largest photo this product accepts is 2 MB."),
+    profile(page).getByText("huge.png is 3 MB. The largest photo this product accepts is 1.9 MB."),
   ).toBeVisible();
   await expect(trigger(page).locator("img")).toHaveCount(0);
 });
@@ -482,7 +482,7 @@ test("comes back to initials when a link no longer loads", async ({ page }) => {
  * refuses the read after it, and `confirm-fails` refuses before writing.
  */
 
-const HINT = "Up to 2 MB. JPEG, PNG or WebP.";
+const HINT = "Up to 1.9 MB. JPEG, PNG or WebP.";
 const MAYBE = "Your photo may or may not have been saved. Choose the photo again to make sure.";
 const MAYBE_UNSHOWN =
   "Your photo may or may not have been saved, and it cannot be shown right now. Choose the photo again to make sure.";
@@ -603,3 +603,31 @@ test("says it may or may not have been saved when the profile cannot be read aga
   await expect(page.getByText("Your profile could not be loaded.")).toHaveCount(0);
   expect(await photoLines(page)).toEqual([`${HINT} | `, "Uploading… | ", `${HINT} | ${MAYBE}`]);
 });
+
+test("TAS-592 (§4.59 R10): uploads turned off or unavailable — Upload unavailable, its reason under it", async ({
+  page,
+}) => {
+  // Before the first profile read: the app keeps the profile it signed in with.
+  await page.addInitScript(() => window.localStorage.setItem("taska.mockAvatarUpload", "off"));
+  await signIn(page);
+  await openMyProfileOff(page);
+  const upload = profile(page).getByRole("button", { name: "Upload a photo" });
+  await expect(upload).toHaveAttribute("aria-disabled", "true");
+  await expect(upload).toHaveAccessibleDescription("Photo uploads are turned off.");
+  await upload.focus();
+  await expect(upload).toBeFocused();
+
+  // Init scripts run in order on every load, so this one has the last word.
+  await page.addInitScript(() => window.localStorage.setItem("taska.mockAvatarUpload", "unavailable"));
+  await page.reload();
+  await expect(profile(page).getByText("Photo uploads aren’t available right now.")).toBeVisible();
+  await expect(profile(page).getByRole("button", { name: "Upload a photo" })).toHaveAttribute("aria-disabled", "true");
+});
+
+/** My profile when the hint is not the limits line: the reason stands in its place. */
+async function openMyProfileOff(page: Page) {
+  await trigger(page).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/profile$/);
+  await expect(profile(page).getByText("Photo uploads are turned off.")).toBeVisible();
+}

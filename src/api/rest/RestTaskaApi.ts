@@ -82,7 +82,13 @@ import type {
 } from "../accountDeletion";
 import { attachmentRefusal, attachmentRefusalKind } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
-import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
+import {
+  AVATAR_MAX_SIZE_BYTES,
+  AVATAR_SIZE_REFUSAL_MESSAGE,
+  avatarRefusal,
+  avatarSizeRefusalDetails,
+  toAvatarUploadAvailability,
+} from "../avatars";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
@@ -240,6 +246,7 @@ import type {
   TelegramStatus,
   UnwatchIssueResult,
   User,
+  AvatarUploadAvailability,
   UserAvatar,
   UserDisplayNameChange,
   UserStatus,
@@ -319,6 +326,8 @@ interface RestUser {
   avatarUnavailable?: unknown;
   /** Native web sessions only (develop `51aeb232`); only a real boolean is taken. */
   passwordSet?: unknown;
+  /** `AvatarUploadAvailabilityDto` (TAS-592, develop `38459ba2`): narrowed by `toAvatarUploadAvailability`, else left off. */
+  avatarUpload?: unknown;
 }
 
 /**
@@ -4308,6 +4317,7 @@ export class RestTaskaApi implements TaskaApi {
       ...(typeof user.avatarUnavailable === "boolean" ? { avatarUnavailable: user.avatarUnavailable } : {}),
       // Only where the answer said (TAS-556); absent is «did not say», read as «has one».
       ...(typeof user.passwordSet === "boolean" ? { passwordSet: user.passwordSet } : {}),
+      ...withAvatarUpload(user.avatarUpload),
     };
   }
 
@@ -5862,12 +5872,21 @@ function refuseAttachment(input: CreateAttachmentUploadUrlInput): void {
  * refuses.
  */
 function refuseAvatar(input: CreateAvatarUploadUrlInput): void {
+  // TAS-592 (develop `38459ba2`): the gateway's bean validation answers an
+  // over-size `sizeBytes` 400 with `details.reason` `AVATAR_SIZE_INVALID` and
+  // its `maxSizeBytes` — `AVATAR_CONTRACT_MAX_BYTES`, the contract's 2000000.
   if (input.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
-    throw new ApiError(AVATAR_GATEWAY_REFUSAL_MESSAGE, "INVALID_ARGUMENT", 400);
+    throw new ApiError(AVATAR_SIZE_REFUSAL_MESSAGE, "INVALID_ARGUMENT", 400, undefined, undefined, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
   }
   // Only the type and the empty file can be left: the size was answered above.
   const refusal = avatarRefusal(input);
   if (refusal) throw new ApiError(refusal, "INVALID_ARGUMENT", 400);
+}
+
+/** `avatarUpload` onto the `User` only when it narrows (TAS-592); absent or malformed leaves the key off. */
+function withAvatarUpload(wire: unknown): { avatarUpload?: AvatarUploadAvailability } {
+  const upload = toAvatarUploadAvailability(wire);
+  return upload === null ? {} : { avatarUpload: upload };
 }
 
 /**

@@ -136,13 +136,14 @@ import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrd
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import {
+  AVATAR_ALLOWED_CONTENT_TYPES,
   AVATAR_BUCKET,
-  AVATAR_GATEWAY_REFUSAL_MESSAGE,
   AVATAR_MAX_SIZE_BYTES,
   AVATAR_MOCK_STORE_ORIGIN,
   AVATAR_PRESIGNED_TTL_MS,
+  AVATAR_SIZE_REFUSAL_MESSAGE,
   avatarRefusal,
-  avatarSizeRefusalMessage,
+  avatarSizeRefusalDetails,
 } from "../avatars";
 import {
   ACCOUNT_BLOCKED_REASON,
@@ -731,6 +732,29 @@ export const MOCK_ATTACHMENT_TRIGGERS = {
    */
   avatarProfileReadFails: "profile-read-fails",
 } as const;
+
+/**
+ * TAS-592 (§4.59 R10): the photo upload's configuration, as `GET /users/me`
+ * states it in `avatarUpload` — `"off"`, the platform's `AVATAR_UPLOAD` flag
+ * off: leg 1 and the confirm answer 403 `CAPABILITY_DISABLED` with
+ * `disabledFlags` `AVATAR_UPLOAD`; `"unavailable"`, the configuration's
+ * source unread: `allowed: false, unavailable: true`. Unset, uploads are on.
+ * A browser-wide switch in localStorage, as the companies mock's hooks are.
+ */
+export const MOCK_AVATAR_UPLOAD_KEY = "taska.mockAvatarUpload";
+
+function mockAvatarUploadMode(): "off" | "unavailable" | null {
+  try {
+    const mode = globalThis.localStorage?.getItem(MOCK_AVATAR_UPLOAD_KEY) ?? null;
+    return mode === "off" || mode === "unavailable" ? mode : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 403 `CAPABILITY_DISABLED` naming `AVATAR_UPLOAD` (leg 1 and the confirm, `AvatarLimits` behind the flag). */
+const avatarUploadsOff = () =>
+  new MockApiError("PERMISSION_DENIED", "Avatar upload is disabled", { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD" });
 
 // The avatar upload reads the same four failure names out of the same
 // `uploadBehaviourFor`, so a file called `cors-blocked.png` fails the middle leg
@@ -7912,10 +7936,12 @@ export class MockTaskaStore {
    * a key handed to this caller from anybody else's.
    */
   createAvatarUploadUrl(input: CreateAvatarUploadUrlInput): AvatarUploadTicket {
+    // TAS-592 (develop `38459ba2`): 400 with `details.reason` `AVATAR_SIZE_INVALID` and the ceiling.
     if (input.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
-      throw new MockApiError("INVALID_ARGUMENT", AVATAR_GATEWAY_REFUSAL_MESSAGE);
+      throw new MockApiError("INVALID_ARGUMENT", AVATAR_SIZE_REFUSAL_MESSAGE, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
     }
     const user = this.currentUser();
+    if (mockAvatarUploadMode() === "off") throw avatarUploadsOff();
     // Only the type and the empty file can be left: the size was answered above.
     const refusal = avatarRefusal(input);
     if (refusal) throw new MockApiError("INVALID_ARGUMENT", refusal);
@@ -8046,11 +8072,13 @@ export class MockTaskaStore {
     if (!stored) {
       throw new MockApiError("NOT_FOUND", AVATAR_KEY_NOT_FOUND_MESSAGE);
     }
+    // The flag again: a key handed out before it went off is refused too.
+    if (mockAvatarUploadMode() === "off") throw avatarUploadsOff();
     if (stored.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
       // The server deletes the oversized object before refusing, so the key
-      // stops resolving for a second attempt too.
+      // stops resolving for a second attempt too — `AvatarLimits.invalidSize` since `38459ba2`.
       this.avatarObjects.delete(input.objectKey);
-      throw new MockApiError("OUT_OF_RANGE", avatarSizeRefusalMessage(stored.sizeBytes));
+      throw new MockApiError("INVALID_ARGUMENT", AVATAR_SIZE_REFUSAL_MESSAGE, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
     }
 
     if (saved?.objectKey === input.objectKey) {
@@ -8135,11 +8163,19 @@ export class MockTaskaStore {
     const { createdVia: _createdVia, ...user } = this.getUser(this.currentUserId);
     const avatar = this.avatars.get(user.id);
     const usable = avatar && this.avatarObjects.has(avatar.objectKey) ? avatar : null;
+    const mode = mockAvatarUploadMode();
     return {
       ...user,
       avatarUrl: usable?.downloadUrl ?? null,
       avatarId: usable?.id ?? null,
       avatarUnavailable: avatar !== undefined && usable === null,
+      avatarUpload: {
+        allowed: mode === null,
+        disabledFlags: mode === "off" ? ["AVATAR_UPLOAD"] : [],
+        maxSizeBytes: AVATAR_MAX_SIZE_BYTES,
+        contentTypes: [...AVATAR_ALLOWED_CONTENT_TYPES],
+        unavailable: mode === "unavailable",
+      },
     };
   }
 

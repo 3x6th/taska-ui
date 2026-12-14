@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, OAUTH_PROVIDER_SEGMENTS, RestTaskaApi, toOAuthExchange } from "./RestTaskaApi";
 import { DIRECTORY_QUERY_REFUSAL_MESSAGE, UNDEPLOYED_ROUTE_MESSAGE } from "../TaskaApi";
 import { ATTACHMENT_MAX_SIZE_BYTES, attachmentSizeRefusalMessage } from "../attachments";
-import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES } from "../avatars";
+import { AVATAR_MAX_SIZE_BYTES } from "../avatars";
 import { ObjectStoreError } from "../objectStore";
 import { issueLinkTypeLabel } from "../../lib/format";
 import {
@@ -330,6 +330,14 @@ describe("RestTaskaApi current user", () => {
 
     const failed = await getCurrentUserWith(me({ avatar: null, avatarUnavailable: true }));
     expect(failed).toMatchObject({ avatarUrl: null, avatarId: null, avatarUnavailable: true });
+  });
+
+  it("narrows avatarUpload, and leaves it off when it is not a whole one (TAS-592, §4.59 R10)", async () => {
+    const upload = { allowed: false, disabledFlags: ["AVATAR_UPLOAD"], maxSizeBytes: 1_500_000, contentTypes: ["image/png"], unavailable: false };
+    await expect(getCurrentUserWith(me({ avatarUpload: upload }))).resolves.toMatchObject({ avatarUpload: upload });
+    for (const broken of [null, { ...upload, maxSizeBytes: "1500000" }, { ...upload, disabledFlags: "AVATAR_UPLOAD" }, { allowed: true }]) {
+      expect(await getCurrentUserWith(me({ avatarUpload: broken }))).not.toHaveProperty("avatarUpload");
+    }
   });
 
   it("copies the flag on its own, whether or not the avatar came", async () => {
@@ -4817,21 +4825,19 @@ describe("RestTaskaApi avatars", () => {
     expect(ticket).toEqual({ uploadUrl: "https://store.example/avatar?sig=1", objectKey: "obj", expiresIn: 900 });
   });
 
-  it("refuses anything over 2 MB with the gateway's own bean-validation answer, before the type", async () => {
+  it("refuses anything over 2000000 bytes as the gateway does — AVATAR_SIZE_INVALID with the ceiling — before the type (TAS-592)", async () => {
     const fetchStub = vi.fn(async () => answer(200, {}));
     vi.stubGlobal("fetch", fetchStub);
     const api = new RestTaskaApi();
 
-    // Since backend TAS-222 the schema says `maximum: 2097152`, the number
-    // auth-service enforces, so the generated DTO's `@Max` refuses a 3 MB file
-    // as the gateway reads the body — with its fixed sentence, on 400 — before
-    // the content type is looked at. One band, where there used to be two.
-    const threeMegabytes = 3 * 1024 * 1024;
-    expect(threeMegabytes).toBeGreaterThan(AVATAR_MAX_SIZE_BYTES);
+    // Since develop `38459ba2` the schema says `maximum: 2000000`, and the
+    // gateway answers its bean validation 400 with `details.reason`
+    // `AVATAR_SIZE_INVALID` and `maxSizeBytes` before the type is looked at.
+    expect(AVATAR_MAX_SIZE_BYTES).toBe(2_000_000);
     for (const contentType of ["image/png", "image/gif"]) {
       await expect(
-        api.createAvatarUploadUrl({ fileName: "huge", contentType, sizeBytes: threeMegabytes }),
-      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", status: 400, message: AVATAR_GATEWAY_REFUSAL_MESSAGE });
+        api.createAvatarUploadUrl({ fileName: "huge", contentType, sizeBytes: AVATAR_MAX_SIZE_BYTES + 1 }),
+      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", status: 400, details: { reason: "AVATAR_SIZE_INVALID", maxSizeBytes: "2000000" } });
     }
 
     await expect(
