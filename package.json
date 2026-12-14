@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "contract:pins": "node scripts/check-contract-pins.mjs",
+    "rehearsal:companies": "playwright test --config e2e-stand/playwright.rehearsal.config.ts",
     "check": "npm run harness:check && npm run typecheck && npm run lint && npm run test && npm run test:e2e",
     "harness:sync": "python3 -B scripts/codex-harness.py sync",
     "harness:check": "python3 -B scripts/codex-harness.py check && python3 -B -m unittest discover -s scripts -p test_codex_harness.py",

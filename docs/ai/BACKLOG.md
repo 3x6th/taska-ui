@@ -5932,3 +5932,22 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
 - **No test pins «logout while a sign-in is out stores nothing»** (release-reviewer round 2, note 1): if `logout()`
   stopped moving `signInVersion`, all 32 classic-session tests would still pass. The code is right (probed); one short
   case in `RestTaskaApi.classicSession.test.ts`.
+
+### Left by TAS-537 (the companies switch-over rehearsal, `e2e-stand/`, backend develop `38459ba2`, 2026-12-14)
+
+- **S13 exercises only the Data catalog** (api-contract-guard N3): after TAS-592 sends `X-Admin-Scope: PLATFORM`, the
+  rehearsal still does not touch the other five platform routes (rows, a row, audit entries, outbox summary, outbox
+  retry). One more read in S13 once TAS-592 lands.
+- **S11(b) message names a top-level code it does not pin** (api-contract-guard L1, `companies.rehearsal.ts` ~880):
+  it checks `details.code` MEMBERSHIP_INACTIVE only, which is the discriminant; pin `PERMISSION_DENIED` or reword.
+- **S11(b) is pinned to today's backend** (api-contract-guard residual): at `38459ba2` removing a member revokes no
+  company session, so a live bearer answers 403 MEMBERSHIP_INACTIVE. If the backend starts revoking on removal, the
+  step will FAIL with 401 while the backend is right — update the expectation then.
+- **No classic logout for S0's abort**: if the stand is still classic, S0 stops the run but the classic pair it minted
+  stays alive until expiry — the contract has no classic logout route. Start the run only after the switch (README).
+- **`file` mailbox mode never ran end to end**: only `harness` mode ran (r4–r7). The window is its first real run.
+- **A failure can put a test account's e-mail into `results.md`** (release-reviewer round 2): locators named after an
+  address (S11's revoke button, the `.filter({ hasText: email })` rows) surface it through Playwright's error text,
+  while README says addresses never reach the results. Test accounts only, no credentials; redact them or soften README.
+- **Results do not record the commit that produced them** (release-reviewer round 2): add `git rev-parse HEAD` (or a
+  `TASKA_REHEARSAL_FRONTEND_SHA`) to the results header.
