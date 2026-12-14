@@ -5921,4 +5921,14 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   The classic client uses a generation counter since TAS-591; the record has no field for one.
 - **A late request's direct retry may be the first to meet a refused renewed pair** (release-reviewer 2, within
   TAS-591's spec): then the session ends without a refresh attempt; which of a wave's requests sees the refusal first
-  decides between a refresh and an expiry. Acceptable while the backend's refresh is a fresh pair.
+  decides between a refresh and an expiry. Measured on develop `38459ba2` (api-contract-guard): a freshly minted classic
+  access token is refused only on a `password_version` mismatch or a missing user (`AuthServiceImpl.java:326-339`), and
+  the only writer of `password_version` revokes the whole refresh chain (`PasswordRecoveryStore.java:417,443`) — a
+  refresh would have failed too. Revisit only if the backend ever refuses a fresh access token for another reason.
+- **`MalformedAnswerError` drops the request id** (api-contract-guard 2): the gateway sets `X-Request-Id` on every
+  answer, 200s included (`GatewayRequestExecutor.java:52`, exposed by CORS), but an unreadable sign-in or refresh answer
+  reaches `ErrorNote` with none. Read the header onto the error where it is built. Pre-existing pattern; unreachable on
+  develop.
+- **No test pins «logout while a sign-in is out stores nothing»** (release-reviewer round 2, note 1): if `logout()`
+  stopped moving `signInVersion`, all 32 classic-session tests would still pass. The code is right (probed); one short
+  case in `RestTaskaApi.classicSession.test.ts`.
