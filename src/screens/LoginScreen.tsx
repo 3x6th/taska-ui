@@ -14,9 +14,11 @@ import { DEFAULT_SIGNED_IN_ROUTE } from "../components/RequireSession";
 import { AuthShell } from "../components/AuthShell";
 import { useCompanyAddress } from "../lib/companyAddress";
 import { FORGOT_PASSWORD_ROUTE } from "../lib/recoveryLink";
+import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice, useSignOutNotice } from "../lib/signOutNotice";
 import { RECOVERED_NOTICE } from "./accountText";
 import type { ForgotPasswordState } from "./ForgotPasswordScreen";
 import { ErrorNote } from "../components/ErrorNote";
+import { RequestId } from "../components/RequestId";
 import { ProviderChoices } from "../components/ProviderChoices";
 import { useAuthMethods } from "../hooks/useAuthMethods";
 import { formatLockDeadline, lockedUntilOf } from "../lib/accountLock";
@@ -338,6 +340,9 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // explanation only belongs over the sign-in form: "Your session expired. Sign
   // in to continue." above a form headed "Activate account" describes neither.
   const expiredNotice = active === "signin" && redirect?.expired ? "Your session expired. Sign in to continue." : null;
+  // A sign-out the server did not confirm (TAS-592, §4.59 R2): from memory, until the next sign-in.
+  const signedOut = useSignOutNotice();
+  const signOutText = active === "signin" && signedOut !== null ? SIGN_OUT_UNCONFIRMED_TEXT : null;
   const activatedNotice =
     active !== "signin"
       ? null
@@ -522,6 +527,8 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
    * button that opened it still says «Signing in» or «Verifying».
    */
   const continueSignedIn = async (): Promise<SignedInOutcome> => {
+    // A session again: the last sign-out's line is over (§4.59 R2).
+    forgetSignOutNotice();
     if (!companies) {
       queryClient.setQueryData(["me"], await taskaApi.getCurrentUser());
       return "signedIn";
@@ -662,7 +669,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
 
   const passwordRefused = active === "invite" && submit.isError && isPasswordRefusal(submit.error);
   const nameRefused = active === "invite" && submit.isError && isDisplayNameInvalid(submit.error);
-  const notice = expiredNotice ?? activatedNotice ?? accountReadyText ?? joinNotice ?? foreignSessionNotice;
+  const notice = expiredNotice ?? signOutText ?? activatedNotice ?? accountReadyText ?? joinNotice ?? foreignSessionNotice;
   // Where a provider flow comes back to (guard §4): the path the guard
   // remembered, or `/projects` — said explicitly.
   const returnTo = oauthReturnTo(redirect?.from);
@@ -747,6 +754,12 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
           tabIndex={expiredNotice ? -1 : undefined}
         >
           {notice}
+          {notice === signOutText && signedOut?.requestId ? (
+            <>
+              {" "}
+              <RequestId value={signedOut.requestId} />
+            </>
+          ) : null}
         </p>
       ) : null}
       {/* Tabs (§4.27 «Табы», TAS-426): a tab and a button with the same words

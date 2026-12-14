@@ -6,10 +6,12 @@ import type { TaskaApi } from "../api/TaskaApi";
 import { AdminCodeStep, AdminCodeUnverified } from "../components/AdminCodeStep";
 import { AuthShell } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
+import { RequestId } from "../components/RequestId";
 import { useMutation } from "../hooks/useMutation";
 import type { Theme } from "../hooks/useTheme";
 import { formatLockDeadline } from "../lib/accountLock";
 import { isMfaDestinationUnverified } from "../lib/adminCodeText";
+import { SIGN_OUT_UNCONFIRMED_TEXT, useSignOutNotice } from "../lib/signOutNotice";
 import { signInRefusal, signInRefusalText } from "./signInText";
 
 /**
@@ -55,6 +57,7 @@ export function AdminSignIn({
   theme: Theme;
   toggleTheme: () => void;
 }) {
+  const signedOut = useSignOutNotice();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -145,6 +148,17 @@ export function AdminSignIn({
       {expired ? (
         <p className="auth-notice" ref={noticeRef} tabIndex={-1}>
           Your session expired. Sign in to continue.
+        </p>
+      ) : signedOut !== null ? (
+        // A sign-out the server did not confirm (TAS-592, §4.59 R2–R3), from memory until the next sign-in.
+        <p className="auth-notice">
+          {SIGN_OUT_UNCONFIRMED_TEXT}
+          {signedOut.requestId ? (
+            <>
+              {" "}
+              <RequestId value={signedOut.requestId} />
+            </>
+          ) : null}
         </p>
       ) : null}
       <form

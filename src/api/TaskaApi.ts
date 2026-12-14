@@ -1231,6 +1231,21 @@ export type SignInResult =
   | { status: "ADMIN_MFA_REQUIRED"; challenge: AdminMfaChallenge };
 
 /**
+ * What a sign-out could confirm (TAS-592, DESIGN.md §4.59 R1–R2). The local
+ * session is gone whatever this says. `unconfirmed` is set when a web session
+ * sent `DELETE /auth/web-sessions/current` and got no 204 and no 401 — no
+ * status, an 8-second bound, a 408, a 5xx, a 403, a 404 — with the gateway's
+ * request id when it answered; `null` otherwise, and always in today's build,
+ * which ends nothing on the server.
+ */
+export interface SignOutResult {
+  unconfirmed: { requestId: string | null } | null;
+}
+
+/** A sign-out with nothing left to say. */
+export const SIGNED_OUT: SignOutResult = Object.freeze({ unconfirmed: null });
+
+/**
  * The company this tab is working in (TAS-500): one active company session per
  * tab, its credentials in `sessionStorage` and owned by this tab alone
  * (api-contract-guard §3). `tenantSessionId` is what a screen keys its query
@@ -1450,7 +1465,14 @@ export interface TaskaApi {
    */
   completeOAuthSignup(input: OAuthSignupInput): Promise<AuthTokens>;
   refresh(refreshToken: string): Promise<AuthTokens>;
-  logout(): Promise<void>;
+  /**
+   * Signs this browser out. Today's build drops its pair locally. A web
+   * session (the companies build, Taska Admin's web-session mode) ends the
+   * account session on the server first — `DELETE /auth/web-sessions/current`
+   * with the account's bearer, which ends every company session under it —
+   * and drops its records locally whatever the answer (TAS-592, §4.59 R1).
+   */
+  logout(): Promise<SignOutResult>;
   /**
    * The signed-in account as the server describes it. `globalRole` may be
    * absent — an older gateway, or the contract's UNSPECIFIED — and callers must

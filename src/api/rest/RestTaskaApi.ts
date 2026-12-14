@@ -41,6 +41,7 @@ import type {
   SearchIssuesParams,
   SearchUsersParams,
   SignupInput,
+  SignOutResult,
   IssueWriteAnswer,
   TaskaApi,
   UpdateIssueWorklogInput,
@@ -68,6 +69,7 @@ import {
   ACCOUNT_SESSION_TENANCY,
   B2B_TENANCY,
   LEGACY_TENANCY,
+  SIGNED_OUT,
 } from "../TaskaApi";
 import type { AdminMfaChallenge } from "../adminMfa";
 import { MalformedAnswerError, type DeliveryAcknowledgement, type EmailChangeChallenge } from "../accountCredentials";
@@ -1424,7 +1426,7 @@ export class RestTaskaApi implements TaskaApi {
     return tokens;
   }
 
-  async logout(): Promise<void> {
+  async logout(): Promise<SignOutResult> {
     if (this.webSession) return this.webSession.signOut();
     this.authVersion += 1;
     this.signInVersion += 1;
@@ -1432,6 +1434,7 @@ export class RestTaskaApi implements TaskaApi {
     // user's own doing and already navigates. Announcing "your session expired"
     // here would put a false explanation on the login screen.
     this.clearTokens();
+    return SIGNED_OUT;
   }
 
   async getCurrentUser(): Promise<User> {
@@ -2044,6 +2047,10 @@ export class RestTaskaApi implements TaskaApi {
           { method: "DELETE", headers: key(idempotencyKey) },
           bearer,
         );
+      },
+      // TAS-592: the account session's own end, with its bearer; 204, no body.
+      revokeWebSession: async (bearer, idempotencyKey, signal) => {
+        await send("/auth/web-sessions/current", { method: "DELETE", headers: key(idempotencyKey) }, bearer, signal);
       },
       // TAS-501. The body of `createTenant` is the two fields exactly, in one
       // order, so a retry with the same key sends the same bytes.

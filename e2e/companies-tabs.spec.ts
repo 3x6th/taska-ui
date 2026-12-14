@@ -290,3 +290,61 @@ test("§5.1: a company link opened with the platform modifier opens a new page i
   await expect(page.getByRole("dialog", { name: "Companies" })).toBeVisible();
   await expect(keys(page)).toHaveText(["TAS", "WEB", "MOB"]);
 });
+
+/*
+ * TAS-592 (DESIGN.md §4.59 R1–R2): Log out ends the account session on the
+ * server — one `DELETE /auth/web-sessions/current`, whose cascade ends every
+ * tab's company session — and drops this browser's records whatever the answer.
+ */
+
+async function logOut(page: Page) {
+  await page.getByRole("button", { name: /Open profile/ }).click();
+  await page.getByRole("button", { name: "Log out" }).click();
+}
+
+test("TAS-592: Log out says it is in flight, lands on a plain sign-in, and the sibling tab ends as an expired session", async ({
+  context,
+}) => {
+  const northwind = await context.newPage();
+  await inCompany(northwind, "Northwind", COMPANY.northwind);
+  const globex = await context.newPage();
+  await globex.goto(companyPath(COMPANY.globex));
+  await expect(keys(globex)).toHaveText(["OPS"]);
+
+  await setHooks(northwind, { delayMs: { revokeWebSession: 600 } });
+  await logOut(northwind);
+  await expect(northwind.getByRole("button", { name: "Logging out…" })).toBeDisabled();
+  await expect(northwind).toHaveURL(`${B2B}/login`);
+  await expect(northwind.locator(".auth-notice")).toHaveCount(0);
+  expect(await northwind.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+
+  // The other tab's company session ended with the account's: it is signed out, told why, and renews nothing.
+  await expect(globex).toHaveURL(`${B2B}/login`);
+  await expect(globex.getByText("Your session expired. Sign in to continue.")).toBeVisible();
+});
+
+test("TAS-592: a sign-out the server did not confirm still signs out, and says so until the next sign-in (R2)", async ({ page }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await setHooks(page, { refuseNext: { revokeWebSession: { status: 503, code: "SERVICE_UNAVAILABLE" } } });
+  await logOut(page);
+  await expect(page).toHaveURL(`${B2B}/login`);
+  const line = page.getByText(
+    "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+  );
+  await expect(line).toBeVisible();
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+
+  // Only in memory: a reload forgets it.
+  await page.reload();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(line).toHaveCount(0);
+});
+
+test("TAS-592: with no company selected, Log out is the same sign-out", async ({ page }) => {
+  await signIn(page, "nina@example.com");
+  await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.locator(".auth-notice")).toHaveCount(0);
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});

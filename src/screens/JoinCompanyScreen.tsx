@@ -29,6 +29,7 @@ import {
   type JoinedCompany,
 } from "../lib/companyInviteLink";
 import { displayNameProblem } from "../lib/displayName";
+import { holdSignOutOutcome } from "../lib/signOutNotice";
 import type { ScreenProps } from "./App";
 import { NAME_HINT } from "./authText";
 import { formatDeadline } from "./companySetupText";
@@ -226,7 +227,8 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   /* ---------------------------------------------------------- the actions */
 
   const signOutHere = async () => {
-    await taskaApi.logout();
+    // The sign-in card this leads to says what the server could not confirm (TAS-592, §4.59 R2).
+    holdSignOutOutcome(await taskaApi.logout());
     // Everything the session read goes; the token and the preview are the holder's, and stay (§4.44).
     queryClient.clear();
     forgetFreeUsed();

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
 import { holdCompanyInviteToken, previewHeldInvite, resetCompanyInvite } from "../lib/companyInviteLink";
 import { companiesHarness } from "../test/companiesHarness";
+import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice, holdSignOutOutcome, signOutNotice } from "../lib/signOutNotice";
 import { LoginScreen } from "./LoginScreen";
 
 /*
@@ -92,6 +93,34 @@ async function submit() {
   fireEvent.change(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
+
+describe("a sign-out the server did not confirm (TAS-592, §4.59 R2)", () => {
+  afterEach(() => forgetSignOutNotice());
+
+  it("says so over the sign-in form, with the request id, until the next sign-in", async () => {
+    holdSignOutOutcome({ unconfirmed: { requestId: "rid-503" } });
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    expect(await screen.findByText(SIGN_OUT_UNCONFIRMED_TEXT)).toHaveClass("auth-notice");
+    expect(screen.getByRole("button", { name: "Copy request id rid-503" })).toBeInTheDocument();
+    await submit();
+    await waitFor(() => expect(state.calls).toContain("getCurrentUser"));
+    expect(signOutNotice()).toBeNull();
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("arrives on a card already on screen when the answer comes after it, and a confirmed sign-out says nothing", async () => {
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+    act(() => holdSignOutOutcome({ unconfirmed: { requestId: null } }));
+    expect(screen.getByText(SIGN_OUT_UNCONFIRMED_TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Copy request id/ })).not.toBeInTheDocument();
+    act(() => holdSignOutOutcome({ unconfirmed: null }));
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+  });
+});
 
 describe("signing in to the companies build", () => {
   it("reads the account and the list in parallel, then enters the one company", async () => {

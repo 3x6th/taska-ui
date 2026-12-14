@@ -143,3 +143,41 @@ test("answers an address that is no section with its own not-found", async ({ pa
   // The way out of the not-found leads into the app, not to the product.
   await expect(page.getByRole("link", { name: "Go to projects" })).toHaveCount(0);
 });
+
+// TAS-592 (DESIGN.md §4.59 R3): in web-session mode Sign out ends the
+// administrator's session on the server, and a sign-out the server did not
+// confirm still signs out, saying so on the card until the next sign-in.
+test("signs out of the web session on the server: its record goes, and the ended session no longer renews (TAS-592)", async ({ page }) => {
+  await openConsole(page);
+  const record = () => page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"));
+  const ended = await record();
+  expect(ended).not.toBeNull();
+  await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.locator(".auth-notice")).toHaveCount(0);
+  expect(await record()).toBeNull();
+
+  // The ended session's refresh token no longer renews: put back, the console is signed out again on its first read.
+  await page.evaluate((value) => window.localStorage.setItem("taska.admin.webSession", value ?? ""), ended);
+  await page.reload();
+  await expect(page.getByText("Your session expired. Sign in to continue.")).toBeVisible();
+});
+
+test("an end the server did not confirm still signs out, and the card says so (TAS-592, §4.59 R2–R3)", async ({ page }) => {
+  await openConsole(page);
+  const record = () => page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"));
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "taska.mockTenantHooks",
+      JSON.stringify({ refuseNext: { revokeWebSession: { status: 503, code: "SERVICE_UNAVAILABLE" } } }),
+    ),
+  );
+  await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+    ),
+  ).toBeVisible();
+  expect(await record()).toBeNull();
+});

@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
+import { holdSignOutOutcome } from "../lib/signOutNotice";
 import { Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
@@ -107,7 +108,10 @@ export function App() {
   const appPath = useAppPath();
   const logout = useMutation({
     mutationFn: () => taskaApi.logout(),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      // The server could not confirm the session ended (TAS-592, §4.59 R2):
+      // the sign-in card says so, from memory, until the next sign-in.
+      holdSignOutOutcome(result);
       queryClient.clear();
       // Known only until the account signs out (DESIGN.md §4.36, TAS-501) — and
       // the subscription commands' keys and pending change with it (TAS-515).

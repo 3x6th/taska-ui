@@ -49,6 +49,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     logout: async () => {
       state.logouts += 1;
       state.signedIn = false;
+      return { unconfirmed: null };
     },
   };
   return { fakeApi: api as unknown as TaskaApi, state };

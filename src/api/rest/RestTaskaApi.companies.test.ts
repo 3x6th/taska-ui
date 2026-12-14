@@ -79,6 +79,7 @@ function blueprintGateway(override?: (sent: Sent) => Response | Promise<Response
       return json(201, accessSession(`ts-${minted}`, `t${minted}`, (request.body as { tenantId: string }).tenantId));
     }
     if (path.startsWith("/auth/tenant-sessions/")) return new Response(null, { status: 204 });
+    if (path === "/auth/web-sessions/current") return new Response(null, { status: 204 });
     if (path === "/projects") return json(200, { items: [] });
     if (path === "/users/me") return json(200, { userId: ANNA, email: "anna@example.com", displayName: "Anna", status: "ACTIVE" });
     return json(404, { code: "NOT_FOUND", message: `No static resource api/v1${path}` });
@@ -1228,6 +1229,60 @@ describe("a GLOBAL_ADMIN's emailed code over the blueprint's routes (TAS-510)", 
   });
 });
 
+describe("signing out ends the account session on the gateway (TAS-592, DESIGN.md §4.59 R1–R2)", () => {
+  it("sends one DELETE /auth/web-sessions/current with the account's bearer, a canonical key and the bound's signal — from inside a company too", async () => {
+    const { sent } = blueprintGateway();
+    const { api, local, session } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.logout()).resolves.toEqual({ unconfirmed: null });
+    const ends = sent.filter((request) => request.method === "DELETE");
+    expect(paths(ends)).toEqual(["DELETE /api/v1/auth/web-sessions/current"]);
+    expect(ends[0].headers.Authorization).toBe("Bearer g0-access");
+    expect(ends[0].headers["Idempotency-Key"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(ends[0].body).toBeUndefined();
+    expect(ends[0].signal).toBeInstanceOf(AbortSignal);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(session.getItem(TAB_KEY)).toBeNull();
+  });
+
+  it("a 503 is unconfirmed with the gateway's request id, and the browser is signed out all the same", async () => {
+    blueprintGateway((request) =>
+      request.url === "/api/v1/auth/web-sessions/current"
+        ? new Response(JSON.stringify({ code: "SERVICE_UNAVAILABLE", message: "down" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json", "X-Request-Id": "rid-503" },
+          })
+        : undefined,
+    );
+    const { api, local } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await expect(api.logout()).resolves.toEqual({ unconfirmed: { requestId: "rid-503" } });
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(api.hasSession()).toBe(false);
+  });
+
+  it("a 401 rotates the account once and sends the same key again", async () => {
+    let ends = 0;
+    const { sent } = blueprintGateway((request) => {
+      if (request.url !== "/api/v1/auth/web-sessions/current") return undefined;
+      ends += 1;
+      return ends === 1 ? json(401, { code: "AUTHENTICATION_REQUIRED", message: "expired" }) : new Response(null, { status: 204 });
+    });
+    const { api } = companiesApi();
+    await api.signIn({ email: "anna@example.com", password: "x" });
+    await expect(api.logout()).resolves.toEqual({ unconfirmed: null });
+    const tail = sent.slice(-3);
+    expect(paths(tail)).toEqual([
+      "DELETE /api/v1/auth/web-sessions/current",
+      "POST /api/v1/auth/web-sessions/refresh",
+      "DELETE /api/v1/auth/web-sessions/current",
+    ]);
+    expect([tail[0].headers.Authorization, tail[2].headers.Authorization]).toEqual(["Bearer g0-access", "Bearer g1-access"]);
+    expect(tail[2].headers["Idempotency-Key"]).toBe(tail[0].headers["Idempotency-Key"]);
+  });
+});
+
 describe("Taska Admin's account-only web session (TAS-510, DESIGN.md §5.8 R8)", () => {
   const ADMIN = { accountKey: "taska.admin.webSession", refreshLock: "taska.admin.webSessionRefresh", companies: false } as const;
   function adminApi(local = new MemoryStorage(), session = new MemoryStorage()) {
@@ -1253,12 +1308,13 @@ describe("Taska Admin's account-only web session (TAS-510, DESIGN.md §5.8 R8)",
     expect(local.getItem("taska.accessToken")).toBe("product-access");
     expect(session.getItem(TAB_KEY)).toBeNull();
 
-    await api.logout();
+    await expect(api.logout()).resolves.toEqual({ unconfirmed: null });
     expect(local.getItem("taska.admin.webSession")).toBeNull();
     expect(local.getItem(WEB_SESSION_KEY)).toBe("product-account");
     expect(local.getItem("taska.lastCompany")).toBe("product-company");
-    // Local only: there is no route that ends a web session (ask B5).
-    expect(paths(sent).at(-1)).toBe("GET /api/v1/users/me");
+    // TAS-592 (§4.59 R3): the administrator's session is ended on the server, with its own bearer.
+    expect(paths(sent).at(-1)).toBe("DELETE /api/v1/auth/web-sessions/current");
+    expect(sent.at(-1)?.headers.Authorization).toBe("Bearer g0-access");
   });
 
   it("refuses today's session routes and the companies without a request", async () => {

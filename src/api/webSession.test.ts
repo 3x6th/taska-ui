@@ -93,6 +93,7 @@ function fakeTransport() {
       return accessSession(`ts-${minted}`, `t${minted}`, tenantId);
     }),
     revokeTenantSession: vi.fn<B2bTransport["revokeTenantSession"]>(async () => undefined),
+    revokeWebSession: vi.fn<B2bTransport["revokeWebSession"]>(async () => undefined),
     listBillingPlans: vi.fn<B2bTransport["listBillingPlans"]>(async () => ({ items: [] })),
     createTenant: vi.fn<B2bTransport["createTenant"]>(async (_bearer, input) => ({
       tenant: { id: "tenant-new", name: input.name, ownerId: USER, lifecycle: "PROVISIONING", restrictions: [], createdAt: "2026-11-04T10:00:00Z", version: "1" },
@@ -544,7 +545,7 @@ describe("an answer of a context the tab has left never lands (B3)", () => {
     expect(changes).toHaveBeenCalled();
   });
 
-  it("signing out moves the epoch, revokes the tab's session with the account's token and forgets the hint", async () => {
+  it("signing out moves the epoch, ends the account session with the account's token and forgets the hint", async () => {
     const local = new MemoryStorage();
     signedIn(local);
     const { client, transport, session } = openTab({ local });
@@ -554,12 +555,238 @@ describe("an answer of a context the tab has left never lands (B3)", () => {
     await client.signOut();
     late.resolve("too late");
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
-    await vi.waitFor(() => expect(transport.revokeTenantSession).toHaveBeenCalledWith("g0-access", "ts-1", expect.any(String)));
+    // TAS-592: one request ends the account session and, by the server's cascade, the company's.
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.revokeWebSession).toHaveBeenCalledWith("g0-access", expect.any(String), expect.any(AbortSignal));
+    expect(transport.revokeTenantSession).not.toHaveBeenCalled();
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
     expect(local.getItem(LAST_COMPANY_KEY)).toBeNull();
     expect(session.getItem(TAB_KEY)).toBeNull();
     expect(client.hasSession()).toBe(false);
     expect(client.currentWorkspace()).toBeNull();
+  });
+});
+
+describe("signing out ends the account session on the server (TAS-592, DESIGN.md §4.59 R1–R2)", () => {
+  async function inNorthwind(options: { events?: EventTarget; transport?: FakeTransport; local?: MemoryStorage; locks?: LockManagerLike } = {}) {
+    const local = options.local ?? new MemoryStorage();
+    if (local.getItem(WEB_SESSION_KEY) === null) signedIn(local);
+    const tab = openTab({ local, events: options.events, transport: options.transport, locks: options.locks });
+    await tab.client.enterCompany(NORTHWIND);
+    return { ...tab, local };
+  }
+
+  it("with no company selected it is the same one request, with the account's bearer and a UUID key", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const { client, transport } = openTab({ local });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.revokeWebSession.mock.calls[0][0]).toBe("g0-access");
+    expect(transport.revokeTenantSession).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it("inside a company it goes with the account's bearer, never the company session's, and revokes nothing else", async () => {
+    const { client, transport, session, local } = await inNorthwind();
+    expect(client.currentWorkspace()?.tenantSessionId).toBe("ts-1");
+    await client.signOut();
+    expect(transport.revokeWebSession.mock.calls.map((call) => call[0])).toEqual(["g0-access"]);
+    expect(transport.revokeTenantSession).not.toHaveBeenCalled();
+    expect(session.getItem(TAB_KEY)).toBeNull();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(local.getItem(LAST_COMPANY_KEY)).toBeNull();
+  });
+
+  it("keeps the record while the request is out, and drops it with the answer", async () => {
+    const answered = gate<void>();
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
+    const { client, local } = await inNorthwind({ transport });
+    const out = client.signOut();
+    await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
+    expect(local.getItem(WEB_SESSION_KEY)).not.toBeNull();
+    // Asked while it is out: refused unsent once the sign-out is done.
+    const sent = vi.fn(async () => "sent");
+    const asked = client.call("session", sent);
+    answered.resolve();
+    await expect(out).resolves.toEqual({ unconfirmed: null });
+    await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(sent).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+  });
+
+  it.each([
+    ["no status", new TypeError("Failed to fetch"), null],
+    ["a 503", refusal(503, "SERVICE_UNAVAILABLE"), "rid-SERVICE_UNAVAILABLE"],
+    ["a 403", refusal(403, "SESSION_REQUIRED"), "rid-SESSION_REQUIRED"],
+    ["a 404", refusal(404, "RESOURCE_NOT_FOUND"), "rid-RESOURCE_NOT_FOUND"],
+    ["a 408", refusal(408, "REQUEST_TIMEOUT"), "rid-REQUEST_TIMEOUT"],
+  ])("%s is unconfirmed — the records go all the same, nothing is retried and no expiry is announced (R2)", async (_name, error, requestId) => {
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockRejectedValueOnce(error);
+    const { client, local, session } = await inNorthwind({ transport });
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: { requestId } });
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(session.getItem(TAB_KEY)).toBeNull();
+    expect(client.hasSession()).toBe(false);
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it("an answer that does not come within the bound is unconfirmed, and the records go", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const transport = fakeTransport();
+    let signal: AbortSignal | null = null;
+    transport.revokeWebSession.mockImplementationOnce((_bearer, _key, given) => {
+      signal = given;
+      return new Promise<void>(() => undefined);
+    });
+    const client = new WebSessionClient({ transport, local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, signOutBoundMs: 20 });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: { requestId: null } });
+    expect((signal as AbortSignal | null)?.aborted).toBe(true);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+  });
+
+  it("a 401 on an expired access token rotates the account once under the lock and sends the same key again (session loss)", async () => {
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    const { client, local } = await inNorthwind({ transport });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: null });
+    expect(transport.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.refreshWebSession.mock.calls[0][0]).toBe(accountRecord().refreshToken);
+    const [first, second] = transport.revokeWebSession.mock.calls;
+    expect([first[0], second[0]]).toEqual(["g0-access", "g1-access"]);
+    expect(second[1]).toBe(first[1]);
+    // The rotated pair is not kept: the record goes with the sign-out.
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+  });
+
+  it("a 401 whose rotation is refused is the session already gone: a quiet sign-out, no expiry (session loss)", async () => {
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockRejectedValueOnce(refusal(401, "TOKEN_REVOKED"));
+    transport.refreshWebSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    const { client, local } = await inNorthwind({ transport });
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+    expect(expired).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+  });
+
+  it("a 401 whose rotation gets no answer is unconfirmed", async () => {
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    transport.refreshWebSession.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { client } = await inNorthwind({ transport });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: { requestId: null } });
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("a 401 after the rotation is the session ended meanwhile: quiet; another refusal there is unconfirmed", async () => {
+    const quiet = fakeTransport();
+    quiet.revokeWebSession.mockRejectedValue(refusal(401, "AUTHENTICATION_REQUIRED"));
+    await expect((await inNorthwind({ transport: quiet })).client.signOut()).resolves.toEqual({ unconfirmed: null });
+    expect(quiet.revokeWebSession).toHaveBeenCalledTimes(2);
+
+    const loud = fakeTransport();
+    loud.revokeWebSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED")).mockRejectedValueOnce(refusal(503, "SERVICE_UNAVAILABLE"));
+    await expect((await inNorthwind({ transport: loud })).client.signOut()).resolves.toEqual({
+      unconfirmed: { requestId: "rid-SERVICE_UNAVAILABLE" },
+    });
+  });
+
+  it("a rotation still out when the bound ends never writes its pair back", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockRejectedValueOnce(refusal(401, "AUTHENTICATION_REQUIRED"));
+    const rotated = gate<unknown>();
+    transport.refreshWebSession.mockImplementationOnce(() => rotated.promise);
+    const client = new WebSessionClient({ transport, local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, signOutBoundMs: 20 });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: { requestId: null } });
+    rotated.resolve(accessSession("account-session", "g1"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it("a company switch in flight is cancelled: it answers WorkspaceClosedError and the tab holds no company", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const transport = fakeTransport();
+    const minted = gate<unknown>();
+    transport.createTenantSession.mockImplementationOnce(() => minted.promise);
+    const { client, session } = openTab({ local, transport });
+    const switching = client.enterCompany(GLOBEX);
+    await vi.waitFor(() => expect(transport.createTenantSession).toHaveBeenCalledTimes(1));
+    const out = client.signOut();
+    minted.resolve(accessSession("ts-9", "t9", GLOBEX));
+    await expect(switching).rejects.toBeInstanceOf(WorkspaceClosedError);
+    await expect(out).resolves.toEqual({ unconfirmed: null });
+    // The company session minted under the account is ended by the server's cascade, not on its own.
+    expect(transport.revokeWebSession).toHaveBeenCalledTimes(1);
+    expect(transport.revokeTenantSession).not.toHaveBeenCalled();
+    expect(client.currentWorkspace()).toBeNull();
+    expect(session.getItem(TAB_KEY)).toBeNull();
+    expect(local.getItem(LAST_COMPANY_KEY)).toBeNull();
+  });
+
+  it("a sibling tab sees the record go and closes as an expired session; its late 401 renews nothing", async () => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const locks = createLocalLockManager();
+    const eventsA = new EventTarget();
+    const eventsB = new EventTarget();
+    const transport = fakeTransport();
+    const a = await inNorthwind({ local, transport, locks, events: eventsA });
+    const b = await inNorthwind({ local, transport, locks, events: eventsB });
+    const expiredA = vi.fn();
+    const expiredB = vi.fn();
+    a.client.onSessionExpired(expiredA);
+    b.client.onSessionExpired(expiredB);
+    // B's request is out when A signs out; the server's cascade has ended B's company session by its answer.
+    const late = gate<string>();
+    const asked = b.client.call("session", () => late.promise);
+    await a.client.signOut();
+    // The browser tells the other tabs (and never the one that wrote).
+    eventsB.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    late.reject(refusal(401, "TOKEN_REVOKED"));
+    await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(expiredB).toHaveBeenCalledTimes(1);
+    expect(expiredA).not.toHaveBeenCalled();
+    expect(b.client.currentWorkspace()).toBeNull();
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+    expect(transport.createTenantSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("another tab dropping the record while this one is signing out is no expiry here", async () => {
+    const answered = gate<void>();
+    const events = new EventTarget();
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
+    const { client, local } = await inNorthwind({ transport, events });
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    const out = client.signOut();
+    await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
+    local.removeItem(WEB_SESSION_KEY);
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    answered.resolve();
+    await expect(out).resolves.toEqual({ unconfirmed: null });
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it("with no account record there is nothing to end and nothing is sent", async () => {
+    const { client, transport } = openTab({ local: new MemoryStorage() });
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession).not.toHaveBeenCalled();
   });
 });
 
@@ -2286,7 +2513,7 @@ describe("the company's work export (TAS-505, rulings 3 and 4)", () => {
       throw new Error("a listener that throws");
     });
     const heard = boundary();
-    await expect(client.signOut()).resolves.toBeUndefined();
+    await expect(client.signOut()).resolves.toEqual({ unconfirmed: null });
     throwing();
     heard.stop();
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();

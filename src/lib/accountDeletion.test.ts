@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeletionUnconfirmedError, type AccountDeletionOperation } from "../api/accountDeletion";
 import { WorkspaceClosedError } from "../api/errors";
+import { SIGNED_OUT } from "../api/TaskaApi";
 import {
   accountDeletionOpen,
   deletionTakesExpiry,
@@ -154,7 +155,7 @@ describe("the page's hold and its one sign-out (N2, R11)", () => {
     releaseDeletionOutcome({ kind: "unconfirmed" });
     expect(heldDeletionOutcome()).toBe(outcome);
 
-    const logout = vi.fn(async () => undefined);
+    const logout = vi.fn(async () => SIGNED_OUT);
     const cleared = vi.fn();
     signOutAfterDeletion(outcome, { logout }, cleared);
     signOutAfterDeletion(outcome, { logout }, cleared);

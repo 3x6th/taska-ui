@@ -53,6 +53,7 @@ import type {
   WorkspacePendingEvent,
   WorkspaceLeftEvent,
   WorkspaceRestrictedEvent,
+  SignOutResult,
 } from "../TaskaApi";
 import {
   ADMIN_WRITE_REASON_MAX_LENGTH,
@@ -72,6 +73,7 @@ import {
   SEARCH_QUERY_TOO_SHORT_MESSAGE,
   WORKLOG_COMMENT_MAX_LENGTH,
   LEGACY_TENANCY,
+  SIGNED_OUT,
 } from "../TaskaApi";
 import type {
   CreateTenantInput,
@@ -10351,9 +10353,10 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.refresh());
   }
 
-  async logout(): Promise<void> {
+  async logout(): Promise<SignOutResult> {
     window.localStorage.removeItem(this.sessionKey);
     await wait(null);
+    return SIGNED_OUT;
   }
 
   async getCurrentUser(): Promise<User> {

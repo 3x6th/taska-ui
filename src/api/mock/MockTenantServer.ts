@@ -3956,6 +3956,7 @@ export class MockTenantServer {
       listTenants: (bearer, params) => this.listTenants(bearer, params),
       createTenantSession: (bearer, tenantId, key) => this.createTenantSession(bearer, tenantId, key),
       revokeTenantSession: (bearer, tenantSessionId) => this.revokeTenantSession(bearer, tenantSessionId),
+      revokeWebSession: (bearer, key) => this.revokeWebSession(bearer, key),
       listBillingPlans: (params) => this.listBillingPlans(params),
       createTenant: (bearer, input, key) => this.createTenant(bearer, input, key),
       getTenant: (bearer, tenantId) => this.getTenant(bearer, tenantId),
@@ -4591,6 +4592,36 @@ export class MockTenantServer {
       if (!session) throw problem(404, "RESOURCE_NOT_FOUND", "Session not found");
       session.revokedAt ??= this.now();
     });
+  }
+
+  /**
+   * `DELETE /auth/web-sessions/current` (TAS-592; backend TAS-566,
+   * `AuthSessionGrpcService.revokeWebSession` at develop `38459ba2`): the
+   * bearer's own account session ends, with every company session made under
+   * it and their refresh tokens (`revokeFamily`); other sign-ins of the
+   * account stay. The bearer is checked first — one already ended is 401, as
+   * any ended session's — then the kind: a company session's bearer is 403
+   * `SESSION_REQUIRED` (`TenantManagementClient.global`). A key seen before
+   * on another operation is 409 `IDEMPOTENCY_CONFLICT`. A hook's refusal
+   * (`refuseNext.revokeWebSession`) answers instead and ends nothing; a lost
+   * answer (`loseAnswer`) ends the session and answers no status.
+   */
+  private async revokeWebSession(bearer: string, key: string): Promise<void> {
+    await this.delay("revokeWebSession");
+    const refusal = this.takeRefusal("revokeWebSession");
+    if (refusal) throw refusal;
+    this.write((state) => {
+      const session = this.sessionOf(state, bearer);
+      if (session.kind !== "WEB_GLOBAL") {
+        throw new MockProblemError(403, "SESSION_REQUIRED", "SESSION_REQUIRED", [], null, [], { code: "SESSION_REQUIRED" });
+      }
+      if (!UUID_PATTERN.test(key)) throw problem(400, "VALIDATION_FAILED", "Idempotency-Key must be a UUID");
+      const replay = this.replay(state, key, "revokeWebSession", session.id);
+      if (replay !== undefined) return;
+      this.revokeFamily(state, session);
+      state.receipts[key] = { operation: "revokeWebSession", hash: session.id, at: this.now(), answer: null };
+    });
+    if (this.takeLostAnswer("revokeWebSession")) throw new TypeError("Failed to fetch");
   }
 
   /* ------------------------------------------------ creating a company (TAS-501) */
