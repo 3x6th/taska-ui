@@ -79,7 +79,15 @@ export function CompanyClosedScreen({
             <AddressLink className="primary-button notfound-action" path={COMPANIES_ROUTE} state={{ focusHeading: true }}>
               Choose a company
             </AddressLink>
-            <button className="secondary-button" disabled={logoutPending} onClick={onLogout} type="button">
+            {/* In flight (§4.1, §4.59 R1): focus stays on it, a second press sends nothing. */}
+            <button
+              aria-disabled={logoutPending || undefined}
+              className="secondary-button company-closed-logout"
+              onClick={() => {
+                if (!logoutPending) onLogout();
+              }}
+              type="button"
+            >
               {logoutPending ? "Logging out…" : "Log out"}
             </button>
           </div>

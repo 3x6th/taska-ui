@@ -184,7 +184,15 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
             <Link className="auth-ghost" state={{ focusHeading: true }} to={ACCOUNT_ROUTE}>
               Account
             </Link>
-            <button className="auth-ghost" disabled={logoutPending} onClick={onLogout} type="button">
+            {/* In flight (§4.1, §4.59 R1): focus stays on it, a second press sends nothing. */}
+            <button
+              aria-disabled={logoutPending || undefined}
+              className="auth-ghost"
+              onClick={() => {
+                if (!logoutPending) onLogout();
+              }}
+              type="button"
+            >
               {logoutPending ? "Logging out…" : "Log out"}
             </button>
             {/* Destroys nothing by itself: a quiet ghost, no danger colour (R17). */}

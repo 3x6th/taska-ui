@@ -312,8 +312,16 @@ test("TAS-592: Log out says it is in flight, lands on a plain sign-in, and the s
   await expect(keys(globex)).toHaveText(["OPS"]);
 
   await setHooks(northwind, { delayMs: { revokeWebSession: 600 } });
-  await logOut(northwind);
-  await expect(northwind.getByRole("button", { name: "Logging out…" })).toBeDisabled();
+  await northwind.getByRole("button", { name: /Open profile/ }).click();
+  const leaving = northwind.locator(".user-profile-logout");
+  await leaving.focus();
+  await northwind.keyboard.press("Enter");
+  // In flight (§4.1): the label says so, focus stays on it, and nothing fades.
+  await expect(leaving).toHaveText("Logging out…");
+  await expect(leaving).toHaveAttribute("aria-disabled", "true");
+  await expect(leaving).toBeFocused();
+  await expect(leaving).toHaveCSS("cursor", "progress");
+  await expect(leaving).toHaveCSS("opacity", "1");
   await expect(northwind).toHaveURL(`${B2B}/login`);
   await expect(northwind.locator(".auth-notice")).toHaveCount(0);
   expect(await northwind.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();

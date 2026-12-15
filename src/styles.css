@@ -1896,8 +1896,17 @@ h1 {
   text-align: left;
 }
 
-.user-profile-logout:not(:disabled):hover {
+.user-profile-logout:not([aria-disabled="true"]):hover {
   background: color-mix(in oklab, var(--danger) 10%, transparent);
+}
+
+/* Log out while its request is out, in its three places — this menu, the
+   picker's foot (§4.33) and the closed company (§4.35): the cursor, no fade,
+   and focus kept (§4.1, §4.59 R1). */
+.user-profile-logout[aria-disabled="true"],
+.companies-footer-actions .auth-ghost[aria-disabled="true"],
+.company-closed-logout[aria-disabled="true"] {
+  cursor: progress;
 }
 
 .user-profile-logout:focus-visible {

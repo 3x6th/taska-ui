@@ -209,7 +209,16 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
               <Settings aria-hidden="true" size={15} />
               Settings
             </Link>
-            <button className="user-profile-logout" disabled={loggingOut} onClick={onLogout} type="button">
+            {/* In flight (§4.1, §4.59 R1): `aria-disabled`, not `disabled`, so
+                focus stays on it; the handler refuses a second press. */}
+            <button
+              aria-disabled={loggingOut || undefined}
+              className="user-profile-logout"
+              onClick={() => {
+                if (!loggingOut) onLogout();
+              }}
+              type="button"
+            >
               <LogOut aria-hidden="true" size={15} />
               {loggingOut ? "Logging out…" : "Log out"}
             </button>

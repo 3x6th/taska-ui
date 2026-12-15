@@ -95,6 +95,25 @@ describe("Choose a company", () => {
     expect(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
   });
 
+  it("Log out in flight keeps its focus and takes no second press (§4.59 R1)", async () => {
+    state.tenants = [tenant("n", "Northwind")];
+    const onLogout = vi.fn();
+    const { wrapper } = companiesHarness({ path: "/companies" });
+    const view = render(<CompaniesScreen {...props} onLogout={onLogout} />, { wrapper });
+    await screen.findByRole("list", { name: "Companies" });
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    logOut.focus();
+    fireEvent.click(logOut);
+    view.rerender(<CompaniesScreen {...props} logoutPending onLogout={onLogout} />);
+    const out = screen.getByRole("button", { name: "Logging out…" });
+    expect(out).toBe(logOut);
+    expect(out).toHaveAttribute("aria-disabled", "true");
+    expect(out).not.toHaveAttribute("disabled");
+    expect(out).toHaveFocus();
+    fireEvent.click(out);
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the «Signed in as» line's place from the first frame, so the card does not jump", async () => {
     state.holdMe = true;
     state.tenants = [tenant("n", "Northwind")];
