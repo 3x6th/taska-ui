@@ -182,7 +182,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(memberRefusalWords("resend", refusal(404, "RESOURCE_NOT_FOUND"), who).text).toBe("This invitation no longer exists.");
     // §4.59 R7: a Resend's 422 says what to do.
     expect(memberRefusalWords("resend", refusal(422, "INVITATION_EXPIRED", { reasons: ["INVITATION_EXPIRED"] }), who).text).toBe(
-      "This invitation has expired. Revoke it and send a new one.",
+      "This invitation has expired, so nothing was sent. Invite them again.",
     );
     // §4.59 R7: INVITATION_ADMIN_REQUIRED and the INVITATIONS flag, on Resend and Revoke; restrictions by §4.35's clause.
     for (const action of ["resend", "revoke"] as const) {

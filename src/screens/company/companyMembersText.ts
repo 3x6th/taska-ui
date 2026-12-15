@@ -331,8 +331,8 @@ export const INVITATION_ADMIN_REQUIRED_REASON = "INVITATION_ADMIN_REQUIRED";
 export const INVITATIONS_OFF_REASON = "INVITATIONS";
 export const INVITATION_ADMIN_REQUIRED_TEXT = "Only company admins can manage invitations.";
 export const INVITATIONS_OFF_TEXT = "Invitations are turned off for this company.";
-/** §4.59 R7: a Resend's 422 `INVITATION_EXPIRED`. */
-export const INVITATION_EXPIRED_TEXT = "This invitation has expired. Revoke it and send a new one.";
+/** §4.59 R7: a Resend's 422 `INVITATION_EXPIRED`. The row is read again into «Expired invitations», whose action is «Invite again». */
+export const INVITATION_EXPIRED_TEXT = "This invitation has expired, so nothing was sent. Invite them again.";
 
 /**
  * How long a 429 asks to wait (§4.57 R3): `Retry-After`, else the Problem's
