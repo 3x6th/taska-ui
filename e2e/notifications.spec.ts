@@ -357,3 +357,80 @@ test("everything the keyboard reaches in the panel carries a ring the panel does
     ).toBeLessThanOrEqual(0.5);
   }
 });
+
+/**
+ * The mock with an inbox the server refuses (TAS-608): every read answers the
+ * way `RestTaskaApi` would throw a 403. Served in place of client.ts, as
+ * `invite.spec.ts` does; plain JavaScript, so no type annotations. The id is a
+ * real one's length, which is what has to fit.
+ */
+const REFUSED_REQUEST_ID = "7c0b6a52-1f4e-4d0a-9b7e-2f5f0c1d9e33";
+const refusedInboxClient = `
+import { MockTaskaApi } from "/src/api/mock/MockTaskaApi.ts";
+
+export const taskaApi = new MockTaskaApi();
+
+taskaApi.listNotifications = async () => {
+  throw Object.assign(new Error("You do not have permission to perform this action"), {
+    status: 403,
+    code: "FORBIDDEN",
+    requestId: "${REFUSED_REQUEST_ID}",
+  });
+};
+`;
+
+// What the panel says when it has no rows is unit-tested
+// (src/components/NotificationsBell.test.tsx). This is whether it can be read:
+// the panel is at its narrowest on the board's bar at 390, and the request id
+// is the one string in it with nowhere to break.
+test("an inbox that could not be read says so inside the panel, on both bars", async ({ page }) => {
+  await page.route("**/src/api/client.ts", (route) => route.fulfill({ contentType: "text/javascript", body: refusedInboxClient }));
+  await signIn(page);
+
+  for (const bar of ["shared", "board"]) {
+    if (bar === "board") {
+      await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+      await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
+    }
+    await openBell(page);
+
+    const panel = page.locator(".notifications-popover");
+    await expect(panel.getByText("Notifications could not be loaded. Reopen this panel to try again.")).toBeVisible();
+    const id = panel.getByRole("button", { name: `Copy request id ${REFUSED_REQUEST_ID}` });
+    await expect(id).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Mark all read" })).toHaveCount(0);
+
+    // Settled first: the mono font the id is set in, and the panel's entrance.
+    await page.evaluate(() => document.fonts.ready);
+    await panel.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+    const measured = await id.evaluate((button) => {
+      const pop = button.closest(".notifications-popover") as HTMLElement;
+      const root = document.documentElement;
+      // The glyphs rather than the button: a box can fit while its text runs on.
+      const text = document.createRange();
+      text.selectNodeContents(button);
+      const p = pop.getBoundingClientRect();
+      const t = text.getBoundingClientRect();
+      return {
+        panel: { left: p.left, right: p.right, top: p.top, bottom: p.bottom },
+        id: { left: t.left, right: t.right, top: t.top, bottom: t.bottom },
+        panelOverflow: pop.scrollWidth - pop.clientWidth,
+        pageOverflow: root.scrollWidth - root.clientWidth,
+      };
+    });
+
+    const viewport = page.viewportSize()!;
+    expect(measured.panel.left, `${bar} bar: the panel starts off the left of the screen`).toBeGreaterThanOrEqual(0);
+    expect(measured.panel.right, `${bar} bar: the panel ends past the viewport`).toBeLessThanOrEqual(viewport.width);
+    expect(measured.panel.bottom, `${bar} bar: the panel ends under the fold`).toBeLessThanOrEqual(viewport.height);
+    expect(measured.panelOverflow, `${bar} bar: the panel's content is wider than the panel`).toBe(0);
+    expect(measured.pageOverflow, `${bar} bar: the page scrolls sideways`).toBe(0);
+    expect(measured.id.left, `${bar} bar: the request id is cut on the left`).toBeGreaterThanOrEqual(measured.panel.left);
+    expect(measured.id.right, `${bar} bar: the request id is cut on the right`).toBeLessThanOrEqual(measured.panel.right);
+    expect(measured.id.top, `${bar} bar: the request id is cut at the top`).toBeGreaterThanOrEqual(measured.panel.top);
+    expect(measured.id.bottom, `${bar} bar: the request id is cut at the bottom`).toBeLessThanOrEqual(measured.panel.bottom);
+
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  }
+});

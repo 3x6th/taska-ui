@@ -8139,9 +8139,10 @@ h1 {
 
    Only the bottom half, unlike the search panel's pair: this panel's header is
    always its first child, so the list can never sit on the top corners, while
-   it is always the last child — an `.api-notice` goes *above* it and there is
-   no foot below. `:last-child` on both is what keeps that a statement rather
-   than an assumption. */
+   it is always the last child when it is drawn at all — a write's `.api-notice`
+   goes *above* it, the states without rows stand *instead* of it (TAS-608), and
+   there is no foot below. `:last-child` on both is what keeps that a statement
+   rather than an assumption. */
 .notifications-popover > .notification-list:last-child > .notification-item:last-child {
   border-bottom-left-radius: calc(var(--pop-radius) - 1px);
   border-bottom-right-radius: calc(var(--pop-radius) - 1px);
@@ -8248,6 +8249,17 @@ h1 {
    in the corners the 13px radius has already cut. */
 .notifications-popover .api-notice {
   margin: 10px 12px;
+}
+
+/* «Loading notifications» and «No notifications yet.», in the rows' place
+   (§4.12). `--fg-2` and not `--fg-3`: the panel's only content is not meta. */
+.notifications-state {
+  margin: 0;
+  padding: 18px 14px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: center;
 }
 
 .read-dot {

@@ -8,6 +8,7 @@ import { companyNotificationTarget, notificationRoute } from "../domain/notifica
 import type { Notification, NotificationPage } from "../domain/types";
 import { useDismissOnOutside } from "../hooks/useDismissOnOutside";
 import { useTriggerAnchor } from "../hooks/useTriggerAnchor";
+import { useUnanswered, type Unanswered } from "../hooks/useUnanswered";
 import { companyRoute } from "../lib/companies";
 import { useCompanyAddress } from "../lib/companyAddress";
 import { relativeTime } from "../lib/format";
@@ -89,6 +90,10 @@ export function NotificationsBell({
     queryFn: () => taskaApi.listNotifications(),
   });
 
+  // Read here and not in the popover, which unmounts on close: a reopen asks
+  // again, and the failure it remembers is what the panel shows meanwhile.
+  const inboxUnanswered = useUnanswered(notificationsQuery);
+
   // DESIGN.md §4.12 has asked for both since before this popover shipped:
   // «Закрытие: Esc, клик вне». Until TAS-179 the bell was the only way back
   // out, and §7 carried the gap as a written defect.
@@ -140,7 +145,8 @@ export function NotificationsBell({
       {open ? (
         <NotificationsPopover
           companies={address !== null}
-          notifications={notificationsQuery.data?.items ?? []}
+          failure={inboxUnanswered}
+          notifications={notificationsQuery.data?.items}
           onNavigate={(route, tenantId) => {
             setOpen(false);
             // A row of a named company opens there, across the prefix — another
@@ -165,6 +171,11 @@ function withRead(page: NotificationPage, ids: Set<string> | null, readAt: strin
 /**
  * The popover's rows and the two writes behind them.
  *
+ * **No rows is three different facts** (DESIGN.md §4.12, TAS-608), each said
+ * in the rows' place: the read failed, it has not answered yet, the inbox is
+ * empty. Until then all three drew the same bare header, and a refused read
+ * passed for "nothing to read".
+ *
  * **Both writes are optimistic** (AGENTS.md): the dot, the row and the bell's
  * count change on the press, and the server is asked afterwards. Both settle by
  * re-reading the inbox, which is what brings the server's own `unreadCount`
@@ -183,12 +194,16 @@ function withRead(page: NotificationPage, ids: Set<string> | null, readAt: strin
  */
 function NotificationsPopover({
   companies,
+  failure,
   notifications,
   onNavigate,
 }: {
   /** The companies build: a row's `tenantId` names the company its route opens in (§4.12). */
   companies: boolean;
-  notifications: Notification[];
+  /** The inbox read failed and there is still nothing to show for it. */
+  failure: Unanswered;
+  /** `undefined` until the inbox has answered once. */
+  notifications: Notification[] | undefined;
   /** `tenantId`: the company to open `route` in, or `null` for the tab's own. */
   onNavigate: (route: string, tenantId: string | null) => void;
 }) {
@@ -248,9 +263,14 @@ function NotificationsPopover({
     <section className="notifications-popover">
       <header>
         <strong>Notifications</strong>
-        <button onClick={() => markAllRead.mutate()} type="button">
-          Mark all read
-        </button>
+        {/* Only over rows: without them there is nothing to mark, and after a
+            failed read it would mark a list the reader has not seen. The rows
+            stay after the press, so the button and its focus do too. */}
+        {notifications?.length ? (
+          <button onClick={() => markAllRead.mutate()} type="button">
+            Mark all read
+          </button>
+        ) : null}
       </header>
       {/* A rollback on its own is a silent one: every dot the press turned off
           comes back on and nothing says why. The panel is still open — the
@@ -265,52 +285,66 @@ function NotificationsPopover({
       {markRead.isError ? (
         <ApiNotice error={markRead.error}>This notification could not be marked read.</ApiNotice>
       ) : null}
-      <div className="notification-list">
-        {notifications.map((notification) => {
-          // Today's build reads no `tenantId`: the route alone, in the tab's router.
-          const plain = companies ? null : notificationRoute(notification);
-          const target = companies ? companyNotificationTarget(notification) : plain === null ? null : { tenantId: null, route: plain };
-          const route = target?.route ?? null;
-          return (
-            <button
-              // A row with nothing behind it still marks itself read, so it stays
-              // a button — it just stops claiming it opens something, which is
-              // what the pointer cursor was saying.
-              className={`notification-item${route ? "" : " is-inert"}`}
-              key={notification.id}
-              onClick={() => {
-                markRead.mutate(notification.id);
-                if (target) onNavigate(target.route, target.tenantId);
-              }}
-              type="button"
-            >
-              <span className={`read-dot ${notification.readAt ? "" : "is-unread"}`} />
-              <span>
-                {/* DESIGN.md §7: colour is never the only carrier. The dot is
-                    all a sighted reader needs; this is the same fact in the
-                    row's accessible name, first, where a screen reader meets
-                    it before the title. A read row says nothing — read is the
-                    default a reader assumes. */}
-                {notification.readAt ? null : <span className="visually-hidden">Unread: </span>}
-                <strong>{notification.title}</strong>
-                <em>{notification.body}</em>
-                {/* The cursor was the only thing saying this row goes
-                    nowhere, and a cursor does not exist on a phone or on the
-                    keyboard path. This sits inside the button, so it is part of
-                    the accessible name — §7 already records `aria-disabled`
-                    plus a line of explanation as *insufficient* for the
-                    unopenable §4.20 search hit, and a bare `cursor: default`
-                    is less than that. `·` is the separator this interface
-                    already uses ("3 projects · Anna Ivanova"). */}
-                <small>
-                  {relativeTime(notification.createdAt)}
-                  {route ? null : " · Nothing to open"}
-                </small>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {failure.unanswered ? (
+        // No button: opening without an answer always asks again. Polite, as
+        // the answer to the reader's own press on the bell.
+        <ApiNotice error={failure.error} live="polite">
+          Notifications could not be loaded. Reopen this panel to try again.
+        </ApiNotice>
+      ) : notifications === undefined ? (
+        <p className="notifications-state" role="status">
+          Loading notifications
+        </p>
+      ) : notifications.length === 0 ? (
+        <p className="notifications-state">No notifications yet.</p>
+      ) : (
+        <div className="notification-list">
+          {notifications.map((notification) => {
+            // Today's build reads no `tenantId`: the route alone, in the tab's router.
+            const plain = companies ? null : notificationRoute(notification);
+            const target = companies ? companyNotificationTarget(notification) : plain === null ? null : { tenantId: null, route: plain };
+            const route = target?.route ?? null;
+            return (
+              <button
+                // A row with nothing behind it still marks itself read, so it stays
+                // a button — it just stops claiming it opens something, which is
+                // what the pointer cursor was saying.
+                className={`notification-item${route ? "" : " is-inert"}`}
+                key={notification.id}
+                onClick={() => {
+                  markRead.mutate(notification.id);
+                  if (target) onNavigate(target.route, target.tenantId);
+                }}
+                type="button"
+              >
+                <span className={`read-dot ${notification.readAt ? "" : "is-unread"}`} />
+                <span>
+                  {/* DESIGN.md §7: colour is never the only carrier. The dot is
+                      all a sighted reader needs; this is the same fact in the
+                      row's accessible name, first, where a screen reader meets
+                      it before the title. A read row says nothing — read is the
+                      default a reader assumes. */}
+                  {notification.readAt ? null : <span className="visually-hidden">Unread: </span>}
+                  <strong>{notification.title}</strong>
+                  <em>{notification.body}</em>
+                  {/* The cursor was the only thing saying this row goes
+                      nowhere, and a cursor does not exist on a phone or on the
+                      keyboard path. This sits inside the button, so it is part of
+                      the accessible name — §7 already records `aria-disabled`
+                      plus a line of explanation as *insufficient* for the
+                      unopenable §4.20 search hit, and a bare `cursor: default`
+                      is less than that. `·` is the separator this interface
+                      already uses ("3 projects · Anna Ivanova"). */}
+                  <small>
+                    {relativeTime(notification.createdAt)}
+                    {route ? null : " · Nothing to open"}
+                  </small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
