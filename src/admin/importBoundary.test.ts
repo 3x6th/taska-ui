@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * The boundary between the two apps (TAS-526), walked rather than linted, in
- * both directions: every module reachable from an entry — static imports,
+ * The boundary between the apps (TAS-526, TAS-611), walked rather than linted,
+ * in every direction: every module reachable from an entry — static imports,
  * re-exports, side-effect imports, dynamic `import()` (with a quoted or a
  * plain backtick specifier, after any `/* … *\/` such as `@vite-ignore`), and
  * `import.meta.glob`, which reaches every file it matches. Relative
@@ -22,11 +22,18 @@ import { describe, expect, it } from "vitest";
  * exception since the product's own `/admin` left in TAS-526's second PR. The
  * lint rule cannot say this alone: it does not look at a dynamic `import()`,
  * nor at what a shared module imports on the product's behalf.
+ *
+ * From the landing's entries, no screen of either app and no server: not the
+ * product's client, not the REST and mock implementations behind it. The
+ * types and constants of `api/TaskaApi` are shared, as everywhere. And neither
+ * app reaches the landing.
  */
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const ENTRY = "src/admin/main.tsx";
 const PRODUCT_ENTRY = "src/main.tsx";
+/** The landing's two: the browser's, and the one the build prints the page from. */
+const WELCOME_ENTRIES = ["src/welcome/main.tsx", "src/welcome/prerender.tsx"];
 
 const SPECIFIERS = [
   /\b(?:import|export)\s[^"'`;]*?\sfrom\s*["']([^"']+)["']/g,
@@ -126,6 +133,11 @@ const isForbidden = (file: string) => {
 
 const isConsole = (file: string) => relative(repoRoot, file).startsWith("src/admin/");
 
+const isLanding = (file: string) => relative(repoRoot, file).startsWith("src/welcome/");
+
+const isServerOrScreen = (file: string) =>
+  /^src\/(screens\/|admin\/|api\/client\.ts$|api\/rest\/|api\/mock\/)/.test(relative(repoRoot, file));
+
 describe("Taska Admin's import graph", () => {
   const reachedFrom = walk(resolve(repoRoot, ENTRY));
 
@@ -149,6 +161,11 @@ describe("Taska Admin's import graph", () => {
 
   it("reaches none of the product's screens and not the product's api/client", () => {
     const offenders = [...reachedFrom.keys()].filter(isForbidden).map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+
+  it("reaches nothing of the landing's", () => {
+    const offenders = [...reachedFrom.keys()].filter(isLanding).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);
   });
 });
@@ -176,6 +193,47 @@ describe("the product's import graph", () => {
 
   it("reaches nothing of Taska Admin's", () => {
     const offenders = [...reachedFrom.keys()].filter(isConsole).map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+
+  it("reaches nothing of the landing's", () => {
+    const offenders = [...reachedFrom.keys()].filter(isLanding).map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe.each(WELCOME_ENTRIES)("the landing's import graph from %s", (entry) => {
+  const reachedFrom = walk(resolve(repoRoot, entry));
+
+  it("reaches the page and the product's pieces it is drawn with", () => {
+    const reached = [...reachedFrom.keys()].map((file) => relative(repoRoot, file));
+    expect(reached).toEqual(
+      expect.arrayContaining([
+        "src/welcome/WelcomePage.tsx",
+        "src/welcome/LiveBoard.tsx",
+        "src/components/IssueChips.tsx",
+        "src/components/WorkflowDiagram.tsx",
+        "src/lib/workflows.ts",
+      ]),
+    );
+  });
+
+  // Vite replaces `import.meta.env.NAME` with that one value, and anything else
+  // — the object passed on, destructured or indexed — with the whole object,
+  // every `VITE_` variable of the build in it, on a public page.
+  it("reads the environment by name, one variable at a time", () => {
+    const offenders = [...reachedFrom.keys()]
+      .filter((file) => /\.tsx?$/.test(file))
+      .filter((file) => {
+        const code = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+        return /\bimport\.meta\b(?!\.env\.[A-Z])/.test(code);
+      })
+      .map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+
+  it("reaches no screen, nothing of Taska Admin's, no client and no server implementation", () => {
+    const offenders = [...reachedFrom.keys()].filter(isServerOrScreen).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);
   });
 });

@@ -147,6 +147,19 @@ jobs:
           fi
           echo "100dvh survived the CSS build: $count occurrences"
 
+      # The landing's text is in its HTML, so it reads without JavaScript and a
+      # search engine sees it (TAS-611, DESIGN.md section 5.11). The build prints
+      # it there (scripts/prerenderRoot.ts); with that step lost the page still
+      # works in a browser, and nothing else here would notice. Matched on the
+      # heading's own markup: the same words are in the title either way.
+      - name: Assert the landing is built with its text in it
+        run: |
+          if ! grep -q 'with less noise\.</span></h1>' dist/welcome/index.html; then
+            echo "::error::dist/welcome/index.html is missing, or its headline is not in the markup. The landing has to be complete without JavaScript: see vite.welcome.config.ts and scripts/prerenderRoot.ts."
+            exit 1
+          fi
+          echo "The landing is prerendered: $(wc -c < dist/welcome/index.html) bytes of HTML"
+
   # Each shard is a whole runner with its own mock-backed Vite server, running
   # a quarter of the tests on one worker per vCPU (`workers` in
   # playwright.config.ts). fail-fast is off so one red shard does not hide the

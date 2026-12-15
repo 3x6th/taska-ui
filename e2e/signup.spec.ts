@@ -30,6 +30,19 @@ const HASH_ROOT = `http://localhost:${PORT + 1}/`;
 const TO_TOKEN = "enter your invitation token";
 const HINT = "Invited by your team? Use the link in your invitation email, or enter your invitation token.";
 
+test("/login?tab=signup opened in a tab already on the card opens Create account, on the hash build", async ({ page }) => {
+  await page.goto(`${HASH_ROOT}#/login`);
+  await page.getByLabel("Email").fill("rosa@example.com");
+  // What typing the address into that tab does: a hash change, no load.
+  await page.evaluate(() => {
+    window.location.hash = "#/login?tab=signup";
+  });
+  await expect(page.getByRole("tab", { name: "Create account" })).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(`${HASH_ROOT}#/login`);
+  await page.getByRole("tab", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Email")).toHaveValue("rosa@example.com");
+});
+
 async function openCreateAccount(page: Page) {
   await page.goto("/login");
   await page.getByRole("tab", { name: "Create account" }).click();

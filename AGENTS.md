@@ -342,10 +342,19 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   emailed code. The product
   does not import `src/admin`. Both directions are enforced by
   `no-restricted-imports` in `eslint.config.js` and by
-  `src/admin/importBoundary.test.ts`, which walks both apps' import graphs from
-  their entries, dynamic `import()` included —
+  `src/admin/importBoundary.test.ts`, which walks every app's import graph from
+  its entries, dynamic `import()` included —
   so something both apps need moves to a shared layer, it is not reached for
   across the line.
+- **The landing page is a third app** (TAS-611): `welcome/index.html` →
+  `src/welcome/main.tsx`, built by `vite.welcome.config.ts` into
+  `dist/welcome/` and served at `taska.ozero.dev/welcome/`. It is a page, not
+  a client: it never calls the gateway and imports no `screens`, `admin` or
+  API client, and neither other app imports `src/welcome` — the same lint rule
+  and graph walk enforce it. Its markup is written into the HTML at build time
+  and hydrated. `PRODUCT.md` is what it may claim: a capability that leaves
+  the product, or that the stand does not have, leaves the page in the same
+  PR. `DESIGN.md` §5.11 holds what it may do that the product may not.
 - Never commit secrets, build output, or IDE state.
 
 ### Skills rank below the design system

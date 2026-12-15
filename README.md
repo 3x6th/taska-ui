@@ -38,6 +38,14 @@ The product has no console of its own: its old `/admin` addresses forward to Tas
 
 How Taska Admin signs in follows the product's companies flag (TAS-510, `DESIGN.md` §5.8 R8). With `VITE_TASKA_TENANTS` unset or `false` it uses the classic `/auth/login`, as before. With `VITE_TASKA_TENANTS=true` it uses a web session: after the password, a GLOBAL_ADMIN enters an 8-digit code sent to their confirmed email. The product's companies build asks for the same code when a GLOBAL_ADMIN signs in. The admin config derives this at build time (`vite.admin.config.ts`); no separate variable sets it. On the mock the code is never shown on screen. It lands in the stand-in inbox in `localStorage` under `taska.mockMailbox.v1` as kind `ADMIN_LOGIN_CODE`. To see the block for an unconfirmed address, set `localStorage["taska.mockTenantHooks"] = '{"mfaDestinationUnverified":true}'` before you sign in. Plain `npm run dev` serves `/admin/` under the product's config, which does not set that switch, so it always signs in the classic way there.
 
+The landing (TAS-611, `DESIGN.md` §5.11) is a third app: one public page that never talks to the gateway. Its dev server is on port 5175 at `/welcome/`:
+
+```bash
+npm run dev:welcome
+```
+
+`npm run build` builds it last, into `dist/welcome/`, and writes the page's markup into its HTML (`scripts/prerenderRoot.ts`), so it reads without JavaScript. `VITE_WELCOME_BASE_PATH` moves it from `welcome/` under the product's base. Its canonical link and `og:url` are built on `VITE_SITE_URL`. To see the built page, run `npx vite preview --config vite.welcome.config.ts`.
+
 ## API Mode
 
 The default mode is `rest`: every call goes to API Gateway, and every reader gets the role the gateway reports.
@@ -101,29 +109,22 @@ To enable it in GitHub:
 3. Under `Build and deployment`, set `Source` to `GitHub Actions`.
 4. Push to `main` or run `Deploy to GitHub Pages` manually from the Actions tab.
 
-For a repository named `taska-ui`, the app will be served at:
+The site is served at the root of `https://taska.ozero.dev/`. Unless a repository variable says otherwise, the Pages workflow sets:
 
 ```text
-https://<username>.github.io/taska-ui/
-```
-
-The Pages workflow sets:
-
-```text
-VITE_BASE_PATH=/${{ github.event.repository.name }}/
+VITE_BASE_PATH=/
 VITE_ROUTER_MODE=hash
+VITE_SITE_URL=https://taska.ozero.dev/
 ```
 
-`VITE_BASE_PATH` makes Vite asset URLs work under the repository path. `VITE_ROUTER_MODE=hash` avoids GitHub Pages refresh/deep-link 404s for client-side routes.
-
-For a custom domain such as `tasks.example.com`, set this repository variable in GitHub:
+`VITE_BASE_PATH` is the path the site is served under: `/taska-ui/` for `https://<username>.github.io/taska-ui/`. `VITE_ROUTER_MODE=hash` avoids GitHub Pages refresh/deep-link 404s for client-side routes. For another domain, set these repository variables in GitHub:
 
 ```text
 VITE_BASE_PATH=/
 VITE_SITE_URL=https://tasks.example.com/
 ```
 
-`VITE_SITE_URL` is used for Open Graph previews in Telegram and other messengers. Keep `VITE_ROUTER_MODE=hash` unless you add a separate SPA fallback strategy. With the default GitHub Pages hosting, hash routing keeps routes reload-safe on both `github.io` and custom domains.
+`VITE_SITE_URL` is used for Open Graph previews in Telegram and other messengers, and for the landing's canonical link. Keep `VITE_ROUTER_MODE=hash` unless you add a separate SPA fallback strategy. With the default GitHub Pages hosting, hash routing keeps routes reload-safe on both `github.io` and custom domains.
 
 ## MVP Plan
 

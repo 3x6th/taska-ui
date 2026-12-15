@@ -30,11 +30,9 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 ## Frontend, needs a story when its turn comes
 
-- **The live `og:url` and `og:image` point at `https://3x6th.github.io/taska-ui/…`** (release-reviewer on TAS-537,
-  2026-12-09, measured; that address 301s to taska.ozero.dev): `deploy-pages.yml` never passes `VITE_SITE_URL`, so
-  `vite.config.ts:36` falls back to the github.io URL. `README.md:107-112` tells operators to set a repository variable
-  the workflow never reads, and `README.md:98-101` still shows `VITE_BASE_PATH=/${repo}/`. Fix: forward
-  `VITE_SITE_URL` from a repository variable set to `https://taska.ozero.dev/`, and correct the README.
+- ~~**The live `og:url` and `og:image` point at `https://3x6th.github.io/taska-ui/…`**~~ — fixed in TAS-611:
+  `deploy-pages.yml` passes `VITE_SITE_URL`, `https://taska.ozero.dev/` unless the repository variable says otherwise,
+  and the README says what the workflow sets.
 - **Seven `TaskaApi` reads have no screen caller since TAS-202:** `getMembership`,
   `getProject`, `listProjectLabels`, `listIssues`, `listIssueLinks`,
   `listIssueLabels`, `listIssueWatchers` — delete together (about 140 test call
@@ -6015,3 +6013,18 @@ invitations and the password, the invitations filter by two states). The paid op
   service, and the stuck `issue.assigned` row is refused 403. Narrow the mock's lists to `auth` on a web session.
 - **A tab restored from the page cache after another tab signed out** gets no `storage` event and learns of it on its next
   request (frontend-builder, from the code).
+
+### Left by TAS-611 (the landing at `/welcome/`, 2026-12-15)
+
+Backend ask: [TAS-612](https://jira.ozero.dev/browse/TAS-612) (no issue or project notifications in native). What has to hold
+on the stand before the page is opened is in `API-DIVERGENCE.md` «TAS-611».
+
+- **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client
+  authentication but `none`, and ChatGPT sends both; Cursor has had no real run. The landing names Claude only. Settings
+  still shows the steps for all three.
+- **Seen in Chromium only.** Safari, Firefox, a real phone and a screen reader have not opened the page.
+- **The product's dark primary button is 3.85:1** (§4.1). The landing darkens its own; the product's recipe is unchanged.
+- **The `github-pages` environment still allows deploys from `feature/TAS-136`** (api-contract-guard), an old branch. Remove
+  the rule in the repository's settings; the owner's to do.
+- **A failure in the landing's prerender stops the product's deploy too** (release-reviewer): the three builds are one chain.
+  PR CI runs the same build, so it would be red there first. Accepted.

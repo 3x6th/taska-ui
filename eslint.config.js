@@ -46,14 +46,15 @@ export default defineConfig([
     },
   },
   {
-    // The entry points mount an app; neither is a hot-reload boundary and
-    // neither has anything to export.
-    files: ["src/main.tsx", "src/admin/main.tsx"],
+    // The entry points mount an app; none is a hot-reload boundary and none has
+    // anything to export. `prerender.tsx` is the landing's other entry, the
+    // build's own, and what it exports is markup (TAS-611).
+    files: ["src/main.tsx", "src/admin/main.tsx", "src/welcome/main.tsx", "src/welcome/prerender.tsx"],
     rules: {
       "react-refresh/only-export-components": "off",
     },
   },
-  // The boundary between the two apps of this repository (TAS-526). Taska Admin
+  // The boundary between the apps of this repository (TAS-526, TAS-611). Taska Admin
   // (`src/admin`) shares the product's layers — api, components, hooks, lib,
   // domain, styles — but not its screens, and not `api/client`, the product's
   // own client on the product's session: the console builds its own
@@ -61,9 +62,13 @@ export default defineConfig([
   // the console, with no exception since the bridge — the product's own
   // `/admin` — left in TAS-526's second PR. Matched on the specifier, relative
   // ones included, so a `../screens/…` is caught as surely as a deeper path;
-  // and walked by `src/admin/importBoundary.test.ts` from both entries, which
-  // also sees what a shared module pulls in on either app's behalf, and the
-  // dynamic `import()` this rule does not look at.
+  // and walked by `src/admin/importBoundary.test.ts` from every entry, which also
+  // sees what a shared module pulls in on an app's behalf, and the dynamic
+  // `import()` this rule does not look at.
+  //
+  // The landing (`src/welcome`, TAS-611) has no server at all: neither the
+  // product's client nor the two implementations behind it, and no screen of
+  // either app. Neither app imports the landing.
   {
     files: ["src/admin/**/*.{ts,tsx}"],
     rules: {
@@ -79,6 +84,10 @@ export default defineConfig([
               regex: "(^|/)api/client$",
               message: "Taska Admin runs on its own client (src/admin/adminApi.ts) and gets it from AdminHostContext, not from the product's api/client (TAS-526).",
             },
+            {
+              regex: "(^|/)welcome(/|$)",
+              message: "Taska Admin does not import the landing (src/welcome, TAS-611). Move what both need to components, hooks or lib.",
+            },
           ],
         },
       ],
@@ -86,7 +95,7 @@ export default defineConfig([
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/admin/**"],
+    ignores: ["src/admin/**", "src/welcome/**"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -95,6 +104,30 @@ export default defineConfig([
             {
               regex: "(^|/)admin(/|$)",
               message: "The product does not import Taska Admin (src/admin, TAS-526). Move what both need to components, hooks or lib.",
+            },
+            {
+              regex: "(^|/)welcome(/|$)",
+              message: "The product does not import the landing (src/welcome, TAS-611). Move what both need to components, hooks or lib.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/welcome/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "(^|/)(screens|admin)(/|$)",
+              message: "The landing imports no screens, the product's or Taska Admin's (TAS-611). Move what both need to components, hooks or lib.",
+            },
+            {
+              regex: "(^|/)api/(client$|rest(/|$)|mock(/|$))",
+              message: "The landing never talks to a server: no api/client, api/rest or api/mock (TAS-611).",
             },
           ],
         },

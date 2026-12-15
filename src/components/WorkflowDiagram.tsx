@@ -3,7 +3,7 @@ import type { WorkflowDefinition } from "../domain/types";
 import { statusLabel } from "../lib/format";
 import { diagramHeight, fitWorkflowDiagram, planWorkflowDiagram, type PlannedEdge } from "../lib/workflowDiagram";
 import { andList, statusesInColumnOrder, transitionsInListOrder } from "../lib/workflows";
-import { CategoryDot } from "./IssueBits";
+import { CategoryDot } from "./IssueChips";
 
 /** Focus inside the diagram, and whether it came from the keyboard — the only focus that highlights. */
 interface Focus {

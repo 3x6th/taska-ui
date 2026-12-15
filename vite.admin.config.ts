@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv, type Plugin } from "vite";
+import { defineConfig, loadEnv } from "vite";
+import { pageIcons } from "./scripts/publicFiles";
 import { adminBase } from "./src/lib/basePaths";
 import { apiProxy, assertApiMode, worktreeWatchIgnore } from "./vite.config";
 
@@ -20,21 +20,6 @@ import { apiProxy, assertApiMode, worktreeWatchIgnore } from "./vite.config";
 
 const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 
-/** The icons `admin/index.html` links, and nothing else of `public/`. */
-const ADMIN_PUBLIC_FILES = ["favicon.svg", "favicon-32x32.png", "apple-touch-icon.png"];
-
-function adminPublicFiles(): Plugin {
-  return {
-    name: "taska-admin-public-files",
-    apply: "build",
-    generateBundle() {
-      for (const fileName of ADMIN_PUBLIC_FILES) {
-        this.emitFile({ type: "asset", fileName, source: readFileSync(`${repoRoot}public/${fileName}`) });
-      }
-    },
-  };
-}
-
 export default defineConfig(({ mode }) => {
   // The product's `.env` files and variables, read from the repository root
   // rather than from this build's root (`admin/`).
@@ -49,7 +34,7 @@ export default defineConfig(({ mode }) => {
     base,
     envDir: repoRoot,
     // Served in dev, so the icons answer at `{base}favicon.svg`; the build
-    // copies only the three it links (`adminPublicFiles`).
+    // copies only the three it links (`pageIcons`).
     publicDir: `${repoRoot}public`,
     // Its own optimizer cache, so this dev server and the product's — four of
     // them under the e2e suite — never re-optimise each other's dependencies.
@@ -77,7 +62,7 @@ export default defineConfig(({ mode }) => {
       // `VITE_` name, so no env file can set it apart from that flag.
       "import.meta.env.TASKA_ADMIN_WEB_SESSION": JSON.stringify(env.VITE_TASKA_TENANTS === "true"),
     },
-    plugins: [react(), adminPublicFiles()],
+    plugins: [react(), pageIcons(`${repoRoot}public/`)],
     build: {
       outDir: `${repoRoot}dist/admin`,
       // Outside this build's root, so Vite would only warn: stated, and only

@@ -61,3 +61,5 @@ rehearsal-results/
 # Verdict summaries go to Jira comments; the repo carries only operational docs.
 docs/ai/evidence/
 docs/ai/reviews/
+# Impeccable's captures for its own finish review.
+.impeccable/review/

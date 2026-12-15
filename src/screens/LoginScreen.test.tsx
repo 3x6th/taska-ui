@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcceptInvitationInput, TaskaApi } from "../api/TaskaApi";
 import { ApiError } from "../api/rest/RestTaskaApi";
@@ -271,7 +271,7 @@ function Where() {
   const location = useLocation();
   return (
     <>
-      <output data-testid="where">{location.pathname}</output>
+      <output data-testid="where">{`${location.pathname}${location.search}`}</output>
       <output data-testid="where-state">{JSON.stringify(location.state)}</output>
     </>
   );
@@ -800,7 +800,7 @@ const OPEN = { signupEnabled: true, providers: ["GOOGLE", "GITHUB", "APPLE"] };
 
 /** The card on one route with a router entry of its own — state included — and the location probe. */
 function renderEntry(
-  entry: string | { pathname: string; state: unknown },
+  entry: string | { pathname: string; search?: string; state: unknown },
   queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } }),
 ) {
   const screenProps = { logoutPending: false, onLogout: () => {}, theme: "light" as const, toggleTheme: () => {} };
@@ -944,6 +944,151 @@ describe("LoginScreen, tabs", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true"));
     expect(screen.getByRole("tab", { name: "Sign in" })).toHaveFocus();
     expect(tabNames()).toEqual(["Sign in", "Accept invite"]);
+  });
+});
+
+/** Where the landing's «Get started» leads (TAS-611, DESIGN.md §4.31): the Create account tab's address. */
+describe("LoginScreen, /login?tab=signup", () => {
+  const opened = () => screen.getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent;
+
+  it("opens Create account when the methods say sign-up is open, with no focus moved and nothing announced", async () => {
+    methodsState.answer = OPEN;
+    methodsState.hold = true;
+    renderEntry("/login?tab=signup");
+    // Until they say so it is the card as it was.
+    expect(opened()).toBe("Sign in");
+
+    await act(async () => methodsState.release());
+
+    await waitFor(() => expect(opened()).toBe("Create account"));
+    expect(screen.getByLabelText("Name")).toBeVisible();
+    expect(document.body).toHaveFocus();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Nothing live in the card: the tab changes as silently as the rest of the answer.
+    expect(document.querySelector(".auth-card [aria-live], .auth-card [role='status']:not(:empty)")).toBeNull();
+  });
+
+  it("is plain /login while sign-up is closed, and the tab is taken out of the address", async () => {
+    renderEntry("/login?tab=signup");
+    await waitFor(() => expect(methodsState.calls).toBe(1));
+    await act(async () => {});
+
+    expect(opened()).toBe("Sign in");
+    expect(tabNames()).toEqual(["Sign in", "Accept invite"]);
+    expect(document.body).toHaveFocus();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/login$/);
+  });
+
+  it.each([
+    ["typed an email", () => fireEvent.input(screen.getByLabelText("Email"), { target: { value: "ro" } })],
+    ["is in the password field", () => screen.getByLabelText("Password").focus()],
+    ["pressed the Sign in tab", () => fireEvent.click(screen.getByRole("tab", { name: "Sign in" }))],
+  ])("leaves the form alone when the answer comes after the reader %s", async (_name, start) => {
+    methodsState.answer = OPEN;
+    methodsState.hold = true;
+    renderEntry("/login?tab=signup");
+    act(() => void start());
+    const focused = document.activeElement;
+
+    await act(async () => methodsState.release());
+
+    await waitFor(() => expect(tabNames()).toEqual(["Sign in", "Create account"]));
+    expect(opened()).toBe("Sign in");
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("has no effect after a tab press", async () => {
+    methodsState.answer = OPEN;
+    const client = renderEntry("/login?tab=signup");
+    await waitFor(() => expect(opened()).toBe("Create account"));
+    fireEvent.click(screen.getByRole("tab", { name: "Sign in" }));
+    expect(opened()).toBe("Sign in");
+
+    await act(async () => client.invalidateQueries({ queryKey: ["auth-methods"] }));
+    await waitFor(() => expect(methodsState.calls).toBe(2));
+    expect(opened()).toBe("Sign in");
+  });
+
+  it("goes back to Sign in without taking focus when a stored answer had opened it and the server closes it", async () => {
+    window.localStorage.setItem("taska.authMethods", JSON.stringify(OPEN));
+    methodsState.hold = true;
+    renderEntry("/login?tab=signup");
+    expect(opened()).toBe("Create account");
+
+    await act(async () => methodsState.release());
+
+    await waitFor(() => expect(tabNames()).toEqual(["Sign in", "Accept invite"]));
+    expect(opened()).toBe("Sign in");
+    expect(document.body).toHaveFocus();
+  });
+
+  it("hands focus to the Sign in tab as ever when the reader was already in that form", async () => {
+    window.localStorage.setItem("taska.authMethods", JSON.stringify(OPEN));
+    methodsState.hold = true;
+    renderEntry("/login?tab=signup");
+    act(() => screen.getByLabelText("Name").focus());
+
+    await act(async () => methodsState.release());
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Sign in" })).toHaveFocus());
+  });
+
+  it("keeps the remembered page: a sign-in from there still goes back to it", async () => {
+    methodsState.answer = OPEN;
+    loginState.me = { id: "u-1", displayName: "Rosa Diaz", email: "rosa@example.com" };
+    renderEntry({ pathname: "/login", search: "?tab=signup", state: { from: "/projects/p-1/board" } });
+    await waitFor(() => expect(opened()).toBe("Create account"));
+    fireEvent.click(screen.getByRole("tab", { name: "Sign in" }));
+    signIn();
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/projects/p-1/board"));
+  });
+
+  // On Pages the address opened in a tab already on the card is a hash change:
+  // no load, the same card, and the same router key as the first load had.
+  it("opens Create account over a card that is already up, and keeps what was typed on Sign in", async () => {
+    methodsState.answer = OPEN;
+    window.location.hash = "#/login";
+    const screenProps = { logoutPending: false, onLogout: () => {}, theme: "light" as const, toggleTheme: () => {} };
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <HashRouter>
+          <Routes>
+            <Route path="/login" element={<LoginScreen {...screenProps} initialMode="signin" />} />
+          </Routes>
+          <Where />
+        </HashRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(tabNames()).toEqual(["Sign in", "Create account"]));
+    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "rosa@example.com" } });
+    fireEvent.input(screen.getByLabelText("Password"), { target: { value: "Correct-horse-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+
+    // Twice: the address is cleared once read, so opening it again asks again.
+    for (const _ of [1, 2]) {
+      act(() => {
+        window.location.hash = "#/login?tab=signup";
+      });
+      await waitFor(() => expect(opened()).toBe("Create account"));
+      await waitFor(() => expect(window.location.hash).toBe("#/login"));
+
+      fireEvent.click(screen.getByRole("tab", { name: "Sign in" }));
+      expect(opened()).toBe("Sign in");
+      expect(screen.getByLabelText("Email")).toHaveValue("rosa@example.com");
+      expect(screen.getByLabelText("Password")).toHaveValue("Correct-horse-1");
+      expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+    }
+    unmount();
+    window.location.hash = "";
+  });
+
+  it("means nothing on /invite, or with another value", async () => {
+    methodsState.answer = OPEN;
+    renderEntry("/invite?tab=signup");
+    await waitFor(() => expect(methodsState.calls).toBe(1));
+    await act(async () => {});
+    expect(tabNames()).toEqual(["Sign in", "Accept invite"]);
+    expect(opened()).toBe("Accept invite");
   });
 });
 

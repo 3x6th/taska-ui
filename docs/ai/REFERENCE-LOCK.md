@@ -48,7 +48,8 @@ the family `DESIGN.md` §1 already describes.
 
 - *Marketing-site chrome.* Hero type, animated gradients, and scroll
   choreography belong to a landing page. Taska is a tool people keep open all
-  day.
+  day. The one landing page is `/welcome/` (TAS-611), and `DESIGN.md` §5.11 says
+  what it may do that the product may not; nothing there travels back.
 - *Dense enterprise-Jira patterns.* Nested toolbars, tabbed panels, and
   eight-level information hierarchies are exactly the clutter the product
   positions against.

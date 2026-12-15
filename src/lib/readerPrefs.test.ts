@@ -203,12 +203,13 @@ describe("the inline script in index.html", () => {
 });
 
 /**
- * Taska Admin's page (TAS-526) carries the same theme rule — the product's key,
- * values and default, so the two apps on one origin agree — and only the theme:
- * the issue panel and the board's columns are the product's.
+ * Taska Admin's page (TAS-526) and the landing's (TAS-611) carry the same theme
+ * rule — the product's key, values and default, so the apps on one origin
+ * agree — and only the theme: the issue panel and the board's columns are the
+ * product's.
  */
-describe("the inline script in admin/index.html", () => {
-  const html = readFileSync(resolve(process.cwd(), "admin/index.html"), "utf8");
+describe.each(["admin/index.html", "welcome/index.html"])("the inline script in %s", (page) => {
+  const html = readFileSync(resolve(process.cwd(), page), "utf8");
   const head = html.slice(0, html.indexOf("</head>"));
   const inline = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body]) => body);
 
@@ -248,9 +249,27 @@ describe("the inline script in admin/index.html", () => {
     expect(root.dataset.theme).toBe("light");
   });
 
+});
+
+describe("what a search engine is told", () => {
+  const headOf = (page: string) => {
+    const html = readFileSync(resolve(process.cwd(), page), "utf8");
+    return html.slice(0, html.indexOf("</head>"));
+  };
+
   it("asks search engines not to index the console and offers no link preview", () => {
+    const head = headOf("admin/index.html");
     expect(head).toContain('<meta name="robots" content="noindex" />');
     expect(head).not.toMatch(/og:|twitter:/);
     expect(head).toContain("<title>Taska Admin</title>");
+  });
+
+  it("lets them index the landing, under its own address, with the product's preview image", () => {
+    const head = headOf("welcome/index.html");
+    expect(head).not.toContain('name="robots"');
+    expect(head).toContain("<title>Taska: track work with less noise</title>");
+    expect(head).toContain('<link rel="canonical" href="%TASKA_WELCOME_URL%" />');
+    expect(head).toContain('<meta property="og:url" content="%TASKA_WELCOME_URL%" />');
+    expect(head).toContain('<meta property="og:image" content="%TASKA_PUBLIC_URL%og-image.png" />');
   });
 });

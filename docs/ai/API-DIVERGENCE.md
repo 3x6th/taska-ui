@@ -67,6 +67,34 @@ is cheaper than splitting an entry and the reader has to be told which.
   TAS-602, including after refresh. Check a regular owner separately. This
   observation covers one account and does not complete the two-company probe.
 
+### TAS-611 · Native mode sends no issue or project notifications; what the landing waits for (2026-12-15)
+
+- **Read in code at backend develop `56bf9a9d`, not measured on the stand** (`api-contract-guard`, re-read by the
+  orchestrator). notification-service's native profile turns its Kafka listener off
+  (`application-tenant-storage.yml`) and `NativeNotificationEvents.handle` refuses broker events. The one way in is the
+  signed `NotificationIngressService.PublishTenantEvent`, and neither issue-service nor project-service calls it: the
+  only caller is the harness's `NotificationIngressProbe`, for which `notification_inbox_e2e.py` sets up the trust rule. An assignment, a comment or a status
+  change reaches nobody in Taska, by email or in Telegram.
+- **Texts.** Native email says «New notification in Taska» and names no issue; native Telegram is still Russian and
+  shows the company's UUID (`NativeDeliveryWorker.java:242-261`).
+- **The UI instead:** nothing. The bell shows what the inbox holds. **Compensation: none.**
+- **Removal:** [TAS-612](https://jira.ozero.dev/browse/TAS-612).
+
+**Opening the landing.** `/welcome/` is built on every commit and left out of the Pages site until the repository variable
+`TASKA_LANDING` is `true` (GitHub compares without case) and a new run on main has finished. Confirm on the stand first, or take the sentence off
+the page:
+
+| The page says | Waits for |
+|---|---|
+| Get started | activation mail: TAS-601 deployed (TAS-610) |
+| The people on an issue are told, in Taska, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
+| Invitations by email | a new company's mail without an operator: TAS-605 |
+| Hand it to your AI app; connected apps | Claude connected through OAuth with no operator's help, one write from it in a native free company, then disconnected; `FREE_MCP` defaults to false |
+| Access tokens | one created, used and revoked in a native free company; `FREE_PERSONAL_API_TOKENS` defaults to false |
+| Change a role, suspend, reactivate, remove, leave; rename or pause the company; activity log; export | the rest of the TAS-537 probe; the rehearsal of 2026-12-14 covered only creating a company, inviting, switching and removing a member |
+| Name and photo, recover a password, change an email, delete the account | the same probe, through the UI |
+| Files, comments, editing in place, links, watchers, work log, labels, own workflows and types, moving a card, search, archive | one pass in a native company, with a file uploaded from a browser; the rehearsal only created a project and an issue |
+
 ### TAS-601 · Email registration on the native stand (TAS-537, 2026-12-14)
 
 - **Endpoints.** `GET /api/v1/auth/methods` advertises `signupEnabled: true`.
