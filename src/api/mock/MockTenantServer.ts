@@ -4127,7 +4127,10 @@ export class MockTenantServer {
    * `issue` or `project`), only from a `WEB_GLOBAL` session opened with the
    * administrator's code (here: `mfaVerified`, which only a GLOBAL_ADMIN's
    * session carries); absent — a `WEB_GLOBAL` session's platform reads are
-   * refused. Every refusal is 403 `ADMIN_SCOPE_DENIED`.
+   * refused. And a session without a company retries `auth` alone: the events
+   * of `project` and `issue` belong to a company, so the platform's scope does
+   * not reach them (`AdminAuditAccess.retry`). Every refusal is 403
+   * `ADMIN_SCOPE_DENIED`.
    */
   private checkAdminScope(state: ServerState, bearer: string, operation: string, args: readonly unknown[], adminScope: string | undefined): void {
     const session = this.sessionOf(state, bearer, "legacy");
@@ -4135,6 +4138,7 @@ export class MockTenantServer {
       ADMIN_SCOPE_ROUTES.has(operation) && (operation !== "retryOutboxEvent" || ["auth", "issue", "project"].includes(String(args[0])));
     if (adminScope !== undefined) {
       if (adminScope !== "PLATFORM" || !platformRoute || session.kind !== "WEB_GLOBAL" || session.mfaVerified !== true) throw adminScopeDenied();
+      if (operation === "retryOutboxEvent" && args[0] !== "auth") throw adminScopeDenied();
       return;
     }
     if (session.kind === "WEB_GLOBAL" && platformRoute) throw adminScopeDenied();

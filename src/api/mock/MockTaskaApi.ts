@@ -9398,6 +9398,40 @@ export class MockTaskaStore {
             "org.apache.kafka.common.errors.TimeoutException: Expiring 1 record(s) for taska.auth.events-0: 60000 ms has passed since batch creation",
           payload: JSON.stringify({ userId: users[0]?.id ?? ANNA_ID, changedAt: at(180) }),
         },
+        // Two `user.role_changed` failures, and the pair is the point: same
+        // service, same event type, same category, same broker error, different
+        // event. Everything the Problems row says about one of these it says
+        // about the other — which is precisely the shape an outbox incident
+        // takes, one fault stopping every event of one kind on one service
+        // (the gateway itself answered such a pair on 2026-09-08, DESIGN.md
+        // §5.8). Without it the seed could not reach the case that broke the
+        // retry confirmation: two announcements identical to the byte, and a
+        // live region that does not change is not read out a second time.
+        //
+        // On `auth` since TAS-592: Taska Admin's web session retries that
+        // service's events alone (`MockTenantServer.checkAdminScope`), and the
+        // pair is there to be retried. An hour apart, so the two are neighbours
+        // in an oldest-first list, and the oldest two of every service's, so
+        // both fit inside `OUTBOX_SUMMARY_LIMIT` beside the rows the tests name
+        // by status and service.
+        //
+        // Appended rather than inserted: the id is derived from the position in
+        // this array, and a row's address has to survive a reload and a copied
+        // link.
+        ...[1500, 1440].map(
+          (minutesAgo, index): OutboxSeed => ({
+            eventType: "user.role_changed",
+            aggregateType: "User",
+            aggregateId: users[index + 1]?.id ?? MARK_ID,
+            status: "FAILED",
+            minutesAgo,
+            processingMinutesAgo: minutesAgo - 2,
+            attempts: 5,
+            // One registry that cannot be reached does not write two different errors.
+            lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
+            payload: JSON.stringify({ userId: users[index + 1]?.id ?? MARK_ID, changedAt: at(minutesAgo) }),
+          }),
+        ),
       ]),
       project: rowsOf("project", [
         ...published(
@@ -9421,8 +9455,8 @@ export class MockTaskaStore {
           aggregateType: "Project",
           aggregateId: projects[3]?.id ?? OPS_PROJECT_ID,
           status: "FAILED",
-          minutesAgo: 1500,
-          processingMinutesAgo: 1498,
+          minutesAgo: 420,
+          processingMinutesAgo: 418,
           attempts: 5,
           lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
           payload: JSON.stringify({ projectId: projects[3]?.id ?? OPS_PROJECT_ID, archivedBy: MARK_ID }),
@@ -9452,44 +9486,6 @@ export class MockTaskaStore {
           processingMinutesAgo: 7,
           attempts: 6,
           payload: JSON.stringify({ projectId: projects[0]?.id ?? TASKA_PROJECT_ID, userId: MARK_ID, role: "ADMIN" }),
-        },
-        // The second `project.archived` failure, and the pair is the point: same
-        // service, same event type, same category, same broker error, different
-        // event. Everything the Problems row says about one of these it says
-        // about the other — which is precisely the shape an outbox incident
-        // takes, one fault stopping every event of one kind on one service, and
-        // it is what the gateway itself answered on 2026-09-08 (two `FAILED`
-        // events on `project` sharing a `lastErrorMessage`, DESIGN.md §5.8).
-        //
-        // Without it the seed could not reach the case that broke the retry
-        // confirmation: two announcements identical to the byte, and a live
-        // region that does not change is not read out a second time. The five
-        // rows here happened to have five distinct type-and-service pairs, so
-        // every test in the suite passed over the defect. Seeded rather than
-        // argued about, so the pin in `e2e/admin-events.spec.ts` has a real
-        // pair of rows to retry.
-        //
-        // An hour younger than the archive failure above it, so the two are
-        // neighbours in an oldest-first list — the reader sees the collision
-        // rather than having to hunt for it — and both still fit inside
-        // `OUTBOX_SUMMARY_LIMIT`. What that pushes off the end is the issue
-        // service's 7h `FAILED` row; the four rows the mock's own tests name by
-        // status and service are all still listed.
-        //
-        // Appended rather than inserted, for the reason the row above gives:
-        // the id is derived from the position in this array.
-        {
-          eventType: "project.archived",
-          aggregateType: "Project",
-          aggregateId: projects[2]?.id ?? MOB_PROJECT_ID,
-          status: "FAILED",
-          minutesAgo: 1440,
-          processingMinutesAgo: 1438,
-          attempts: 5,
-          // The same fault as the other archive failure, word for word: one
-          // registry that cannot be reached does not write two different errors.
-          lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
-          payload: JSON.stringify({ projectId: projects[2]?.id ?? MOB_PROJECT_ID, archivedBy: MARK_ID }),
         },
       ]),
       issue: rowsOf("issue", [

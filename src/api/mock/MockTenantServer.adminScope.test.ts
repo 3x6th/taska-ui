@@ -86,7 +86,21 @@ describe("the platform scope on the mock server (TAS-592, §4.59 R12)", () => {
     }
     // A retry of a service the gateway's pattern does not name: no header, or refused.
     await expect(refused(tenantServer.serve(record.accessToken, "account", "retryOutboxEvent", ran, ["billing"], "PLATFORM"))).resolves.toEqual(denied);
-    await expect(tenantServer.serve(record.accessToken, "account", "retryOutboxEvent", ran, ["issue"], "PLATFORM")).resolves.toBe("ran");
+  });
+
+  it("retries an event of auth alone on a session without a company: a company's, project's or issue's, is out of the platform's scope", async () => {
+    const { api, local } = await console_();
+    const record = JSON.parse(local.getItem(ADMIN.accountKey) ?? "null") as { accessToken: string } | null;
+    if (!record) throw new Error("expected the console's record");
+    const tenantServer = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
+    await expect(tenantServer.serve(record.accessToken, "account", "retryOutboxEvent", ran, ["auth"], "PLATFORM")).resolves.toBe("ran");
+    for (const service of ["project", "issue"] as const) {
+      await expect(refused(tenantServer.serve(record.accessToken, "account", "retryOutboxEvent", ran, [service], "PLATFORM"))).resolves.toEqual({
+        status: 403,
+        code: "ADMIN_SCOPE_DENIED",
+      });
+      await expect(refused(api.retryOutboxEvent(service, key(), "Kafka is back"))).resolves.toEqual({ status: 403, code: "ADMIN_SCOPE_DENIED" });
+    }
   });
 
   it("Taska Admin's mock names the scope as the REST client's header does, so every platform read answers", async () => {

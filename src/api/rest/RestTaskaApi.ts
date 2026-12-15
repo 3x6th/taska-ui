@@ -4169,7 +4169,8 @@ export class RestTaskaApi implements TaskaApi {
     if (this.web) throw new TenancyUnavailableError("retryOutboxEvent");
     const response = await this.request<RestOutboxRetryResult>(
       `/admin/outbox/${this.segment(service)}/${this.segment(eventId)}/retry`,
-      // The gateway takes the scope on a retry of auth, issue or project only; anything else goes without it.
+      // The gateway takes the header on a retry of auth, issue or project, as the contract says; on a session
+      // without a company it then lets auth alone through (`AdminAuditAccess.retry`): the rest is 403 `ADMIN_SCOPE_DENIED`.
       { method: "POST", body: { reason: requireOutboxRetryReason(reason) }, ...(isRetryableOutboxService(service) ? this.platformScope() : {}) },
     );
     return {
