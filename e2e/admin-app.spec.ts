@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ADMIN, enterAdminCode, openConsole, signInToAdmin } from "./adminApp";
 
 // Taska Admin as an app of its own (TAS-526): its own address, sign-in,
@@ -142,4 +142,82 @@ test("answers an address that is no section with its own not-found", async ({ pa
   await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
   // The way out of the not-found leads into the app, not to the product.
   await expect(page.getByRole("link", { name: "Go to projects" })).toHaveCount(0);
+});
+
+// TAS-592 (DESIGN.md §4.59 R3): in web-session mode Sign out ends the
+// administrator's session on the server, and a sign-out the server did not
+// confirm still signs out, saying so on the card until the next sign-in.
+test("signs out of the web session on the server: its record goes, and the ended session no longer renews (TAS-592)", async ({ page }) => {
+  await openConsole(page);
+  const record = () => page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"));
+  const ended = await record();
+  expect(ended).not.toBeNull();
+  await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.locator(".auth-notice")).toHaveCount(0);
+  expect(await record()).toBeNull();
+
+  // The ended session's refresh token no longer renews: put back, the console is signed out again on its first read.
+  await page.evaluate((value) => window.localStorage.setItem("taska.admin.webSession", value ?? ""), ended);
+  await page.reload();
+  await expect(page.getByText("Your session expired. Sign in to continue.")).toBeVisible();
+});
+
+/** The console with a sign-out whose answer is seconds away. */
+async function signingOut(page: Page) {
+  await openConsole(page);
+  await page.evaluate(() =>
+    window.localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ delayMs: { revokeWebSession: 6000 } })),
+  );
+  const button = page.locator(".topbar").getByRole("button", { name: "Sign out" });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).not.toBeNull();
+}
+
+test("the console reloaded while signing out opens signed out (TAS-592, §4.59 R1, R3)", async ({ page }) => {
+  await signingOut(page);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
+});
+
+test("the console closed while signing out — the next tab opens signed out (TAS-592, §4.59 R1, R3)", async ({ page, context }) => {
+  await signingOut(page);
+  await page.close();
+  const next = await context.newPage();
+  await next.goto(ADMIN);
+  await expect(next.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  expect(await next.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
+});
+
+test("an end the server did not confirm still signs out, and the card says so (TAS-592, §4.59 R2–R3)", async ({ page }) => {
+  await openConsole(page);
+  const record = () => page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"));
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "taska.mockTenantHooks",
+      JSON.stringify({ refuseNext: { revokeWebSession: { status: 503, code: "SERVICE_UNAVAILABLE" } } }),
+    ),
+  );
+  await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(
+    page.getByText(
+      "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+    ),
+  ).toBeVisible();
+  // The request id on a line of its own: 8 under the sentence, 16 before the form.
+  await expect(page.locator(".auth-notice-request").getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  const gaps = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const line = document.querySelector(".auth-notice-request") as HTMLElement;
+    const box = line.getBoundingClientRect();
+    return {
+      under: Math.round(box.top - (line.previousElementSibling as HTMLElement).getBoundingClientRect().bottom),
+      before: Math.round((line.nextElementSibling as HTMLElement).getBoundingClientRect().top - box.bottom),
+    };
+  });
+  expect(gaps).toEqual({ under: 8, before: 16 });
+  expect(await record()).toBeNull();
 });

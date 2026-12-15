@@ -15,6 +15,7 @@ import {
   startRefusal,
   statusWords,
   undecidedDownloadNote,
+  exportStartWithheld,
 } from "./companyExportText";
 
 /*
@@ -98,17 +99,44 @@ describe("a start's refusal (§4.46 «Старт»)", () => {
     expect(startRefusal(refusal(409, "PAYMENT_PENDING"), null, false)?.text).toBe("This company hasn’t opened yet, so its work can’t be exported.");
   });
 
-  it("exports switched off: the flag's sentence, and the ready one's when one is shown — nothing kept, nothing waited for", () => {
+  it("exports switched off without a flag named: the same sentence (§4.59 R11), and the ready one's when one is shown — nothing kept, nothing waited for", () => {
     const off = refusal(403, "CAPABILITY_DISABLED");
     expect(startRefusal(off, "Northwind", false)).toEqual({
-      text: "Taska has turned off company exports for now, so this one was not started.",
+      text: "Exports are turned off for this company.",
       words: null,
       requestId: "rid-CAPABILITY_DISABLED",
       keepKey: false,
       waitSeconds: null,
     });
     expect(startRefusal(off, "Northwind", true)?.text).toBe(
-      "Taska has turned off company exports for now, so this one was not started. The ready one can still be downloaded until it expires.",
+      "Exports are turned off for this company. The ready one can still be downloaded until it expires.",
+    );
+  });
+
+  it("Start export follows export.create (§4.59 R11): allowed or not carried — the button; otherwise why", () => {
+    const element = (allowed: boolean, denialCodes: string[] = [], restrictions: string[] = []) => ({
+      action: "export.create",
+      allowed,
+      denialCodes,
+      restrictions,
+      disabledFlags: denialCodes.includes("CAPABILITY_DISABLED") ? ["EXPORT"] : [],
+    });
+    expect(exportStartWithheld(null, "Northwind")).toBeNull();
+    expect(exportStartWithheld(element(true), "Northwind")).toBeNull();
+    expect(exportStartWithheld(element(false, ["CAPABILITY_DISABLED"]), "Northwind")).toBe("Exports are turned off for this company.");
+    expect(exportStartWithheld(element(false, ["SCOPE_DENIED"], ["OWNER_PAUSE"]), "Northwind")).toBe(
+      "Northwind is paused, so its work can’t be exported right now.",
+    );
+    // No restriction in the element, or one this build does not know: no reason is made up.
+    expect(exportStartWithheld(element(false, ["SCOPE_DENIED"]), "Northwind")).toBe("You can’t start an export in Northwind.");
+    expect(exportStartWithheld(element(false, ["SCOPE_DENIED"], ["SOMETHING_NEW"]), "Northwind")).toBe("You can’t start an export in Northwind.");
+  });
+
+  it("EXPORT among disabledFlags: «Exports are turned off for this company.» (TAS-592, §4.59 R11)", () => {
+    const off = Object.assign(refusal(403, "CAPABILITY_DISABLED"), { details: { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD, EXPORT" } });
+    expect(startRefusal(off, "Northwind", false)?.text).toBe("Exports are turned off for this company.");
+    expect(startRefusal(off, "Northwind", true)?.text).toBe(
+      "Exports are turned off for this company. The ready one can still be downloaded until it expires.",
     );
   });
 

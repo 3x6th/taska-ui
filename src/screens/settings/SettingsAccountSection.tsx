@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { MalformedAnswerError, type EmailChangeChallenge } from "../../api/accountCredentials";
 import { apiErrorFacts, reportable } from "../../api/errors";
 import { taskaApi } from "../../api/client";
+import type { User } from "../../domain/types";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useMutation } from "../../hooks/useMutation";
 import { usePressKeys } from "../../hooks/usePressKeys";
@@ -17,6 +18,7 @@ import {
   DEAD_CODE_TEXT,
   DELETION_ZONE_TEXT,
   EMAIL_CHANGED_TEXT,
+  EMAIL_CONFIRMED_TEXT,
   EMAIL_CHANGE_LOST_TEXT,
   EMAIL_IN_USE_TEXT,
   EMAIL_TAKEN_TEXT,
@@ -154,41 +156,18 @@ export function SettingsAccountSection() {
         </p>
         <ul className="settings-rows">
           <li className="settings-row">
-            <div className="settings-row-text">
-              <h2 className="settings-row-title">Email</h2>
-              {user ? (
-                <p className="settings-row-description settings-account-email">{user.email}</p>
-              ) : meQuery.isError ? (
-                // A state found on arrival, not an answer to a press: not live.
-                <p className="settings-account-unloaded">Your email could not be loaded.</p>
-              ) : (
-                <p aria-busy="true" className="settings-row-description">
-                  <span aria-hidden="true" className="value-skeleton settings-account-skeleton" />
-                  <span className="visually-hidden">Loading your email</span>
-                </p>
-              )}
-            </div>
-            {/* An account with no password changes it too, within 5 minutes of a sign-in (§4.55 R5). */}
-            {user && open !== "email" ? (
-              <button
-                aria-disabled={busy || undefined}
-                className="secondary-button compact-button settings-account-trigger"
-                onClick={() => openForm("email")}
-                ref={emailTrigger}
-                type="button"
-              >
-                Change email
-              </button>
-            ) : null}
-            {user && open === "email" ? (
-              <EmailChangeForm
-                email={user.email}
-                noPassword={noPassword}
-                onCancel={() => closeForm("email", false)}
-                onDone={() => finished("email", EMAIL_CHANGED_TEXT)}
-                onPending={setBusy}
-              />
-            ) : null}
+            <AccountEmail
+              busy={busy}
+              loadFailed={meQuery.isError}
+              onCancel={() => closeForm("email", false)}
+              onDone={(text) => finished("email", text)}
+              onOpen={() => openForm("email")}
+              onPending={setBusy}
+              open={open === "email"}
+              placement="settings"
+              triggerRef={emailTrigger}
+              user={user}
+            />
           </li>
           {user && noPassword ? (
             // No password yet (§4.42 «Пароля нет», TAS-556): the change needs
@@ -276,6 +255,104 @@ export function SettingsAccountSection() {
   );
 }
 
+/**
+ * The Email row (§4.55; TAS-592, DESIGN.md §4.59 R8): the address
+ * `GET /users/me` answered, «Change email», and the two-step form in the
+ * trigger's place — one component in two places. In Settings › Account
+ * (`placement="settings"`) it is the first of the section's rows; on
+ * `/account` (`placement="account"`) it is the first section, under a heading
+ * in the page's section recipe that «Confirm email» focuses. The caller holds
+ * which form is open, the write in flight, where focus goes when the form
+ * gives way, and the success line («Email changed.» / «Email confirmed.»);
+ * the commands go with the account session in both places.
+ */
+export function AccountEmail({
+  placement,
+  user,
+  loadFailed,
+  open,
+  busy,
+  onOpen,
+  onCancel,
+  onDone,
+  onPending,
+  triggerRef,
+  headingRef,
+  hint,
+}: {
+  placement: "settings" | "account";
+  /** `GET /users/me`'s answer, while there is one. */
+  user: User | undefined;
+  /** The account could not be read and nothing is cached. */
+  loadFailed: boolean;
+  open: boolean;
+  /** A write of this or another form is out: the trigger refuses (§4.1). */
+  busy: boolean;
+  onOpen: () => void;
+  onCancel: () => void;
+  /** The success line to show: the address changed, or the own address confirmed (§4.59 R8). */
+  onDone: (text: string) => void;
+  onPending: (pending: boolean) => void;
+  triggerRef: Ref<HTMLButtonElement>;
+  /** `/account`: the heading «Confirm email» focuses (`tabIndex=-1`). */
+  headingRef?: Ref<HTMLHeadingElement>;
+  /** `/account` from «Confirm email»: how to confirm the address, under it, the form open or not (§4.59 R8). */
+  hint?: string;
+}) {
+  // No password yet (§4.42 «Пароля нет»): `false` only.
+  const noPassword = user?.passwordSet === false;
+  return (
+    <>
+      <div className="settings-row-text">
+        <h2
+          className={placement === "account" ? "account-section-title" : "settings-row-title"}
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+        >
+          Email
+        </h2>
+        {user ? (
+          <>
+            <p className="settings-row-description settings-account-email">{user.email}</p>
+            {hint ? <p className="settings-row-description">{hint}</p> : null}
+          </>
+        ) : loadFailed ? (
+          // A state found on arrival, not an answer to a press: not live.
+          <p className="settings-account-unloaded">Your email could not be loaded.</p>
+        ) : (
+          <p aria-busy="true" className="settings-row-description">
+            <span aria-hidden="true" className="value-skeleton settings-account-skeleton" />
+            <span className="visually-hidden">Loading your email</span>
+          </p>
+        )}
+      </div>
+      {/* An account with no password changes it too, within 5 minutes of a sign-in (§4.55 R5). */}
+      {user && !open ? (
+        <button
+          aria-disabled={busy || undefined}
+          className="secondary-button compact-button settings-account-trigger"
+          onClick={() => {
+            if (!busy) onOpen();
+          }}
+          ref={triggerRef}
+          type="button"
+        >
+          Change email
+        </button>
+      ) : null}
+      {user && open ? (
+        <EmailChangeForm
+          email={user.email}
+          noPassword={noPassword}
+          onCancel={onCancel}
+          onDone={(own) => onDone(own ? EMAIL_CONFIRMED_TEXT : EMAIL_CHANGED_TEXT)}
+          onPending={onPending}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /** Enter submits — never while an IME composes — and Esc is Cancel, while nothing is in flight (B13). */
 function formKeys(pending: boolean, cancel: () => void) {
   return (event: KeyboardEvent<HTMLElement>) => {
@@ -321,7 +398,9 @@ function ForgotCurrentPassword({ email }: { email: string | null }) {
  * Change email, Start over and Cancel. A dead code (422
  * `CONFIRMATION_EXPIRED`, 404) and an address another account took meanwhile
  * (409 `EMAIL_IN_USE`, R2) take the code step's field and buttons for «Start
- * over» and «Cancel».
+ * over» and «Cancel». The account's own address is sent as typed (TAS-592,
+ * §4.59 R8): the server confirms it when it is not yet confirmed for a free
+ * company, else refuses it 409 `EMAIL_IN_USE` like any taken address.
  */
 function EmailChangeForm({
   email,
@@ -334,7 +413,8 @@ function EmailChangeForm({
   /** `passwordSet === false` (§4.55 R5): no Current password. */
   noPassword: boolean;
   onCancel: () => void;
-  onDone: () => void;
+  /** `own` — the confirmed address was the account's own (§4.59 R8): confirmed, not changed. */
+  onDone: (own: boolean) => void;
   onPending: (pending: boolean) => void;
 }) {
   const [step, setStep] = useState<"start" | "code" | "dead" | "taken">("start");
@@ -467,7 +547,7 @@ function EmailChangeForm({
       confirmKeys.answered();
       setCode("");
       setChallenge(null);
-      onDone();
+      onDone(newEmail.trim().toLowerCase() === email.trim().toLowerCase());
     },
     onError: (error) => {
       // §4.56 S4: no answer, a 408 or a 5xx (the gateway's deadline is 504) —

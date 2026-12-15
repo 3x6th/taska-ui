@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectDeletionSummary } from "../api/projectList";
 import type { TaskaApi } from "../api/TaskaApi";
 import type { ProjectRole } from "../domain/types";
 import { ProjectsScreen } from "./ProjectsScreen";
@@ -31,6 +32,7 @@ const {
   releaseStats,
   reset,
   roleFor,
+  setDeletionSummaries,
   statesNoRoleFor,
   statsCountsFor,
   statsReads,
@@ -64,6 +66,8 @@ const {
      * longer lists it.
      */
     refuseEditAsArchived: boolean;
+    /** `GET /projects`' `deletions` (TAS-592, §4.59 R9). */
+    deletionSummaries: ProjectDeletionSummary[];
     /** A gate the stats read waits behind, so the pending state can be looked at. */
     gate?: Promise<void>;
     openGate?: () => void;
@@ -103,6 +107,7 @@ const {
     archived: new Set<string>(),
     refuseEditAsUndeployed: false,
     refuseEditAsArchived: false,
+    deletionSummaries: [],
   };
   const now = "2026-08-01T09:00:00Z";
 
@@ -130,6 +135,8 @@ const {
       displayName: "Anna Ivanova",
       status: "ACTIVE" as const,
     }),
+    // TAS-592 (§4.59 R9): the same answer, its deletions beside it — what the screen reads.
+    listProjectsWithDeletions: async () => ({ items: await api.listProjects(), deletions: state.deletionSummaries }),
     listProjects: async () => {
       if (state.listGate) {
         state.resolveListGateEntered?.();
@@ -228,6 +235,9 @@ const {
 
   return {
     fakeApi: api as unknown as TaskaApi,
+    setDeletionSummaries: (rows: ProjectDeletionSummary[]) => {
+      state.deletionSummaries = rows;
+    },
     failStats: (error: Error | undefined) => {
       state.statsFailure = error;
     },
@@ -299,6 +309,7 @@ const {
       state.archived.clear();
       state.refuseEditAsUndeployed = false;
       state.refuseEditAsArchived = false;
+      state.deletionSummaries = [];
       state.gate = undefined;
       state.openGate = undefined;
       state.listGate = undefined;
@@ -519,6 +530,37 @@ describe("project cards state what they know", () => {
 
     await within(await findCard("Alpha")).findByText("9");
     expect(screen.queryByText(/could not be loaded/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("deletions the list names (TAS-592, §4.59 R9)", () => {
+  beforeEach(() => {
+    reset();
+  });
+
+  it("draws each in --fg-2 with nothing to press: running, still retrying, and checked by Taska's operators", async () => {
+    setDeletionSummaries([
+      { projectId: "p-x", projectKey: "WEB", name: null, operationId: "op-1", state: "RUNNING", failureCode: null },
+      { projectId: "p-y", projectKey: "MOB", name: "Mobile", operationId: "op-2", state: "RUNNING", failureCode: "DEPENDENCY_UNAVAILABLE" },
+      { projectId: "p-z", projectKey: "OPS", name: null, operationId: "op-3", state: "MANUAL_REVIEW", failureCode: "INVALID_STATE" },
+    ]);
+    renderProjects();
+    await findCard("Alpha");
+    const lines = [...document.querySelectorAll(".projects-deletion-summary")];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Deleting WEB…",
+      "Deleting MOB… still retrying",
+      "OPS · Deletion needs a check by Taska’s operators.",
+    ]);
+    const strip = document.querySelector(".projects-deletions") as HTMLElement;
+    expect(within(strip).queryAllByRole("button")).toHaveLength(0);
+    expect(within(strip).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("draws nothing when the list names none", async () => {
+    renderProjects();
+    await findCard("Alpha");
+    expect(document.querySelector(".projects-deletions")).toBeNull();
   });
 });
 

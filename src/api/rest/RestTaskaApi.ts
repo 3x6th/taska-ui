@@ -41,6 +41,7 @@ import type {
   SearchIssuesParams,
   SearchUsersParams,
   SignupInput,
+  SignOutResult,
   IssueWriteAnswer,
   TaskaApi,
   UpdateIssueWorklogInput,
@@ -65,9 +66,11 @@ import {
   SEARCH_QUERY_MIN_LENGTH,
   SEARCH_QUERY_TOO_SHORT_MESSAGE,
   directoryQueryLength,
+  isRetryableOutboxService,
   ACCOUNT_SESSION_TENANCY,
   B2B_TENANCY,
   LEGACY_TENANCY,
+  SIGNED_OUT,
 } from "../TaskaApi";
 import type { AdminMfaChallenge } from "../adminMfa";
 import { MalformedAnswerError, type DeliveryAcknowledgement, type EmailChangeChallenge } from "../accountCredentials";
@@ -80,7 +83,23 @@ import type {
 } from "../accountDeletion";
 import { attachmentRefusal, attachmentRefusalKind } from "../attachments";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
-import { AVATAR_GATEWAY_REFUSAL_MESSAGE, AVATAR_MAX_SIZE_BYTES, avatarRefusal } from "../avatars";
+import {
+  AVATAR_MAX_SIZE_BYTES,
+  AVATAR_SIZE_REFUSAL_MESSAGE,
+  avatarRefusal,
+  avatarSizeRefusalDetails,
+  toAvatarUploadAvailability,
+} from "../avatars";
+import { ADMIN_SCOPE_HEADER, ADMIN_SCOPE_PLATFORM } from "../adminScope";
+import {
+  UnreadableGlobalAccountError,
+  globalAccountIfMatch,
+  globalAccountStatusChange,
+  toGlobalAccount,
+  type GlobalAccountAction,
+  type GlobalAccountRequest,
+} from "../globalAccounts";
+import { newIdempotencyKey } from "../tenantCreation";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
@@ -134,12 +153,14 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
   QuotaSnapshot,
 } from "../tenantMembers";
 import type { CreateExportInput, DownloadExportOptions, Export } from "../tenantExports";
+import { parseProjectDeletions, type ProjectList } from "../projectList";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { PRODUCT_WEB_SESSION, WebSessionClient, type B2bTransport, type LockManagerLike, type WebSessionProfile } from "../webSession";
@@ -238,6 +259,7 @@ import type {
   TelegramStatus,
   UnwatchIssueResult,
   User,
+  AvatarUploadAvailability,
   UserAvatar,
   UserDisplayNameChange,
   UserStatus,
@@ -317,6 +339,8 @@ interface RestUser {
   avatarUnavailable?: unknown;
   /** Native web sessions only (develop `51aeb232`); only a real boolean is taken. */
   passwordSet?: unknown;
+  /** `AvatarUploadAvailabilityDto` (TAS-592, develop `38459ba2`): narrowed by `toAvatarUploadAvailability`, else left off. */
+  avatarUpload?: unknown;
 }
 
 /**
@@ -1424,7 +1448,7 @@ export class RestTaskaApi implements TaskaApi {
     return tokens;
   }
 
-  async logout(): Promise<void> {
+  async logout(): Promise<SignOutResult> {
     if (this.webSession) return this.webSession.signOut();
     this.authVersion += 1;
     this.signInVersion += 1;
@@ -1432,6 +1456,7 @@ export class RestTaskaApi implements TaskaApi {
     // user's own doing and already navigates. Announcing "your session expired"
     // here would put a false explanation on the login screen.
     this.clearTokens();
+    return SIGNED_OUT;
   }
 
   async getCurrentUser(): Promise<User> {
@@ -1749,7 +1774,7 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("leaveTenant").leaveTenant(tenantId, idempotencyKey);
   }
 
-  async listTenantInvitations(tenantId: string, params: ListCompanyPageParams = {}): Promise<InvitationPage> {
+  async listTenantInvitations(tenantId: string, params: ListInvitationPageParams = {}): Promise<InvitationPage> {
     return this.companies("listTenantInvitations").listTenantInvitations(tenantId, params);
   }
 
@@ -2006,8 +2031,10 @@ export class RestTaskaApi implements TaskaApi {
     const key = (idempotencyKey: string) => ({ "Idempotency-Key": idempotencyKey });
     const ifMatch = (version: string) => ({ "If-Match": `"${version}"` });
     const tenantPath = (tenantId: string) => `/tenants/${this.segment(tenantId)}`;
-    const page = (params: ListCompanyPageParams) => {
+    const page = (params: ListCompanyPageParams | ListInvitationPageParams) => {
       const search = new URLSearchParams();
+      // `GET …/invitations`' filter (develop `38459ba2`); the other lists have none.
+      if ("state" in params && params.state !== undefined) search.set("state", params.state);
       if (params.cursor !== undefined) search.set("cursor", params.cursor);
       if (params.limit !== undefined) search.set("limit", String(params.limit));
       return this.query(search);
@@ -2044,6 +2071,10 @@ export class RestTaskaApi implements TaskaApi {
           { method: "DELETE", headers: key(idempotencyKey) },
           bearer,
         );
+      },
+      // TAS-592: the account session's own end, with its bearer; 204, no body.
+      revokeWebSession: async (bearer, idempotencyKey, signal) => {
+        await send("/auth/web-sessions/current", { method: "DELETE", headers: key(idempotencyKey) }, bearer, signal);
       },
       // TAS-501. The body of `createTenant` is the two fields exactly, in one
       // order, so a retry with the same key sends the same bytes.
@@ -2420,8 +2451,13 @@ export class RestTaskaApi implements TaskaApi {
    * wrong, and it reaches the caller as one.
    */
   async listProjects(): Promise<Project[]> {
-    const response = await this.request<{ items: RestProject[] }>("/projects");
-    return response.items.map(toProject);
+    return (await this.listProjectsWithDeletions()).items;
+  }
+
+  /** TAS-592 (§4.59 R9): the same `GET /projects`, its `deletions` read too (`parseProjectDeletions`). */
+  async listProjectsWithDeletions(): Promise<ProjectList> {
+    const response = await this.request<{ items: RestProject[]; deletions?: unknown }>("/projects");
+    return { items: response.items.map(toProject), deletions: parseProjectDeletions(response.deletions) };
   }
 
   /**
@@ -3845,7 +3881,7 @@ export class RestTaskaApi implements TaskaApi {
 
   async getAdminCatalog(): Promise<AdminCatalog> {
     if (this.web) throw new TenancyUnavailableError("getAdminCatalog");
-    const response = await this.request<RestAdminCatalog>("/readonly/catalog");
+    const response = await this.request<RestAdminCatalog>("/readonly/catalog", this.platformScope());
     // The contract marks nothing in this response required, and the gateway's
     // own mapper emits an empty object when it has no catalog. Screens read
     // these lists by walking them, so a missing one is a render crash — and
@@ -3903,6 +3939,7 @@ export class RestTaskaApi implements TaskaApi {
 
     return this.request<RestAdminRows>(
       `/readonly/${this.segment(query.service)}/${this.segment(query.table)}${this.query(search)}`,
+      this.platformScope(),
     ).then((response) => ({
       // `data` on the wire, `rows` in the domain: "data" says nothing at the
       // call site, and every field of this response is data.
@@ -3947,7 +3984,7 @@ export class RestTaskaApi implements TaskaApi {
       const value = query[key];
       if (value) search.set(key, value);
     }
-    return this.request<RestAuditEntries>(`/readonly/audit-entries${this.query(search)}`).then((response) => {
+    return this.request<RestAuditEntries>(`/readonly/audit-entries${this.query(search)}`, this.platformScope()).then((response) => {
       const entries = (response.entries ?? []).map(toAuditEntry);
       // Mapped as it arrives, in the server's order (`createdAt` desc, `id`
       // desc). Nothing here re-sorts it or slices it down to the page that was
@@ -3961,6 +3998,7 @@ export class RestTaskaApi implements TaskaApi {
     if (this.web) throw new TenancyUnavailableError("getAdminRow");
     const response = await this.request<RestAdminRow>(
       `/readonly/${this.segment(query.service)}/${this.segment(query.table)}/${this.segment(query.id)}`,
+      this.platformScope(),
     );
     // A 200 with no `data` is not "no such row" — the server would have said
     // 404 for that, and the card has its own words for it. An empty row renders
@@ -3975,7 +4013,10 @@ export class RestTaskaApi implements TaskaApi {
    */
   async getProblematicOutboxSummary(): Promise<ProblematicOutboxSummary> {
     if (this.web) throw new TenancyUnavailableError("getProblematicOutboxSummary");
-    const response = await this.request<RestProblematicOutboxSummary>("/readonly/outbox/problematic-summary");
+    const response = await this.request<RestProblematicOutboxSummary>(
+      "/readonly/outbox/problematic-summary",
+      this.platformScope(),
+    );
     return {
       // Oldest first, exactly as the server ordered them. Nothing here sorts:
       // the order is the endpoint's own semantics (§5.8), and re-sorting a list
@@ -4025,6 +4066,7 @@ export class RestTaskaApi implements TaskaApi {
    */
   async blockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("blockUser");
+    if (this.webSession) return this.changeGlobalAccountStatus(userId, "BLOCK", reason);
     return this.toUserStatusChange(
       await this.request<RestUserStatusChange>(`/admin/users/${this.segment(userId)}/block`, {
         method: "POST",
@@ -4036,12 +4078,50 @@ export class RestTaskaApi implements TaskaApi {
   /** `POST /admin/users/{userId}/unblock` — the same body and the same guard. */
   async unblockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("unblockUser");
+    if (this.webSession) return this.changeGlobalAccountStatus(userId, "UNBLOCK", reason);
     return this.toUserStatusChange(
       await this.request<RestUserStatusChange>(`/admin/users/${this.segment(userId)}/unblock`, {
         method: "POST",
         body: { reason: requireAdminWriteReason(reason) },
       }),
     );
+  }
+
+  /**
+   * Block and Unblock on Taska Admin's web session (TAS-592, DESIGN.md §4.59
+   * R12): `getGlobalAccount` for the version, then `changeGlobalAccount` with
+   * it in `If-Match` and a fresh `Idempotency-Key` — the contract keeps
+   * `/admin/users/{userId}/block` for the previous mode only. Neither route
+   * carries `AdminReadScope`. The reason is checked before either request, as
+   * on the classic routes. A 412 `VERSION_CONFLICT` — the account changed
+   * between the two — and a 409 `LAST_ADMIN` are the server's to say.
+   */
+  private async changeGlobalAccountStatus(userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> {
+    const body: GlobalAccountRequest = { action, reason: requireAdminWriteReason(reason), confirmed: true };
+    const path = `/admin/accounts/${this.segment(userId)}`;
+    const before = toGlobalAccount(await this.request<unknown>(path));
+    if (before === null) throw new UnreadableGlobalAccountError();
+    const answer = await this.request<unknown>(`${path}/actions`, {
+      method: "POST",
+      body,
+      headers: { "Idempotency-Key": newIdempotencyKey(), "If-Match": globalAccountIfMatch(before.version) },
+    });
+    const after = toGlobalAccount(answer);
+    const change = after === null ? null : globalAccountStatusChange(before, after);
+    if (change === null) throw new UnreadableGlobalAccountError();
+    return change;
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): `X-Admin-Scope: PLATFORM` on the six routes that
+   * carry `AdminReadScope`, in Taska Admin's web-session build only — its
+   * session is `WEB_GLOBAL`. Classic sends nothing; the companies build never
+   * reaches these routes (`TENANCY_WITHHELD_OPERATIONS`). Never client-wide:
+   * the gateway refuses the header on any other route with 403
+   * `ADMIN_SCOPE_DENIED` before routing (`GatewayContextFactory:393-424`).
+   */
+  private platformScope(): { headers?: Record<string, string> } {
+    return this.webSession !== null && this.web === null ? { headers: { [ADMIN_SCOPE_HEADER]: ADMIN_SCOPE_PLATFORM } } : {};
   }
 
   /**
@@ -4089,7 +4169,9 @@ export class RestTaskaApi implements TaskaApi {
     if (this.web) throw new TenancyUnavailableError("retryOutboxEvent");
     const response = await this.request<RestOutboxRetryResult>(
       `/admin/outbox/${this.segment(service)}/${this.segment(eventId)}/retry`,
-      { method: "POST", body: { reason: requireOutboxRetryReason(reason) } },
+      // The gateway takes the header on a retry of auth, issue or project, as the contract says; on a session
+      // without a company it then lets auth alone through (`AdminAuditAccess.retry`): the rest is 403 `ADMIN_SCOPE_DENIED`.
+      { method: "POST", body: { reason: requireOutboxRetryReason(reason) }, ...(isRetryableOutboxService(service) ? this.platformScope() : {}) },
     );
     return {
       eventId: response.eventId,
@@ -4301,6 +4383,7 @@ export class RestTaskaApi implements TaskaApi {
       ...(typeof user.avatarUnavailable === "boolean" ? { avatarUnavailable: user.avatarUnavailable } : {}),
       // Only where the answer said (TAS-556); absent is «did not say», read as «has one».
       ...(typeof user.passwordSet === "boolean" ? { passwordSet: user.passwordSet } : {}),
+      ...withAvatarUpload(user.avatarUpload),
     };
   }
 
@@ -5855,12 +5938,21 @@ function refuseAttachment(input: CreateAttachmentUploadUrlInput): void {
  * refuses.
  */
 function refuseAvatar(input: CreateAvatarUploadUrlInput): void {
+  // TAS-592 (develop `38459ba2`): the gateway's bean validation answers an
+  // over-size `sizeBytes` 400 with `details.reason` `AVATAR_SIZE_INVALID` and
+  // its `maxSizeBytes` — `AVATAR_CONTRACT_MAX_BYTES`, the contract's 2000000.
   if (input.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
-    throw new ApiError(AVATAR_GATEWAY_REFUSAL_MESSAGE, "INVALID_ARGUMENT", 400);
+    throw new ApiError(AVATAR_SIZE_REFUSAL_MESSAGE, "INVALID_ARGUMENT", 400, undefined, undefined, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
   }
   // Only the type and the empty file can be left: the size was answered above.
   const refusal = avatarRefusal(input);
   if (refusal) throw new ApiError(refusal, "INVALID_ARGUMENT", 400);
+}
+
+/** `avatarUpload` onto the `User` only when it narrows (TAS-592); absent or malformed leaves the key off. */
+function withAvatarUpload(wire: unknown): { avatarUpload?: AvatarUploadAvailability } {
+  const upload = toAvatarUploadAvailability(wire);
+  return upload === null ? {} : { avatarUpload: upload };
 }
 
 /**

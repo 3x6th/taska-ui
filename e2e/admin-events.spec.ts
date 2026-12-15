@@ -94,13 +94,13 @@ test("narrows the journal by status, and the link carries the filter", async ({ 
   await page.getByLabel("Value", { exact: true }).selectOption("FAILED");
   await page.getByRole("button", { name: "Apply" }).click();
 
-  await expect(rows).toHaveCount(1);
-  await expect(page.getByRole("cell", { name: "FAILED" })).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByRole("cell", { name: "FAILED" })).toHaveCount(3);
   await expect(page).toHaveURL(/filter=status%3Aequals%3AFAILED/);
 
   // The state is the address, so a reload is not a reset.
   await page.reload();
-  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Remove filter Status is FAILED" })).toBeVisible();
 
   await page.getByRole("button", { name: "Remove filter Status is FAILED" }).click();
@@ -124,14 +124,14 @@ test("keeps the filter when the service changes, and resets the page", async ({ 
 
   await expect(page).toHaveURL(/#\/events\/outbox\/auth\?filter=status%3Aequals%3AFAILED/);
   await expect(page.getByRole("button", { name: "Remove filter Status is FAILED" })).toBeVisible();
-  await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".admin-table tbody tr")).toHaveCount(3);
 });
 
 test("opens an event from the journal and comes back to the same query", async ({ page }) => {
   await openEvents(page);
 
   await page.goto(adminUrl("/events/outbox/auth?filter=status%3Aequals%3AFAILED"));
-  await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".admin-table tbody tr")).toHaveCount(3);
   await page.getByRole("link", { name: /^Open row / }).first().click();
 
   await expect(page).toHaveURL(/#\/events\/outbox\/auth\/[0-9a-f-]{36}\?filter=/);
@@ -148,7 +148,7 @@ test("opens an event from the journal and comes back to the same query", async (
 
   await page.getByRole("link", { name: "Back to auth.outbox_events" }).click();
   await expect(page).toHaveURL(/filter=status%3Aequals%3AFAILED/);
-  await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".admin-table tbody tr")).toHaveCount(3);
 });
 
 // Where a card goes back to is part of its address rather than of history, so
@@ -244,7 +244,8 @@ test("retries a failed event, and offers nothing on one the server would refuse"
  * button that was pressed, not off a seeded constant — but a different way of
  * telling the two apart would satisfy this test, which is the point.
  *
- * The seed puts two `project.archived` failures on `project` there for this: it
+ * The seed puts two `user.role_changed` failures on `auth` there for this — the
+ * service whose events a web session without a company may retry (TAS-592): it
  * had five problematic rows with five distinct type-and-service pairs, so the
  * collision was unreachable and the whole suite passed over it.
  */
@@ -252,13 +253,13 @@ test("says which event was retried, so a second identical-looking retry is annou
   await openEvents(page);
 
   const list = page.getByRole("table", { name: "Problematic events, oldest first" });
-  const archived = list
+  const twins = list
     .locator("tbody tr")
-    .filter({ has: page.getByRole("cell", { name: "project.archived", exact: true }) })
-    .filter({ has: page.getByRole("cell", { name: "project", exact: true }) });
+    .filter({ has: page.getByRole("cell", { name: "user.role_changed", exact: true }) })
+    .filter({ has: page.getByRole("cell", { name: "auth", exact: true }) });
   // Same service, same event type, same category, same error: everything this
   // list says about one of them it says about the other.
-  await expect(archived).toHaveCount(2);
+  await expect(twins).toHaveCount(2);
 
   // One region for the whole section, mounted from the first render with an
   // empty string — a region that arrives together with its text depends on the
@@ -280,18 +281,18 @@ test("says which event was retried, so a second identical-looking retry is annou
     return label.replace("Retry event ", "").slice(0, 8);
   };
 
-  const first = await retry(archived.first());
-  await expect(live).toHaveText(`project.archived ${first} on project is now NEW.`);
+  const first = await retry(twins.first());
+  await expect(live).toHaveText(`user.role_changed ${first} on auth is now NEW.`);
   const saidFirst = (await live.textContent()) ?? "";
 
   // The second row is still retryable — the first is `NEW` now and has lost its
   // button, but this one has not moved.
-  const second = await retry(archived.nth(1));
+  const second = await retry(twins.nth(1));
   expect(second).not.toBe(first);
   // The assertion this test exists for: the region's text changed, so there is
   // something for a screen reader to announce.
   await expect(live).not.toHaveText(saidFirst);
-  await expect(live).toHaveText(`project.archived ${second} on project is now NEW.`);
+  await expect(live).toHaveText(`user.role_changed ${second} on auth is now NEW.`);
 });
 
 /**
@@ -320,7 +321,7 @@ test("draws no Retry button on a stuck row the server says it would not retry ye
   const failed = list
     .locator("tbody tr")
     .filter({ has: page.getByRole("cell", { name: "FAILED", exact: true }) })
-    .filter({ has: page.getByRole("cell", { name: "project", exact: true }) });
+    .filter({ has: page.getByRole("cell", { name: "auth", exact: true }) });
   await expect(failed.first().getByRole("button", { name: /^Retry event / })).toBeVisible();
 
   // And the two rows are one height. A row with the button used to be 41 and

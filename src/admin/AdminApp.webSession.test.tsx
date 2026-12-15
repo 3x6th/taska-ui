@@ -95,7 +95,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     renderApp(api);
     await password("mark@example.com");
     await code((latest) => (latest === "00000000" ? "11111111" : "00000000"));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^That code didn’t work\./);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code isn’t right. 4 attempts left.");
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     expect(api.hasSession()).toBe(false);
   });

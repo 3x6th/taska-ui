@@ -257,7 +257,10 @@ describe("the admin Users section", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Block Leo Fischer" });
     expect(within(dialog).getByText("INVITED → BLOCKED")).toBeVisible();
-    expect(within(dialog).getByText(/the invitation is not restored/i)).toBeVisible();
+    // TAS-592 (§4.59 R12): an unblock returns the status from before the block (`statusAfterUnblock`).
+    expect(
+      within(dialog).getByText("This account was invited and has never signed in. Unblocking it later returns it to invited."),
+    ).toBeVisible();
     expect(within(dialog).getByText("leo@example.com")).toBeVisible();
   });
 
@@ -506,6 +509,45 @@ describe("the admin Users section", () => {
     // Still open, and the row behind it did not move.
     expect(screen.getByRole("dialog", { name: "Block Mark Lee" })).toBeVisible();
     expect(within(rowFor("Mark Lee")).getByText("Active")).toBeVisible();
+  });
+
+  it.each([
+    [412, "VERSION_CONFLICT", "This account changed since you opened it. Close and try again."],
+    [409, "LAST_ADMIN", "The last active platform administrator can’t be blocked."],
+  ])(
+    "words the web session's %s %s as §4.59 R12 does, keeps the id and not the code (TAS-592)",
+    async (status, code, sentence) => {
+      // `changeGlobalAccount`'s Problems: the code is the top-level `code`.
+      setWriteFailure(new ApiError(code.toLowerCase(), code, status, `req-${status}`));
+      renderSection();
+      fireEvent.click(await screen.findByRole("button", { name: "Block Sofia Reyes" }));
+      const dialog = await screen.findByRole("dialog", { name: "Block Sofia Reyes" });
+      fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: "Left" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Block" }));
+
+      const alert = await within(dialog).findByRole("alert");
+      expect(alert).toHaveTextContent(sentence);
+      expect(alert).not.toHaveTextContent(/would not make this change/i);
+      expect(alert).not.toHaveTextContent(code.toLowerCase());
+      expect(within(alert).getByRole("button", { name: new RegExp(`Copy request id req-${status}`) })).toBeVisible();
+      expect(screen.getByRole("dialog", { name: "Block Sofia Reyes" })).toBeVisible();
+    },
+  );
+
+  it("keeps §5.8's conflict sentence for the classic routes' 400 LAST_ADMIN (TAS-592)", async () => {
+    setWriteFailure(
+      Object.assign(new ApiError("Cannot block the last active global admin", "FAILED_PRECONDITION", 400), {
+        details: { reason: "LAST_ADMIN" },
+      }),
+    );
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Block Sofia Reyes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Block Sofia Reyes" });
+    fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: "Left" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Block" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(/would not make this change/i);
+    expect(alert).not.toHaveTextContent("platform administrator");
   });
 
   it("words a 404 as a refusal and offers the request id, with no story link left to follow", async () => {

@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { taskaApi } from "../../api/client";
 import type { Export } from "../../api/tenantExports";
 import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ApiNotice } from "../../components/ApiNotice";
 import { ErrorNote } from "../../components/ErrorNote";
+import { capabilityOf } from "../../api/billing";
 import { useCompanyName } from "../../hooks/useCompanies";
+import { companyDurationsOptions } from "./companyBilling";
 import { useCompanyAddress } from "../../lib/companyAddress";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { formatBytes } from "../../lib/plans";
@@ -38,6 +40,7 @@ import {
   undecidedDownloadNote,
   type RefusalNote,
   type StatusWords,
+  exportStartWithheld,
 } from "./companyExportText";
 import {
   cancelExportDownload,
@@ -60,8 +63,9 @@ import {
  * - **Only what this browser started** (art-director B1, api-contract-guard
  *   B3): the blueprint lists no exports, so the section shows the one export
  *   whose id this browser remembers and never says there are none.
- * - **Nothing is read before the press** (guard B1): capabilities never carry
- *   `export.*`, so the create's refusal decides — read by its `reasons`, then
+ * - **The start follows `export.create`** (TAS-592, §4.59 R11): refused — no
+ *   checkbox and no button, and the reason the element itself gives. Allowed,
+ *   or not read, the create's refusal decides — read by its `reasons`, then
  *   its code (B5).
  * - **Only the server's numbers**: no progress but the bytes the client
  *   really receives (art-director B3); the expiry is never computed — the
@@ -150,6 +154,12 @@ function startDrawn(phase: Phase, slot: Slot): boolean {
 
 function CompanyExport({ companyId }: { companyId: string }) {
   const company = useCompanyName(companyId);
+  // TAS-592 (§4.59 R11): Start export follows the company's `export.create`, read as Billing reads its
+  // durations; until it answers, or when it cannot be read, the button stays and the server decides.
+  const capabilities = useQuery(companyDurationsOptions(companyId));
+  const withheldNow = exportStartWithheld(capabilityOf(capabilities.data, "export.create"), company);
+  /** The reason as drawn: one layout effect behind `withheldNow`, so the controls it takes away are still there to say whether focus is on one. */
+  const [startWithheld, setStartWithheld] = useState(withheldNow);
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const meId = me.data?.id ?? null;
   const meSettled = me.isSuccess || me.isError;
@@ -250,6 +260,20 @@ function CompanyExport({ companyId }: { companyId: string }) {
     lastShown.current = next.kind === "shown" ? next.export : null;
     setPhaseState(next);
   }, []);
+
+  // The start withheld on an open page (§4.59 R11): a re-read of the
+  // capabilities takes the controls away before anything is painted. Focus on
+  // one goes to the status line, or to the heading when there is none; focus
+  // elsewhere stays. An earlier refusal's note goes with them, and one that
+  // came while the start was withheld goes when it is not — the reason stands
+  // once.
+  useLayoutEffect(() => {
+    if (withheldNow === startWithheld) return;
+    if (withheldNow !== null && startRef.current?.contains(document.activeElement)) setFocusStatus((value) => value + 1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- only here is the document still the one before the change, so focus can be read.
+    setStartNote(null);
+    setStartWithheld(withheldNow);
+  }, [startWithheld, withheldNow]);
 
   // §7 «Программный фокус после указателя»: focus moved to a non-control —
   // the status line, the heading — draws its ring only after the keyboard.
@@ -925,36 +949,43 @@ function CompanyExport({ companyId }: { companyId: string }) {
 
         {startShown ? (
           <div className={blockShown ? "company-export-start is-ruled" : "company-export-start"} ref={startRef}>
-            {readyShown ? <p className="company-export-replace">{REPLACE_TEXT}</p> : null}
-            <label className="token-access-option company-export-option">
-              <input
-                aria-describedby={descriptionId}
-                aria-disabled={creating || pickingUp || undefined}
-                aria-labelledby={titleId}
-                checked={includeAttachments}
-                onChange={(event) => onChoice(event.target.checked)}
-                type="checkbox"
-              />
-              <span>
-                <span className="token-access-title" id={titleId}>
-                  {ATTACHMENTS_LABEL}
-                </span>
-                <span className="token-access-description" id={descriptionId}>
-                  {ATTACHMENTS_DESCRIPTION}
-                </span>
-              </span>
-            </label>
-            <div className="company-export-start-row">
-              <button
-                aria-disabled={creating || pickingUp || waiting || undefined}
-                className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating && !pickingUp ? " is-waiting" : ""}`}
-                onClick={() => void start()}
-                type="button"
-              >
-                {startLabel}
-              </button>
-            </div>
-            {startNote !== null ? (
+            {readyShown && startWithheld === null ? <p className="company-export-replace">{REPLACE_TEXT}</p> : null}
+            {startWithheld !== null ? (
+              // No button, and why (§4.59 R11): nothing to press, `--fg` — a fact about the company.
+              <p className="company-export-withheld">{startWithheld}</p>
+            ) : (
+              <>
+                <label className="token-access-option company-export-option">
+                  <input
+                    aria-describedby={descriptionId}
+                    aria-disabled={creating || pickingUp || undefined}
+                    aria-labelledby={titleId}
+                    checked={includeAttachments}
+                    onChange={(event) => onChoice(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>
+                    <span className="token-access-title" id={titleId}>
+                      {ATTACHMENTS_LABEL}
+                    </span>
+                    <span className="token-access-description" id={descriptionId}>
+                      {ATTACHMENTS_DESCRIPTION}
+                    </span>
+                  </span>
+                </label>
+                <div className="company-export-start-row">
+                  <button
+                    aria-disabled={creating || pickingUp || waiting || undefined}
+                    className={`${primaryStart ? "primary-button" : "secondary-button"} compact-button company-export-start-button${waiting && !creating && !pickingUp ? " is-waiting" : ""}`}
+                    onClick={() => void start()}
+                    type="button"
+                  >
+                    {startLabel}
+                  </button>
+                </div>
+              </>
+            )}
+            {startNote !== null && startWithheld === null ? (
               <div className="company-export-start-failure" ref={startFailureRef}>
                 <ErrorNote key={startNote.at} requestId={startNote.requestId} serverWords={startNote.words}>
                   {startNote.text}

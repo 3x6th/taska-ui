@@ -18,7 +18,7 @@ import { Modal } from "../../components/Modal";
 import { useMutation } from "../../hooks/useMutation";
 import { keyBadgeStyle } from "../../lib/format";
 import { isIndefinite, keyFor, type SentIntent } from "../../lib/intentKey";
-import { inviteHeadText, inviteRefusalFollowUp, inviteRefusalWords } from "./companyMembersText";
+import { INVITE_PROJECTS_MARKED_TEXT, inviteHeadText, inviteRefusalFollowUp, inviteRefusalWords } from "./companyMembersText";
 import { QUOTA_WRITE_META } from "./companyPlan";
 
 /** What the modal opens with: empty for «Invite a member», the expired row's for «Invite again» (§4.38). */
@@ -67,8 +67,10 @@ export function InviteMemberModal({
 }) {
   const formId = useId();
   const emailRef = useRef<HTMLInputElement>(null);
-  /** The address refused with no field (§4.57 R2): Email is marked and described by the note until edited. */
+  /** The address refused on its field (§4.59 R7): Email is marked and described by the note until edited. */
   const [emailRefused, setEmailRefused] = useState(false);
+  /** The projects an `INVITATION_PROJECT_UNAVAILABLE` named (`details.projectIds`, §4.59 R7): marked until unchosen or the next send. */
+  const [refusedProjects, setRefusedProjects] = useState<ReadonlySet<string>>(() => new Set());
   /** Whether the send came from Enter in Email, whose value a refused address then selects. */
   const sentFromEmail = useRef(false);
   const [email, setEmail] = useState(draft?.email ?? "");
@@ -96,6 +98,7 @@ export function InviteMemberModal({
       const follow = inviteRefusalFollowUp(error);
       if (follow.reread !== null) onReread(follow.reread);
       if (follow.projects) void projects.refetch();
+      setRefusedProjects(new Set(follow.projectIds));
       if (follow.email) {
         setEmailRefused(true);
         if (sentFromEmail.current && document.activeElement === emailRef.current) emailRef.current?.select();
@@ -123,6 +126,7 @@ export function InviteMemberModal({
     intent.current = { signature, key, open: false };
     sentFromEmail.current = document.activeElement === emailRef.current;
     setEmailRefused(false);
+    setRefusedProjects(new Set());
     setAttempt((value) => value + 1);
     write.mutate({ input, key });
   };
@@ -151,6 +155,9 @@ export function InviteMemberModal({
   useEffect(() => {
     if (refused) refusalBox.current?.scrollIntoView({ block: "nearest" });
   }, [refused, attempt]);
+  // The marked rows still listed and chosen: the line over the list says so only while there are some.
+  const marked = available.filter((project) => refusedProjects.has(project.id) && chosen[project.id] !== undefined);
+  const markedLineId = `${formId}-marked`;
   const refusal = write.isError
     ? inviteRefusalWords(write.error, {
         email: sentEmail,
@@ -232,6 +239,11 @@ export function InviteMemberModal({
         ) : (
           <fieldset className="token-access company-invite-projects">
             <legend>Projects (optional)</legend>
+            {marked.length > 0 ? (
+              <p className="company-invite-marked" id={markedLineId}>
+                {INVITE_PROJECTS_MARKED_TEXT}
+              </p>
+            ) : null}
             {projects.isPending ? (
               <span aria-hidden="true" className="value-skeleton company-invite-projects-skeleton" />
             ) : projects.isError && !projects.data ? (
@@ -246,10 +258,13 @@ export function InviteMemberModal({
               <ul className="company-invite-project-list">
                 {available.map((project) => {
                   const grant = chosen[project.id];
+                  const refusedHere = grant !== undefined && refusedProjects.has(project.id);
                   return (
                     <li className="company-invite-project" key={project.id}>
                       <label className="company-invite-project-label">
                         <input
+                          aria-describedby={refusedHere ? markedLineId : undefined}
+                          aria-invalid={refusedHere || undefined}
                           checked={grant !== undefined}
                           onChange={(event) => {
                             if (sending) return;

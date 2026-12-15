@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts, isWorkspaceClosed } from "../api/errors";
 import {
@@ -15,6 +15,7 @@ import { AuthShell } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
 import { useDocumentTitle } from "../hooks/useCompanies";
 import {
+  ACCOUNT_ROUTE,
   COMPANIES_ROUTE,
   TENANTS_QUERY_KEY,
   companyRoute,
@@ -35,8 +36,9 @@ import {
   planPriceText,
   plansQueryOptions,
 } from "../lib/plans";
+import type { AccountRouteState } from "./AccountScreen";
 import type { ScreenProps } from "./App";
-import { creationRefusal, type CreationRefusal } from "./createCompanyText";
+import { CREATION_CONFIRM_EMAIL_LINK, creationRefusal, type CreationRefusal } from "./createCompanyText";
 
 /** What a navigation to `/companies/new` may carry (§4.36): the company address it was opened from. */
 export interface CreateCompanyRouteState extends ContinuedShellState {
@@ -446,6 +448,16 @@ export function CreateCompanyScreen({ theme, toggleTheme }: ScreenProps) {
             serverWords={refusal.outcome.serverWords}
           >
             {refusal.outcome.text}
+            {refusal.outcome.kind === "confirm-email" ? (
+              <>
+                {" "}
+                {/* §4.59 R8: always `/account`, which every reader has — with no
+                    company too, the main case — its Email heading focused. */}
+                <Link className="admin-note-link" state={{ focusEmail: true } satisfies AccountRouteState} to={ACCOUNT_ROUTE}>
+                  {CREATION_CONFIRM_EMAIL_LINK}
+                </Link>
+              </>
+            ) : null}
           </ErrorNote>
         ) : null}
 

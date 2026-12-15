@@ -1896,8 +1896,17 @@ h1 {
   text-align: left;
 }
 
-.user-profile-logout:not(:disabled):hover {
+.user-profile-logout:not([aria-disabled="true"]):hover {
   background: color-mix(in oklab, var(--danger) 10%, transparent);
+}
+
+/* Log out while its request is out, in its three places — this menu, the
+   picker's foot (§4.33) and the closed company (§4.35): the cursor, no fade,
+   and focus kept (§4.1, §4.59 R1). */
+.user-profile-logout[aria-disabled="true"],
+.companies-footer-actions .auth-ghost[aria-disabled="true"],
+.company-closed-logout[aria-disabled="true"] {
+  cursor: progress;
 }
 
 .user-profile-logout:focus-visible {
@@ -2599,6 +2608,13 @@ h1 {
    cursor saying the request is out. */
 .settings-photo-actions [aria-disabled="true"] {
   cursor: progress;
+}
+
+/* §4.59 R10: uploads off for this session — §4.1's unavailable recipe, as the
+   other `.is-unavailable` buttons wear it; its reason is the hint under it. */
+.settings-photo-actions .is-unavailable[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.58;
 }
 
 /* §4.16's ghost-destructive, moved with the controls: no border, `--fg-2` at
@@ -3930,6 +3946,21 @@ h1 {
   height: 14px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+/* §4.59 R7: the projects an `INVITATION_PROJECT_UNAVAILABLE` named — the
+   field-with-error recipe: the sentence in `--fg` over the list, the box takes
+   the `--danger` edge from `aria-invalid`. */
+.company-invite-marked {
+  margin: 0 0 4px;
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.company-invite-project-label input[aria-invalid="true"]:not(:focus-visible) {
+  outline: 1px solid var(--danger);
+  outline-offset: 1px;
 }
 
 .company-invite-project-name {
@@ -13892,7 +13923,7 @@ button.attachment-open:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
-/* `/companies`' foot: «Tokens and apps» (TAS-509, §4.33), «Log out», then
+/* `/companies`' foot: «Account» (TAS-509, §4.33; §4.59 R8), «Log out», then
    «Delete account» (TAS-508, R17), centred side by side; a card too narrow
    for the three wraps rather than clips. */
 .companies-footer-actions {
@@ -13909,7 +13940,7 @@ button.attachment-open:hover:not(:disabled) {
   text-decoration: none;
 }
 
-/* ---------- Tokens and apps outside every company (TAS-509, §4.45) ----------
+/* ---------- Account: email, tokens and apps outside every company (TAS-509, §4.45; §4.59 R8) ----------
    The picker's card with Settings' rows inside it: the rows sit on the card's
    `--surface`, their question strip on `--surface-2` — two grounds, as in a
    dialog. No new token; nothing enters but the card itself (§3). */
@@ -14766,6 +14797,13 @@ a.settings-account-trigger {
   margin: -5px 0 0;
 }
 
+/* The same line under `.auth-notice` for a sign-out the server did not confirm
+   (§4.59 R2), in both apps: 8 under the sentence, whose own 16 below it is
+   taken back by half, and 16 before the form or the tabs. */
+.auth-notice-request {
+  margin: -8px 0 16px;
+}
+
 /* An account with no password (§4.55 R5): the first paragraph of step 1,
    12.5/400 `--fg-2`. */
 .settings-account-note {
@@ -15354,4 +15392,37 @@ a.settings-account-trigger {
   .join-terms {
     min-height: 44px;
   }
+}
+
+/* `/account`'s Email section (TAS-592, §4.59 R8): Settings › Account's row
+   under the page's §4.38 section label — no row padding of its own, the
+   address the section's content in `--fg`, and the success line kept out of
+   the flow while empty (`.settings-account-success:empty`). */
+.account-email {
+  position: relative;
+}
+
+.account-email-row {
+  padding: 4px 0 0;
+}
+
+.account-email .settings-account-email {
+  color: var(--fg);
+  font-size: 12.5px;
+}
+
+/* TAS-592 (§4.59 R9): a deletion the list names and this tab does not follow
+   — the line's recipe, all of it `--fg-2`, nothing to press. */
+.projects-deletion-summary {
+  color: var(--fg-2);
+}
+
+/* TAS-592 (§4.59 R11): Start export withheld by `export.create` — the reason
+   in the button's place, a fact about the company in `--fg`, nothing to press. */
+.company-export-withheld {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
 }

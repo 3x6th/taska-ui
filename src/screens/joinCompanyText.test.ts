@@ -9,6 +9,7 @@ import {
   accountReadyFromState,
   accountReadyText,
   closedLead,
+  closedTail,
   finalRefusalCard,
   grantedByName,
   grantedLineText,
@@ -31,7 +32,11 @@ import {
 
 /* DESIGN.md §4.44's words and api-contract-guard Q3's rows (TAS-503), pinned. */
 
-const problem = (status: number, code: string, options: { reasons?: string[]; violations?: { field: string; message: string }[] } = {}) =>
+const problem = (
+  status: number,
+  code: string,
+  options: { reasons?: string[]; violations?: { field: string; message: string }[]; details?: Record<string, string> } = {},
+) =>
   new MockProblemError(
     status,
     code,
@@ -39,6 +44,7 @@ const problem = (status: number, code: string, options: { reasons?: string[]; vi
     options.reasons ?? [],
     null,
     (options.violations ?? []).map((item) => ({ ...item, code: "INVALID" })),
+    options.details ?? null,
   );
 
 describe("the preview's refusals", () => {
@@ -97,6 +103,7 @@ describe("the preview's refusals", () => {
       expiresAt: "2026-11-27T14:32:00Z",
       requiresAccount: true,
       acceptanceOpen: null,
+      acceptanceBlockedReasons: [],
     };
     expect(usablePreview(whole)).toBe(true);
     expect(usablePreview({ ...whole, tenantName: null })).toBe(false);
@@ -125,10 +132,17 @@ describe("the accept's outcomes", () => {
     expect(
       acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { violations: [{ field: "password", message: "Password must be 12 to 128 characters." }] }), "new"),
     ).toEqual({ kind: "password" });
-    // TAS-564 B6, §4.57 R9: a new identity's fieldless VALIDATION_FAILED is auth-service's password policy — not an
-    // existing one's, not one that names another field, not a name's.
-    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "new")).toEqual({ kind: "password" });
+    // §4.59 R7: the password by the rule it names (`details.reason`, or the gateway's `reasons`) — a fieldless
+    // VALIDATION_FAILED is no longer read as the password.
+    for (const reason of ["PASSWORD_LENGTH", "PASSWORD_UTF8_LIMIT", "PASSWORD_UPPER_REQUIRED", "PASSWORD_DIGIT_REQUIRED", "PASSWORD_SPECIAL_REQUIRED"]) {
+      expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { reasons: [reason] }), "new"), reason).toEqual({ kind: "password" });
+      expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { details: { code: "VALIDATION_FAILED", reason } }), "new"), reason).toEqual({ kind: "password" });
+    }
+    expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "new")).toEqual({ kind: "details" });
     expect(acceptOutcomeOf(problem(400, "VALIDATION_FAILED"), "existing")).toEqual({ kind: "details" });
+    // §4.59 R7: the reader's own membership suspended — the invitation is kept, not a final refusal.
+    expect(acceptOutcomeOf(problem(409, "INVALID_STATE", { reasons: ["MEMBERSHIP_SUSPENDED"] }), "existing")).toEqual({ kind: "suspended" });
+    expect(acceptOutcomeOf(problem(409, "INVALID_STATE"), "existing")).toEqual({ kind: "final", refusal: "accepted" });
     expect(
       acceptOutcomeOf(problem(400, "VALIDATION_FAILED", { violations: [{ field: "termsAccepted", message: "x" }] }), "new"),
     ).toEqual({ kind: "details" });
@@ -177,13 +191,28 @@ describe("the accept's outcomes", () => {
     expect(refusalServerWords({ kind: "unconfirmed" }, new ApiError("Invalid session", "AUTHENTICATION_REQUIRED", 401))).toBe("Invalid session");
   });
 
-  it("a company not taking members: by its reasons, the block before the pause, else the general sentence", () => {
+  it("a company not taking members: by its reasons, the block, the pause, the dispute, else the general sentence", () => {
     expect(closedLead(["OWNER_PAUSE", "PLATFORM_BLOCK"], "Hooli")).toBe("Taska has blocked Hooli, so no one can join it right now.");
     expect(closedLead(["OWNER_PAUSE"], "Initech")).toBe("Initech is paused, so no one can join it right now.");
-    // §4.57 R6: a dispute no longer blocks joining — its reason, should one come, is the general line.
-    expect(closedLead(["PAYMENT_DISPUTE"], "Umbrella")).toBe("Umbrella can’t take new members right now, so you didn’t join.");
+    // §4.59 R7: at develop `38459ba2` a dispute stops joining again.
+    expect(closedLead(["PAYMENT_DISPUTE"], "Umbrella")).toBe("A payment for Umbrella is disputed, so no one can join it right now.");
     expect(closedLead(["PENDING_FIRST_PAYMENT"], "Stark")).toBe("Stark can’t take new members right now, so you didn’t join.");
+    expect(closedLead(["TENANT_INACTIVE"], "Stark")).toBe("Stark can’t take new members right now, so you didn’t join.");
     expect(closedLead([], "Stark")).toBe("Stark can’t take new members right now, so you didn’t join.");
+    expect(closedLead(["TENANT_DELETING"], "Stark")).toBe("This company is being deleted.");
+    expect(closedTail(["TENANT_DELETING"])).toBe(false);
+    expect(closedTail(["OWNER_PAUSE"])).toBe(true);
+    expect(acceptRefusalText({ kind: "suspended" }, "Globex", "existing")).toBe("Your membership in Globex is suspended. Ask a company admin to restore it.");
+  });
+
+  it("the closed preview names its reason (§4.59 R7)", () => {
+    const tail = " Your invitation isn’t used up — open it again from your email later.";
+    expect(previewClosedText("Initech")).toBe(`Initech can’t take new members right now.${tail}`);
+    expect(previewClosedText("Initech", ["OWNER_PAUSE"])).toBe(`Initech is paused, so no one can join it right now.${tail}`);
+    expect(previewClosedText("Hooli", ["OWNER_PAUSE", "PLATFORM_BLOCK"])).toBe(`Taska has blocked Hooli, so no one can join it right now.${tail}`);
+    expect(previewClosedText("Soylent", ["PAYMENT_DISPUTE"])).toBe(`A payment for Soylent is disputed, so no one can join it right now.${tail}`);
+    expect(previewClosedText("Stark", ["TENANT_INACTIVE"])).toBe(`Stark can’t take new members right now.${tail}`);
+    expect(previewClosedText("Stark", ["TENANT_DELETING"])).toBe("This company is being deleted.");
   });
 
   it("a final refusal is the preview's card for that answer, with the company", () => {

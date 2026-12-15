@@ -53,6 +53,8 @@ const { fakeApi, state, reset, release } = vi.hoisted(() => {
     /** Member-list reads: what an avatar write that fanned out would spend. */
     memberReads: number;
     ticketFailure?: Error;
+    /** TAS-592: `avatarUpload` on every profile answer; absent — the field is not sent. */
+    avatarUpload?: unknown;
     /** Fails the next confirm only, so the retry after it can be watched. */
     confirmFailure?: Error;
     /**
@@ -136,6 +138,7 @@ const { fakeApi, state, reset, release } = vi.hoisted(() => {
       avatarUrl: state.avatarUrl ? `${state.avatarUrl}&read=${signature}` : null,
       avatarId: state.avatarUrl ? state.avatarId : null,
       avatarUnavailable: false,
+      ...(state.avatarUpload === undefined ? {} : { avatarUpload: state.avatarUpload }),
     };
   };
 
@@ -189,6 +192,7 @@ const { fakeApi, state, reset, release } = vi.hoisted(() => {
         avatarUrl: state.avatarUrl,
         avatarId: state.avatarUrl ? state.avatarId : null,
         avatarUnavailable: false,
+        ...(state.avatarUpload === undefined ? {} : { avatarUpload: state.avatarUpload }),
       };
     },
     createAvatarUploadUrl: async () => {
@@ -244,6 +248,7 @@ const { fakeApi, state, reset, release } = vi.hoisted(() => {
   const reset = () => {
     state.avatarUrl = null;
     state.avatarUnavailable = false;
+    state.avatarUpload = undefined;
     state.legacyProfile = false;
     state.reads = [];
     state.deletes = 0;
@@ -640,10 +645,9 @@ describe("Settings → My profile", () => {
       renderOnProfile();
       await openOnProfile();
 
-      // 2 MB — the number the schema declares and auth-service enforces, which
-      // agree since backend TAS-222. The schema used to say 5 MB, and offering
-      // that would have offered a file the product refused a layer deeper.
-      expect(screen.getByText("Up to 2 MB. JPEG, PNG or WebP.")).toBeVisible();
+      // 2000000 bytes — the fallback when /users/me states no `avatarUpload`
+      // (TAS-592, develop `38459ba2`), in the product's binary units: 1.9 MB.
+      expect(screen.getByText("Up to 1.9 MB. JPEG, PNG or WebP.")).toBeVisible();
       expect(document.querySelector(".avatar-input")).toHaveAttribute("accept", "image/jpeg,image/png,image/webp");
     });
 
@@ -687,12 +691,12 @@ describe("Settings → My profile", () => {
       // so the button keeps focus and a second press is refused by the handler.
       expect(button).toHaveAttribute("aria-disabled", "true");
       expect(button).toBeEnabled();
-      expect(screen.queryByText("Up to 2 MB. JPEG, PNG or WebP.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Up to 1.9 MB. JPEG, PNG or WebP.")).not.toBeInTheDocument();
 
       release();
 
       await waitFor(() => expect(screen.getByRole("button", { name: "Replace photo" })).toBeEnabled());
-      expect(screen.getByText("Up to 2 MB. JPEG, PNG or WebP.")).toBeVisible();
+      expect(screen.getByText("Up to 1.9 MB. JPEG, PNG or WebP.")).toBeVisible();
       expect(screen.queryByText("Uploading…")).not.toBeInTheDocument();
     });
 
@@ -857,7 +861,7 @@ describe("Settings → My profile", () => {
         expect(sentence()).toHaveTextContent("");
         expect(sentence()?.parentElement).not.toHaveClass("admin-write-failure");
         expect(detail()).toBeNull();
-        expect(screen.getByText("Up to 2 MB. JPEG, PNG or WebP.")).toBeVisible();
+        expect(screen.getByText("Up to 1.9 MB. JPEG, PNG or WebP.")).toBeVisible();
         await settle();
         expect(state.reads).toEqual(["me", "me"]);
         expect(state.memberReads).toBe(0);
@@ -1213,6 +1217,53 @@ describe("Settings → My profile", () => {
       expect(state.minted).toEqual([]);
     });
 
+    it("takes the ceiling and the types from avatarUpload, not from constants (TAS-592, §4.59 R10)", async () => {
+      state.avatarUpload = { allowed: true, disabledFlags: [], maxSizeBytes: 1048576, contentTypes: ["image/png", "image/webp"], unavailable: false };
+      renderOnProfile();
+      await openOnProfile();
+      expect(screen.getByText("Up to 1 MB. PNG or WebP.")).toBeVisible();
+      expect(document.querySelector(".avatar-input")).toHaveAttribute("accept", "image/png,image/webp");
+      pick(imageFile("big.png", 1048577));
+      await waitFor(() => expect(screen.getByText(/^big\.png is just over 1 MB/)).toBeVisible());
+      expect(state.minted).toEqual([]);
+    });
+
+    it.each([
+      [{ allowed: false, disabledFlags: ["AVATAR_UPLOAD"], unavailable: false }, "Photo uploads are turned off."],
+      [{ allowed: false, disabledFlags: [], unavailable: true }, "Photo uploads aren’t available right now."],
+    ])("allowed false: Upload unavailable, its reason under it, and a press opens nothing (%o)", async (upload, reason) => {
+      state.avatarUpload = { maxSizeBytes: 2_000_000, contentTypes: ["image/jpeg"], ...upload };
+      renderOnProfile();
+      await openOnProfile();
+      const button = screen.getByRole("button", { name: "Upload a photo" });
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveClass("is-unavailable");
+      expect(button).toHaveAccessibleDescription(reason);
+      expect(screen.getByText(reason)).toHaveClass("settings-photo-hint");
+      const click = vi.spyOn(document.querySelector(".avatar-input") as HTMLInputElement, "click");
+      fireEvent.click(button);
+      expect(click).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        Object.assign(new Error("Недопустимый размер аватара"), { code: "INVALID_ARGUMENT", status: 400, requestId: "rid-size", details: { reason: "AVATAR_SIZE_INVALID", maxSizeBytes: "1048576" } }),
+        "The photo must be 1 MB or smaller.",
+      ],
+      [
+        Object.assign(new Error("Forbidden"), { code: "PERMISSION_DENIED", status: 403, requestId: "rid-off", details: { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD" } }),
+        "Photo uploads are turned off for now, so your photo was not changed.",
+      ],
+    ])("a refused leg 1 in R10's words, with the id and never the server's (%#)", async (failure, sentence) => {
+      state.ticketFailure = failure;
+      renderOnProfile();
+      await openOnProfile();
+      pick(imageFile());
+      await waitFor(() => expect(screen.getByText(sentence)).toBeVisible());
+      expect(screen.getByText(failure.requestId)).toBeInTheDocument();
+      expect(screen.queryByText(failure.message, { exact: false })).not.toBeInTheDocument();
+    });
+
     it("refuses a photo over the ceiling with its size, not with the server's sentence", async () => {
       renderOnProfile();
       await openOnProfile();
@@ -1220,7 +1271,7 @@ describe("Settings → My profile", () => {
       pick(imageFile("huge.png", 3 * 1024 * 1024));
 
       await waitFor(() =>
-        expect(screen.getByText("huge.png is 3 MB. The largest photo this product accepts is 2 MB.")).toBeVisible(),
+        expect(screen.getByText("huge.png is 3 MB. The largest photo this product accepts is 1.9 MB.")).toBeVisible(),
       );
       expect(state.minted).toEqual([]);
     });

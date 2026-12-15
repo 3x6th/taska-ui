@@ -247,6 +247,20 @@ describe("a read that fails", () => {
       store.detach();
     }
   });
+
+  it("marks a 404 RESOURCE_NOT_FOUND as an operation no longer there, and no other refusal (TAS-592, §4.59 R9)", async () => {
+    for (const [error, notFound] of [
+      [refused(404, "RESOURCE_NOT_FOUND"), true],
+      [refused(404, "OPERATION_NOT_FOUND"), false],
+      [refused(403, "SCOPE_DENIED"), false],
+    ] as const) {
+      const { store } = setup([error, op("RUNNING")]);
+      store.begin(WEB, "WEB", op("RUNNING"));
+      await advance(1_000);
+      expect(store.getSnapshot()).toMatchObject([{ phase: "unreadable", notFound }]);
+      store.detach();
+    }
+  });
 });
 
 describe("a read the session dropped (WorkspaceClosedError) while the company is still here", () => {

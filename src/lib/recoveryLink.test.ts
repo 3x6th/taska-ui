@@ -49,6 +49,13 @@ describe("captureRecoveryLink", () => {
     expect(browser.replaceState).toHaveBeenCalledWith(null, "", "/reset-password");
   });
 
+  it("Pages' 301 to the trailing slash (`/reset-password/?token=`) still lands on the hash build's route (TAS-592)", () => {
+    const pages = landing("/reset-password/", `?token=${TOKEN}`);
+    expect(captureRecoveryLink(pages.page, "/", "hash")).toBe(true);
+    expect(heldRecoveryToken()).toBe(TOKEN);
+    expect(pages.replaceState).toHaveBeenCalledWith(null, "", "/#/reset-password");
+  });
+
   it("only at the base, and only that path", () => {
     expect(captureRecoveryLink(landing("/repo/reset-password", `?token=${TOKEN}`).page, "/repo/", "hash")).toBe(true);
     for (const [path, base] of [

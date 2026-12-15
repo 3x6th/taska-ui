@@ -53,6 +53,7 @@ import type {
   WorkspacePendingEvent,
   WorkspaceLeftEvent,
   WorkspaceRestrictedEvent,
+  SignOutResult,
 } from "../TaskaApi";
 import {
   ADMIN_WRITE_REASON_MAX_LENGTH,
@@ -72,6 +73,7 @@ import {
   SEARCH_QUERY_TOO_SHORT_MESSAGE,
   WORKLOG_COMMENT_MAX_LENGTH,
   LEGACY_TENANCY,
+  SIGNED_OUT,
 } from "../TaskaApi";
 import type {
   CreateTenantInput,
@@ -92,6 +94,7 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
@@ -110,6 +113,7 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "../billing";
+import type { ProjectList } from "../projectList";
 import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import {
@@ -134,13 +138,14 @@ import { boardIssueOrder, compareByCreatedAt, isDoneCategory } from "../boardOrd
 import { toViewLinkType } from "../linkViewTypes";
 import { MEMBER_USER_ID_REFUSAL_MESSAGE, isUserId } from "../members";
 import {
+  AVATAR_ALLOWED_CONTENT_TYPES,
   AVATAR_BUCKET,
-  AVATAR_GATEWAY_REFUSAL_MESSAGE,
   AVATAR_MAX_SIZE_BYTES,
   AVATAR_MOCK_STORE_ORIGIN,
   AVATAR_PRESIGNED_TTL_MS,
+  AVATAR_SIZE_REFUSAL_MESSAGE,
   avatarRefusal,
-  avatarSizeRefusalMessage,
+  avatarSizeRefusalDetails,
 } from "../avatars";
 import {
   ACCOUNT_BLOCKED_REASON,
@@ -730,6 +735,29 @@ export const MOCK_ATTACHMENT_TRIGGERS = {
   avatarProfileReadFails: "profile-read-fails",
 } as const;
 
+/**
+ * TAS-592 (§4.59 R10): the photo upload's configuration, as `GET /users/me`
+ * states it in `avatarUpload` — `"off"`, the platform's `AVATAR_UPLOAD` flag
+ * off: leg 1 and the confirm answer 403 `CAPABILITY_DISABLED` with
+ * `disabledFlags` `AVATAR_UPLOAD`; `"unavailable"`, the configuration's
+ * source unread: `allowed: false, unavailable: true`. Unset, uploads are on.
+ * A browser-wide switch in localStorage, as the companies mock's hooks are.
+ */
+export const MOCK_AVATAR_UPLOAD_KEY = "taska.mockAvatarUpload";
+
+function mockAvatarUploadMode(): "off" | "unavailable" | null {
+  try {
+    const mode = globalThis.localStorage?.getItem(MOCK_AVATAR_UPLOAD_KEY) ?? null;
+    return mode === "off" || mode === "unavailable" ? mode : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 403 `CAPABILITY_DISABLED` naming `AVATAR_UPLOAD` (leg 1 and the confirm, `AvatarLimits` behind the flag). */
+const avatarUploadsOff = () =>
+  new MockApiError("PERMISSION_DENIED", "Avatar upload is disabled", { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD" });
+
 // The avatar upload reads the same four failure names out of the same
 // `uploadBehaviourFor`, so a file called `cors-blocked.png` fails the middle leg
 // there too, and `expired-link` is honoured by both. Named after attachments
@@ -1221,7 +1249,7 @@ const requireSearchQuery = (raw: string | undefined): string | null => {
  * only side that capped, which meant a 600-character reason was refused here
  * and sent there.
  */
-const requireAdminWriteReason = (raw: string): string => {
+export const requireAdminWriteReason = (raw: string): string => {
   const reason = raw.trim();
   if (reason === "") {
     throw new MockApiError("INVALID_ARGUMENT", ADMIN_WRITE_REASON_REQUIRED_MESSAGE);
@@ -7910,10 +7938,12 @@ export class MockTaskaStore {
    * a key handed to this caller from anybody else's.
    */
   createAvatarUploadUrl(input: CreateAvatarUploadUrlInput): AvatarUploadTicket {
+    // TAS-592 (develop `38459ba2`): 400 with `details.reason` `AVATAR_SIZE_INVALID` and the ceiling.
     if (input.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
-      throw new MockApiError("INVALID_ARGUMENT", AVATAR_GATEWAY_REFUSAL_MESSAGE);
+      throw new MockApiError("INVALID_ARGUMENT", AVATAR_SIZE_REFUSAL_MESSAGE, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
     }
     const user = this.currentUser();
+    if (mockAvatarUploadMode() === "off") throw avatarUploadsOff();
     // Only the type and the empty file can be left: the size was answered above.
     const refusal = avatarRefusal(input);
     if (refusal) throw new MockApiError("INVALID_ARGUMENT", refusal);
@@ -8044,11 +8074,13 @@ export class MockTaskaStore {
     if (!stored) {
       throw new MockApiError("NOT_FOUND", AVATAR_KEY_NOT_FOUND_MESSAGE);
     }
+    // The flag again: a key handed out before it went off is refused too.
+    if (mockAvatarUploadMode() === "off") throw avatarUploadsOff();
     if (stored.sizeBytes > AVATAR_MAX_SIZE_BYTES) {
       // The server deletes the oversized object before refusing, so the key
-      // stops resolving for a second attempt too.
+      // stops resolving for a second attempt too — `AvatarLimits.invalidSize` since `38459ba2`.
       this.avatarObjects.delete(input.objectKey);
-      throw new MockApiError("OUT_OF_RANGE", avatarSizeRefusalMessage(stored.sizeBytes));
+      throw new MockApiError("INVALID_ARGUMENT", AVATAR_SIZE_REFUSAL_MESSAGE, avatarSizeRefusalDetails(AVATAR_MAX_SIZE_BYTES));
     }
 
     if (saved?.objectKey === input.objectKey) {
@@ -8133,11 +8165,19 @@ export class MockTaskaStore {
     const { createdVia: _createdVia, ...user } = this.getUser(this.currentUserId);
     const avatar = this.avatars.get(user.id);
     const usable = avatar && this.avatarObjects.has(avatar.objectKey) ? avatar : null;
+    const mode = mockAvatarUploadMode();
     return {
       ...user,
       avatarUrl: usable?.downloadUrl ?? null,
       avatarId: usable?.id ?? null,
       avatarUnavailable: avatar !== undefined && usable === null,
+      avatarUpload: {
+        allowed: mode === null,
+        disabledFlags: mode === "off" ? ["AVATAR_UPLOAD"] : [],
+        maxSizeBytes: AVATAR_MAX_SIZE_BYTES,
+        contentTypes: [...AVATAR_ALLOWED_CONTENT_TYPES],
+        unavailable: mode === "unavailable",
+      },
     };
   }
 
@@ -8801,16 +8841,17 @@ export class MockTaskaStore {
       // line is why (`isConflict`, src/api/errors.ts).
       throw new MockApiError("FAILED_PRECONDITION", "Cannot block the last active global admin");
     }
+    this.blockedFrom.set(user.id, user.status);
     return this.changeUserStatus(user, "BLOCKED");
   }
 
   /**
    * `POST /admin/users/{userId}/unblock`. Legal from `BLOCKED` and from
-   * nothing else, and it always lands on `ACTIVE`.
-   *
-   * An `INVITED` account that was blocked therefore comes back **active**, not
-   * invited: the backend does not restore the invite state, and the section
-   * says so in the confirmation rather than pretending otherwise here.
+   * nothing else. Since develop `38459ba2` (TAS-592, §4.59 R12) it lands on the
+   * status the block found (`blocked_from_status`) — an `INVITED` account that
+   * was blocked comes back invited — as `changeGlobalAccountState`'s UNBLOCK
+   * does; a block older than that column is `ACTIVE`, as its migration
+   * backfills it.
    */
   unblockUser(userId: string, reason: string): UserStatusChange {
     const user = this.adminUser(userId, reason);
@@ -8818,7 +8859,9 @@ export class MockTaskaStore {
       // ABORTED for the same reason as in `blockUser` above.
       throw new MockApiError("ABORTED", `Cannot unblock user with current status: ${user.status}`);
     }
-    return this.changeUserStatus(user, "ACTIVE");
+    const back = this.blockedFrom.get(user.id) ?? "ACTIVE";
+    this.blockedFrom.delete(user.id);
+    return this.changeUserStatus(user, back);
   }
 
   /**
@@ -8900,8 +8943,57 @@ export class MockTaskaStore {
   private changeUserStatus(user: StoredUser, currentStatus: UserStatus): UserStatusChange {
     const previousStatus = user.status;
     user.status = currentStatus;
+    // The account's version moves with every change of its state (TAS-592, `AdminAccountDto.version`).
+    this.accountVersions.set(user.id, this.accountVersion(user.id) + 1);
     return { userId: user.id, previousStatus, currentStatus, changedAt: now() };
   }
+
+  /** `AdminAccountDto.version` in this store: 1 until the account's state first changes. */
+  private readonly accountVersions = new Map<string, number>();
+
+  private accountVersion(userId: string): number {
+    return this.accountVersions.get(userId) ?? 1;
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): the account as `GET /admin/accounts/{userId}` states
+   * it — role, state and version, no profile — or `null` when there is no such
+   * account. The mock server answers the route from this
+   * (`MockTenantServer.getGlobalAccount`).
+   */
+  globalAccount(userId: string): { userId: string; role: "USER" | "GLOBAL_ADMIN"; state: UserStatus; version: string } | null {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return null;
+    return { userId: user.id, role: user.globalRole === "GLOBAL_ADMIN" ? "GLOBAL_ADMIN" : "USER", state: user.status, version: String(this.accountVersion(user.id)) };
+  }
+
+  /**
+   * TAS-592 (§4.59 R12): `changeGlobalAccount`'s `BLOCK` and `UNBLOCK` after
+   * the server's version check, in `GlobalAccountStore.apply`'s order — the
+   * state, then the last active platform administrator. A refusal is named, not
+   * thrown: the mock server words it as the gateway's Problem.
+   */
+  changeGlobalAccountState(userId: string, action: "BLOCK" | "UNBLOCK"): "INVALID_STATE" | "LAST_ADMIN" | null {
+    const user = this.users.find((item) => item.id === userId);
+    if (!user) return "INVALID_STATE";
+    if (action === "BLOCK") {
+      if (user.status !== "ACTIVE" && user.status !== "INVITED") return "INVALID_STATE";
+      if (user.globalRole === "GLOBAL_ADMIN" && user.status === "ACTIVE" && this.activeGlobalAdmins() <= 1) return "LAST_ADMIN";
+      this.blockedFrom.set(user.id, user.status);
+      this.changeUserStatus(user, "BLOCKED");
+      return null;
+    }
+    if (user.status !== "BLOCKED") return "INVALID_STATE";
+    // Back to the state it was blocked from (`blocked_from_status`); a block
+    // older than that column is ACTIVE for an account that can sign in, as
+    // its migration backfills it — every seeded account here.
+    this.changeUserStatus(user, this.blockedFrom.get(user.id) ?? "ACTIVE");
+    this.blockedFrom.delete(user.id);
+    return null;
+  }
+
+  /** `blocked_from_status`: what `changeGlobalAccountState`'s BLOCK found, for its UNBLOCK. */
+  private readonly blockedFrom = new Map<string, UserStatus>();
 
   /**
    * The problems summary (`GET /readonly/outbox/problematic-summary`), derived
@@ -9306,6 +9398,40 @@ export class MockTaskaStore {
             "org.apache.kafka.common.errors.TimeoutException: Expiring 1 record(s) for taska.auth.events-0: 60000 ms has passed since batch creation",
           payload: JSON.stringify({ userId: users[0]?.id ?? ANNA_ID, changedAt: at(180) }),
         },
+        // Two `user.role_changed` failures, and the pair is the point: same
+        // service, same event type, same category, same broker error, different
+        // event. Everything the Problems row says about one of these it says
+        // about the other — which is precisely the shape an outbox incident
+        // takes, one fault stopping every event of one kind on one service
+        // (the gateway itself answered such a pair on 2026-09-08, DESIGN.md
+        // §5.8). Without it the seed could not reach the case that broke the
+        // retry confirmation: two announcements identical to the byte, and a
+        // live region that does not change is not read out a second time.
+        //
+        // On `auth` since TAS-592: Taska Admin's web session retries that
+        // service's events alone (`MockTenantServer.checkAdminScope`), and the
+        // pair is there to be retried. An hour apart, so the two are neighbours
+        // in an oldest-first list, and the oldest two of every service's, so
+        // both fit inside `OUTBOX_SUMMARY_LIMIT` beside the rows the tests name
+        // by status and service.
+        //
+        // Appended rather than inserted: the id is derived from the position in
+        // this array, and a row's address has to survive a reload and a copied
+        // link.
+        ...[1500, 1440].map(
+          (minutesAgo, index): OutboxSeed => ({
+            eventType: "user.role_changed",
+            aggregateType: "User",
+            aggregateId: users[index + 1]?.id ?? MARK_ID,
+            status: "FAILED",
+            minutesAgo,
+            processingMinutesAgo: minutesAgo - 2,
+            attempts: 5,
+            // One registry that cannot be reached does not write two different errors.
+            lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
+            payload: JSON.stringify({ userId: users[index + 1]?.id ?? MARK_ID, changedAt: at(minutesAgo) }),
+          }),
+        ),
       ]),
       project: rowsOf("project", [
         ...published(
@@ -9329,8 +9455,8 @@ export class MockTaskaStore {
           aggregateType: "Project",
           aggregateId: projects[3]?.id ?? OPS_PROJECT_ID,
           status: "FAILED",
-          minutesAgo: 1500,
-          processingMinutesAgo: 1498,
+          minutesAgo: 420,
+          processingMinutesAgo: 418,
           attempts: 5,
           lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
           payload: JSON.stringify({ projectId: projects[3]?.id ?? OPS_PROJECT_ID, archivedBy: MARK_ID }),
@@ -9360,44 +9486,6 @@ export class MockTaskaStore {
           processingMinutesAgo: 7,
           attempts: 6,
           payload: JSON.stringify({ projectId: projects[0]?.id ?? TASKA_PROJECT_ID, userId: MARK_ID, role: "ADMIN" }),
-        },
-        // The second `project.archived` failure, and the pair is the point: same
-        // service, same event type, same category, same broker error, different
-        // event. Everything the Problems row says about one of these it says
-        // about the other — which is precisely the shape an outbox incident
-        // takes, one fault stopping every event of one kind on one service, and
-        // it is what the gateway itself answered on 2026-09-08 (two `FAILED`
-        // events on `project` sharing a `lastErrorMessage`, DESIGN.md §5.8).
-        //
-        // Without it the seed could not reach the case that broke the retry
-        // confirmation: two announcements identical to the byte, and a live
-        // region that does not change is not read out a second time. The five
-        // rows here happened to have five distinct type-and-service pairs, so
-        // every test in the suite passed over the defect. Seeded rather than
-        // argued about, so the pin in `e2e/admin-events.spec.ts` has a real
-        // pair of rows to retry.
-        //
-        // An hour younger than the archive failure above it, so the two are
-        // neighbours in an oldest-first list — the reader sees the collision
-        // rather than having to hunt for it — and both still fit inside
-        // `OUTBOX_SUMMARY_LIMIT`. What that pushes off the end is the issue
-        // service's 7h `FAILED` row; the four rows the mock's own tests name by
-        // status and service are all still listed.
-        //
-        // Appended rather than inserted, for the reason the row above gives:
-        // the id is derived from the position in this array.
-        {
-          eventType: "project.archived",
-          aggregateType: "Project",
-          aggregateId: projects[2]?.id ?? MOB_PROJECT_ID,
-          status: "FAILED",
-          minutesAgo: 1440,
-          processingMinutesAgo: 1438,
-          attempts: 5,
-          // The same fault as the other archive failure, word for word: one
-          // registry that cannot be reached does not write two different errors.
-          lastErrorMessage: "Connection refused: schema-registry.taska.svc.cluster.local/10.0.4.11:8081",
-          payload: JSON.stringify({ projectId: projects[2]?.id ?? MOB_PROJECT_ID, archivedBy: MARK_ID }),
         },
       ]),
       issue: rowsOf("issue", [
@@ -10351,9 +10439,10 @@ export class MockTaskaApi implements TaskaApi {
     return wait(this.store.refresh());
   }
 
-  async logout(): Promise<void> {
+  async logout(): Promise<SignOutResult> {
     window.localStorage.removeItem(this.sessionKey);
     await wait(null);
+    return SIGNED_OUT;
   }
 
   async getCurrentUser(): Promise<User> {
@@ -10609,7 +10698,7 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("leaveTenant");
   }
 
-  async listTenantInvitations(_tenantId: string, _params?: ListCompanyPageParams): Promise<InvitationPage> {
+  async listTenantInvitations(_tenantId: string, _params?: ListInvitationPageParams): Promise<InvitationPage> {
     throw new TenancyUnavailableError("listTenantInvitations");
   }
 
@@ -10810,6 +10899,11 @@ export class MockTaskaApi implements TaskaApi {
 
   async listProjects(): Promise<Project[]> {
     return wait(this.store.listProjects());
+  }
+
+  /** TAS-592 (§4.59 R9): the classic mock has no permanent deletion, so none; the companies mock adds its own. */
+  async listProjectsWithDeletions(): Promise<ProjectList> {
+    return { items: await this.listProjects(), deletions: [] };
   }
 
   async createProject(input: CreateProjectInput): Promise<Project> {

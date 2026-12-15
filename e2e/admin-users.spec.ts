@@ -102,9 +102,39 @@ test("refuses to block the last active global admin and keeps the dialog open", 
   await dialog.getByLabel("Reason").fill("Testing the guard");
   await dialog.getByRole("button", { name: "Block", exact: true }).click();
 
-  await expect(dialog.getByRole("alert")).toContainText("Cannot block the last active global admin");
+  // TAS-592 (§4.59 R12): on the web session the refusal is `changeGlobalAccount`'s 409 LAST_ADMIN.
+  await expect(dialog.getByRole("alert")).toContainText("The last active platform administrator can’t be blocked.");
   await expect(dialog).toBeVisible();
   await expect(row.getByText("Active")).toBeVisible();
+});
+
+test("TAS-592 (§4.59 R12): an account that changed between the read and the write is 412, worded, with the dialog kept", async ({
+  page,
+}) => {
+  await openUsers(page);
+  // The mock's hook: the next `changeGlobalAccount` meets a version that moved on.
+  await page.evaluate(() =>
+    window.localStorage.setItem(
+      "taska.mockTenantHooks",
+      JSON.stringify({ refuseNext: { changeGlobalAccount: { status: 412, code: "VERSION_CONFLICT" } } }),
+    ),
+  );
+  const row = page.getByRole("row").filter({ hasText: "Sofia Reyes" });
+  await row.getByRole("button", { name: "Block Sofia Reyes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Block Sofia Reyes" });
+  await dialog.getByLabel("Reason").fill("Left the company");
+  await dialog.getByRole("button", { name: "Block", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("This account changed since you opened it. Close and try again.");
+  await expect(dialog).toBeVisible();
+  await expect(row.getByText("Active")).toBeVisible();
+
+  // Closed and tried again: a fresh read of the version, and the block goes through.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await row.getByRole("button", { name: "Block Sofia Reyes" }).click();
+  await dialog.getByLabel("Reason").fill("Left the company");
+  await dialog.getByRole("button", { name: "Block", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row.getByText("Blocked")).toBeVisible();
 });
 
 // Inviting (TAS-204, DESIGN.md §5.8). The mock answers as

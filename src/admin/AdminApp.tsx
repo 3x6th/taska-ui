@@ -8,6 +8,7 @@ import { isMfaRequired } from "../lib/adminCodeText";
 import { useMutation } from "../hooks/useMutation";
 import { useTheme, type Theme } from "../hooks/useTheme";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
+import { forgetSignOutNotice, holdSignOutOutcome } from "../lib/signOutNotice";
 import { AdminCheckFailed, AdminRefusal } from "./AdminGateScreens";
 import { AdminHostContext, type AdminHost } from "./adminHost";
 import { adminSectionRoutes } from "./adminRoutes";
@@ -68,9 +69,10 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
 
   // A web session opened without the emailed code — a role raised under a
   // live session — answers the role read with 403 `MFA_REQUIRED` (R8): the
-  // console drops it, locally (there is no route that ends a web session),
-  // and the sign-in comes back with the expired session's notice, not the
-  // «couldn't check» card.
+  // console drops it — a sign-out, which asks the server to end it too
+  // (TAS-592) and drops it locally whatever the answer — and the sign-in
+  // comes back with the expired session's notice, not the «couldn't check»
+  // card.
   const dropUncoded = useCallback(() => {
     void api.logout().catch(() => undefined);
     queryClient.clear();
@@ -81,7 +83,10 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
 
   const signOut = useMutation({
     mutationFn: () => api.logout(),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      // A web session's end the server did not confirm (TAS-592, §4.59 R2–R3):
+      // the sign-in card says so, from memory, until the next sign-in.
+      holdSignOutOutcome(result);
       queryClient.clear();
       setExpired(false);
       setSession("none");
@@ -105,6 +110,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
         key={signInRound}
         onSignedIn={() => {
           setExpired(false);
+          forgetSignOutNotice();
           setSession("opened");
         }}
         // Into the gate's own key, so the gate opens on the answer — or on the

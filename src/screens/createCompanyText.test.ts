@@ -21,7 +21,14 @@ describe("a refused creation", () => {
       expect(creationRefusal(make(409, "FREE_ELIGIBILITY_USED"))).toMatchObject({
         kind: "free-used",
         closesAttempt: true,
-        text: "This company was not created.",
+        text: "This account has already created its free company.",
+        serverWords: null,
+      });
+      // TAS-592 (§4.59 R8): the address is not confirmed for a free company.
+      expect(creationRefusal(make(422, "CONFIRMATION_REQUIRED"))).toMatchObject({
+        kind: "confirm-email",
+        closesAttempt: true,
+        text: "Confirm your email address before creating a free company.",
         serverWords: null,
       });
       expect(creationRefusal(make(400, "VALIDATION_FAILED"))).toMatchObject({

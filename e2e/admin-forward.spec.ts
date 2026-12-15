@@ -62,7 +62,7 @@ test("an old address typed into a running tab is forwarded too, not only one loa
   await expect(page).toHaveURL(adminUrl("/events/outbox/auth?filter=status%3Aequals%3AFAILED"));
   await signInToTaskaAdmin(page);
   await expect(page.getByRole("heading", { level: 1, name: "Events" })).toBeVisible();
-  await expect(page.locator(".admin-table tbody tr")).toHaveCount(1);
+  await expect(page.locator(".admin-table tbody tr")).toHaveCount(3);
 });
 
 test("the product's browser-routed address forwards the same way", async ({ page }) => {

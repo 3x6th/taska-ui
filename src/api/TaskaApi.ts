@@ -41,11 +41,13 @@ import type {
   InvitationPage,
   KnownMembershipRole,
   ListCompanyPageParams,
+  ListInvitationPageParams,
   Membership,
   MembershipPage,
   ProjectTaskQuota,
   QuotaSnapshot,
 } from "./tenantMembers";
+import type { ProjectList } from "./projectList";
 import type { CompanyActivityPage, ListTenantActivityParams } from "./tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "./tenantInvitations";
 import type {
@@ -1231,6 +1233,21 @@ export type SignInResult =
   | { status: "ADMIN_MFA_REQUIRED"; challenge: AdminMfaChallenge };
 
 /**
+ * What a sign-out could confirm (TAS-592, DESIGN.md §4.59 R1–R2). The local
+ * session is gone whatever this says. `unconfirmed` is set when a web session
+ * sent `DELETE /auth/web-sessions/current` and got no 204 and no 401 — no
+ * status, an 8-second bound, a 408, a 5xx, a 403, a 404 — with the gateway's
+ * request id when it answered; `null` otherwise, and always in today's build,
+ * which ends nothing on the server.
+ */
+export interface SignOutResult {
+  unconfirmed: { requestId: string | null } | null;
+}
+
+/** A sign-out with nothing left to say. */
+export const SIGNED_OUT: SignOutResult = Object.freeze({ unconfirmed: null });
+
+/**
  * The company this tab is working in (TAS-500): one active company session per
  * tab, its credentials in `sessionStorage` and owned by this tab alone
  * (api-contract-guard §3). `tenantSessionId` is what a screen keys its query
@@ -1450,7 +1467,14 @@ export interface TaskaApi {
    */
   completeOAuthSignup(input: OAuthSignupInput): Promise<AuthTokens>;
   refresh(refreshToken: string): Promise<AuthTokens>;
-  logout(): Promise<void>;
+  /**
+   * Signs this browser out. Today's build drops its pair locally. A web
+   * session (the companies build, Taska Admin's web-session mode) ends the
+   * account session on the server first — `DELETE /auth/web-sessions/current`
+   * with the account's bearer, which ends every company session under it —
+   * and drops its records locally whatever the answer (TAS-592, §4.59 R1).
+   */
+  logout(): Promise<SignOutResult>;
   /**
    * The signed-in account as the server describes it. `globalRole` may be
    * absent — an older gateway, or the contract's UNSPECIFIED — and callers must
@@ -1793,8 +1817,11 @@ export interface TaskaApi {
    * refusal closes the company (§4.35 is never drawn for one's own leaving).
    */
   leaveTenant(tenantId: string, idempotencyKey: string): Promise<TenantOperation | null>;
-  /** `GET /tenants/{tenantId}/invitations` — a company admin's read only (`TENANT_ADMIN_OR_ADMIN_READ`). */
-  listTenantInvitations(tenantId: string, params?: ListCompanyPageParams): Promise<InvitationPage>;
+  /**
+   * `GET /tenants/{tenantId}/invitations` — a company admin's read only (`TENANT_ADMIN_OR_ADMIN_READ`);
+   * `state` filters by the effective state before paging (develop `38459ba2`).
+   */
+  listTenantInvitations(tenantId: string, params?: ListInvitationPageParams): Promise<InvitationPage>;
   /** `POST /tenants/{tenantId}/invitations` — 201 `Invitation`; 422 `QUOTA_EXCEEDED` when no seat is free. */
   createTenantInvitation(tenantId: string, input: CreateInvitationInput, idempotencyKey: string): Promise<Invitation>;
   /** `POST /tenants/{tenantId}/invitations/{invitationId}/resend` — 200 `Invitation`; `expiresAt` unchanged, no seat taken. */
@@ -2284,6 +2311,15 @@ export interface TaskaApi {
   getMeta(): Promise<EnumDictionaries>;
 
   listProjects(): Promise<Project[]>;
+  /**
+   * `GET /projects` whole (TAS-592, DESIGN.md §4.59 R9): the projects
+   * `listProjects` answers, and `deletions` — the company's unfinished
+   * permanent deletions, which the server shows to their initiator and to the
+   * company's admins (`RUNNING`, or `MANUAL_REVIEW`). One request; required by
+   * the contract in both builds, so an answer without a `deletions` list
+   * rejects (`MalformedProjectListError`). The classic mock answers none.
+   */
+  listProjectsWithDeletions(): Promise<ProjectList>;
   createProject(input: CreateProjectInput): Promise<Project>;
   /**
    * `GET /projects/{projectId}` — the project alone, membership-checked (a
@@ -3782,12 +3818,12 @@ export interface TaskaApi {
   /**
    * `POST /admin/users/{userId}/unblock`, with the same body, the same role
    * gate and the same refusals as `blockUser`, except for the transition it
-   * allows: **only** `BLOCKED` → `ACTIVE`.
+   * allows: **only** from `BLOCKED`.
    *
-   * The invite state is not restored by it. An `INVITED` account that was
-   * blocked comes back as `ACTIVE`, not as `INVITED` — that is the backend's
-   * own semantics, and the UI says so in the confirmation rather than working
-   * around it.
+   * Since develop `38459ba2` (TAS-592, DESIGN.md §4.59 R12) it returns the
+   * status the account was blocked from (`blocked_from_status`,
+   * `statusAfterUnblock`): an `INVITED` account that was blocked comes back
+   * `INVITED`, and the confirmation says so.
    */
   unblockUser(userId: string, reason: string): Promise<UserStatusChange>;
 

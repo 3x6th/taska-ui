@@ -327,6 +327,20 @@ describe("the email change", () => {
     expect(state.starts[1].key).not.toBe(state.starts[0].key);
   });
 
+  it("the account's own address goes as typed — no refusal here — and its 204 says it is confirmed, not changed (TAS-592, §4.59 R8)", async () => {
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+    fireEvent.change(screen.getByLabelText("New email"), { target: { value: " Anna@Example.com " } });
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = await screen.findByLabelText("Code");
+    expect(state.starts).toHaveLength(1);
+    fireEvent.change(code, { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Email confirmed."));
+    expect(screen.queryByText(/Sign in with the new address/)).not.toBeInTheDocument();
+  });
+
   it("the 204: the code sent stripped, the form closed, the line said, focus on Change email with the ring", async () => {
     open();
     const code = await toCodeStep();

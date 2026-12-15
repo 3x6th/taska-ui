@@ -106,6 +106,14 @@ export interface Invitation {
    * «Last sent» when present (DESIGN.md §4.57 R1).
    */
   lastSentAt: string | null;
+  /**
+   * When the server takes a Resend again (develop `38459ba2`, TAS-599): a
+   * PENDING one's issue or last resend plus 60 s — absent for any other
+   * state. Not a promise that the resend will be allowed; the button is held
+   * until then without a request, and a 429 stays the fallback (DESIGN.md
+   * §4.59 R7). `null` when the answer carries no text for it.
+   */
+  resendAvailableAt: string | null;
   expiresAt: string | null;
   createdBy: string | null;
   projectGrants: ProjectGrant[];
@@ -172,6 +180,18 @@ export interface QuotaSnapshot {
 export interface ListCompanyPageParams {
   cursor?: string;
   limit?: number;
+}
+
+/**
+ * `GET …/invitations`' `state` (develop `38459ba2`, TAS-599): the effective
+ * state at the read — applied by the server before paging, and the cursor is
+ * bound to it (DESIGN.md §4.59 R7).
+ */
+export type InvitationListState = "PENDING" | "EXPIRED";
+
+/** `GET …/invitations`' parameters: the page's two and the optional `state`. */
+export interface ListInvitationPageParams extends ListCompanyPageParams {
+  state?: InvitationListState;
 }
 
 /** `CreateInvitationRequest`, in the order it is sent (a retry sends the same bytes). */
@@ -259,6 +279,7 @@ export function toInvitation(wire: unknown): Invitation | null {
     state: text(row.state),
     issuedAt: text(row.issuedAt),
     lastSentAt: text(row.lastSentAt),
+    resendAvailableAt: text(row.resendAvailableAt),
     expiresAt: text(row.expiresAt),
     createdBy: text(row.createdBy),
     projectGrants: Array.isArray(row.projectGrants)

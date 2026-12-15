@@ -2233,7 +2233,94 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-592: the gateway at develop `38459ba2` — sign-out through the gateway, the TAS-565/566/567/573 answers, and the paid operations deliberately not built
+
+- **Pinned:** `docs/contract/openapi.yml` and the blueprint at `38459ba2` (develop, 2026-12-14, PR #441), from `13e240d2`.
+  The gateway grew from 153 to 205 operations; none removed, 59 existing ones changed (TENANT_REQUIRED notes on the
+  issue and project writes, the admin MFA answers, invitation refusal reasons, the project-deletion shape). The reading
+  is the orchestrator's operation-level diff plus the backend code at that commit; **nothing below was measured on the
+  stand by this story**. The stand has run native companies at `38459ba2` since 2026-12-14 13:28 UTC and Pages is built
+  with `VITE_TASKA_TENANTS=true` since 13:31 UTC, so what is built here goes live with its Pages deploy.
+- **Built (MVP FREE, DESIGN §4.59):** `revokeWebSession` on sign-out (R1–R3); `TENANT_REQUIRED` (R4) and classic
+  `SESSION_REQUIRED` (R5) as sentences; the TAS-566 answers on the admin code step (R6); the TAS-567 / TAS-599 invitation
+  answers (R7); FREE company creation's refusals (R8); the TAS-565 project-deletion answers (R9); the photo upload's
+  availability and limits (R10); `export.create` (R11); Taska Admin's `X-Admin-Scope` and block/unblock through
+  `changeGlobalAccount` in its web-session build (R12); the six company routes TAS-573 published, the export routes and
+  the activity read checked against the gateway's definitions.
+- **On the gateway, not built here, each with its own frontend story:** `createTenantDeletionChallenge`, `deleteTenant`
+  (TAS-506); `listAdministrativeTenants` and the administrative company session `AccessSessionDto.administrative`
+  (TAS-521); `getGlobalAccount` / `changeGlobalAccount` beyond block and unblock, `adminDeleteAccount` (TAS-530);
+  `listAdminIntegrationGrants`, `createAdminIntegrationGrant`, `replaceAdminIntegrationGrant`,
+  `revokeAdminIntegrationGrant` (TAS-511); `createAdminAvatarUploadUrl`, `confirmAdminAvatarUpload` (no story yet);
+  the deleted-author wording of `CommentResponseDto` / `IssueWorklogResponseDto` (TAS-529, with TAS-496).
+- **Paid, deliberately not built** (out of MVP FREE; the existing billing screens TAS-513…516 stay on the mock against
+  the blueprint, their shapes not re-checked against the gateway in this pass) — twenty-nine operations:
+  owner billing — `createInvoice`, `listInvoices`, `getInvoice`, `downloadInvoiceDocument`, `createCheckout`,
+  `getCheckout`, `changeSubscriptionPlan`, `cancelSubscriptionRenewal`, `resumeSubscriptionRenewal`, `setAutopayConsent`,
+  `listSubscriptionPeriods`, `requestFullSubscriptionRefund`, `listRefunds`, `getRefund`, `listDisputes`,
+  `getBillingProfile`, `putBillingProfile` (TAS-574, TAS-575, TAS-576, TAS-356, TAS-518);
+  platform finance — `decideRefund`, `submitRefund`, `confirmRefund`, `recordDisputeOutcome`, `recordWireReceipt`,
+  `confirmWireReceipt`, `listWireReceipts`, `appendWireEvidenceRefinement`, `recordUnmatchedWireReceipt`,
+  `listUnmatchedWireReceipts`, `assignUnmatchedWireReceipt`, `returnUnallocatedReceipt` (frontend TAS-517).
+- **Sign-out (R1–R3):** `DELETE /auth/web-sessions/current` needs the account session's WEB_GLOBAL bearer — a company
+  session's bearer is refused `SESSION_REQUIRED` (`TenantManagementClient.java` `global()`, `:239-245`, used by
+  `revokeWebSession` `:367-382`); the cascade to company sessions and refresh tokens is in the code (`WebSessionStore.revokeWeb`, `:799`), not measured.
+  Replaces the local-only sign-out of «TAS-510» B5 and the blueprint's missing route (ask A4). Compensation: none.
+- **`TENANT_REQUIRED` on classic writes (TAS-584, TAS-585):** at `38459ba2` every issue and project write without a
+  verified company context is refused 400 with `details.code` `TENANT_REQUIRED` before any effect
+  (`issue-service` `IssueWriteContext.java:22-36`, `project-service` `ProjectOutboxScope.java:15-24`; neither file
+  exists at `13e240d2`). **A classic stand running this commit refuses every issue and project write** — the stand did, between 08:37 and
+  13:17 UTC on 2026-12-14 (read in code, not measured).
+  Both builds say §4.59 R4 and roll the optimistic edit back. Compensation: none. **The classic mock keeps accepting
+  writes** (deliberately: it is the classic build's click-through, and the companies mock has the verified context the
+  refusal needs) — a documented mock simplification, not a claim about the server.
+- **Classic sign-in on a native server:** `POST /auth/login` and `POST /auth/refresh` → 403 `SESSION_REQUIRED` in
+  trusted mode (yml). The login form says §4.59 R5; a refused refresh lands on the expired-session screen as before
+  (the reason is not carried there: the classic refresh path is TAS-590/591's).
+- **Taska Admin, web-session build (R12):** `X-Admin-Scope: PLATFORM` on exactly the six platform calls (catalog,
+  table, row, audit entries, outbox summary, outbox retry for auth/issue/project) — on any other route the header itself
+  is refused 403 `ADMIN_SCOPE_DENIED` before routing (`GatewayContextFactory.java:393-424`, `isAdminRead`); measured by
+  the TAS-537 rehearsal on a local native stack (rid `e72c3131-2249-400e-b6a7-3cea7b8e2b6e` 403 without,
+  `335331e0-a2f1-4915-98ee-af3a6ebcaa9b` 200 with). The gateway's default CORS allow-list carries the header
+  (`application.yml:78`); the stand accepts them too: an unauthenticated preflight from the Pages origin
+  answered 200 for `x-admin-scope`, `if-match`, `idempotency-key` and `DELETE` (2026-12-15). Block/Unblock go through `getGlobalAccount` +
+  `changeGlobalAccount` (the classic `/admin/users/{id}/block|unblock` are "only for the previous mode" in the yml).
+  Classic Taska Admin unchanged.
+- **Contract says more than the code** (Compensation: none; the UI reads the code's answer where the route leaves no
+  doubt, and says so in DESIGN):
+  - `avatarUpload` on `/users/me` is sent only when the profile carries it (`UserServiceImpl.java:47`); the UI falls back
+    to the contract's 2 000 000-byte limit when it is absent.
+  - `POST /tenants` checks `CONFIRMATION_REQUIRED` before the FREE ledger (`FreeIdentityRpc.java:73-98`): an unconfirmed
+    account that already used its free company hears «confirm your email» first.
+- **Contract says less than the code — invitations** (read by frontend-builder in round 2; Compensation: none, each
+  goes to the default sentence or is read as the code sends it):
+  - `PASSWORD_REQUIRED` is sent on the new account's password (`auth-service` `PasswordValidator.java:41,62`) but is not
+    among the yml's `PASSWORD_*` reasons; the UI says the password rule sentence (§4.57 R9) for it as for the others.
+  - The preview's `acceptanceBlockedReasons` can carry `PENDING_FIRST_PAYMENT` (`TenantInvitationAcceptanceService.java:71-72`,
+    evaluated under `INVITE_ACCEPT`), which `InvitationPreview`'s enum does not list — the default «can't join right now».
+  - `revokeTenantInvitation`'s 409 `TENANT_INACTIVE` happens only for an administrative session
+    (`TenantInvitations.java:348,361`); the yml says any caller.
+- **Export refusals without a reason** (`TAS-609`; Compensation: none — the UI says what the element says, §4.59 R11):
+  a paused or blocked company answers `SCOPE_DENIED` in `export.create` with empty `restrictions`
+  (`TenantCapabilities.java:384-405`), so the page says «You can’t start an export in {company}.» and not why; the start's
+  403 `CAPABILITY_DISABLED` carries no `disabledFlags` (`TenantExports.java:225`), unlike the element, where the yml
+  promises `EXPORT` and the code sends it.
+- **Taska Admin on a web session sees only auth-service.** Without a company the platform reads cover `auth` alone
+  (`AdminReadScope.java:23-29`), the outbox summary lists only its events, and a retry for `project` or `issue` is 403
+  `ADMIN_SCOPE_DENIED` (`AdminAuditAccess.retry`, `OutboxRetryServiceImpl.java:85-92`). The other services need the
+  administrative company session (TAS-521). The header goes on all three retry routes as the yml says; the mock refuses
+  the two the server refuses, but its Data and Events still list every service, more than the live server shows.
+- **Unblock restores the pre-block status** in both modes (`AdminUserManagementServiceImpl.statusAfterUnblock`,
+  `blockedFromStatus`; an unactivated account goes back to INVITED). Taska Admin's note said «makes it active» — a false
+  claim about the server, fixed in this story with both mocks (§4.59 R12).
+- **Mock:** `taska.mockServer.v21`.
+- **Removal:** the built part with TAS-537's two-company probe on the native stand (sign-out: the account bearer
+  401 after the 204, a sibling tab's company session 401); the excluded lists when their stories start; the classic
+  `TENANT_REQUIRED` line with the flag-off build.
+
 ### TAS-510: the administrator's emailed code — what the contract (develop `13e240d2`) leaves the UI unable to say
+
+> **At develop `38459ba2` (TAS-592):** TAS-566 (PR #376) answered B1–B7: `details.reason` and `attemptsRemaining` on the 401, `resendsRemaining` in every challenge, `retryAfterSeconds` / `RESEND_LIMIT` on `MFA_RETRY_LATER`, 409 `MFA_ALREADY_VERIFIED` for a replayed success, `ACCOUNT_LOCKED` as the lock's code, the exchange's MFA refusals in the yml, and `DELETE /auth/web-sessions/current` (B5). The UI reads them (DESIGN §4.59 R1–R3, R6); the «what the server does not say» bullets below are history except the TAS-481 one. TAS-481 merged (PR #373, `263795ac`): administrators connect and recover a verified address — whether the stand's administrators have one is for TAS-537's probe.
 
 - **Endpoints:** `POST /api/v1/auth/web-sessions` (`startWebSession`), `POST /api/v1/auth/mfa/challenges/{challengeId}/verify`
   (`verifyAdminMfa`), `POST /api/v1/auth/mfa/challenges/{challengeId}/resend` (`resendAdminMfa`),
@@ -2280,6 +2367,8 @@ Everything below is the entry as it stood, in the past tense.
   console's reads and one `/admin/users` write under a web session.
 
 ### TAS-564: company invitations and the native sign-in are on the gateway (develop `13e240d2`), companies build only — what the UI shows as the server says it
+
+> **At develop `38459ba2` (TAS-592):** TAS-567 (PR #377, `6a7adad`) answered C-1…C-14, C-6 being TAS-566's B6: English messages and every invitation operation's reasons in `x-error-reasons` (C-1); `acceptanceBlockedReasons` on the preview and `reasons` on the accept 403, `TENANT_DELETING` among them (C-2); `PASSWORD_*` reasons on the new account's password (C-3); a `state` filter on the list (C-4); the invitation email in English with the company's name (C-5 — the other notification emails are still Russian, not the UI's); a create replay returns the live row (C-7); 409 `INVALID_STATE` `MEMBERSHIP_SUSPENDED` without spending the invitation (C-8); one error-code list, 44 codes in both (C-9); an unresolved author is left out instead of named in Russian (C-10; the client already maps a missing author to `null`); `resendAvailableAt` (C-11); `details.projectIds` (C-12); `email` `FORMAT` and `INVITATION_PROJECT_DUPLICATE` (C-13); required fields in declaration order (C-14). The UI reads them (DESIGN §4.59 R7); the guesses below — `INVITATION_INPUT` as the email, the 50-page walk, a nameless 400 as the password — are history.
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `13e240d2` (2026-12-10, TAS-564). The reading is
   api-contract-guard's pre-build pass of 2026-12-10 in the backend code at that commit (invitations TAS-335/336/339,
@@ -2378,6 +2467,8 @@ Everything below is the entry as it stood, in the past tense.
   with C-3; the full-history walk with C-4.
 
 ### TAS-531: permanent project deletion is on the gateway (develop `13e240d2`), companies build only — completion needs an operator setting, the yml says less than the code
+
+> **At develop `38459ba2` (TAS-592):** TAS-565 answered A190–A194: the recovery finds companies with pending deletions itself (`ProjectDeletionDirectory`), so a deletion progresses without the operator list (A190 — the stand can complete one); `PROJECT_DELETING` and `ISSUE_TYPE_OPERATION_PENDING` are in `ErrorCodeDto`, a lost operation is 404 `RESOURCE_NOT_FOUND` (A191); `GET /projects` carries in-flight `deletions[]` with `operationId` and `state` `RUNNING` / `MANUAL_REVIEW` (A192); `includeArchived` lists archived projects (A193 — no screen of the companies build lists them, so the UI does not send it); `If-Match` required and the three states in the yml (A194 — the order of refusals for a new key on a project being deleted is still not stated). The UI reads them (DESIGN §4.59 R9); the completion bullet below is history.
 
 - **Endpoints:** `POST /api/v1/tenants/{tenantId}/projects/{projectId}/deletion` (`deleteProjectIrreversibly`) and
   `GET /api/v1/tenants/{tenantId}/operations/{operationId}` (`getTenantOperation`) in `openapi.yml` at `55021b13`,
@@ -2525,6 +2616,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-556: the gateway at develop `51aeb232` — six company routes outside `openapi.yml`, write conditions on comments and work log, tenant refusals in the old envelope
 
+> **At develop `38459ba2` (TAS-592):** TAS-573 published the six routes in `openapi.yml` (BA2 closed); client and mock checked against the published definitions in TAS-592 — see «TAS-592».
+
 > **At develop `13e240d2` (TAS-564):** the six routes (cancel creation, member role, member state, member removal, leave, quotas) are still in `TenantManagementController` only (`:139`, `:211`, `:235`, `:258`, `:268`, `:281`) and absent from `openapi.yml`; BA2 stays open.
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `51aeb232` (2026-12-08, TAS-556). The full reading is
@@ -2579,6 +2672,8 @@ Everything below is the entry as it stood, in the past tense.
   issue create at the limit → 422 Problem `QUOTA_EXCEEDED`, over it → 403 Problem `READ_ONLY` `[OVER_QUOTA]`.
 
 ### TAS-537: seven company routes are in the gateway contract (develop `a0499412`) and unreachable on the stand
+
+> **At develop `38459ba2` (TAS-592):** eighty-five of the blueprint's ninety operations are in the gateway's yml (`docs/contract/b2b/README.md`); the stand runs native companies since 2026-12-14 13:28 UTC, the two-company probe is still open.
 
 > **At develop `51aeb232` (TAS-556, 2026-12-08):** the yml publishes twenty-three blueprint operations (README of `docs/contract/b2b/`); six more live only in the controller («TAS-556» above). The stand is still classic: `GET /billing/plans` → 503 «Tenant RPC trust unavailable».
 
@@ -3106,6 +3201,8 @@ Everything below is the entry as it stood, in the past tense.
   (comment 15120), A160 on TAS-461 (comment 15605, from api-contract-guard's build review).
 
 ### TAS-526: Taska Admin signs in on the classic session only
+
+> **At develop `38459ba2` (TAS-592):** in the web-session build the platform reads carry `X-Admin-Scope: PLATFORM` and Block/Unblock go through `changeGlobalAccount` (DESIGN §4.59 R12, «TAS-592»); sign-out ends the web session on the server (R3).
 
 - **Endpoints:** `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `GET /api/v1/users/me`, and every
   `/api/v1/readonly/*` and `/api/v1/admin/*` route the console calls (all in `openapi.yml` at the vendored `55021b13`;
@@ -3783,6 +3880,8 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-505: the company's work export ships ahead of the gateway, on the B2B blueprint
 
+> **At develop `38459ba2` (TAS-592):** the export routes are on the gateway and `export.create` is in the company's capabilities (A181 answered). The element carries `EXPORT` in `disabledFlags`; the start's own `CAPABILITY_DISABLED` carries none (`TenantExports.java:225`) — «TAS-592». The UI follows `export.create` and says «Exports are turned off for this company.» either way (DESIGN §4.59 R11).
+
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, identical for these at `a0499412` — the
   TAS-537 re-pin changes nothing here; none in `openapi.yml`): `POST /api/v1/tenants/{tenantId}/exports`
   (createTenantExport, `Idempotency-Key`, body `{includeAttachments, format: "JSON_ZIP"}`, 202 `Export`),
@@ -4223,6 +4322,8 @@ Everything below is the entry as it stood, in the past tense.
   pending-request check; the rest is deleted with the flag, after the probe.
 
 ### TAS-507: one account name and photo across companies — today's routes, and what waits for TAS-366 and TAS-477
+
+> **At develop `38459ba2` (TAS-592):** the photo upload's availability and limits are on `/users/me` (`avatarUpload`), the size cap is 2 000 000 bytes, refusals `AVATAR_SIZE_INVALID` and `CAPABILITY_DISABLED` (`AVATAR_UPLOAD`); the photo routes are session-only (`x-pat-scope: session`). Read by the UI in both builds (DESIGN §4.59 R10).
 
 > **At develop `51aeb232` (TAS-556):** `PATCH /users/me` is session-scoped (PAT and OAuth → 403 `SESSION_REQUIRED`); the account name is 1–128 code points everywhere, the join form's maximum moved to 128. Avatar answers are presigned URLs only (TAS-550); confirm with `AVATAR_UPLOAD` off → 403 `CAPABILITY_DISABLED`, said by DESIGN §4.54.
 

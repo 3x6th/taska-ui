@@ -23,6 +23,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     answer: null as null | (() => Promise<unknown>),
     plans: [] as unknown[],
     plansRefusal: null as Error | null,
+    /** The reader's companies (TAS-592's link); `null` — the list is never answered, as before it was read here. */
+    tenants: null as unknown[] | null,
   };
   const api = {
     getCurrentUser: async () => ({ id: "nina", email: "nina@example.com", displayName: "Nina", status: "ACTIVE" }),
@@ -30,6 +32,7 @@ const { fakeApi, state } = vi.hoisted(() => {
       if (state.plansRefusal) throw state.plansRefusal;
       return { items: state.plans, nextCursor: null };
     },
+    listTenants: () => (state.tenants === null ? new Promise(() => {}) : Promise.resolve({ items: state.tenants })),
     createTenant: (input: unknown, key: string) => {
       state.calls.push({ input, key, record: window.sessionStorage.getItem("taska.tenantCreation") });
       return state.answer ? state.answer() : new Promise(() => {});
@@ -69,6 +72,7 @@ beforeEach(() => {
   state.calls = [];
   state.answer = null;
   state.plansRefusal = null;
+  state.tenants = null;
   state.plans = [plan(TEAM, "Team", "2000"), plan(FREE, "Free", "0"), plan("old", "Team", "1500", "RETIRED")];
 });
 
@@ -172,7 +176,7 @@ describe("Create a company", () => {
     const create = screen.getByRole("button", { name: "Create company" });
     create.focus();
     fireEvent.click(create);
-    expect(await screen.findByRole("alert")).toHaveTextContent("This company was not created.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This account has already created its free company.");
     expect(screen.getByText("rid-FREE_ELIGIBILITY_USED")).toBeInTheDocument();
     const free = screen.getByRole("radio", { name: "Free" });
     expect(free).toBeDisabled();
@@ -316,6 +320,34 @@ describe("Create a company", () => {
     renderForm({ me: NINA });
     expect(screen.getByLabelText("Company name")).toHaveValue("");
     expect(state.calls).toHaveLength(1);
+  });
+
+  it("an address not confirmed for FREE: its sentence and the id, «Confirm email» to /account (TAS-592, §4.59 R8)", async () => {
+    state.tenants = [{ id: "t-1", name: "Initech", lifecycle: "ACTIVE", restrictions: [], version: "1" }];
+    state.answer = () => Promise.reject(refusal(422, "CONFIRMATION_REQUIRED"));
+    renderForm();
+    await waitFor(() => expect(radios()).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Acme" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create company" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Confirm your email address before creating a free company. Confirm email");
+    expect(screen.getByText("rid-CONFIRMATION_REQUIRED")).toBeInTheDocument();
+    expect(screen.queryByText("server words")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Confirm email" })).toHaveAttribute("href", "/account");
+    // The attempt is closed: the next press is a new one, the choice kept.
+    expect(window.sessionStorage.getItem(TENANT_CREATION_KEY)).toBeNull();
+    expect(screen.getByRole("radio", { name: "Free" })).toBeChecked();
+  });
+
+  it("a reader with no company gets «Confirm email» too — `/account` is every reader's (§4.59 R8)", async () => {
+    state.tenants = [];
+    state.answer = () => Promise.reject(refusal(422, "CONFIRMATION_REQUIRED"));
+    renderForm();
+    await waitFor(() => expect(radios()).toHaveLength(2));
+    fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Acme" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create company" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Confirm your email address before creating a free company. Confirm email");
+    expect(screen.getByRole("link", { name: "Confirm email" })).toHaveAttribute("href", "/account");
   });
 
   it("a refusal after the form has gone still closes the attempt, and remembers FREE used (release-reviewer B1)", async () => {

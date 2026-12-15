@@ -36,7 +36,7 @@ export function signInRefusal(error: unknown): SignInRefusal {
   const until = isAccountLocked(error) ? lockedUntilOf(error) : null;
   if (until !== null) return { kind: "locked", until };
   const firstStep = adminFirstStepRefusal(error);
-  if (firstStep === "retryLater" || firstStep === "again") return { kind: "code", text: adminFirstStepText(firstStep) };
+  if (firstStep === "retryLater" || firstStep === "again") return { kind: "code", text: adminFirstStepText(firstStep, error) };
   if (status === 429 || code === "RESOURCE_EXHAUSTED") return { kind: "tooMany", seconds: retryAfterSeconds(error) };
   if (status === null && code === null && !(error instanceof MalformedAnswerError)) return { kind: "unreachable" };
   return { kind: "refused", message: message ?? "Sign-in failed." };

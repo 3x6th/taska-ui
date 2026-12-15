@@ -1,5 +1,6 @@
 import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons, refusalRetryAfter, refusalViolations } from "../api/errors";
 import {
+  JOIN_PASSWORD_REASONS,
   isUnconfirmedInvitationAnswer,
   isUnusableInvitationAnswer,
   type GrantedProject,
@@ -188,10 +189,17 @@ export function previewRefusalCard(error: unknown, signedIn: boolean): RefusalCa
  * A preview whose `acceptanceOpen` is `false` (TAS-564 B3, DESIGN.md §4.57
  * R6): the company is paused or blocked, so Join would be refused — said
  * before the form, under the invitation's title and facts, the token kept.
- * An answer, not a failure: no request id.
+ * An answer, not a failure: no request id. Since develop `38459ba2` the
+ * preview's `acceptanceBlockedReasons` names why (§4.59 R7): the first known
+ * one opens the sentence (`closedLead`); a company being deleted says only
+ * that — there is no later to open it again in.
  */
-export const previewClosedText = (company: string) =>
-  `${company} can’t take new members right now. Your invitation isn’t used up — open it again from your email later.`;
+export function previewClosedText(company: string, reasons: readonly string[] = []): string {
+  if (reasons.includes(TENANT_DELETING_REASON)) return TENANT_DELETING_TEXT;
+  const known = closedReason(reasons);
+  const lead = known === null ? `${company} can’t take new members right now.` : `${closingClause(known, company)}, so no one can join it right now.`;
+  return `${lead} Your invitation isn’t used up — open it again from your email later.`;
+}
 
 /** A preview that answered 200 without what a working state needs — the table's «непригодный ответ». */
 export const UNUSABLE_PREVIEW_CARD: RefusalCard = {
@@ -230,11 +238,15 @@ export type FinalRefusal = "dead" | "accepted" | "expired";
  * - `mismatch` — 422 `INVITATION_EMAIL_MISMATCH`, signed in as another address;
  * - `not-allowed` — another 403 to a signed-in account;
  * - `closed` — 403 `READ_ONLY` / `CAPABILITY_DISABLED`: a pause, a block, a
- *   dispute; the form stays;
- * - `name`, `password`, `details` — a 400. `password` on a new identity: a
- *   violation on `password`, or a `VALIDATION_FAILED` that names no field and
- *   is not a name's — auth-service's password policy refuses with no field
- *   (develop `13e240d2`, TAS-564 B6, §4.57 R9); `details` everything else;
+ *   dispute, a deletion — listed in `reasons` since develop `38459ba2`; the
+ *   form stays;
+ * - `suspended` — 409 `INVALID_STATE` [`MEMBERSHIP_SUSPENDED`] (§4.59 R7):
+ *   the reader's own membership is suspended; the invitation and its seat are
+ *   kept, and so is the form;
+ * - `name`, `password`, `details` — a 400. `password`: a violation on
+ *   `password`, or a `PASSWORD_*` rule named (develop `38459ba2`, §4.59 R7);
+ *   `details` everything else — a fieldless 400 is no longer read as the
+ *   password;
  * - `account-exists` — a new identity's 401: an account has the address;
  * - `rate-limited`, `unconfirmed` — the key is kept for the reader's retry.
  *   `unconfirmed` includes an existing identity's 401 that the session layer
@@ -253,6 +265,7 @@ export type AcceptOutcome =
   | { kind: "mismatch" }
   | { kind: "not-allowed" }
   | { kind: "closed"; reasons: readonly string[] }
+  | { kind: "suspended" }
   | { kind: "name" }
   | { kind: "password" }
   | { kind: "details" }
@@ -273,6 +286,8 @@ export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): Accep
   if (status === null || status === 408 || status >= 500 || code === "DEPENDENCY_UNAVAILABLE") return { kind: "unconfirmed" };
   if (status === 429 || code === "RATE_LIMITED") return { kind: "rate-limited", wait: refusalRetryAfter(error) };
   if (code === "RESOURCE_NOT_FOUND") return { kind: "final", refusal: "dead" };
+  // §4.59 R7: the reader's own membership is suspended — the invitation stays, the form with it.
+  if (code === "INVALID_STATE" && status === 409 && refusalReasons(error).includes(MEMBERSHIP_SUSPENDED_REASON)) return { kind: "suspended" };
   if (code === "INVALID_STATE" && status === 409) return { kind: "final", refusal: "accepted" };
   if (code === "INVITATION_EXPIRED") return { kind: "final", refusal: "expired" };
   // A new identity's 401: an account has the address (R5). An existing identity's: the session layer could
@@ -290,16 +305,23 @@ export function acceptOutcomeOf(error: unknown, kind: "existing" | "new"): Accep
     ) {
       return { kind: "name" };
     }
-    if (violations.some((item) => item.field === "password")) return { kind: "password" };
-    if (kind === "new" && code === "VALIDATION_FAILED" && violations.length === 0) return { kind: "password" };
+    // §4.59 R7: the password by its field or by the rule it names — no longer inferred from a fieldless 400.
+    if (violations.some((item) => item.field === "password") || namesPasswordRule(error)) return { kind: "password" };
     return { kind: "details" };
   }
   return { kind: "refused", unknown: code === null };
 }
 
+/** Whether a refusal names one of the password rules (`details.reason`, carried into `reasons` by the gateway). */
+function namesPasswordRule(error: unknown): boolean {
+  const reason = apiErrorFacts(error).details?.reason;
+  return (reason !== undefined && JOIN_PASSWORD_REASONS.includes(reason)) || refusalReasons(error).some((item) => JOIN_PASSWORD_REASONS.includes(item));
+}
+
 /**
- * §4.57 R9: the new account's password refused — by its field or by the
- * policy's fieldless 400 — in §4.56 S2's FORMAT words, pointing at the hint.
+ * §4.57 R9, §4.59 R7: the new account's password refused — by its field or by
+ * the rule it names (`PASSWORD_*`) — in §4.56 S2's FORMAT words, pointing at
+ * the rule under New password.
  */
 export const JOIN_PASSWORD_REFUSED_TEXT = "That password doesn’t meet the rule under New password.";
 
@@ -322,6 +344,8 @@ export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind:
       return `A Taska account for this address already exists, so no new one was created. Sign in with it to join ${company}.`;
     case "account-changed":
       return `Your account changed in another tab, so this tab can’t confirm you joined ${company}.`;
+    case "suspended":
+      return membershipSuspendedText(company);
     case "mismatch":
     case "not-allowed":
     case "closed":
@@ -350,18 +374,48 @@ export function mismatchText(email: string | null, company: string): string {
 export const notAllowedText = (company: string) =>
   `Taska didn’t let this account accept the invitation, so you didn’t join ${company}. It may be for another email address.`;
 
+/** A company being deleted (develop `38459ba2`, the acceptance's `TENANT_DELETING`, §4.59 R7). */
+export const TENANT_DELETING_REASON = "TENANT_DELETING";
+export const TENANT_DELETING_TEXT = "This company is being deleted.";
+
 /**
- * The first half of a company-not-accepting sentence, by its reasons when the
- * refusal carried them (at develop `13e240d2` it carries none, so the general
- * one shows): the block before the pause (§4.35); anything else, no reasons
- * included, the general one. A dispute no longer blocks joining (§4.57 R6).
- * The screen adds «Your invitation isn’t used up — it still expires {date}.».
+ * The acceptance's restrictions that have a clause, in §4.35's order —
+ * `PAYMENT_DISPUTE` among them again: at develop `38459ba2` a dispute stops
+ * joining (the contract's `acceptTenantInvitation`, §4.59 R7).
+ * `TENANT_INACTIVE` and anything else read as the general sentence.
+ */
+const CLOSING_ORDER = ["PLATFORM_BLOCK", "OWNER_PAUSE", "PAYMENT_DISPUTE"] as const;
+type ClosingReason = (typeof CLOSING_ORDER)[number];
+const closedReason = (reasons: readonly string[]): ClosingReason | null => CLOSING_ORDER.find((reason) => reasons.includes(reason)) ?? null;
+const closingClause = (reason: ClosingReason, company: string) =>
+  reason === "PLATFORM_BLOCK"
+    ? `Taska has blocked ${company}`
+    : reason === "OWNER_PAUSE"
+      ? `${company} is paused`
+      : `A payment for ${company} is disputed`;
+
+/**
+ * The first half of a company-not-accepting sentence (§4.44), by the
+ * refusal's `reasons` — at develop `38459ba2` a 403 `READ_ONLY` lists them
+ * (§4.59 R7): the block, the pause, the dispute, in §4.35's order; anything
+ * else, no reasons included, the general one. A company being deleted says
+ * so, and `closedTail` then adds nothing. Otherwise the screen adds «Your
+ * invitation isn’t used up — it still expires {date}.».
  */
 export function closedLead(reasons: readonly string[], company: string): string {
-  if (reasons.includes("PLATFORM_BLOCK")) return `Taska has blocked ${company}, so no one can join it right now.`;
-  if (reasons.includes("OWNER_PAUSE")) return `${company} is paused, so no one can join it right now.`;
+  if (reasons.includes(TENANT_DELETING_REASON)) return TENANT_DELETING_TEXT;
+  const known = closedReason(reasons);
+  if (known !== null) return `${closingClause(known, company)}, so no one can join it right now.`;
   return `${company} can’t take new members right now, so you didn’t join.`;
 }
+
+/** Whether the «isn’t used up» tail follows the lead: not for a company being deleted. */
+export const closedTail = (reasons: readonly string[]) => !reasons.includes(TENANT_DELETING_REASON);
+
+/** §4.59 R7: the acceptance's 409 `INVALID_STATE` [`MEMBERSHIP_SUSPENDED`] — the invitation and its seat are kept. */
+export const MEMBERSHIP_SUSPENDED_REASON = "MEMBERSHIP_SUSPENDED";
+export const membershipSuspendedText = (company: string) =>
+  `Your membership in ${company} is suspended. Ask a company admin to restore it.`;
 
 export const CLOSED_TAIL_BEFORE_DATE = "Your invitation isn’t used up — it still expires";
 

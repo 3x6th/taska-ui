@@ -144,7 +144,7 @@ test("a reload keeps the step; signing out forgets the request", async ({ page }
   await page.reload();
   await expect(page).toHaveURL(`${B2B}/connect`);
   await expect(row(page, "Initech")).toBeVisible();
-  // No «Tokens and apps» and no «Log out» on the step: leaving would lose the request.
+  // No «Account» and no «Log out» on the step: leaving would lose the request.
   await expect(page.getByText("Signed in as anna@example.com")).toBeVisible();
   await expect(page.getByRole("button", { name: "Log out" })).toHaveCount(0);
   await expectNoStateHeld(page, said);

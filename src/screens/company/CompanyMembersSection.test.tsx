@@ -53,10 +53,13 @@ const { fakeApi, state } = vi.hoisted(() => {
       if (state.membersRead) return state.membersRead();
       return { items: state.members, nextCursor: null };
     },
-    listTenantInvitations: async () => {
-      state.calls.push("invitations");
-      state.invitationsAt.push(Date.now());
-      return { items: state.invitations, nextCursor: null };
+    // Two filtered reads per load since §4.59 R7 — counted once, on the first.
+    listTenantInvitations: async (_tenantId: string, params: { state?: string } = {}) => {
+      if (params.state !== "EXPIRED") {
+        state.calls.push("invitations");
+        state.invitationsAt.push(Date.now());
+      }
+      return { items: (state.invitations as Array<{ state?: string }>).filter((row) => params.state === undefined || row.state === params.state), nextCursor: null };
     },
     getTenantQuotas: async () => {
       state.calls.push("quotas");
@@ -125,6 +128,7 @@ const lena: Invitation = {
   state: "PENDING",
   issuedAt: "2099-11-05T10:00:00Z",
   lastSentAt: null,
+  resendAvailableAt: null,
   expiresAt: "2099-11-12T10:00:00Z",
   createdBy: "priya",
   projectGrants: [],
@@ -922,10 +926,16 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     expect(keys[2]).toBe(keys[1]);
   });
 
-  it("R2: INVITATION_INPUT marks Email and points it at the note until edited; sent by Enter in Email, the value is selected", async () => {
+  it("§4.59 R7: an `email` FORMAT violation marks Email and points it at the note until edited; sent by Enter in Email, the value is selected", async () => {
     const select = vi.spyOn(HTMLInputElement.prototype, "select");
     Object.assign(fakeApi, {
-      createTenantInvitation: () => Promise.reject(problem(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] })),
+      createTenantInvitation: () =>
+        Promise.reject(
+          problem(400, "VALIDATION_FAILED", {
+            reasons: ["INVITATION_INPUT"],
+            violations: [{ field: "email", code: "FORMAT", message: "Invalid format" }],
+          }),
+        ),
     });
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
@@ -1009,5 +1019,80 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     );
     await waitFor(() => expect(projectReads).toBe(2));
     Object.assign(fakeApi, { listProjects: async () => [] });
+  });
+
+  it("§4.59 R7: INVITATION_INPUT with no field is the general sentence — Email is not marked", async () => {
+    Object.assign(fakeApi, {
+      createTenantInvitation: () => Promise.reject(problem(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"] })),
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite a member" });
+    const email = within(dialog).getByLabelText("Email");
+    fireEvent.change(email, { target: { value: "lin@example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Taska didn’t accept this email or one of the chosen projects.");
+    expect(email).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("§4.59 R7: INVITATION_PROJECT_UNAVAILABLE marks the rows details.projectIds names, with the line over the list, until unchosen", async () => {
+    const project = (id: string, key: string, name: string) => ({ id, projectKey: key, name, color: null, archivedAt: null });
+    Object.assign(fakeApi, {
+      listProjects: async () => [project("p-web", "WEB", "Web App"), project("p-ops", "OPS", "Operations")],
+      createTenantInvitation: () =>
+        Promise.reject(
+          problem(400, "VALIDATION_FAILED", {
+            reasons: ["INVITATION_PROJECT_UNAVAILABLE"],
+            details: { code: "VALIDATION_FAILED", reason: "INVITATION_PROJECT_UNAVAILABLE", projectIds: "p-ops" },
+            violations: [{ field: "projectGrants.projectId", code: "INVALID_VALUE", message: "Invalid value" }],
+          }),
+        ),
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Invite a member" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite a member" });
+    fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "lin@example.com" } });
+    const web = await within(dialog).findByRole("checkbox", { name: /Web App/ });
+    const ops = within(dialog).getByRole("checkbox", { name: /Operations/ });
+    fireEvent.click(web);
+    fireEvent.click(ops);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("One of the chosen projects isn’t available, so no invitation was created.");
+    const line = within(dialog).getByText("Some projects can’t be added. Remove the marked ones.");
+    expect(ops).toHaveAttribute("aria-invalid", "true");
+    expect(ops).toHaveAttribute("aria-describedby", line.id);
+    expect(web).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(ops);
+    expect(ops).not.toHaveAttribute("aria-invalid");
+    expect(within(dialog).queryByText("Some projects can’t be added. Remove the marked ones.")).toBeNull();
+    Object.assign(fakeApi, { listProjects: async () => [] });
+  });
+
+  it("§4.59 R7: Resend is held until resendAvailableAt with no request, then given back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let sent = 0;
+      state.invitations = [{ ...lena, resendAvailableAt: new Date(Date.now() + 2_000).toISOString() }];
+      Object.assign(fakeApi, {
+        resendTenantInvitation: () => {
+          sent += 1;
+          return Promise.resolve({ ...lena });
+        },
+      });
+      renderSection();
+      const resend = await screen.findByRole("button", { name: "Resend the invitation to lena@example.com" });
+      expect(resend).toHaveAttribute("aria-disabled", "true");
+      expect(resend).toHaveClass("is-waiting");
+      fireEvent.click(resend);
+      expect(sent).toBe(0);
+      await act(async () => {
+        vi.advanceTimersByTime(2_100);
+      });
+      expect(resend).not.toHaveAttribute("aria-disabled");
+      fireEvent.click(resend);
+      await waitFor(() => expect(sent).toBe(1));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

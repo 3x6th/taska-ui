@@ -29,10 +29,12 @@ const CHALLENGE = {
   delivery: "EMAIL",
   maskedDestination: "m•••@example.com",
   retryAfterSeconds: 60,
+  resendsRemaining: 3,
 };
 const ADMIN_PROFILE: WebSessionProfile = { accountKey: "taska.admin.webSession", refreshLock: "taska.admin.webSessionRefresh", companies: false };
 
-const refusal = (status: number, code: string) => Object.assign(new Error(code), { status, code, requestId: `rid-${code}`, details: null, reasons: [] });
+const refusal = (status: number, code: string, details: Record<string, string> | null = null) =>
+  Object.assign(new Error(code), { status, code, requestId: `rid-${code}`, details, reasons: [] });
 const lost = () => new TypeError("Failed to fetch");
 const session = (tag: string) => ({
   sessionId: "account-session",
@@ -125,6 +127,19 @@ describe("verify's keys (B-1)", () => {
     // The code never travels in the error.
     expect(JSON.stringify(error)).not.toContain("12345678");
     expect(String(error)).not.toContain("12345678");
+  });
+
+  it("since develop 38459ba2 a 401 naming its reason, and the 409 of a lost success, pass as they came (TAS-592, §4.59 R6)", async () => {
+    const { web, routes } = client();
+    const mismatch = refusal(401, "INVALID_MFA_CHALLENGE", { code: "INVALID_MFA_CHALLENGE", reason: "CODE_MISMATCH", attemptsRemaining: "3" });
+    routes.verifyAdminMfa.mockRejectedValueOnce(lost()).mockRejectedValueOnce(mismatch);
+    await expect(web.verifyAdminMfa(CHALLENGE.challengeId, "12345678")).rejects.toBeInstanceOf(TypeError);
+    await expect(web.verifyAdminMfa(CHALLENGE.challengeId, "12345678")).rejects.toBe(mismatch);
+    const verified = refusal(409, "MFA_ALREADY_VERIFIED", { code: "MFA_ALREADY_VERIFIED" });
+    routes.verifyAdminMfa.mockRejectedValueOnce(lost()).mockRejectedValueOnce(verified);
+    await expect(web.verifyAdminMfa(CHALLENGE.challengeId, "87654321")).rejects.toBeInstanceOf(TypeError);
+    await expect(web.verifyAdminMfa(CHALLENGE.challengeId, "87654321")).rejects.toBe(verified);
+    expect(web.hasSession()).toBe(false);
   });
 
   it("a new sign-in forgets a lost verify's key", async () => {

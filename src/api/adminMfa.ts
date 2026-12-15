@@ -18,8 +18,9 @@ import { apiErrorFacts } from "./errors";
  * against the local clock; `maskedDestination` is the server's mask of the
  * address the code went to, the only address the code step prints. `purpose`
  * (`ADMIN_LOGIN`) and `delivery` (`EMAIL`) are read as plain strings: nothing
- * branches on them. No `resendsRemaining`, no `attemptsRemaining` (asks B1,
- * B2).
+ * branches on them. `resendsRemaining` (TAS-592, develop `38459ba2`, required,
+ * 0–3) is how many more codes this challenge may send; `attemptsRemaining`
+ * comes only with a wrong code's refusal (`adminMfaAttemptsRemaining`).
  */
 export interface AdminMfaChallenge {
   challengeId: string;
@@ -28,6 +29,7 @@ export interface AdminMfaChallenge {
   expiresAt: string;
   maskedDestination: string;
   retryAfterSeconds: number;
+  resendsRemaining: number;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -42,9 +44,41 @@ export function toAdminMfaChallenge(wire: unknown): AdminMfaChallenge | null {
   const expiresAt = text(row.expiresAt);
   const maskedDestination = text(row.maskedDestination);
   const wait = row.retryAfterSeconds;
+  const resends = row.resendsRemaining;
   if (challengeId === null || purpose === null || delivery === null || expiresAt === null || maskedDestination === null) return null;
   if (typeof wait !== "number" || !Number.isSafeInteger(wait) || wait < 0) return null;
-  return { challengeId, purpose, delivery, expiresAt, maskedDestination, retryAfterSeconds: wait };
+  if (typeof resends !== "number" || !Number.isInteger(resends) || resends < 0 || resends > 3) return null;
+  return { challengeId, purpose, delivery, expiresAt, maskedDestination, retryAfterSeconds: wait, resendsRemaining: resends };
+}
+
+/**
+ * Why a verify was refused 401 `INVALID_MFA_CHALLENGE` (TAS-592, backend
+ * TAS-566 `AdminMfaStore` at develop `38459ba2`): `details.reason`, one of
+ * the five the contract names, else `null` — an older server, or a reason
+ * this build does not know, which keeps §4.58's one sentence.
+ */
+export type AdminMfaChallengeReason = "CODE_MISMATCH" | "ATTEMPTS_EXHAUSTED" | "EXPIRED" | "CONSUMED" | "STALE";
+
+const CHALLENGE_REASONS: readonly AdminMfaChallengeReason[] = ["CODE_MISMATCH", "ATTEMPTS_EXHAUSTED", "EXPIRED", "CONSUMED", "STALE"];
+
+export function adminMfaChallengeReason(error: unknown): AdminMfaChallengeReason | null {
+  const { details } = apiErrorFacts(error);
+  const reason = details !== null && Object.hasOwn(details, "reason") ? details.reason : null;
+  return CHALLENGE_REASONS.find((known) => known === reason) ?? null;
+}
+
+/** `details.attemptsRemaining` of a `CODE_MISMATCH` — a string on the wire, 1–4; `null` for anything else. */
+export function adminMfaAttemptsRemaining(error: unknown): number | null {
+  if (adminMfaChallengeReason(error) !== "CODE_MISMATCH") return null;
+  const { details } = apiErrorFacts(error);
+  const raw = details !== null && Object.hasOwn(details, "attemptsRemaining") ? details.attemptsRemaining : null;
+  return raw !== null && /^[1-4]$/.test(raw) ? Number(raw) : null;
+}
+
+/** A resend's 429 `MFA_RETRY_LATER` with `details.reason` `RESEND_LIMIT`: no more codes for this challenge. */
+export function isResendLimit(error: unknown): boolean {
+  const { status, details } = apiErrorFacts(error);
+  return status === 429 && details !== null && Object.hasOwn(details, "reason") && details.reason === "RESEND_LIMIT";
 }
 
 /**
@@ -62,9 +96,10 @@ export function adminMfaOutcomeUnknown(error: unknown): boolean {
 
 /**
  * A 401 to a verify whose earlier press of the same challenge had an unknown
- * outcome (B-1, ask B4): the server answers a key it already consumed — or a
- * challenge an earlier, lost press used up — with the same 401 as a wrong
- * code, so the sign-in may or may not have happened and this tab cannot know.
+ * outcome (B-1, ask B4), **when the 401 names no reason**: since develop
+ * `38459ba2` (TAS-566) the server answers the key of a lost success 409
+ * `MFA_ALREADY_VERIFIED` and a lost refusal with its own reason, so only a
+ * reasonless 401 — an older server's — leaves the sign-in unknown.
  * Never «that code didn't work»: the step says it couldn't confirm, and to
  * start over. The client's own reading — its message is empty, so no status
  * or code is found in it — with the 401's request id beside it.

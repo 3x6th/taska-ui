@@ -28,9 +28,20 @@
  * the first.
  */
 
+import { apiErrorFacts } from "./errors";
+import type { AvatarUploadAvailability } from "../domain/types";
+
 /**
- * The largest avatar the server will store, **2 MB exactly** — and since
- * backend TAS-222 (`be6ea7f`, deployed) the number the schema declares too.
+ * The largest avatar the server will store when `/users/me` does not say:
+ * **2 000 000 bytes** since develop `38459ba2` (TAS-592, TAS-554) —
+ * `CreateAvatarUploadUrlRequestDto.sizeBytes` `maximum: 2000000`, the
+ * gateway's `AVATAR_CONTRACT_MAX_BYTES` and auth-service's
+ * `AvatarLimits.APPROVED_MAX_SIZE_BYTES`. The profile's
+ * `avatarUpload.maxSizeBytes` is the live number and wins wherever it came
+ * (`avatarLimits`); this is the fallback DESIGN.md §4.59 R10 names.
+ *
+ * History, kept because the next reader will meet it in tests: until
+ * `38459ba2` the ceiling was 2 MiB (2097152).
  *
  * `CreateAvatarUploadUrlRequestDto.sizeBytes` is `minimum: 1, maximum: 2097152`
  * in the contract, and the gateway generates its DTOs with `useValidation`, so
@@ -49,7 +60,7 @@
  * stored object at the confirm (leg 3), and that refusal is still
  * `OUT_OF_RANGE`.
  */
-export const AVATAR_MAX_SIZE_BYTES = 2097152;
+export const AVATAR_MAX_SIZE_BYTES = 2_000_000;
 
 /**
  * The gateway's answer for an avatar request its bean validation refuses —
@@ -60,6 +71,45 @@ export const AVATAR_MAX_SIZE_BYTES = 2097152;
  * words first.
  */
 export const AVATAR_GATEWAY_REFUSAL_MESSAGE = "Invalid request parameters";
+
+/**
+ * The over-size refusal since develop `38459ba2` (TAS-592): 400
+ * `INVALID_ARGUMENT` with `details.reason` `AVATAR_SIZE_INVALID` and
+ * `details.maxSizeBytes` — from the gateway's bean validation on leg 1 and
+ * from auth-service's `AvatarLimits` on leg 1 and the confirm. The server's
+ * sentence is Russian (`Недопустимый размер аватара`) and never printed —
+ * the photo control says R10's own — so the stand-ins carry this English one.
+ */
+export const AVATAR_SIZE_INVALID_REASON = "AVATAR_SIZE_INVALID";
+export const AVATAR_SIZE_REFUSAL_MESSAGE = "Invalid avatar size";
+
+/** The details of that refusal, as both stand-ins send them: the ceiling as a string, as the server does. */
+export const avatarSizeRefusalDetails = (maxSizeBytes: number) => ({ reason: AVATAR_SIZE_INVALID_REASON, maxSizeBytes: String(maxSizeBytes) });
+
+/**
+ * The ceiling an `AVATAR_SIZE_INVALID` refusal names, or `null` when the
+ * error is not one; `fallback` when it is one whose number cannot be read.
+ */
+export function avatarSizeInvalidCeiling(error: unknown, fallback: number): number | null {
+  const { details } = apiErrorFacts(error);
+  if (details === null || !Object.hasOwn(details, "reason") || details.reason !== AVATAR_SIZE_INVALID_REASON) return null;
+  const raw = Object.hasOwn(details, "maxSizeBytes") ? details.maxSizeBytes : "";
+  return /^[1-9][0-9]*$/.test(raw) ? Number(raw) : fallback;
+}
+
+/** `AvatarUploadAvailabilityDto`, or `null` for an answer that is not a whole one. */
+export function toAvatarUploadAvailability(wire: unknown): AvatarUploadAvailability | null {
+  if (typeof wire !== "object" || wire === null) return null;
+  const row = wire as Record<string, unknown>;
+  const strings = (value: unknown) => (Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : null);
+  const disabledFlags = strings(row.disabledFlags);
+  const contentTypes = strings(row.contentTypes);
+  const max = row.maxSizeBytes;
+  if (typeof row.allowed !== "boolean" || typeof row.unavailable !== "boolean" || disabledFlags === null || contentTypes === null) return null;
+  if (typeof max !== "number" || !Number.isSafeInteger(max) || max < 1) return null;
+  return { allowed: row.allowed, disabledFlags, maxSizeBytes: max, contentTypes, unavailable: row.unavailable };
+}
+
 
 /**
  * The three MIME types the server accepts, **verbatim and in the order
@@ -75,7 +125,35 @@ export const AVATAR_GATEWAY_REFUSAL_MESSAGE = "Invalid request parameters";
  * different service and carries PDFs, text and archives. An avatar is an image
  * or it is nothing — GIF, SVG and AVIF included in the nothing.
  */
-export const AVATAR_ALLOWED_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const AVATAR_ALLOWED_CONTENT_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp"];
+
+/** The limits a file is held to: the profile's own (`avatarUpload`), else the fallback ones. */
+export interface AvatarLimits {
+  maxSizeBytes: number;
+  contentTypes: readonly string[];
+}
+
+export const DEFAULT_AVATAR_LIMITS: AvatarLimits = { maxSizeBytes: AVATAR_MAX_SIZE_BYTES, contentTypes: AVATAR_ALLOWED_CONTENT_TYPES };
+
+export function avatarLimits(user: { avatarUpload?: AvatarUploadAvailability } | undefined): AvatarLimits {
+  const upload = user?.avatarUpload;
+  if (upload === undefined) return DEFAULT_AVATAR_LIMITS;
+  return { maxSizeBytes: upload.maxSizeBytes, contentTypes: upload.contentTypes.length > 0 ? upload.contentTypes : AVATAR_ALLOWED_CONTENT_TYPES };
+}
+
+/**
+ * Why Upload is unavailable (§4.59 R10), or `null` when it is not: the
+ * `AVATAR_UPLOAD` flag (any flag) — «turned off»; the configuration unread,
+ * or a refusal naming neither — «not available right now».
+ */
+export type AvatarUploadBlock = "off" | "unavailable";
+
+export function avatarUploadBlock(user: { avatarUpload?: AvatarUploadAvailability } | undefined): AvatarUploadBlock | null {
+  const upload = user?.avatarUpload;
+  if (upload === undefined || upload.allowed) return null;
+  if (upload.disabledFlags.length > 0 && !upload.unavailable) return "off";
+  return "unavailable";
+}
 
 /**
  * How long a presigned avatar URL is honoured — `storage.presigned-url-ttl`,
@@ -137,6 +215,15 @@ export const AVATAR_ACCEPT_ATTRIBUTE = AVATAR_ALLOWED_CONTENT_TYPES.join(",");
 /** The accepted list as a person reads it, for the line shown before a file is chosen. */
 export const AVATAR_ACCEPTED_SUMMARY = "JPEG, PNG or WebP";
 
+const TYPE_NAMES: Readonly<Record<string, string>> = { "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP" };
+
+/** The server's `contentTypes` as a person reads them — «JPEG, PNG or WebP» for the three; an unknown type by its subtype. */
+export function avatarTypesSummary(contentTypes: readonly string[]): string {
+  const names = contentTypes.map((type) => TYPE_NAMES[type] ?? (type.split("/")[1] ?? type).toUpperCase());
+  if (names.length <= 1) return names[0] ?? AVATAR_ACCEPTED_SUMMARY;
+  return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+}
+
 /**
  * `S3StorageClient.validateFileParams`, word for word, for a type outside the
  * allowlist: `"Content type not allowed: " + contentType`. Reproduced rather
@@ -148,14 +235,6 @@ export const avatarTypeRefusalMessage = (contentType: string) => `Content type n
 /** Same method, the `sizeBytes <= 0` arm: `"File size must be positive, got: " + sizeBytes`. */
 export const avatarEmptyRefusalMessage = (sizeBytes: number) => `File size must be positive, got: ${sizeBytes}`;
 
-/**
- * Same method again, the over-size arm. Since TAS-222 the request never gets
- * this far with an over-size file — the gateway refuses it first — so this is
- * the leg-3 sentence: the confirm re-measures the stored object and refuses it
- * with this, as `OUT_OF_RANGE`.
- */
-export const avatarSizeRefusalMessage = (sizeBytes: number) =>
-  `File size ${sizeBytes} bytes exceeds maximum allowed size of ${AVATAR_MAX_SIZE_BYTES} bytes`;
 
 /** The three facts every implementation needs about an image before leg 1. */
 export interface AvatarCandidate {
@@ -188,11 +267,10 @@ export type AvatarRefusalKind = "type" | "empty" | "size";
  * they can compare with the limit the picker states, not
  * `"File size 2097153 bytes exceeds maximum allowed size of 2097152 bytes"`.
  */
-export function avatarRefusalKind(candidate: AvatarCandidate): AvatarRefusalKind | null {
-  const allowed: readonly string[] = AVATAR_ALLOWED_CONTENT_TYPES;
-  if (!allowed.includes(candidate.contentType)) return "type";
+export function avatarRefusalKind(candidate: AvatarCandidate, limits: AvatarLimits = DEFAULT_AVATAR_LIMITS): AvatarRefusalKind | null {
+  if (!limits.contentTypes.includes(candidate.contentType)) return "type";
   if (candidate.sizeBytes <= 0) return "empty";
-  if (candidate.sizeBytes > AVATAR_MAX_SIZE_BYTES) return "size";
+  if (candidate.sizeBytes > limits.maxSizeBytes) return "size";
   return null;
 }
 
@@ -208,7 +286,7 @@ export function avatarRefusal(candidate: AvatarCandidate): string | null {
     case "empty":
       return avatarEmptyRefusalMessage(candidate.sizeBytes);
     case "size":
-      return avatarSizeRefusalMessage(candidate.sizeBytes);
+      return AVATAR_SIZE_REFUSAL_MESSAGE;
     default:
       return null;
   }

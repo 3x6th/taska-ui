@@ -96,6 +96,7 @@ describe("Membership and Invitation", () => {
         state: "SNOOZED",
         issuedAt: null,
         lastSentAt: null,
+        resendAvailableAt: null,
         expiresAt: "2026-11-12T10:00:00Z",
         createdBy: "u1",
         projectGrants: [{ projectId: "p1", role: "OWNER" }],
@@ -117,6 +118,22 @@ describe("Membership and Invitation", () => {
     expect(page.items.map((item) => [item.id, item.issuedAt, item.lastSentAt])).toEqual([
       ["b", "2026-12-09T10:00:00Z", "2026-12-09T10:00:05Z"],
       ["a", "2026-12-01T10:00:00Z", null],
+    ]);
+  });
+
+  // §4.59 R7 (develop `38459ba2`): a PENDING one's next resend, as sent; anything not a string is none.
+  it("reads an invitation's resendAvailableAt as it came", () => {
+    const page = toInvitationPage({
+      items: [
+        { id: "p", state: "PENDING", resendAvailableAt: "2026-12-14T10:01:00Z" },
+        { id: "e", state: "EXPIRED" },
+        { id: "x", state: "PENDING", resendAvailableAt: 60 },
+      ],
+    });
+    expect(page.items.map((item) => [item.id, item.resendAvailableAt])).toEqual([
+      ["p", "2026-12-14T10:01:00Z"],
+      ["e", null],
+      ["x", null],
     ]);
   });
 

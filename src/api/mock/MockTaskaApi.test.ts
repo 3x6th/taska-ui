@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MOCK_ATTACHMENT_TRIGGERS, MOCK_INVITE_TOKENS, MOCK_PROJECT_TRIGGERS, MockTaskaApi, buildMockBoard } from "./MockTaskaApi";
+import { MOCK_ATTACHMENT_TRIGGERS, MOCK_AVATAR_UPLOAD_KEY, MOCK_INVITE_TOKENS, MOCK_PROJECT_TRIGGERS, MockTaskaApi, buildMockBoard } from "./MockTaskaApi";
 import {
   MOCK_AUTH_METHODS_KEY,
   MOCK_AUTH_TRIGGERS,
@@ -23,10 +23,9 @@ import {
   attachmentTypeRefusalMessage,
 } from "../attachments";
 import {
-  AVATAR_GATEWAY_REFUSAL_MESSAGE,
   AVATAR_MAX_SIZE_BYTES,
-  avatarSizeRefusalMessage,
-  avatarTypeRefusalMessage,
+  AVATAR_SIZE_REFUSAL_MESSAGE,
+    avatarTypeRefusalMessage,
 } from "../avatars";
 import { IssueVersionConflictError, apiErrorFacts } from "../errors";
 import { compareByCreatedAt, compareByUpdatedAt } from "../boardOrder";
@@ -4517,19 +4516,17 @@ describe("MockTaskaApi", () => {
       expect(rows.find((row) => row.id === id)?.status).toBe("BLOCKED");
     });
 
-    it("blocks an invited account, and unblocking it makes it active rather than invited", async () => {
+    it("blocks an invited account, and unblocking it returns it to invited (TAS-592, §4.59 R12)", async () => {
       const id = await findByStatus("INVITED");
 
       await expect(api.blockUser(id, "Invitation sent to the wrong address")).resolves.toMatchObject({
         previousStatus: "INVITED",
         currentStatus: "BLOCKED",
       });
-      // The backend does not restore the invite state, and the mock must not
-      // invent a kinder rule than the server's — the confirmation dialog says
-      // this out loud precisely because it is surprising.
+      // develop `38459ba2`: the unblock restores what the block found (`blocked_from_status`).
       await expect(api.unblockUser(id, "Address corrected")).resolves.toMatchObject({
         previousStatus: "BLOCKED",
-        currentStatus: "ACTIVE",
+        currentStatus: "INVITED",
       });
     });
 
@@ -4691,7 +4688,7 @@ describe("MockTaskaApi", () => {
       // A real instant, and nothing renders it — the section refetches the list
       // and reads the row's own timestamp there.
       expect(Object.keys(change).sort()).toEqual(["changedAt", "currentStatus", "previousStatus", "userId"]);
-      expect(new Date(change.changedAt).getUTCFullYear()).toBeGreaterThan(2000);
+      expect(new Date(change.changedAt ?? "").getUTCFullYear()).toBeGreaterThan(2000);
     });
   });
 
@@ -5700,23 +5697,44 @@ describe("MockTaskaApi", () => {
       });
     });
 
-    it("refuses anything over 2 MB the way the gateway does, before the avatar service or the type is asked", async () => {
-      // Since backend TAS-222 the schema's `maximum` is 2097152, the number
-      // auth-service enforces, so the generated DTO's `@Max` fails as the
-      // gateway reads the body: its fixed sentence on 400. One band, where there
-      // used to be two, and the type never comes into it.
-      const threeMegabytes = 3 * 1024 * 1024;
-      expect(threeMegabytes).toBeGreaterThan(AVATAR_MAX_SIZE_BYTES);
-
+    it("refuses anything over 2000000 bytes the way the gateway does, before the avatar service or the type is asked (TAS-592)", async () => {
+      // Since develop `38459ba2` the schema's `maximum` is 2000000 and the
+      // gateway answers its bean validation 400 with `details.reason`
+      // `AVATAR_SIZE_INVALID` and the ceiling. The type never comes into it.
+      expect(AVATAR_MAX_SIZE_BYTES).toBe(2_000_000);
+      const refusal = { code: "INVALID_ARGUMENT", message: AVATAR_SIZE_REFUSAL_MESSAGE, details: { reason: "AVATAR_SIZE_INVALID", maxSizeBytes: "2000000" } };
       await expect(
-        api.createAvatarUploadUrl({ fileName: "huge.png", contentType: "image/png", sizeBytes: threeMegabytes }),
-      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: AVATAR_GATEWAY_REFUSAL_MESSAGE });
+        api.createAvatarUploadUrl({ fileName: "huge.png", contentType: "image/png", sizeBytes: AVATAR_MAX_SIZE_BYTES + 1 }),
+      ).rejects.toMatchObject(refusal);
       await expect(
-        api.createAvatarUploadUrl({ fileName: "huge.gif", contentType: "image/gif", sizeBytes: threeMegabytes }),
-      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message: AVATAR_GATEWAY_REFUSAL_MESSAGE });
+        api.createAvatarUploadUrl({ fileName: "huge.gif", contentType: "image/gif", sizeBytes: 3 * 1024 * 1024 }),
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        api.createAvatarUploadUrl({ fileName: "edge.png", contentType: "image/png", sizeBytes: AVATAR_MAX_SIZE_BYTES }),
+      ).resolves.toMatchObject({ objectKey: expect.any(String) });
     });
 
-    it("still refuses an oversized object at the confirm, as OUT_OF_RANGE", async () => {
+    it("states the upload's configuration on /users/me, and refuses both legs 403 CAPABILITY_DISABLED while it is off (TAS-592)", async () => {
+      await expect(api.getCurrentUser()).resolves.toMatchObject({
+        avatarUpload: { allowed: true, disabledFlags: [], maxSizeBytes: 2_000_000, contentTypes: ["image/jpeg", "image/png", "image/webp"], unavailable: false },
+      });
+      const ticket = await api.createAvatarUploadUrl({ fileName: "me.png", contentType: "image/png", sizeBytes: 64 });
+      await api.putAvatarBytes(ticket.uploadUrl, new File([new Uint8Array(64)], "me.png", { type: "image/png" }), "image/png");
+      window.localStorage.setItem(MOCK_AVATAR_UPLOAD_KEY, "off");
+      try {
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUpload: { allowed: false, disabledFlags: ["AVATAR_UPLOAD"], unavailable: false } });
+        const off = { code: "PERMISSION_DENIED", details: { code: "CAPABILITY_DISABLED", disabledFlags: "AVATAR_UPLOAD" } };
+        await expect(api.createAvatarUploadUrl({ fileName: "me.png", contentType: "image/png", sizeBytes: 64 })).rejects.toMatchObject(off);
+        // A key handed out before the flag went off is refused too.
+        await expect(api.confirmAvatarUpload({ objectKey: ticket.objectKey, fileName: "me.png", contentType: "image/png" })).rejects.toMatchObject(off);
+        window.localStorage.setItem(MOCK_AVATAR_UPLOAD_KEY, "unavailable");
+        await expect(api.getCurrentUser()).resolves.toMatchObject({ avatarUpload: { allowed: false, disabledFlags: [], unavailable: true } });
+      } finally {
+        window.localStorage.removeItem(MOCK_AVATAR_UPLOAD_KEY);
+      }
+    });
+
+    it("still refuses an oversized object at the confirm, as AVATAR_SIZE_INVALID (TAS-592)", async () => {
       // The one place the service's own ceiling still answers: leg 3 re-measures
       // what is in the bucket, whatever leg 1 was told.
       const ticket = await api.createAvatarUploadUrl({ fileName: "liar.png", contentType: "image/png", sizeBytes: 64 });
@@ -5725,7 +5743,7 @@ describe("MockTaskaApi", () => {
 
       await expect(
         api.confirmAvatarUpload({ objectKey: ticket.objectKey, fileName: "liar.png", contentType: "image/png" }),
-      ).rejects.toMatchObject({ code: "OUT_OF_RANGE", message: avatarSizeRefusalMessage(AVATAR_MAX_SIZE_BYTES + 1) });
+      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT", details: { reason: "AVATAR_SIZE_INVALID", maxSizeBytes: "2000000" } });
     });
 
     it("refuses a type outside the three-entry allowlist, in the server's own words", async () => {

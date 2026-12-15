@@ -11,6 +11,7 @@ import {
   actionGerunds,
   actionLabels,
   actionPendingLabels,
+  globalAccountRefusalText,
   labelIsKey,
   personLabel,
   targetStatus,
@@ -139,8 +140,7 @@ export function AdminUserActionModal({
             and each is printed only when it is true. */}
         {action === "block" && from === "INVITED" ? (
           <p className="admin-write-note">
-            This account was invited and has never signed in. Unblocking it later makes it active — the invitation
-            is not restored.
+            This account was invited and has never signed in. Unblocking it later returns it to invited.
           </p>
         ) : null}
         {/* What "locked" means, because nothing on screen says it and the two
@@ -243,11 +243,16 @@ export function AdminWriteTarget({ user, children }: { user: AdminUserTarget; ch
 export function UserWriteFailureNote({ action, error }: { action: UserWriteAction; error: unknown }) {
   const failure = userWriteFailure(error);
   const { message, requestId } = apiErrorFacts(error);
+  // TAS-592 (§4.59 R12): the web session's Block and Unblock answers it words
+  // itself — whole sentences, so the server's code is not printed under them.
+  const specific = action === "block" || action === "unblock" ? globalAccountRefusalText(error) : null;
 
   return (
     <div className="admin-write-failure" role="alert">
       <p>
-        {action === "rename" ? (
+        {specific !== null ? (
+          specific
+        ) : action === "rename" ? (
           // The rename's own sentences (§5.8 «Users: переименование»): it has
           // no transition to refuse, so a conflict reads as any refused
           // request, with the server's words below; and it changes a name, not
@@ -286,7 +291,7 @@ export function UserWriteFailureNote({ action, error }: { action: UserWriteActio
           "The admin API could not be reached, so this account may or may not have changed. The list behind this dialog says which, once it can be read again."
         )}
       </p>
-      {message ? <p className="admin-error-detail">{message}</p> : null}
+      {message && specific === null ? <p className="admin-error-detail">{message}</p> : null}
       {/* The same reasoning as the section's read failures (§5.8): this area's
           reader is the one person who will take the id to the gateway log. */}
       {requestId ? (

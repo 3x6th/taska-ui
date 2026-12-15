@@ -167,6 +167,19 @@ export const isReauthenticationRequired = (error: unknown) =>
   apiErrorFacts(error).status === 403 && refusalCode(error) === "REAUTHENTICATION_REQUIRED";
 
 export const EMAIL_CHANGED_TEXT = "Email changed. Sign in with the new address from now on.";
+/**
+ * TAS-592 (§4.59 R8, backend TAS-561): the code went to the account's own
+ * address, not yet confirmed for a free company — the address stays, and is
+ * confirmed now.
+ */
+export const EMAIL_CONFIRMED_TEXT = "Email confirmed.";
+/** `/account`'s lead (§4.45, §4.59 R8). */
+export const ACCOUNT_LEAD =
+  "Your email, and your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.";
+/** Under the address on `/account`, only for a reader «Confirm email» brought there (§4.59 R8): anyone else's address may be confirmed already. */
+export const CONFIRM_ADDRESS_HINT = "To confirm this address, choose Change email and enter it again. Taska sends a code to it.";
+/** The way back from there to the form that was refused, beside «Email confirmed.» (§4.59 R8). */
+export const CREATE_COMPANY_LINK = "Create a company";
 export const PASSWORD_CHANGED_TEXT = "Password changed.";
 
 /**

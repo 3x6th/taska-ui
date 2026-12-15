@@ -145,6 +145,31 @@ describe("UserProfileMenu", () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it("Log out in flight keeps its focus and takes no second press (§4.59 R1)", () => {
+    const onLogout = vi.fn();
+    const view = renderMenu({ loading: false, onLogout });
+    fireEvent.click(screen.getByRole("button", { name: "Open profile" }));
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    logOut.focus();
+    fireEvent.click(logOut);
+    expect(onLogout).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <QueryClientProvider client={freshClient()}>
+        <MemoryRouter initialEntries={["/projects"]}>
+          <UserProfileMenu loading={false} loggingOut onLogout={onLogout} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const out = screen.getByRole("button", { name: "Logging out…" });
+    expect(out).toBe(logOut);
+    expect(out).toHaveAttribute("aria-disabled", "true");
+    expect(out).not.toHaveAttribute("disabled");
+    expect(out).toHaveFocus();
+    fireEvent.click(out);
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("stays disabled only while the profile request is still in flight", () => {
     renderMenu({ loading: true, onLogout: vi.fn() });
 

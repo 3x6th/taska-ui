@@ -24,6 +24,7 @@ import { companyWriteRefusalText } from "../lib/companyRestrictions";
 import { computedProjectColor, keyBadgeStyle, labelColorChoices } from "../lib/format";
 import { deletedPerson } from "../lib/people";
 import { focusNonControl } from "../lib/inputModality";
+import { projectsQueryOptions, useProjectDeletionSummaries } from "../lib/projectDeletionSummaries";
 import { useProjectDeletionStore, useProjectDeletions, type ProjectDeletion } from "../lib/projectDeletions";
 import { QUOTA_WRITE_META } from "./company/companyPlan";
 import {
@@ -37,6 +38,8 @@ import {
   manualReviewConsequence,
   manualReviewStatus,
   unreadableSentence,
+  DELETION_NOT_FOUND_TEXT,
+  deletionSummaryLine,
 } from "./projectDeletionText";
 import type { ScreenProps } from "./App";
 
@@ -99,7 +102,9 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
   }, [readyName]);
 
   const meQuery = useQuery({ queryKey: ["me"], queryFn: () => taskaApi.getCurrentUser() });
-  const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => taskaApi.listProjects() });
+  // TAS-592 (§4.59 R9): the list's read leaves its `deletions` beside it — one request.
+  const projectsQuery = useQuery(projectsQueryOptions(queryClient));
+  const deletionSummaries = useProjectDeletionSummaries();
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
 
   /**
@@ -142,6 +147,11 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
    */
   const deletionStore = useProjectDeletionStore();
   const deletions = useProjectDeletions();
+  /** The list's deletions this tab does not follow (§4.59 R9): its own are drawn by `DeletionLine` only. */
+  const othersDeletions = useMemo(() => {
+    const own = new Set(deletions.map((deletion) => deletion.projectId));
+    return deletionSummaries.filter((summary) => !own.has(summary.projectId));
+  }, [deletions, deletionSummaries]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deletionsRef = useRef<HTMLDivElement>(null);
   /** A deletion that ended while focus was in its line: the heading takes it once the line is gone (R6). */
@@ -305,10 +315,16 @@ export function ProjectsScreen({ theme, toggleTheme, onLogout, logoutPending }: 
           </div>
         </div>
 
-        {deletions.length > 0 ? (
+        {deletions.length > 0 || othersDeletions.length > 0 ? (
           <div className="projects-deletions" ref={deletionsRef}>
             {deletions.map((deletion) => (
               <DeletionLine company={companyName} deletion={deletion} key={deletion.projectId} />
+            ))}
+            {/* §4.59 R9: the server's, for a deletion this tab does not follow — no actions, `--fg-2`. */}
+            {othersDeletions.map((summary) => (
+              <p className="projects-deletion-line projects-deletion-summary" key={summary.projectId}>
+                {deletionSummaryLine(summary)}
+              </p>
             ))}
           </div>
         ) : null}
@@ -424,7 +440,7 @@ function DeletionLine({ deletion, company }: { deletion: ProjectDeletion; compan
   if (phase === "unreadable") {
     return (
       <div className="projects-deletion" data-deletion-project={deletion.projectId}>
-        <ErrorNote requestId={deletion.requestId}>{unreadableSentence(key)}</ErrorNote>
+        <ErrorNote requestId={deletion.requestId}>{deletion.notFound === true ? DELETION_NOT_FOUND_TEXT : unreadableSentence(key)}</ErrorNote>
         {checkAgain}
       </div>
     );

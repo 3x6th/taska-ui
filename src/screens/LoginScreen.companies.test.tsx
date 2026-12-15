@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
 import { holdCompanyInviteToken, previewHeldInvite, resetCompanyInvite } from "../lib/companyInviteLink";
 import { companiesHarness } from "../test/companiesHarness";
+import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice, holdSignOutOutcome, signOutNotice } from "../lib/signOutNotice";
 import { LoginScreen } from "./LoginScreen";
 
 /*
@@ -47,6 +48,7 @@ const { fakeApi, state } = vi.hoisted(() => {
               expiresAt: "2026-12-10T10:10:00Z",
               maskedDestination: "m•••@example.com",
               retryAfterSeconds: 60,
+              resendsRemaining: 3,
             },
           }
         : { status: "SIGNED_IN" as const, userId: "anna" };
@@ -92,6 +94,39 @@ async function submit() {
   fireEvent.change(screen.getByLabelText("Password", { selector: "input" }), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
+
+describe("a sign-out the server did not confirm (TAS-592, §4.59 R2)", () => {
+  afterEach(() => forgetSignOutNotice());
+
+  it("says so over the sign-in form, with the request id, until the next sign-in", async () => {
+    holdSignOutOutcome({ unconfirmed: { requestId: "rid-503" } });
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    const sentence = await screen.findByText(SIGN_OUT_UNCONFIRMED_TEXT);
+    expect(sentence).toHaveClass("auth-notice");
+    // The id on §5.6's line of its own, right under the sentence, not inside it.
+    expect(sentence.textContent).toBe(SIGN_OUT_UNCONFIRMED_TEXT);
+    const id = screen.getByRole("button", { name: "Copy request id rid-503" }).closest("p");
+    expect(id).toHaveClass("error-note-detail");
+    expect(sentence.nextElementSibling).toBe(id);
+    await submit();
+    await waitFor(() => expect(state.calls).toContain("getCurrentUser"));
+    expect(signOutNotice()).toBeNull();
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("arrives on a card already on screen when the answer comes after it, and a confirmed sign-out says nothing", async () => {
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+    act(() => holdSignOutOutcome({ unconfirmed: { requestId: null } }));
+    expect(screen.getByText(SIGN_OUT_UNCONFIRMED_TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Copy request id/ })).not.toBeInTheDocument();
+    act(() => holdSignOutOutcome({ unconfirmed: null }));
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+  });
+});
 
 describe("signing in to the companies build", () => {
   it("reads the account and the list in parallel, then enters the one company", async () => {
@@ -149,16 +184,16 @@ describe("signing in to the companies build", () => {
     await waitFor(() => expect(screen.getByLabelText("Password", { selector: "input" })).toHaveFocus());
   });
 
-  it("a wrong code is the one 401's sentence, with the code kept and focus back in Code", async () => {
+  it("a wrong code counts the attempts left, with the code kept and focus back in Code (TAS-592, §4.59 R6)", async () => {
     state.admin = true;
-    state.verifyError = refusal(401, "INVALID_MFA_CHALLENGE");
+    state.verifyError = refusal(401, "INVALID_MFA_CHALLENGE", { code: "INVALID_MFA_CHALLENGE", reason: "CODE_MISMATCH", attemptsRemaining: "4" });
     const { wrapper, go } = companiesHarness({ path: "/login" });
     render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
     await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
     await submit();
     fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "12345678" } });
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^That code didn’t work\./);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That code isn’t right. 4 attempts left.");
     expect(screen.getByLabelText("Code")).toHaveValue("12345678");
     expect(screen.getByLabelText("Code")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText("Code")).toHaveFocus();
@@ -167,6 +202,9 @@ describe("signing in to the companies build", () => {
 
   it.each([
     [refusal(429, "MFA_RETRY_LATER"), "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again."],
+    // TAS-592 (§4.59 R6): the wait the 429 names, §4.31's {wait}.
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "45" }), "Taska can’t send another sign-in code yet. Try again in 45 seconds."],
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "540" }), "Taska can’t send another sign-in code yet. Try again in 9 minutes."],
     [refusal(401, "INVALID_MFA_CHALLENGE"), "Sign-in didn’t finish. Sign in again."],
     [refusal(403, "MFA_REQUIRED"), "Sign-in didn’t finish. Sign in again."],
   ])("words a web sign-in's own refusal of the password (%s)", async (error, sentence) => {
@@ -177,6 +215,15 @@ describe("signing in to the companies build", () => {
     await submit();
     expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
     expect(screen.getByText(/rid-/)).toBeInTheDocument();
+  });
+
+  it("draws the lock for 403 ACCOUNT_LOCKED and its lockedUntil (TAS-592, §4.59 R6)", async () => {
+    state.signInError = refusal(403, "ACCOUNT_LOCKED", { code: "ACCOUNT_LOCKED", lockedUntil: new Date(Date.now() + 10 * 60_000).toISOString() });
+    const { wrapper } = companiesHarness({ path: "/login" });
+    render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
+    await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
+    await submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Account is locked until .+Try again later\.$/);
   });
 
   it("draws the lock at any 403 with details.lockedUntil — the Problem's SCOPE_DENIED", async () => {
@@ -274,6 +321,7 @@ const joinPreview = {
   expiresAt: "2026-11-27T14:32:00Z",
   requiresAccount: true,
   acceptanceOpen: true,
+  acceptanceBlockedReasons: [],
 };
 
 function Join() {

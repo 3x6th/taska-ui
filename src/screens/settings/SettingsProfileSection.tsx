@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ImageUp } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { taskaApi } from "../../api/client";
-import { AVATAR_ACCEPTED_SUMMARY, AVATAR_ACCEPT_ATTRIBUTE, AVATAR_MAX_SIZE_BYTES } from "../../api/avatars";
+import { avatarLimits, avatarTypesSummary, avatarUploadBlock } from "../../api/avatars";
 import { apiErrorFacts } from "../../api/errors";
 import { ApiNotice } from "../../components/ApiNotice";
 import { Avatar } from "../../components/Avatar";
@@ -35,6 +35,10 @@ import { SettingsNotificationsSection } from "./SettingsNotificationsSection";
  * link may say there is a photo to remove (§5.6), so "Remove photo" is not
  * offered in the failed-read state either.
  */
+/** §4.59 R10: `avatarUpload.allowed` false, under Upload. */
+export const PHOTO_UPLOADS_TURNED_OFF = "Photo uploads are turned off.";
+export const PHOTO_UPLOADS_UNAVAILABLE = "Photo uploads aren’t available right now.";
+
 export function SettingsProfileSection() {
   const meta = useMeta();
   const meQuery = useQuery({
@@ -48,6 +52,10 @@ export function SettingsProfileSection() {
   const hasPhoto = typeof user?.avatarUrl === "string" && user.avatarUrl.length > 0;
   const avatarUnavailable = user?.avatarUnavailable === true;
   const { writing, uploading, notice } = photo;
+  /** The server's own limits and whether this session may upload (TAS-592, §4.59 R10). */
+  const limits = avatarLimits(user);
+  const uploadBlock = avatarUploadBlock(user);
+  const hintId = useId();
   const requestId = apiErrorFacts(notice?.error).requestId;
   /** What a saved name says, in the header's own status region (§5.9) — shared with nothing else. */
   const [nameStatus, setNameStatus] = useState("");
@@ -103,7 +111,7 @@ export function SettingsProfileSection() {
    * handler is what refuses a second press.
    */
   const chooseFile = () => {
-    if (writing) return;
+    if (writing || uploadBlock !== null) return;
     fileInput.current?.click();
   };
   const removePhoto = () => {
@@ -136,7 +144,7 @@ export function SettingsProfileSection() {
                     a tab stop where nothing is visible. `hidden` takes it out
                     of the tab order entirely. */}
                 <input
-                  accept={AVATAR_ACCEPT_ATTRIBUTE}
+                  accept={limits.contentTypes.join(",")}
                   className="avatar-input"
                   hidden
                   onChange={(event) => {
@@ -151,9 +159,12 @@ export function SettingsProfileSection() {
                   type="file"
                 />
                 <div className="settings-photo-actions">
+                  {/* TAS-592 (§4.59 R10): `avatarUpload.allowed` false — §4.1's
+                      unavailable recipe, its reason in the hint under it. */}
                   <button
-                    aria-disabled={writing || undefined}
-                    className="secondary-button compact-button"
+                    aria-describedby={uploadBlock !== null ? hintId : undefined}
+                    aria-disabled={writing || uploadBlock !== null || undefined}
+                    className={`secondary-button compact-button${uploadBlock !== null && !writing ? " is-unavailable" : ""}`}
                     onClick={chooseFile}
                     ref={uploadButtonRef}
                     type="button"
@@ -181,10 +192,14 @@ export function SettingsProfileSection() {
                     (src/api/avatars.ts). While an upload is in flight the same
                     line carries its progress instead: one line, so nothing
                     below it moves either. */}
-                <p className="settings-photo-hint">
+                <p className="settings-photo-hint" id={hintId}>
                   {uploading
                     ? "Uploading…"
-                    : `Up to ${formatFileSize(AVATAR_MAX_SIZE_BYTES)}. ${AVATAR_ACCEPTED_SUMMARY}.`}
+                    : uploadBlock === "off"
+                      ? PHOTO_UPLOADS_TURNED_OFF
+                      : uploadBlock === "unavailable"
+                        ? PHOTO_UPLOADS_UNAVAILABLE
+                        : `Up to ${formatFileSize(limits.maxSizeBytes)}. ${avatarTypesSummary(limits.contentTypes)}.`}
                 </p>
                 {/* The profile read behind `GET /users/me` failed, and the
                     server said so (`avatarUnavailable`). It describes the page

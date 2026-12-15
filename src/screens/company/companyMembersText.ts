@@ -271,10 +271,13 @@ export function memberRefusalWords(
       }
       return { text: invitation ? "This invitation no longer exists." : `${name} is no longer in ${companyInside(company)}.`, words: null };
     case "INVITATION_EXPIRED":
-      if (action === "resend") return { text: `The invitation to ${email} has expired, so nothing was sent. Invite them again.`, words: null };
+      // §4.59 R7: a Resend's 422 (develop `38459ba2`).
+      if (action === "resend") return { text: INVITATION_EXPIRED_TEXT, words: null };
       break;
     case "READ_ONLY":
     case "CAPABILITY_DISABLED":
+      // §4.59 R7: the platform's INVITATIONS flag off refuses a Resend `CAPABILITY_DISABLED` [`INVITATIONS`].
+      if (invitation && code === "CAPABILITY_DISABLED" && reasons.includes(INVITATIONS_OFF_REASON)) return { text: INVITATIONS_OFF_TEXT, words: null };
       // TAS-512: a known reason in the refusal's own `reasons` names it (§4.35's clause).
       return {
         text:
@@ -283,6 +286,8 @@ export function memberRefusalWords(
         words: null,
       };
     case "SCOPE_DENIED":
+      // §4.59 R7: tenant-service's own reason for an invitation command's caller who is not an active admin.
+      if (invitation && reasons.includes(INVITATION_ADMIN_REQUIRED_REASON)) return { text: INVITATION_ADMIN_REQUIRED_TEXT, words: null };
       return { text: invitation ? "Only company admins can change invitations." : "Only company admins can change members.", words: null };
     // The action's own sentence only: the server's words for it may say
     // «tenant» (§4.33; art-director N-c). The request id still goes under it.
@@ -315,6 +320,21 @@ export const INVITATION_REVOKED_REASON = "INVITATION_REVOKED";
 export const INVITATION_ACCEPTED_REASON = "INVITATION_ACCEPTED";
 
 /**
+ * The invitation commands' other reasons at develop `38459ba2` (TAS-567,
+ * TAS-599; the contract's `x-error-reasons`, DESIGN.md §4.59 R7):
+ * `INVITATION_ADMIN_REQUIRED` on a 403 `SCOPE_DENIED` — the caller is not an
+ * active company admin; `INVITATIONS` on a 403 `CAPABILITY_DISABLED` — the
+ * platform's invitations flag is off (create and resend only). The
+ * restrictions on a 403 `READ_ONLY` are said by §4.35's clauses.
+ */
+export const INVITATION_ADMIN_REQUIRED_REASON = "INVITATION_ADMIN_REQUIRED";
+export const INVITATIONS_OFF_REASON = "INVITATIONS";
+export const INVITATION_ADMIN_REQUIRED_TEXT = "Only company admins can manage invitations.";
+export const INVITATIONS_OFF_TEXT = "Invitations are turned off for this company.";
+/** §4.59 R7: a Resend's 422 `INVITATION_EXPIRED`. The row is read again into «Expired invitations», whose action is «Invite again». */
+export const INVITATION_EXPIRED_TEXT = "This invitation has expired, so nothing was sent. Invite them again.";
+
+/**
  * How long a 429 asks to wait (§4.57 R3): `Retry-After`, else the Problem's
  * `details.retryAfterSeconds`, in whole seconds ≥ 1; `null` when it names none.
  */
@@ -330,16 +350,18 @@ export const INVITE_MEMBER_EXISTS_REASON = "MEMBER_ALREADY_EXISTS";
 export const INVITE_PENDING_REASON = "INVITATION_ALREADY_PENDING";
 export const INVITE_TENANT_INACTIVE_REASON = "TENANT_INACTIVE";
 /**
- * The create's 400 reasons (develop `13e240d2`). `INVITATION_INPUT` names no
- * field; reading it as the address is an inference (TAS-564 P3): through the
- * gateway — whose strict body refuses a bad role or grant on a field of its
- * own first — it means an address tenant-service refuses or one project
- * granted twice, and this dialog cannot send the second, so the client puts
- * it under Email. A field for it is backend ask C-13 (TAS-567).
- * `INVITATION_PROJECT_UNAVAILABLE`: a granted project not the company's.
+ * The create's 400 reasons (develop `38459ba2`, DESIGN.md §4.59 R7). An
+ * address the server refuses comes as a violation of `email` (`FORMAT`, with
+ * `INVITATION_INPUT` among the reasons) — said under Email by its field, never
+ * inferred from the reason any more; `INVITATION_INPUT` without it, and
+ * `INVITATION_PROJECT_DUPLICATE`, are the general sentence.
+ * `INVITATION_PROJECT_UNAVAILABLE`: granted projects the company cannot give,
+ * each named in `details.projectIds` (comma-separated, only ids from the
+ * request) — those rows are marked.
  */
 export const INVITE_INPUT_REASON = "INVITATION_INPUT";
 export const INVITE_PROJECT_UNAVAILABLE_REASON = "INVITATION_PROJECT_UNAVAILABLE";
+export const INVITE_PROJECT_DUPLICATE_REASON = "INVITATION_PROJECT_DUPLICATE";
 
 export const INVITE_NOT_CREATED_TEXT = "This invitation was not created.";
 /** 503 `POLICY_NOT_CONFIGURED` (develop `13e240d2`: the platform's INVITATIONS flag unset) — a definite refusal, not a lost answer. */
@@ -356,6 +378,9 @@ export const resendTenantInactiveText = (email: string, company: string | null) 
   `${company ?? "This company"} can’t take new members right now, so the invitation email to ${email} was not sent again.`;
 export const INVITE_EMAIL_REFUSED_TEXT = "Taska didn’t accept this email address.";
 export const INVITE_PROJECT_UNAVAILABLE_TEXT = "One of the chosen projects isn’t available, so no invitation was created.";
+/** §4.59 R7: over the projects, while a row `details.projectIds` named is still chosen. */
+export const INVITE_PROJECTS_MARKED_TEXT = "Some projects can’t be added. Remove the marked ones.";
+export const INVITE_DETAILS_REFUSED_TEXT = "Taska didn’t accept this email or one of the chosen projects.";
 export const INVITE_SCOPE_DENIED_TEXT = "Only company admins can invite people.";
 
 /**
@@ -394,11 +419,14 @@ export function inviteRefusalWords(
   }
   if (code === "VALIDATION_FAILED" || status === 400) {
     const reasons = refusalReasons(error);
-    if (reasons.includes(INVITE_INPUT_REASON) && refusalViolations(error).length === 0) return { text: INVITE_EMAIL_REFUSED_TEXT, words: null };
+    if (emailRefused(error)) return { text: INVITE_EMAIL_REFUSED_TEXT, words: null };
     if (reasons.includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return { text: INVITE_PROJECT_UNAVAILABLE_TEXT, words: null };
-    return { text: "Taska didn’t accept this email or one of the chosen projects.", words: null };
+    return { text: INVITE_DETAILS_REFUSED_TEXT, words: null };
   }
-  if (code === "SCOPE_DENIED") return { text: INVITE_SCOPE_DENIED_TEXT, words: null };
+  if (code === "SCOPE_DENIED") {
+    return { text: refusalReasons(error).includes(INVITATION_ADMIN_REQUIRED_REASON) ? INVITATION_ADMIN_REQUIRED_TEXT : INVITE_SCOPE_DENIED_TEXT, words: null };
+  }
+  if (code === "CAPABILITY_DISABLED" && refusalReasons(error).includes(INVITATIONS_OFF_REASON)) return { text: INVITATIONS_OFF_TEXT, words: null };
   if (code === "RATE_LIMITED") {
     return { text: `Too many invitations were sent just now. Try again in ${formatWait(refusalRetryAfter(error))}.`, words: null };
   }
@@ -411,7 +439,21 @@ export function inviteRefusalWords(
   return { text: INVITE_NOT_CREATED_TEXT, words: message };
 }
 
-/** What an invite refusal makes the dialog do besides saying it (§4.57 R2). */
+/** The address refused on its own field (§4.59 R7): any violation of `email` — the service's `FORMAT`, or the gateway's. */
+const emailRefused = (error: unknown) => refusalViolations(error).some((violation) => violation.field === "email");
+
+/**
+ * `details.projectIds` of an `INVITATION_PROJECT_UNAVAILABLE` (develop
+ * `38459ba2`): the unavailable ids from the request, comma-separated — the
+ * non-empty ones, in order; none when the refusal carried no list.
+ */
+export function unavailableProjectIds(error: unknown): string[] {
+  if (!refusalReasons(error).includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return [];
+  const raw = apiErrorFacts(error).details?.projectIds;
+  return raw === undefined ? [] : raw.split(",").map((id) => id.trim()).filter((id) => id !== "");
+}
+
+/** What an invite refusal makes the dialog do besides saying it (§4.57 R2, §4.59 R7). */
 export interface InviteRefusalFollowUp {
   /** The section's lists read again. */
   reread: { members?: boolean; invitations?: boolean; quotas?: boolean } | null;
@@ -419,22 +461,24 @@ export interface InviteRefusalFollowUp {
   projects: boolean;
   /** Email marked invalid and described by the note, until edited. */
   email: boolean;
+  /** The project rows the refusal named (`details.projectIds`), marked until unchosen. */
+  projectIds: readonly string[];
 }
 
 export function inviteRefusalFollowUp(error: unknown): InviteRefusalFollowUp {
   const code = refusalCode(error);
   const { status } = apiErrorFacts(error);
   const reasons = refusalReasons(error);
-  const none: InviteRefusalFollowUp = { reread: null, projects: false, email: false };
+  const none: InviteRefusalFollowUp = { reread: null, projects: false, email: false, projectIds: [] };
   if (code === "INVALID_STATE" && (reasons.includes(INVITE_MEMBER_EXISTS_REASON) || reasons.includes(INVITE_PENDING_REASON))) {
     // So the member or the pending row appears behind the dialog, with the seats.
     return { ...none, reread: { members: true, invitations: true, quotas: true } };
   }
   if (code === "SCOPE_DENIED") return { ...none, reread: { members: true } };
   if (code === "VALIDATION_FAILED" || status === 400) {
-    if (reasons.includes(INVITE_INPUT_REASON) && refusalViolations(error).length === 0) return { ...none, email: true };
-    // The server does not say which project: none is marked, the list is read again.
-    if (reasons.includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return { ...none, projects: true };
+    if (emailRefused(error)) return { ...none, email: true };
+    // The rows `details.projectIds` names are marked, and the projects are read again.
+    if (reasons.includes(INVITE_PROJECT_UNAVAILABLE_REASON)) return { ...none, projects: true, projectIds: unavailableProjectIds(error) };
   }
   return none;
 }

@@ -63,7 +63,7 @@ describe("the five routes are routed and keep their own keys (F6)", () => {
     ] as const) {
       expect(MOCK_COMPANY_ROUTES[name], name).toBe("session");
     }
-    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v20");
+    expect(MOCK_SERVER_KEY).toBe("taska.mockServer.v21");
     expect(MOCK_ACCOUNTS_KEY).toBe("taska.mockAccounts.v1");
     expect(MOCK_MAILBOX_KEY).toBe("taska.mockMailbox.v1");
   });

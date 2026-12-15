@@ -14,6 +14,8 @@ import { retryAfterSeconds } from "../lib/retryAfter";
 export type CreationRefusalKind =
   /** 409 FREE_ELIGIBILITY_USED: the free row turns «used», the choice is cleared. */
   | "free-used"
+  /** 422 CONFIRMATION_REQUIRED (TAS-592, §4.59 R8): the address is not confirmed for a free company — Account › Email confirms it. */
+  | "confirm-email"
   /** 400 VALIDATION_FAILED: the name or the plan — the server does not say which (ask A13); the catalogue is read again. */
   | "name-or-plan"
   /** 404 TENANT_NOT_FOUND on a replay: the company the key made is gone. */
@@ -42,6 +44,11 @@ export const CREATION_NAME_OR_PLAN_TEXT = "Taska didn’t accept this name or pl
 export const CREATION_UNAVAILABLE_TEXT = "Taska can’t create a company right now. Try again later.";
 export const CREATION_UNKNOWN_TEXT = "Taska couldn’t confirm the company was created. Try again — it won’t create a second one.";
 export const CREATION_GONE_TEXT = "That company no longer exists.";
+/** §4.59 R8: 409 `FREE_ELIGIBILITY_USED`. */
+export const CREATION_FREE_USED_TEXT = "This account has already created its free company.";
+/** §4.59 R8: 422 `CONFIRMATION_REQUIRED` — followed by «Confirm email», a link to Account › Email where the reader has one. */
+export const CREATION_CONFIRM_EMAIL_TEXT = "Confirm your email address before creating a free company.";
+export const CREATION_CONFIRM_EMAIL_LINK = "Confirm email";
 
 export function creationRefusal(error: unknown): CreationRefusal {
   const { status, code, message, requestId } = apiErrorFacts(error);
@@ -71,7 +78,8 @@ export function creationRefusal(error: unknown): CreationRefusal {
   if (status === null || status >= 500 || status === 408 || status === 401) {
     return open("unknown", CREATION_UNKNOWN_TEXT, status === null ? null : message);
   }
-  if (b2b === "FREE_ELIGIBILITY_USED") return closed("free-used", CREATION_REFUSED_TEXT);
+  if (b2b === "FREE_ELIGIBILITY_USED") return closed("free-used", CREATION_FREE_USED_TEXT);
+  if (status === 422 && b2b === "CONFIRMATION_REQUIRED") return closed("confirm-email", CREATION_CONFIRM_EMAIL_TEXT);
   if (b2b === "VALIDATION_FAILED") return closed("name-or-plan", CREATION_NAME_OR_PLAN_TEXT);
   if (b2b === "TENANT_NOT_FOUND") return closed("gone", CREATION_GONE_TEXT);
   return closed("refused", CREATION_REFUSED_TEXT);

@@ -64,8 +64,21 @@ export function writeRefusalReason(error: unknown): KnownRestriction | null {
   return firstKnownRestriction(refusalReasons(error));
 }
 
-/** §4.35: the sentence a refused write says instead of the server's words, or `null` to keep them. */
+/**
+ * A write of issues or projects without a verified company context (TAS-592,
+ * DESIGN.md §4.59 R4; backend TAS-584 `IssueWriteContext`, TAS-585
+ * `ProjectOutboxScope`): 400 with `details.code` `TENANT_REQUIRED` — on a
+ * classic server at develop `38459ba2`, every such write. One sentence for
+ * every surface, without the server's words; never retried.
+ */
+export const TENANT_REQUIRED_SENTENCE = "This change wasn’t saved. Taska’s server now accepts changes only inside a company.";
+
+/**
+ * §4.35: the sentence a refused write says instead of the server's words, or
+ * `null` to keep them — and §4.59 R4's for a write refused `TENANT_REQUIRED`.
+ */
 export function writeRefusalText(error: unknown, company: string | null): string | null {
+  if (refusalCode(error) === "TENANT_REQUIRED") return TENANT_REQUIRED_SENTENCE;
   const reason = writeRefusalReason(error);
   return reason === null ? null : restrictionPhrase(reason, company);
 }

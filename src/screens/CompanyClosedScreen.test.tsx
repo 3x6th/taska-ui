@@ -23,6 +23,24 @@ describe("the closed company", () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  it("Log out in flight keeps its focus and takes no second press (§4.59 R1)", () => {
+    const { wrapper } = companiesHarness({ companyId: "g", path: "/projects" });
+    const onLogout = vi.fn();
+    const refusal = { code: "MEMBERSHIP_INACTIVE", reasons: [], message: null, requestId: null };
+    const view = render(<CompanyClosedScreen name="Globex" onLogout={onLogout} refusal={refusal} />, { wrapper });
+    const logOut = screen.getByRole("button", { name: "Log out" });
+    logOut.focus();
+    fireEvent.click(logOut);
+    view.rerender(<CompanyClosedScreen logoutPending name="Globex" onLogout={onLogout} refusal={refusal} />);
+    const out = screen.getByRole("button", { name: "Logging out…" });
+    expect(out).toBe(logOut);
+    expect(out).toHaveAttribute("aria-disabled", "true");
+    expect(out).not.toHaveAttribute("disabled");
+    expect(out).toHaveFocus();
+    fireEvent.click(out);
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
   it("on the table's last row prints the server's words and the request id", () => {
     const { wrapper } = companiesHarness({ companyId: "m", path: "/projects" });
     render(

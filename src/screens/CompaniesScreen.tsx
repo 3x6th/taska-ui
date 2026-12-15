@@ -42,7 +42,7 @@ export interface CompaniesRouteState {
  * the working ones, then the closed, by name. Signed in as, and Log out, at
  * the foot. Since TAS-501 «Create a company» (§4.36): a row under the list,
  * or the card's primary when there is no working company to choose. Since
- * TAS-509 «Tokens and apps» (§4.45) before Log out, and since TAS-508
+ * TAS-509 «Account» (§4.45, named so since TAS-592's §4.59 R8) before Log out, and since TAS-508
  * «Delete account» after it (art-director R17), in every state of the card —
  * the account's door to its deletion for a reader with no company to open.
  */
@@ -182,9 +182,17 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
               TAS-508, R17): router links, so a modifier opens them in a new tab. */}
           <div className="companies-footer-actions">
             <Link className="auth-ghost" state={{ focusHeading: true }} to={ACCOUNT_ROUTE}>
-              Tokens and apps
+              Account
             </Link>
-            <button className="auth-ghost" disabled={logoutPending} onClick={onLogout} type="button">
+            {/* In flight (§4.1, §4.59 R1): focus stays on it, a second press sends nothing. */}
+            <button
+              aria-disabled={logoutPending || undefined}
+              className="auth-ghost"
+              onClick={() => {
+                if (!logoutPending) onLogout();
+              }}
+              type="button"
+            >
               {logoutPending ? "Logging out…" : "Log out"}
             </button>
             {/* Destroys nothing by itself: a quiet ghost, no danger colour (R17). */}

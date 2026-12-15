@@ -481,6 +481,8 @@ export function isTransitionConflict(error: unknown): boolean {
 export function isAccountLocked(error: unknown): boolean {
   const { code, status, details } = apiErrorFacts(error);
   if (code === "PERMISSION_DENIED" && (status === 403 || status === null)) return true;
+  // TAS-592: `ACCOUNT_LOCKED`, as the Problem's code or `details.code`, since develop `38459ba2`.
+  if (status === 403 && refusalCode(error) === "ACCOUNT_LOCKED") return true;
   // TAS-510 (api-contract-guard, note 1): `POST /auth/web-sessions` answers a
   // locked account with a Problem — 403 `SCOPE_DENIED` and `details.lockedUntil`
   // (develop `13e240d2`, `RestErrorMapper`), a code that names no lock (ask
@@ -554,6 +556,15 @@ export const B2B_ERROR_CODES = [
   "INVALID_MFA_CHALLENGE",
   "INVALID_MFA_CODE",
   "MFA_RETRY_LATER",
+  // TAS-592 (develop `38459ba2`, `ErrorCodeDto`): a web sign-in's lock (403,
+  // with `lockedUntil`, TAS-566); a verify repeated with the key of one that
+  // succeeded (409, no tokens again); a project being deleted (409) and an
+  // issue-type operation not finished (409), both on the project's writes and
+  // its permanent deletion (TAS-565).
+  "ACCOUNT_LOCKED",
+  "MFA_ALREADY_VERIFIED",
+  "PROJECT_DELETING",
+  "ISSUE_TYPE_OPERATION_PENDING",
 ] as const;
 export type B2bErrorCode = (typeof B2B_ERROR_CODES)[number];
 

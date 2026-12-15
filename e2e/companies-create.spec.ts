@@ -87,7 +87,8 @@ test("AC1: Anna's free plan is refused — the free row stays, disabled, saying 
   await openForm(page, "anna@example.com");
   await nameField(page).fill("Northwind Labs");
   await page.getByRole("button", { name: "Create company" }).click();
-  await expect(page.getByRole("alert")).toHaveText("This company was not created.");
+  // TAS-592 (§4.59 R8): FREE_ELIGIBILITY_USED in its own words.
+  await expect(page.getByRole("alert")).toHaveText("This account has already created its free company.");
   await expect(freePlan(page)).toBeDisabled();
   await expect(freePlan(page)).not.toBeChecked();
   await expect(page.getByText("You’ve used your one free company. Deleting it doesn’t bring it back.")).toBeVisible();
@@ -301,4 +302,57 @@ test("the switcher's «Create a company» opens the form, and Cancel comes back 
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(companyPath(COMPANY.northwind));
   await expect(page.locator("button.project-card .key-badge")).toHaveText(["TAS", "WEB", "MOB"]);
+});
+
+test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «Confirm email»; confirming the own address on /account lets the free company through", async ({
+  page,
+}) => {
+  await page.goto(`${B2B}/login`);
+  await setHooks(page, { freeUnconfirmed: ["tom@example.com"], provisioning: { stepMs: 0 } });
+  // Tom in Umbrella, then the form from there; `/account` is outside every company either way.
+  await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  await page.goto(`${B2B}/companies/new`);
+  await expect(freePlan(page)).toBeChecked();
+  await nameField(page).fill("Tom Free");
+  await page.getByRole("button", { name: "Create company" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText("Confirm your email address before creating a free company. Confirm email");
+  expect(await tabRecord(page)).toBeNull();
+
+  await alert.getByRole("link", { name: "Confirm email" }).click();
+  await expect(page).toHaveURL(`${B2B}/account`);
+  await expect(page.getByRole("heading", { level: 2, name: "Email" })).toBeFocused();
+  // How, under the address — the form open too; a reload is another arrival and says nothing.
+  const how = page.getByText("To confirm this address, choose Change email and enter it again. Taska sends a code to it.");
+  await expect(how).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".account-email .settings-account-email")).toHaveText("tom@example.com");
+  await expect(how).toHaveCount(0);
+  await page.goto(`${B2B}/companies/new`);
+  await nameField(page).fill("Tom Free");
+  await page.getByRole("button", { name: "Create company" }).click();
+  await alert.getByRole("link", { name: "Confirm email" }).click();
+  await expect(how).toBeVisible();
+  await page.getByRole("button", { name: "Change email" }).click();
+  await expect(how).toBeVisible();
+  await page.getByLabel("New email").fill("tom@example.com");
+  await page.getByLabel("Current password", { exact: true }).fill("anything");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByLabel("Code")).toBeFocused();
+  const code = await page.evaluate(() => {
+    const box = JSON.parse(window.localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ kind?: string; to?: string; code?: string }>;
+    return box.filter((mail) => mail.kind === "EMAIL_CHANGE_CODE" && mail.to === "tom@example.com").at(-1)?.code ?? "";
+  });
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("button", { name: "Change email" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email confirmed." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change email" })).toBeFocused();
+  await expect(how).toHaveCount(0);
+
+  // The way back to the refused form, beside the success line.
+  await page.locator(".account-email").getByRole("link", { name: "Create a company" }).click();
+  await expect(page).toHaveURL(`${B2B}/companies/new`);
+  await nameField(page).fill("Tom Free");
+  await page.getByRole("button", { name: "Create company" }).click();
+  await expect(page).toHaveURL(COMPANY_ADDRESS);
 });

@@ -89,16 +89,14 @@ test("an invitation holds a seat: a full Northwind refuses it, revoking Kai free
   // Dispatched once the list is read again (§4.57 R1).
   await expect(row(page, "lin@example.com")).toContainText("Last sent");
 
-  // Inside the server's 60 s (§4.57 R3): no pre-emptive wait — the press meets the 429, then Resend is held.
+  // Inside the server's 60 s (§4.59 R7): Resend is held until `resendAvailableAt`, and a press sends nothing.
   const resend = page.getByRole("button", { name: "Resend the invitation to lin@example.com" });
-  await expect(resend).not.toHaveAttribute("aria-disabled");
-  await resend.click();
-  await expect(row(page, "lin@example.com").locator(".error-note")).toContainText(/^An email to lin@example\.com was queued moments ago\. Try again in /);
   await expect(resend).toHaveAttribute("aria-disabled", "true");
   await expect(resend).toHaveClass(/is-waiting/);
-  await expect(resend).toBeFocused();
+  await resend.focus();
   await page.keyboard.press("Enter");
-  await expect(row(page, "lin@example.com").locator(".error-note")).toHaveCount(1);
+  await expect(row(page, "lin@example.com").locator(".error-note")).toHaveCount(0);
+  await expect(said(page)).toContainText("lin@example.com is invited. The email is queued");
   await expect(page.getByRole("button", { name: "Revoke the invitation to lin@example.com" })).not.toHaveAttribute("aria-disabled");
   await expect(seatLine(page)).toContainText("All 5 seats are in use · 1 held by an invitation");
 });

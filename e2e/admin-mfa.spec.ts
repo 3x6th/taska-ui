@@ -23,13 +23,11 @@ test("the code's step is the same card: the server's mask, focus in Code, and no
   await expect(page.getByRole("navigation", { name: "Administration" })).toHaveCount(0);
   expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 
-  // A wrong code: the one sentence, the code kept and selected, no console.
+  // A wrong code: the attempts left (TAS-592, §4.59 R6), the code kept and selected, no console.
   const right = await latestAdminCode(page);
   await page.getByLabel("Code").fill(right === "00000000" ? "11111111" : "00000000");
   await page.getByRole("button", { name: "Verify" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "That code didn’t work. Check it against the latest email and try again. If it still doesn’t, the code may have expired, run out of attempts or already been used — start over.",
-  );
+  await expect(page.getByRole("alert")).toHaveText("That code isn’t right. 4 attempts left.");
   await expect(page.getByLabel("Code")).toBeFocused();
   await expect(page.getByLabel("Code")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByRole("navigation", { name: "Administration" })).toHaveCount(0);
@@ -48,11 +46,13 @@ test("Send a new code waits out the minute, then sends one, and the old code no 
   await expect(page.getByRole("heading", { name: "Enter your sign-in code" })).toBeVisible();
   const first = await latestAdminCode(page);
 
-  const resend = page.getByRole("button", { name: "Send a new code" });
+  const resend = page.getByRole("button", { name: /^Send a new code/ });
   await expect(page.getByText(/^You can send a new code in \d:\d\d\.$/)).toBeVisible();
   await expect(resend).toHaveAttribute("aria-disabled", "true");
   await page.clock.fastForward(61_000);
   await expect(page.getByText("Didn’t get it? Check your spam folder, or send a new code.")).toBeVisible();
+  // The resends left, from the latest answer (TAS-592, §4.59 R6).
+  await expect(resend).toHaveAccessibleName("Send a new code (3 left)");
   await resend.click();
   await expect(page.getByText(/^We sent a new code to m•••@example\.com\. It works until /)).toBeVisible();
   await expect(resend).toBeFocused();
@@ -61,7 +61,21 @@ test("Send a new code waits out the minute, then sends one, and the old code no 
 
   await page.getByLabel("Code").fill(first ?? "");
   await page.getByRole("button", { name: "Verify" }).click();
-  await expect(page.getByRole("alert")).toContainText("That code didn’t work.");
+  await expect(page.getByRole("alert")).toContainText("That code isn’t right.");
+
+  // Two more, then none left: the button gives way to the sentence, and focus is in Code.
+  await page.clock.fastForward(61_000);
+  await expect(resend).toHaveAccessibleName("Send a new code (2 left)");
+  await resend.click();
+  await expect(page.getByText(/^You can send a new code in \d:\d\d\.$/)).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(resend).toHaveAccessibleName("Send a new code (1 left)");
+  await resend.click();
+  await expect(page.getByText("No more codes can be sent for this sign-in. Start over to get a new one.")).toBeVisible();
+  await expect(resend).toHaveCount(0);
+  await expect(page.getByLabel("Code")).toBeFocused();
+  expect(await adminCodes(page)).toBe(4);
+
   await enterAdminCode(page);
   await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
 });

@@ -28,6 +28,7 @@ const answer: TenantInvitationPreview = {
   expiresAt: "2026-11-27T14:32:00Z",
   requiresAccount: false,
   acceptanceOpen: true,
+  acceptanceBlockedReasons: [],
 };
 
 function landing(pathname: string, search = "", hash = "") {

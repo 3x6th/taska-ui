@@ -171,6 +171,23 @@ export const manualReviewConsequence = (company: string | null) =>
 /** The detail of a deletion Taska checks by hand: the state and the operation, copied by its id (N2). */
 export const MANUAL_REVIEW_DETAIL = "MANUAL_REVIEW · operation";
 
+/**
+ * TAS-592 (§4.59 R9): a deletion `GET /projects` names that this tab is not
+ * following — another admin's, or this tab's own after a reload — in
+ * `--fg-2`, with nothing to press. `RUNNING`, and `RUNNING` with a
+ * `failureCode` (a dependency it keeps retrying); `MANUAL_REVIEW` after the
+ * key, so the reader knows which project it is.
+ */
+export function deletionSummaryLine(summary: { projectKey: string; state: "RUNNING" | "MANUAL_REVIEW"; failureCode: string | null }): string {
+  if (summary.state === "MANUAL_REVIEW") return `${summary.projectKey} · ${DELETION_NEEDS_CHECK_TEXT}`;
+  return summary.failureCode === null ? `Deleting ${summary.projectKey}…` : `Deleting ${summary.projectKey}… still retrying`;
+}
+
+export const DELETION_NEEDS_CHECK_TEXT = "Deletion needs a check by Taska’s operators.";
+
+/** TAS-592 (§4.59 R9): the operation's read answered 404 `RESOURCE_NOT_FOUND`. */
+export const DELETION_NOT_FOUND_TEXT = "This deletion can’t be found any more.";
+
 /** Its operation could not be read (400, 403, 404): nothing is concluded (R5). */
 export const unreadableSentence = (key: string) => `Taska can’t read how the deletion of ${key} is going, so it can’t say whether it’s done.`;
 
