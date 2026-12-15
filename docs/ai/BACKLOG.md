@@ -5979,7 +5979,7 @@ Backend asks are [TAS-609](https://jira.ozero.dev/browse/TAS-609) (export refusa
 invitations and the password, the invitations filter by two states). The paid operations left out are listed in
 `API-DIVERGENCE.md` «TAS-592».
 
-- **On the stand only the CORS preflights were measured.** Sign-out on the server, its cascade, Taska Admin's reads with
+- **On the stand only the CORS preflights and, after the deploy, the `/reset-password/` landing were measured.** Sign-out on the server, its cascade, Taska Admin's reads with
   `X-Admin-Scope` and the two-company run belong to the TAS-537 probe, which needs the owner's sign-in.
 - **The export page names no cause for a paused or blocked company** until TAS-609 E-1: the element carries no
   restriction, and the page does not borrow one.
@@ -6003,6 +6003,14 @@ invitations and the password, the invitations filter by two states). The paid op
   The next sign-in waits behind that switch too, with no bound (release-reviewer, `signIn`); a reload clears it.
 - **`companies-tabs.spec.ts:53` can miss its skeletons under load** (release-reviewer): the mock holds the projects for 2 s
   after a reload. Hold them until the skeleton has been seen, then release; from TAS-500, not this story.
+- **The activation card's unconfirmed sign-out is not in Email's description** (art-director): focus lands on Email, which is
+  described by «Password set…» only. Give the line an id and describe Email by both when both are shown
+  (`LoginScreen.tsx`); R2's «Email по-прежнему описан второй строкой» changes with it.
+- **`/account`: «choose Change email and enter it again» stays at the code step** (art-director), where «Change email» is the
+  submit button. Hide it once the code is sent, bring it back on «Start over».
+- **`AdminApp.test.tsx` «refuses a USER…» can fail on a slow runner** (orchestrator; CI of PR #174, green on the rerun): it
+  asks for focus the moment the heading appears, and the card focuses it in an effect that runs a little later. Under load
+  4 late of 450 runs on main and 4 of 450 on TAS-592, never missing. Wrap the focus check in `waitFor`.
 - **Taska Admin's mock offers a Retry the server never lists** (frontend-builder, api-contract-guard): its Events show every
   service, and the stuck `issue.assigned` row is refused 403. Narrow the mock's lists to `auth` on a web session.
 - **A tab restored from the page cache after another tab signed out** gets no `storage` event and learns of it on its next
