@@ -32,6 +32,8 @@ try {
   });
   // A capture in the fallback face would look right to this script and wrong to everybody else.
   if (!faces.includes("Hanken Grotesk")) throw new Error("Hanken Grotesk did not load; the capture needs the network.");
+  // The last move is pinned to the bottom of a window; in a picture it would slice the cards there.
+  await page.addStyleTag({ content: ".wl-board-answer { position: static !important }" });
   await page.screenshot({ path: file });
   console.log(`${file}: ${await page.title()}`);
 } finally {
