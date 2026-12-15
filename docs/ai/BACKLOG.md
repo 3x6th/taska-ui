@@ -5953,3 +5953,28 @@ Backend asks are [TAS-566](https://jira.ozero.dev/browse/TAS-566) B1–B7; the u
   while README says addresses never reach the results. Test accounts only, no credentials; redact them or soften README.
 - **Results do not record the commit that produced them** (release-reviewer round 2): add `git rev-parse HEAD` (or a
   `TASKA_REHEARSAL_FRONTEND_SHA`) to the results header.
+
+### Left by TAS-592 (catch-up to backend develop `38459ba2`, sign-out through the gateway, 2026-12-15)
+
+Backend asks are [TAS-609](https://jira.ozero.dev/browse/TAS-609) (export refusals without a reason, the yml's gaps on
+invitations and the password, the invitations filter by two states). The paid operations left out are listed in
+`API-DIVERGENCE.md` «TAS-592».
+
+- **Nothing here was measured on the stand.** Sign-out on the server, its cascade, Taska Admin's reads with
+  `X-Admin-Scope` and the two-company run belong to the TAS-537 probe, which needs the owner's sign-in.
+- **The export page names no cause for a paused or blocked company** until TAS-609 E-1: the element carries no
+  restriction, and the page does not borrow one.
+- **Members reads the invitations twice** (PENDING, then EXPIRED) until TAS-609 E-4: the filter takes one state.
+- **Capabilities are not read again after a refused export start** (frontend-builder): the note says why, and the next
+  return to the tab reads them.
+- **The mock's INVITATIONS hook covers create and resend only**; accept and preview do not consult it.
+- **«Marked projects» in the invite dialog is covered by `CompanyMembersSection.test.tsx` only**: the mock's project
+  store lives in page memory, so a browser cannot reach the state.
+- **The billing screens' shapes were not compared with the gateway's published schemas** (they were built on the
+  blueprint). Do it with the first paid story.
+- **Taska Admin's avatar upload** (`uploadUserAvatar` for another account) has no story.
+- **Taska Admin's Data and Events show only auth-service on a web session**: project, issue and the rest need the
+  administrative company session, TAS-521.
+- **The sign-out `DELETE` has no `keepalive`** (release-reviewer, untested idea): a page closed in flight drops its own
+  record on `pagehide`, but the request may die with it, and the server session then lives until it expires. It is a
+  cross-origin call with a preflight; measure `keepalive` in all three engines before adding it.
