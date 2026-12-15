@@ -7,7 +7,9 @@ import {
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import { useEffect, useRef, useState } from "react";
 import { CategoryDot } from "../components/IssueChips";
@@ -31,8 +33,37 @@ function faceOf(key: string): FaceIssue {
   return { ...issue, typeName: TYPES[issue.type].name, look: TYPES[issue.type].look };
 }
 
-/** Where the page scrolls a drag: sideways only, inside the board (DESIGN.md §5.11). */
-const AUTO_SCROLL = { threshold: { x: 0.2, y: 0 } };
+/** Keep the page still and leave time to drop in the very next lane, even at the edge. */
+const AUTO_SCROLL = {
+  canScroll: (element: Element) => element.classList.contains("wl-board-scroll"),
+  threshold: { x: 0.18, y: 0 },
+  acceleration: 6,
+  interval: 10,
+};
+
+/** On touch the grip can be anywhere on a card nearly as wide as the screen.
+ * The finger picks the lane, splitting the gaps halfway between equal lanes. */
+const fingerColumn: CollisionDetection = ({ pointerCoordinates, droppableRects }) => {
+  if (!pointerCoordinates) return [];
+  const { x, y } = pointerCoordinates;
+  let nearest = null;
+  let distance = Infinity;
+  for (const [id, rect] of droppableRects) {
+    if (y < rect.top || y > rect.bottom) continue;
+    const dx = Math.abs(x - (rect.left + rect.width / 2));
+    if (dx < distance) {
+      nearest = id;
+      distance = dx;
+    }
+  }
+  return nearest === null ? [] : [{ id: nearest }];
+};
+
+/** Clamp only the preview, never the finger that steers the scroll. */
+const keepInView: Modifier = ({ transform, overlayNodeRect: card, windowRect }) => {
+  if (!card || !windowRect) return transform;
+  return { ...transform, x: Math.max(-card.left, Math.min(transform.x, windowRect.width - card.right)) };
+};
 
 /** The board has a status line of its own, so dnd-kit's says nothing. */
 const SILENT = {
@@ -68,7 +99,7 @@ const FIRST_LINE: BoardLine = {
 export function LiveBoard() {
   const [columns, setColumns] = useState<Columns>(INITIAL_COLUMNS);
   const [selected, setSelected] = useState<string | null>(HERO_KEY);
-  const [dragged, setDragged] = useState<string | null>(null);
+  const [dragged, setDragged] = useState<{ key: string; touch: boolean } | null>(null);
   const [line, setLine] = useState<BoardLine>(FIRST_LINE);
   const board = useRef<HTMLDivElement>(null);
   // The card that has just moved, until it is drawn in its new column. Moved by
@@ -111,13 +142,16 @@ export function LiveBoard() {
       <DndContext
         accessibility={SILENT}
         autoScroll={AUTO_SCROLL}
+        collisionDetection={dragged?.touch ? fingerColumn : undefined}
         id="welcome-board"
         onDragCancel={() => setDragged(null)}
         onDragEnd={onDragEnd}
-        onDragStart={({ active }) => setDragged(String(active.id))}
+        onDragStart={({ active, activatorEvent }) =>
+          setDragged({ key: String(active.id), touch: activatorEvent.type === "touchstart" })
+        }
         sensors={sensors}
       >
-        <div className="wl-board-scroll">
+        <div className={`wl-board-scroll${dragged ? " is-dragging" : ""}`}>
           <div className="wl-grid wl-board-columns">
             {STATUSES.map((status) => (
               <Column key={status.key} count={columns[status.key].length} status={status}>
@@ -135,10 +169,10 @@ export function LiveBoard() {
             ))}
           </div>
         </div>
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay dropAnimation={null} modifiers={dragged?.touch ? [keepInView] : undefined}>
           {dragged ? (
             <div className="issue-card drag-overlay-card">
-              <IssueFace issue={faceOf(dragged)} />
+              <IssueFace issue={faceOf(dragged.key)} />
             </div>
           ) : null}
         </DragOverlay>

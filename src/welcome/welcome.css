@@ -328,6 +328,12 @@ code {
   scroll-snap-type: x proximity;
 }
 
+/* During a drag, snapping each small auto-scroll step back to a column
+   fights the finger. Restore native snapping for ordinary swipes. */
+.wl-board-scroll.is-dragging {
+  scroll-snap-type: none;
+}
+
 .wl-board-columns {
   display: flex;
   align-items: stretch;
