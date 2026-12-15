@@ -16,6 +16,12 @@ interface ImportMetaEnv {
    */
   readonly VITE_ADMIN_BASE_PATH?: string;
   /**
+   * The landing's base path, for a host that serves it somewhere other than
+   * `welcome/` under `VITE_BASE_PATH`; unset or empty, it is that. Read at
+   * config time only (TAS-611, vite.welcome.config.ts, src/lib/basePaths.ts).
+   */
+  readonly VITE_WELCOME_BASE_PATH?: string;
+  /**
    * The origin Taska Admin is served on when it is not the page's own —
    * `http://localhost:5174` when `npm run dev:admin` runs alongside
    * `npm run dev`; the e2e suite sets it to that server's. Unset, it is the

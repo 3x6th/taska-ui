@@ -16,5 +16,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "e2e", "e2e-stand", "vite.config.ts", "vite.admin.config.ts", "playwright.config.ts"]
+  "include": ["src", "e2e", "e2e-stand", "vite.config.ts", "vite.admin.config.ts", "vite.welcome.config.ts", "playwright.config.ts"]
 }

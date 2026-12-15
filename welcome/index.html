@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <!--
+      The theme on <html> before anything is drawn (DESIGN.md §4.17): the
+      product's key, values and default, so the landing (TAS-611) and the
+      product on one origin share the reader's choice. A classic script in
+      <head> runs before the first paint; the page's module does not.
+      src/lib/readerPrefs.test.ts runs this script too.
+    -->
+    <script>
+      (function () {
+        var theme = null;
+        try {
+          theme = window.localStorage.getItem("taska.theme");
+        } catch (error) {
+          theme = null;
+        }
+        if (theme !== "light" && theme !== "dark") {
+          try {
+            theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          } catch (error) {
+            theme = "light";
+          }
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
+    <meta name="theme-color" content="#4f46e5" />
+    <meta
+      name="description"
+      content="Taska is an issue tracker for software teams: each project has its own issue types and its own workflow, and everything about an issue stays on the issue."
+    />
+    <!-- `%TASKA_WELCOME_URL%` is this page's own public address, filled by vite.welcome.config.ts. -->
+    <link rel="canonical" href="%TASKA_WELCOME_URL%" />
+    <meta property="og:site_name" content="Taska" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="%TASKA_WELCOME_URL%" />
+    <meta property="og:title" content="Taska: track work with less noise" />
+    <meta
+      property="og:description"
+      content="An issue tracker for software teams: your own issue types, your own workflow, and everything about an issue on the issue."
+    />
+    <meta property="og:image" content="%TASKA_PUBLIC_URL%og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Taska issue tracker preview" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Taska: track work with less noise" />
+    <meta
+      name="twitter:description"
+      content="An issue tracker for software teams: your own issue types, your own workflow, and everything about an issue on the issue."
+    />
+    <meta name="twitter:image" content="%TASKA_PUBLIC_URL%og-image.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;450;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <title>Taska: track work with less noise</title>
+  </head>
+  <body>
+    <!-- The build writes the page's markup in here (scripts/prerenderRoot.ts); in dev it is drawn by the script alone. -->
+    <div id="root"></div>
+    <!-- `/src/` is the repository's `src`, by vite.welcome.config.ts's alias: this page's root is `welcome/`. -->
+    <script type="module" src="/src/welcome/main.tsx"></script>
+  </body>
+</html>

@@ -40,6 +40,10 @@ jobs:
           # OAuth return lands on the absolute path /auth/callback (TAS-426), so
           # the fallback is the root rather than the repository name.
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH || '/' }}
+          # The public address that og:url, og:image and the landing's canonical
+          # link are written with (TAS-611). Without it they carry the
+          # github.io address, which only redirects here.
+          VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://taska.ozero.dev/' }}
           VITE_ROUTER_MODE: ${{ vars.VITE_ROUTER_MODE || 'hash' }}
           VITE_TASKA_API_MODE: ${{ vars.VITE_TASKA_API_MODE }}
           VITE_TASKA_API_BASE_URL: ${{ vars.VITE_TASKA_API_BASE_URL }}

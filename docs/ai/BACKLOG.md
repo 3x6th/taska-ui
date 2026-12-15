@@ -30,11 +30,9 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 ## Frontend, needs a story when its turn comes
 
-- **The live `og:url` and `og:image` point at `https://3x6th.github.io/taska-ui/…`** (release-reviewer on TAS-537,
-  2026-12-09, measured; that address 301s to taska.ozero.dev): `deploy-pages.yml` never passes `VITE_SITE_URL`, so
-  `vite.config.ts:36` falls back to the github.io URL. `README.md:107-112` tells operators to set a repository variable
-  the workflow never reads, and `README.md:98-101` still shows `VITE_BASE_PATH=/${repo}/`. Fix: forward
-  `VITE_SITE_URL` from a repository variable set to `https://taska.ozero.dev/`, and correct the README.
+- ~~**The live `og:url` and `og:image` point at `https://3x6th.github.io/taska-ui/…`**~~ — fixed in TAS-611:
+  `deploy-pages.yml` passes `VITE_SITE_URL`, `https://taska.ozero.dev/` unless the repository variable says otherwise,
+  and the README says what the workflow sets.
 - **Seven `TaskaApi` reads have no screen caller since TAS-202:** `getMembership`,
   `getProject`, `listProjectLabels`, `listIssues`, `listIssueLinks`,
   `listIssueLabels`, `listIssueWatchers` — delete together (about 140 test call

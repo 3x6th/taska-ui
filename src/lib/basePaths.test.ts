@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminBase, adminOrigin, productBase, taskaAdminUrl } from "./basePaths";
+import { adminBase, adminOrigin, productBase, productRouteUrl, taskaAdminUrl, welcomeBase, welcomePublicUrl } from "./basePaths";
 
 describe("Taska Admin's base and the product's", () => {
   it("puts the console under the product's base, where dist/admin/ lands", () => {
@@ -52,5 +52,42 @@ describe("Taska Admin's base and the product's", () => {
     expect(adminOrigin("ftp://example.com")).toBeNull();
     expect(adminOrigin("not a url")).toBeNull();
     expect(taskaAdminUrl("/users", { VITE_TASKA_ADMIN_ORIGIN: "http://localhost:5613/admin/" })).toBe("/admin/#/users");
+  });
+});
+
+describe("the landing's base and its links (TAS-611)", () => {
+  it("puts the landing under the product's base, where dist/welcome/ lands", () => {
+    expect(welcomeBase({})).toBe("/welcome/");
+    expect(welcomeBase({ VITE_BASE_PATH: "" })).toBe("/welcome/");
+    expect(welcomeBase({ VITE_BASE_PATH: "/" })).toBe("/welcome/");
+    expect(welcomeBase({ VITE_BASE_PATH: "/taska-ui" })).toBe("/taska-ui/welcome/");
+  });
+
+  it("takes VITE_WELCOME_BASE_PATH over the derivation when it is set", () => {
+    expect(welcomeBase({ VITE_BASE_PATH: "/taska-ui/", VITE_WELCOME_BASE_PATH: "/about" })).toBe("/about/");
+    expect(welcomeBase({ VITE_WELCOME_BASE_PATH: "/" })).toBe("/");
+    expect(welcomeBase({ VITE_WELCOME_BASE_PATH: "" })).toBe("/welcome/");
+  });
+
+  it("names its own public address on the product's site", () => {
+    expect(welcomePublicUrl("https://taska.ozero.dev/", {})).toBe("https://taska.ozero.dev/welcome/");
+    expect(welcomePublicUrl("https://taska.ozero.dev", { VITE_BASE_PATH: "/" })).toBe("https://taska.ozero.dev/welcome/");
+    // Pages' own address already ends in the repository's name, whatever the base is.
+    expect(welcomePublicUrl("https://owner.github.io/taska-ui/", { VITE_BASE_PATH: "/taska-ui/" })).toBe(
+      "https://owner.github.io/taska-ui/welcome/",
+    );
+    expect(welcomePublicUrl("https://owner.github.io/taska-ui/", { VITE_BASE_PATH: "/" })).toBe(
+      "https://owner.github.io/taska-ui/welcome/",
+    );
+    expect(welcomePublicUrl("https://taska.ozero.dev/", { VITE_WELCOME_BASE_PATH: "/about/" })).toBe("https://taska.ozero.dev/about/");
+    // No site address, as in a local build: the path alone.
+    expect(welcomePublicUrl("/", {})).toBe("/welcome/");
+  });
+
+  it("links the product's routes as the build routes them", () => {
+    expect(productRouteUrl("/login", { VITE_ROUTER_MODE: "hash" })).toBe("/#/login");
+    expect(productRouteUrl("/login", { VITE_ROUTER_MODE: "hash", VITE_BASE_PATH: "/taska-ui/" })).toBe("/taska-ui/#/login");
+    expect(productRouteUrl("/login", {})).toBe("/login");
+    expect(productRouteUrl("login", { VITE_ROUTER_MODE: "browser", VITE_BASE_PATH: "/taska-ui" })).toBe("/taska-ui/login");
   });
 });

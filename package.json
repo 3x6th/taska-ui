@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "dev:admin": "vite --config vite.admin.config.ts",
-    "build": "tsc --noEmit && vite build && vite build --config vite.admin.config.ts",
+    "dev:welcome": "vite --config vite.welcome.config.ts",
+    "build": "tsc --noEmit && vite build && vite build --config vite.admin.config.ts && vite build --config vite.welcome.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",

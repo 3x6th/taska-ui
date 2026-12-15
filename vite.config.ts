@@ -13,6 +13,11 @@ function getGitHubPagesUrl(repository?: string) {
   return owner && repo ? `https://${owner}.github.io/${repo}/` : "";
 }
 
+/** The product's address for link previews; the landing's is built on it (vite.welcome.config.ts, TAS-611). */
+export function sitePublicUrl(env: Record<string, string>, base: string) {
+  return withTrailingSlash(env.VITE_SITE_URL || getGitHubPagesUrl(process.env.GITHUB_REPOSITORY) || base);
+}
+
 // The modes src/api/client.ts can build: "" means the default, "rest". Checked
 // here, at config time, so that a stale value stops dev, test and build with a
 // sentence instead of quietly becoming a different mode at runtime — which is
@@ -68,7 +73,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   assertApiMode(env.VITE_TASKA_API_MODE);
   const base = env.VITE_BASE_PATH ?? "/";
-  const publicUrl = withTrailingSlash(env.VITE_SITE_URL || getGitHubPagesUrl(process.env.GITHUB_REPOSITORY) || base);
+  const publicUrl = sitePublicUrl(env, base);
   const apiProxyTarget = env.VITE_TASKA_API_PROXY_TARGET;
 
   return {

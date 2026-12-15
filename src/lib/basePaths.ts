@@ -1,15 +1,16 @@
 /**
- * Where the two apps live (TAS-526), from one place: Taska Admin's build
- * (`vite.admin.config.ts`) takes its base from here, its entry
+ * Where the three apps live (TAS-526, TAS-611), from one place: Taska Admin's
+ * build (`vite.admin.config.ts`) takes its base from here, its entry
  * (`src/admin/main.tsx`) the product's address its links lead to, and the
  * product (`src/lib/taskaAdmin.ts`) the console's address its old `/admin`
- * forwards to. Nothing in this module touches the environment itself; every
- * caller hands it its own.
+ * forwards to; the landing's build (`vite.welcome.config.ts`) its own base and
+ * public address, and the landing the product's routes it links. Nothing in
+ * this module touches the environment itself; every caller hands it its own.
  *
  * On Pages the one `dist` is uploaded with Taska Admin's build in
  * `dist/admin/`, so the console sits under the product's base whatever that is
  * — `/admin/` beside a product at `/`, `/taska-ui/admin/` beside one at
- * `/taska-ui/`.
+ * `/taska-ui/`. The landing is the same, in `dist/welcome/`.
  */
 
 function withTrailingSlash(value: string): string {
@@ -67,4 +68,46 @@ export function adminOrigin(value: string | undefined): string | null {
 export function taskaAdminUrl(route: string, env: TaskaAdminAddressEnv): string {
   const path = route.startsWith("/") ? route : `/${route}`;
   return `${adminOrigin(env.VITE_TASKA_ADMIN_ORIGIN) ?? ""}${adminBase(env)}#${path}`;
+}
+
+/**
+ * The landing's base (TAS-611): `VITE_WELCOME_BASE_PATH` when it is set, for a
+ * host that serves it somewhere else; otherwise `welcome/` under the product's
+ * base, where `dist/welcome/` lands.
+ */
+export function welcomeBase(env: { VITE_BASE_PATH?: string; VITE_WELCOME_BASE_PATH?: string }): string {
+  return withTrailingSlash(env.VITE_WELCOME_BASE_PATH || `${productBase(env.VITE_BASE_PATH)}welcome/`);
+}
+
+/**
+ * The landing's public address, for its canonical link and `og:url`: its base
+ * on the site the product's `siteUrl` names. `siteUrl` already ends in the
+ * product's base (`https://owner.github.io/taska-ui/`), so a landing under that
+ * base is appended to it and one set elsewhere replaces the whole path. A
+ * `siteUrl` that is only a path — a local build — gives a path back.
+ */
+export function welcomePublicUrl(
+  siteUrl: string,
+  env: { VITE_BASE_PATH?: string; VITE_WELCOME_BASE_PATH?: string },
+): string {
+  const base = welcomeBase(env);
+  const product = productBase(env.VITE_BASE_PATH);
+  if (!/^https?:\/\//.test(siteUrl)) return base;
+  if (!env.VITE_WELCOME_BASE_PATH && base.startsWith(product)) {
+    return `${withTrailingSlash(siteUrl)}${base.slice(product.length)}`;
+  }
+  return new URL(base, siteUrl).href;
+}
+
+/**
+ * One of the product's routes — `/login` — as a link from outside the product:
+ * under its base, after a `#` in the build that routes by hash (Pages,
+ * `VITE_ROUTER_MODE`) and as a plain path otherwise. The same two schemes as
+ * `absoluteAppUrl` (appLinks.ts), without an origin: the landing is served
+ * beside the product.
+ */
+export function productRouteUrl(route: string, env: { VITE_BASE_PATH?: string; VITE_ROUTER_MODE?: string }): string {
+  const base = productBase(env.VITE_BASE_PATH);
+  const path = route.startsWith("/") ? route : `/${route}`;
+  return env.VITE_ROUTER_MODE === "hash" ? `${base}#${path}` : `${base.slice(0, -1)}${path}`;
 }
