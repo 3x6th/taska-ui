@@ -6013,3 +6013,14 @@ invitations and the password, the invitations filter by two states). The paid op
   service, and the stuck `issue.assigned` row is refused 403. Narrow the mock's lists to `auth` on a web session.
 - **A tab restored from the page cache after another tab signed out** gets no `storage` event and learns of it on its next
   request (frontend-builder, from the code).
+
+### Left by TAS-611 (the landing at `/welcome/`, 2026-12-15)
+
+Backend ask: [TAS-612](https://jira.ozero.dev/browse/TAS-612) (no issue or project notifications in native). What has to hold
+on the stand before the page is opened is in `API-DIVERGENCE.md` «TAS-611».
+
+- **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client
+  authentication but `none`, and ChatGPT sends both; Cursor has had no real run. The landing names Claude only. Settings
+  still shows the steps for all three.
+- **Seen in Chromium only.** Safari, Firefox, a real phone and a screen reader have not opened the page.
+- **The product's dark primary button is 3.85:1** (§4.1). The landing darkens its own; the product's recipe is unchanged.

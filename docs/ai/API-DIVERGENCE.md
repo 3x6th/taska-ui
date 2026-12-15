@@ -67,6 +67,31 @@ is cheaper than splitting an entry and the reader has to be told which.
   TAS-602, including after refresh. Check a regular owner separately. This
   observation covers one account and does not complete the two-company probe.
 
+### TAS-611 · Native mode sends no issue or project notifications; what the landing waits for (2026-12-15)
+
+- **Read in code at backend develop `56bf9a9d`, not measured on the stand** (`api-contract-guard`, re-read by the
+  orchestrator). notification-service's native profile turns its Kafka listener off
+  (`application-tenant-storage.yml`) and `NativeNotificationEvents.handle` refuses broker events. The one way in is the
+  signed `NotificationIngressService.PublishTenantEvent`, and neither issue-service nor project-service calls it: the
+  only callers are `NotificationIngressProbe` and `notification_inbox_e2e.py`. An assignment, a comment or a status
+  change reaches nobody in Taska, by email or in Telegram.
+- **Texts.** Native email says «New notification in Taska» and names no issue; native Telegram is still Russian and
+  shows the company's UUID (`NativeDeliveryWorker.java:242-261`).
+- **The UI instead:** nothing. The bell shows what the inbox holds. **Compensation: none.**
+- **Removal:** [TAS-612](https://jira.ozero.dev/browse/TAS-612).
+
+**Opening the landing.** `/welcome/` is built on every commit and left out of the Pages site until the repository variable
+`TASKA_LANDING` is exactly `true` and a new run on main has finished. Confirm on the stand first, or take the sentence off
+the page:
+
+| The page says | Waits for |
+|---|---|
+| Get started | activation mail: TAS-601 deployed (TAS-610) |
+| The people on an issue are told, in Taska, by email or in Telegram | TAS-612 |
+| Invitations by email | a new company's mail without an operator: TAS-605 |
+| Hand it to your AI app; access tokens | one real MCP write in a native free company; `FREE_MCP` and `FREE_PERSONAL_API_TOKENS` default to false |
+| Change a role, suspend, pause the company, activity log, export, change an email, delete the account | the rest of the TAS-537 probe; the rehearsal of 2026-12-14 did not cover them |
+
 ### TAS-601 · Email registration on the native stand (TAS-537, 2026-12-14)
 
 - **Endpoints.** `GET /api/v1/auth/methods` advertises `signupEnabled: true`.

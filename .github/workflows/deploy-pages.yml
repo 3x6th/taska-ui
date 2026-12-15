@@ -65,6 +65,15 @@ jobs:
           # apps say this version can't connect apps to a company yet.
           VITE_TASKA_OAUTH_ORIGIN: ${{ vars.VITE_TASKA_OAUTH_ORIGIN }}
 
+      # The landing (TAS-611) is built and tested on every commit, and left out of
+      # the site until what it says holds on the stand: sign-up mail, issue
+      # notifications, MCP on a free company. To open it, set the repository
+      # variable TASKA_LANDING to "true" and start a new run on main; the list to
+      # check first is docs/ai/API-DIVERGENCE.md «TAS-611».
+      - name: Leave the landing out until it is opened
+        if: vars.TASKA_LANDING != 'true'
+        run: rm -rf dist/welcome
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 

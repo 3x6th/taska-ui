@@ -44,7 +44,9 @@ there are no external customers yet.
 
 - What the product can do is what `DESIGN.md` §4–§5, `docs/contract/openapi.yml`
   and `docs/ai/API-DIVERGENCE.md` say it can do. A capability that is
-  mock-backed or not confirmed on the stand is not a capability yet.
+  mock-backed is not a capability yet. One that is in the backend and the UI but
+  not confirmed on the stand may be written on the landing, and the landing is not
+  opened until it is confirmed (`docs/ai/API-DIVERGENCE.md` «TAS-611»).
 - Roles in a project: `ADMIN`, `MEMBER`, `VIEWER`.
 - Priorities are Low, Medium and High. An issue type is the project's own: one
   of 7 colours, and one of 3 shapes or 8 icons. The default workflow is To Do,
