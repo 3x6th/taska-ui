@@ -747,22 +747,24 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
           <ErrorNote requestId={signupClosed.requestId}>{SIGNUP_CLOSED_TEXT}</ErrorNote>
         </div>
       ) : notice ? (
-        <p
-          className="auth-notice"
-          id={noticeId}
-          ref={noticeRef}
-          // Focusable only as the expiry's own announcement; the other two
-          // are read through the control they describe, or simply read.
-          tabIndex={expiredNotice ? -1 : undefined}
-        >
-          {notice}
+        <>
+          <p
+            className="auth-notice"
+            id={noticeId}
+            ref={noticeRef}
+            // Focusable only as the expiry's own announcement; the other two
+            // are read through the control they describe, or simply read.
+            tabIndex={expiredNotice ? -1 : undefined}
+          >
+            {notice}
+          </p>
+          {/* §5.6's id line on its own row, outside a box as §4.58 has it (§4.59 R2). */}
           {notice === signOutText && signedOut?.requestId ? (
-            <>
-              {" "}
+            <p className="error-note-detail auth-notice-request">
               <RequestId value={signedOut.requestId} />
-            </>
+            </p>
           ) : null}
-        </p>
+        </>
       ) : null}
       {/* Tabs (§4.27 «Табы», TAS-426): a tab and a button with the same words
           — «Sign in», «Create account» — are told apart by their role. The

@@ -151,15 +151,15 @@ export function AdminSignIn({
         </p>
       ) : signedOut !== null ? (
         // A sign-out the server did not confirm (TAS-592, §4.59 R2–R3), from memory until the next sign-in.
-        <p className="auth-notice">
-          {SIGN_OUT_UNCONFIRMED_TEXT}
+        <>
+          <p className="auth-notice">{SIGN_OUT_UNCONFIRMED_TEXT}</p>
+          {/* §5.6's id line on its own row, outside a box as §4.58 has it. */}
           {signedOut.requestId ? (
-            <>
-              {" "}
+            <p className="error-note-detail auth-notice-request">
               <RequestId value={signedOut.requestId} />
-            </>
+            </p>
           ) : null}
-        </p>
+        </>
       ) : null}
       <form
         className="form-stack"

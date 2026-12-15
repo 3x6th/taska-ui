@@ -14773,6 +14773,13 @@ a.settings-account-trigger {
   margin: -5px 0 0;
 }
 
+/* The same line under `.auth-notice` for a sign-out the server did not confirm
+   (§4.59 R2), in both apps: 8 under the sentence, whose own 16 below it is
+   taken back by half, and 16 before the form or the tabs. */
+.auth-notice-request {
+  margin: -8px 0 16px;
+}
+
 /* An account with no password (§4.55 R5): the first paragraph of step 1,
    12.5/400 `--fg-2`. */
 .settings-account-note {

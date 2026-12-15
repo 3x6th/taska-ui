@@ -102,8 +102,13 @@ describe("a sign-out the server did not confirm (TAS-592, §4.59 R2)", () => {
     holdSignOutOutcome({ unconfirmed: { requestId: "rid-503" } });
     const { wrapper } = companiesHarness({ path: "/login" });
     render(<LoginScreen {...props} initialMode="signin" />, { wrapper });
-    expect(await screen.findByText(SIGN_OUT_UNCONFIRMED_TEXT)).toHaveClass("auth-notice");
-    expect(screen.getByRole("button", { name: "Copy request id rid-503" })).toBeInTheDocument();
+    const sentence = await screen.findByText(SIGN_OUT_UNCONFIRMED_TEXT);
+    expect(sentence).toHaveClass("auth-notice");
+    // The id on §5.6's line of its own, right under the sentence, not inside it.
+    expect(sentence.textContent).toBe(SIGN_OUT_UNCONFIRMED_TEXT);
+    const id = screen.getByRole("button", { name: "Copy request id rid-503" }).closest("p");
+    expect(id).toHaveClass("error-note-detail");
+    expect(sentence.nextElementSibling).toBe(id);
     await submit();
     await waitFor(() => expect(state.calls).toContain("getCurrentUser"));
     expect(signOutNotice()).toBeNull();

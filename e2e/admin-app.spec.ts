@@ -179,5 +179,17 @@ test("an end the server did not confirm still signs out, and the card says so (T
       "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
     ),
   ).toBeVisible();
+  // The request id on a line of its own: 8 under the sentence, 16 before the form.
+  await expect(page.locator(".auth-notice-request").getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  const gaps = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const line = document.querySelector(".auth-notice-request") as HTMLElement;
+    const box = line.getBoundingClientRect();
+    return {
+      under: Math.round(box.top - (line.previousElementSibling as HTMLElement).getBoundingClientRect().bottom),
+      before: Math.round((line.nextElementSibling as HTMLElement).getBoundingClientRect().top - box.bottom),
+    };
+  });
+  expect(gaps).toEqual({ under: 8, before: 16 });
   expect(await record()).toBeNull();
 });

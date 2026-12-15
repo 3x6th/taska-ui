@@ -302,6 +302,18 @@ async function logOut(page: Page) {
   await page.getByRole("button", { name: "Log out" }).click();
 }
 
+/** The gaps around the id line of a sign-out notice (§4.59 R2): under the sentence, and before what follows. */
+const idLineGaps = (page: Page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const line = document.querySelector(".auth-notice-request") as HTMLElement;
+    const box = line.getBoundingClientRect();
+    return {
+      under: Math.round(box.top - (line.previousElementSibling as HTMLElement).getBoundingClientRect().bottom),
+      before: Math.round((line.nextElementSibling as HTMLElement).getBoundingClientRect().top - box.bottom),
+    };
+  });
+
 test("TAS-592: Log out says it is in flight, lands on a plain sign-in, and the sibling tab ends as an expired session", async ({
   context,
 }) => {
@@ -340,6 +352,9 @@ test("TAS-592: a sign-out the server did not confirm still signs out, and says s
     "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
   );
   await expect(line).toBeVisible();
+  // The request id on a line of its own: 8 under the sentence, 16 before the tabs.
+  await expect(page.locator(".auth-notice-request").getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  expect(await idLineGaps(page)).toEqual({ under: 8, before: 16 });
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 
   // Only in memory: a reload forgets it.
