@@ -6633,6 +6633,12 @@ h1 {
   text-align: left;
 }
 
+/* The id wraps in a narrow box and the icon does not give way to it: it was
+   squeezed to 7px of its 14 in the notifications panel at 390 (TAS-608). */
+.request-id svg {
+  flex: none;
+}
+
 /* The same overlay as the key above, for the same reason: this button renders
    on the page plane under the table, inside the row card, and on the board's
    danger tint, and an opaque token can only suit one of them. --surface-2 was
@@ -8574,6 +8580,12 @@ h1 {
      otherwise push the board sideways on a phone. */
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* "Copied" on the danger tint: `.copied-note`'s `--fg-3` measures 2.52:1 there
+   in light, under §7's 3:1, so it takes the `--fg-2` of the id beside it. */
+.api-notice .copied-note {
+  color: var(--fg-2);
 }
 
 /* An event can be dismissed; a state of the screen cannot. Sized as a dense

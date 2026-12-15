@@ -411,7 +411,9 @@ test("an inbox that could not be read says so inside the panel, on both bars", a
       text.selectNodeContents(button);
       const p = pop.getBoundingClientRect();
       const t = text.getBoundingClientRect();
+      const icon = button.querySelector("svg")!.getBoundingClientRect();
       return {
+        icon: { width: icon.width, height: icon.height },
         panel: { left: p.left, right: p.right, top: p.top, bottom: p.bottom },
         id: { left: t.left, right: t.right, top: t.top, bottom: t.bottom },
         panelOverflow: pop.scrollWidth - pop.clientWidth,
@@ -429,6 +431,10 @@ test("an inbox that could not be read says so inside the panel, on both bars", a
     expect(measured.id.right, `${bar} bar: the request id is cut on the right`).toBeLessThanOrEqual(measured.panel.right);
     expect(measured.id.top, `${bar} bar: the request id is cut at the top`).toBeGreaterThanOrEqual(measured.panel.top);
     expect(measured.id.bottom, `${bar} bar: the request id is cut at the bottom`).toBeLessThanOrEqual(measured.panel.bottom);
+
+    // Whole beside an id that wraps, rather than squeezed by it.
+    expect(measured.icon.width, `${bar} bar: the copy icon is squeezed`).toBeCloseTo(14, 1);
+    expect(measured.icon.height, `${bar} bar: the copy icon is squeezed`).toBeCloseTo(14, 1);
 
     await page.keyboard.press("Escape");
     await expect(panel).toHaveCount(0);

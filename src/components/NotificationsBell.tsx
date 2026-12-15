@@ -4,6 +4,7 @@ import { Bell } from "lucide-react";
 import { useCallback, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
+import { isWorkspaceClosed } from "../api/errors";
 import { companyNotificationTarget, notificationRoute } from "../domain/notifications";
 import type { Notification, NotificationPage } from "../domain/types";
 import { useDismissOnOutside } from "../hooks/useDismissOnOutside";
@@ -93,6 +94,15 @@ export function NotificationsBell({
   // Read here and not in the popover, which unmounts on close: a reopen asks
   // again, and the failure it remembers is what the panel shows meanwhile.
   const inboxUnanswered = useUnanswered(notificationsQuery);
+  // An inbox that was empty and whose later read was refused is a failure too
+  // (§4.12): `useUnanswered` takes the kept `[]` for an answer. `isError` is
+  // enough here — with data in the cache react-query keeps the error through
+  // the next read. A company session the tab has left is nobody's failure, so
+  // the last answer stands.
+  const emptyRefused =
+    notificationsQuery.isError &&
+    !isWorkspaceClosed(notificationsQuery.error) &&
+    notificationsQuery.data?.items.length === 0;
 
   // DESIGN.md §4.12 has asked for both since before this popover shipped:
   // «Закрытие: Esc, клик вне». Until TAS-179 the bell was the only way back
@@ -129,10 +139,10 @@ export function NotificationsBell({
           // app's 20 s (DESIGN.md §4.12): since TAS-202 a return to the tab
           // does not, so this is where somebody else's notification arrives.
           // The rows on screen stay and are replaced in place — no spinner,
-          // no skeleton. A read that never answered is asked again too.
-          if (!open && !notificationsQuery.isFetching && Date.now() - notificationsQuery.dataUpdatedAt > STALE_TIME_MS) {
-            void notificationsQuery.refetch();
-          }
+          // no skeleton. After a refused read it asks whatever the answer's
+          // age: the notice's "Reopen this panel" is its only retry.
+          const stale = notificationsQuery.isError || Date.now() - notificationsQuery.dataUpdatedAt > STALE_TIME_MS;
+          if (!open && !notificationsQuery.isFetching && stale) void notificationsQuery.refetch();
           setOpen((value) => !value);
         }}
         ref={bellRef}
@@ -145,7 +155,7 @@ export function NotificationsBell({
       {open ? (
         <NotificationsPopover
           companies={address !== null}
-          failure={inboxUnanswered}
+          failure={emptyRefused ? { unanswered: true, error: notificationsQuery.error } : inboxUnanswered}
           notifications={notificationsQuery.data?.items}
           onNavigate={(route, tenantId) => {
             setOpen(false);
@@ -200,7 +210,7 @@ function NotificationsPopover({
 }: {
   /** The companies build: a row's `tenantId` names the company its route opens in (§4.12). */
   companies: boolean;
-  /** The inbox read failed and there is still nothing to show for it. */
+  /** The last inbox read failed and there are no rows to show instead. */
   failure: Unanswered;
   /** `undefined` until the inbox has answered once. */
   notifications: Notification[] | undefined;
@@ -286,18 +296,12 @@ function NotificationsPopover({
         <ApiNotice error={markRead.error}>This notification could not be marked read.</ApiNotice>
       ) : null}
       {failure.unanswered ? (
-        // No button: opening without an answer always asks again. Polite, as
-        // the answer to the reader's own press on the bell.
+        // No button: opening after a refusal always asks again. Polite, as the
+        // answer to the reader's own press on the bell.
         <ApiNotice error={failure.error} live="polite">
           Notifications could not be loaded. Reopen this panel to try again.
         </ApiNotice>
-      ) : notifications === undefined ? (
-        <p className="notifications-state" role="status">
-          Loading notifications
-        </p>
-      ) : notifications.length === 0 ? (
-        <p className="notifications-state">No notifications yet.</p>
-      ) : (
+      ) : notifications?.length ? (
         <div className="notification-list">
           {notifications.map((notification) => {
             // Today's build reads no `tenantId`: the route alone, in the tab's router.
@@ -344,6 +348,11 @@ function NotificationsPopover({
             );
           })}
         </div>
+      ) : (
+        // One node for both, so the answer is announced as its text changing.
+        <p className="notifications-state" role="status">
+          {notifications === undefined ? "Loading notifications" : "No notifications yet."}
+        </p>
       )}
     </section>
   );
