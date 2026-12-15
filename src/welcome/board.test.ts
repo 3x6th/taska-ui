@@ -9,15 +9,15 @@ describe("the landing's board", () => {
   });
 
   it.each([
-    ["TODO", ["Start Progress", "Send to review", "Close"]],
+    ["TODO", ["Start Progress", "Send to review", "Finish"]],
     ["IN_PROGRESS", ["Send to review", "Finish", "Stop Progress"]],
-    ["IN_REVIEW", ["Approve", "Put back", "Ask for changes"]],
-    ["DONE", ["Put back", "Reopen", "Review again"]],
-  ] as const)("offers a card in %s a transition to each of the other columns, forward first", (from, names) => {
+    ["IN_REVIEW", ["Approve", "Ask for changes", "Put back"]],
+    ["DONE", ["Review again", "Reopen", "Put back"]],
+  ] as const)("offers a card in %s a transition to each of the other columns, forward first and nearest first back", (from, names) => {
     expect(transitionsFrom(from).map(({ name }) => name)).toEqual(names);
     const order = STATUSES.map(({ key }) => key);
     const at = order.indexOf(from);
-    expect(transitionsFrom(from).map(({ to }) => to)).toEqual([...order.slice(at + 1), ...order.slice(0, at)]);
+    expect(transitionsFrom(from).map(({ to }) => to)).toEqual([...order.slice(at + 1), ...order.slice(0, at).reverse()]);
   });
 
   it.each(BOARD_TRANSITIONS.map(({ from, to, name }) => [from, to, name] as const))(

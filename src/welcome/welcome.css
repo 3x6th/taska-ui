@@ -174,11 +174,13 @@ code {
   background: var(--bg);
 }
 
+/* In larger text the links go under the logo, and then under each other, rather than off the page. */
 .wl-bar-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  height: 52px;
+  min-height: 52px;
   max-width: 1520px;
   margin-inline: auto;
   padding-inline: var(--wl-gutter);
@@ -186,6 +188,7 @@ code {
 
 .wl-bar-links {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -206,6 +209,7 @@ code {
   font-size: 12.5px;
   font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .wl-sign-in:hover {
@@ -1399,7 +1403,7 @@ code {
 
   .wl-all dl {
     margin: 0;
-    padding: 4px 0 32px;
+    padding: 4px 0 40px;
   }
 
   .wl-all-name {
@@ -1428,10 +1432,14 @@ code {
     -webkit-tap-highlight-color: color-mix(in oklab, var(--fg) 6%, transparent);
   }
 
-  .wl-all-row:focus-visible {
-    border-radius: 6px;
+  /* Around the whole band: the row's own edge is the first letter of the name. */
+  .wl-all h3:has(.wl-all-row:focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+  }
+
+  .wl-all-row:focus-visible {
+    outline: none;
   }
 
   .wl-all-row .count-pill {

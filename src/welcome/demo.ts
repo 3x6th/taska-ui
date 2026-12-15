@@ -210,21 +210,22 @@ export interface DemoTransition {
 /**
  * The live board's own workflow: from any column to any other, so that nothing
  * a visitor tries on the first screen is refused. Out of each status the moves
- * forward come first, then the ones back, as a card's buttons stand.
+ * forward come first, then the ones back from the nearest, as a card's buttons
+ * stand.
  */
 export const BOARD_TRANSITIONS: readonly (DemoTransition & { from: StatusKey; to: StatusKey })[] = [
   { from: "TODO", to: "IN_PROGRESS", name: "Start Progress" },
   { from: "TODO", to: "IN_REVIEW", name: "Send to review" },
-  { from: "TODO", to: "DONE", name: "Close" },
+  { from: "TODO", to: "DONE", name: "Finish" },
   { from: "IN_PROGRESS", to: "IN_REVIEW", name: "Send to review" },
   { from: "IN_PROGRESS", to: "DONE", name: "Finish" },
   { from: "IN_PROGRESS", to: "TODO", name: "Stop Progress" },
   { from: "IN_REVIEW", to: "DONE", name: "Approve" },
-  { from: "IN_REVIEW", to: "TODO", name: "Put back" },
   { from: "IN_REVIEW", to: "IN_PROGRESS", name: "Ask for changes" },
-  { from: "DONE", to: "TODO", name: "Put back" },
-  { from: "DONE", to: "IN_PROGRESS", name: "Reopen" },
+  { from: "IN_REVIEW", to: "TODO", name: "Put back" },
   { from: "DONE", to: "IN_REVIEW", name: "Review again" },
+  { from: "DONE", to: "IN_PROGRESS", name: "Reopen" },
+  { from: "DONE", to: "TODO", name: "Put back" },
 ];
 
 /**

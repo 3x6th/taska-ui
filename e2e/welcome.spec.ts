@@ -161,11 +161,12 @@ test("a card goes from Done back to In Review, by its button and by a drag", asy
   const line = page.locator(".wl-board-line");
   await page.getByRole("button", { name: /^HRB-31/ }).click();
   const moves = page.getByRole("group", { name: "Move HRB-31" }).getByRole("button");
-  await expect(moves).toHaveText(["Put back", "Reopen", "Review again"]);
+  await expect(moves).toHaveText(["Review again", "Reopen", "Put back"]);
+  await expect(moves.last()).toHaveAttribute("title", "Move to To Do");
   await moves.filter({ hasText: "Review again" }).click();
   await expect(column(page, "In Review").locator('[data-card="HRB-31"]')).toBeVisible();
   await expect(line).toHaveText("HRB-31 You moved Done to In Review");
-  await expect(moves).toHaveText(["Approve", "Put back", "Ask for changes"]);
+  await expect(moves).toHaveText(["Approve", "Ask for changes", "Put back"]);
 
   // The mouse's gesture; the finger's is below.
   if (isMobile) return;
@@ -561,6 +562,32 @@ test("says where Mark hears as his switches are turned", async ({ page }) => {
   }
 });
 
+for (const width of [320, 390]) {
+  test(`at ${width} with the text doubled the bar wraps, and nothing in it breaks or runs out`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "A phone's bar.");
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const bar = await page.getByRole("banner").evaluate((header) => {
+      const named = [...header.querySelectorAll<HTMLElement>(".logo-text, .wl-sign-in, .secondary-button")];
+      const sizes = named.map((element) => parseFloat(getComputedStyle(element).fontSize));
+      named.forEach((element, index) => (element.style.fontSize = `${sizes[index] * 2}px`));
+      const right = header.getBoundingClientRect().right;
+      const whole = header.getBoundingClientRect();
+      return named.map((element) => {
+        const box = element.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return {
+          lines: new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size,
+          inside: box.left >= 0 && box.right <= right && box.top >= whole.top && box.bottom <= whole.bottom,
+        };
+      });
+    });
+    expect(bar).toEqual(Array(3).fill({ lines: 1, inside: true }));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  });
+}
+
 /** The list's groups with how many entries each has, in their order. */
 const GROUPS: readonly (readonly [string, number])[] = [
   ["Board", 5],
@@ -634,6 +661,11 @@ test.describe("the list in one column", () => {
     await page.keyboard.press("Space");
     await expect(groupRow(page, "Issue")).toHaveAttribute("aria-expanded", "false");
     await expect(groupRow(page, "Issue")).toBeFocused();
+    // The ring is the band's, from edge to edge, and not over the name.
+    const ring = everything(page).getByRole("heading", { level: 3, name: /^Issue/ });
+    await expect(ring).toHaveCSS("outline-style", "solid");
+    await expect(groupRow(page, "Issue")).toHaveCSS("outline-style", "none");
+    expect((await ring.boundingBox())!).toMatchObject({ x: 0, width: 390 });
   });
 
   for (const width of [360, 390]) {

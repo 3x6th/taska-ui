@@ -215,7 +215,7 @@ function Card({
               className="secondary-button compact-button"
               key={transition.to}
               onClick={() => onMove(transition.to)}
-              title={`To ${statusName(transition.to)}`}
+              title={`Move to ${statusName(transition.to)}`}
               type="button"
             >
               {transition.name}

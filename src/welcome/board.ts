@@ -8,7 +8,7 @@ import { BOARD_TRANSITIONS, STATUSES, issueByKey, type Columns, type DemoIssue, 
 export const columnOf = (columns: Columns, key: string): StatusKey | null =>
   STATUSES.find((status) => columns[status.key].includes(key))?.key ?? null;
 
-/** The transitions out of `from`, one to each of the other columns: the moves forward, then the ones back. */
+/** The transitions out of `from`, one to each of the other columns: the moves forward, then the ones back, nearest first. */
 export const transitionsFrom = (from: StatusKey) => BOARD_TRANSITIONS.filter((transition) => transition.from === from);
 
 export interface Move {

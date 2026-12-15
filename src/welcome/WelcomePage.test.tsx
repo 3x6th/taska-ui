@@ -62,6 +62,14 @@ describe("the page the build prints", () => {
     }
   });
 
+  it("says why the board goes anywhere and the drawn path does not, first in In Review's notes", () => {
+    const notes = [...printed().querySelectorAll("#in-review .wl-rules-notes p")].map((note) => note.textContent);
+    expect(notes).toHaveLength(3);
+    expect(notes[0]).toBe(
+      "The board at the top lets a card go anywhere. A project can keep to a path like this one instead.",
+    );
+  });
+
   it("holds every entry of the list, whichever groups a phone has closed", () => {
     const list = printed().querySelector("#everything")!;
     const groups = [...list.querySelectorAll(".wl-all-group")];
