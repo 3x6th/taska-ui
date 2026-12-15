@@ -5960,7 +5960,7 @@ Backend asks are [TAS-609](https://jira.ozero.dev/browse/TAS-609) (export refusa
 invitations and the password, the invitations filter by two states). The paid operations left out are listed in
 `API-DIVERGENCE.md` «TAS-592».
 
-- **Nothing here was measured on the stand.** Sign-out on the server, its cascade, Taska Admin's reads with
+- **On the stand only the CORS preflights were measured.** Sign-out on the server, its cascade, Taska Admin's reads with
   `X-Admin-Scope` and the two-company run belong to the TAS-537 probe, which needs the owner's sign-in.
 - **The export page names no cause for a paused or blocked company** until TAS-609 E-1: the element carries no
   restriction, and the page does not borrow one.
@@ -5978,3 +5978,13 @@ invitations and the password, the invitations filter by two states). The paid op
 - **The sign-out `DELETE` has no `keepalive`** (release-reviewer, untested idea): a page closed in flight drops its own
   record on `pagehide`, but the request may die with it, and the server session then lives until it expires. It is a
   cross-origin call with a preflight; measure `keepalive` in all three engines before adding it.
+- **Behind a company switch that hangs for 8 seconds the sign-out `DELETE` is never sent** (api-contract-guard,
+  `webSession.ts` `signOut`): the reader is signed out here and told it was not confirmed, the server session lives until
+  it expires. Send the `DELETE` at the press instead of after the switch: the server locks the account for both.
+  The next sign-in waits behind that switch too, with no bound (release-reviewer, `signIn`); a reload clears it.
+- **`companies-tabs.spec.ts:53` can miss its skeletons under load** (release-reviewer): the mock holds the projects for 2 s
+  after a reload. Hold them until the skeleton has been seen, then release; from TAS-500, not this story.
+- **Taska Admin's mock offers a Retry the server never lists** (frontend-builder, api-contract-guard): its Events show every
+  service, and the stuck `issue.assigned` row is refused 403. Narrow the mock's lists to `auth` on a web session.
+- **A tab restored from the page cache after another tab signed out** gets no `storage` event and learns of it on its next
+  request (frontend-builder, from the code).

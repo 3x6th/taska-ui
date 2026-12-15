@@ -2282,7 +2282,8 @@ Everything below is the entry as it stood, in the past tense.
   is refused 403 `ADMIN_SCOPE_DENIED` before routing (`GatewayContextFactory.java:393-424`, `isAdminRead`); measured by
   the TAS-537 rehearsal on a local native stack (rid `e72c3131-2249-400e-b6a7-3cea7b8e2b6e` 403 without,
   `335331e0-a2f1-4915-98ee-af3a6ebcaa9b` 200 with). The gateway's default CORS allow-list carries the header
-  (`application.yml:78`); the stand's env override was not read. Block/Unblock go through `getGlobalAccount` +
+  (`application.yml:78`); the stand accepts them too: an unauthenticated preflight from the Pages origin
+  answered 200 for `x-admin-scope`, `if-match`, `idempotency-key` and `DELETE` (2026-12-15). Block/Unblock go through `getGlobalAccount` +
   `changeGlobalAccount` (the classic `/admin/users/{id}/block|unblock` are "only for the previous mode" in the yml).
   Classic Taska Admin unchanged.
 - **Contract says more than the code** (Compensation: none; the UI reads the code's answer where the route leaves no
@@ -2308,7 +2309,7 @@ Everything below is the entry as it stood, in the past tense.
   (`AdminReadScope.java:23-29`), the outbox summary lists only its events, and a retry for `project` or `issue` is 403
   `ADMIN_SCOPE_DENIED` (`AdminAuditAccess.retry`, `OutboxRetryServiceImpl.java:85-92`). The other services need the
   administrative company session (TAS-521). The header goes on all three retry routes as the yml says; the mock refuses
-  the two the server refuses.
+  the two the server refuses, but its Data and Events still list every service, more than the live server shows.
 - **Unblock restores the pre-block status** in both modes (`AdminUserManagementServiceImpl.statusAfterUnblock`,
   `blockedFromStatus`; an unactivated account goes back to INVITED). Taska Admin's note said «makes it active» — a false
   claim about the server, fixed in this story with both mocks (§4.59 R12).
