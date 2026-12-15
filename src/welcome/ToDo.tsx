@@ -103,7 +103,7 @@ export function ToDo({ choice, onChoose }: { choice: HeroChoice; onChoose: (next
           <div className="wl-head">
             <h2 id="to-do-title">Say what needs doing.</h2>
             <p className="wl-lead">
-              An issue starts with a type, a priority and a plan. Change them here and{" "}
+              An issue starts with a type, a priority and a plan. Change its type, priority or labels here and{" "}
               <span className="wl-keep">HRB-42</span> changes with you, all the way down the page.
             </p>
           </div>
@@ -241,7 +241,7 @@ export function ToDo({ choice, onChoose }: { choice: HeroChoice; onChoose: (next
             ))}
           </dl>
           <p className="wl-note wl-todo-plan-note">
-            Story points, estimates, a start and a due date. All of them edit in place.
+            Story points, estimates, a start and a due date. On the issue, each is edited in place.
           </p>
         </div>
       </div>

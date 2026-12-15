@@ -6,6 +6,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // the build prints into it is the unit suite's (WelcomePage.test.tsx) and CI's.
 
 const LANDING = "/welcome/";
+// The hash-routed server one port up and the companies build's two up (playwright.config.ts).
+const PORT = Number(process.env.TASKA_E2E_PORT) || 5183;
+const HASH_ROOT = `http://localhost:${PORT + 1}`;
+const COMPANIES_ROOT = `http://localhost:${PORT + 2}`;
 const FOUR_LANES = 1080;
 
 async function open(page: Page) {
@@ -65,14 +69,40 @@ test("says what Taska is and leads into it", async ({ page }) => {
 
   await expect(page).toHaveTitle("Taska: track work with less noise");
   await expect(page.getByRole("heading", { level: 1, name: "Track work with less noise." })).toBeVisible();
-  // The product's own sign-in, as this server routes it.
-  for (const link of await page.getByRole("link", { name: "Get started", exact: true }).all()) {
-    await expect(link).toHaveAttribute("href", "/login");
-  }
   await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByLabel("Email")).toBeVisible();
+  // Somebody who has an account meets Sign in.
+  await expect(page.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true");
   expect(noise).toEqual([]);
+});
+
+for (const [build, root, address] of [
+  ["the build routed by the path", "", /\/login$/],
+  ["the build routed by the hash, as on Pages", HASH_ROOT, /\/#\/login$/],
+  ["the companies build", COMPANIES_ROOT, /\/login$/],
+] as const) {
+  test(`«Get started» opens Create account, in ${build}`, async ({ page }) => {
+    await page.goto(`${root}${LANDING}`);
+    await page.getByRole("main").getByRole("link", { name: "Get started", exact: true }).first().click();
+    await expect(page.getByRole("tab", { name: "Create account" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+    await expect(page.locator("body")).toBeFocused();
+    // Read once: the tab is not in the address any more, so a reload is plain /login.
+    await expect(page).toHaveURL(address);
+  });
+}
+
+test("«Get started» leads to plain Sign in while sign-up is closed", async ({ page }) => {
+  await page.addInitScript(() =>
+    window.localStorage.setItem("taska.mockAuthMethods", JSON.stringify({ signupEnabled: false, providers: [] })),
+  );
+  await open(page);
+  await page.getByRole("main").getByRole("link", { name: "Get started", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("tab")).toHaveText(["Sign in", "Accept invite"]);
+  await expect(page.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("body")).toBeFocused();
 });
 
 test("asks no server for anything", async ({ page }) => {
@@ -138,6 +168,51 @@ test("drags a card where its workflow lets it, and refuses where it does not", a
   await expect(column(page, "To Do").locator('[data-card="HRB-45"]')).toBeVisible();
 });
 
+test("a refused drop is answered in the window, however tall the board is", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The mouse's gesture; the finger's is below.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await drag(page, boardCard(page, "HRB-45"), column(page, "Done"));
+  const line = page.locator(".wl-board-line");
+  await expect(line).toHaveText("HRB-45: no transition from To Do to Done in this workflow");
+  await expect(line).toBeInViewport({ ratio: 1 });
+  // And there it is the top thing, not a line under a card.
+  expect(
+    await line.evaluate((element) => {
+      const { x, y, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + 4, y + height / 2));
+    }),
+  ).toBe(true);
+});
+
+for (const width of [360, 390]) {
+  test(`at ${width} the board follows a moved card, and the page stays where it was`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "One or two columns in the window.");
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    await scrollTo(page, 250);
+    for (const [transition, to] of [
+      ["Start Progress", "In Progress"],
+      ["Send to review", "In Review"],
+      ["Approve", "Done"],
+      ["Reopen", "In Progress"],
+    ]) {
+      const before = await page.evaluate(() => window.scrollY);
+      await boardCard(page, "HRB-42").getByRole("button", { name: transition }).tap();
+      await expect(column(page, to).locator('[data-card="HRB-42"]')).toBeVisible();
+      await expect
+        .poll(() =>
+          boardCard(page, "HRB-42").evaluate((card) => {
+            const { left, right } = card.getBoundingClientRect();
+            return left >= 0 && right <= document.documentElement.clientWidth;
+          }),
+        )
+        .toBe(true);
+      expect(await page.evaluate(() => window.scrollY)).toBe(before);
+    }
+  });
+}
+
 test("carries what the form says about HRB-42 down the page, and leaves the board alone", async ({ page }) => {
   await open(page);
   const form = page.locator("#to-do");
@@ -177,7 +252,12 @@ test("the column heads stick and say where the reader is", async ({ page }) => {
   await expect(heads.getByRole("link")).toHaveText(["To Do", "In Progress", "In Review", "Done"]);
   await expect(heads.locator("[aria-current]")).toHaveCount(0);
 
-  const titles = ["Say what needs doing.", "Everything about it stays on it.", "The project sets the rules.", "Nobody has to ask."];
+  const titles = [
+    "Say what needs doing.",
+    "Everything about it stays on it.",
+    "The project sets the rules.",
+    "The people on it are told.",
+  ];
   for (const [index, name] of ["To Do", "In Progress", "In Review", "Done"].entries()) {
     const link = heads.getByRole("link", { name, exact: true });
     await link.click();
@@ -190,8 +270,13 @@ test("the column heads stick and say where the reader is", async ({ page }) => {
       .toBeGreaterThanOrEqual(0);
   }
 
-  await page.getByRole("heading", { name: "What needs doing?" }).scrollIntoViewIfNeeded();
-  await expect(heads.locator("[aria-current]")).toHaveCount(0);
+  // They leave with Done: the list of everything stands under no status.
+  await scrollTo(page, await page.locator("#everything").evaluate((list) => list.getBoundingClientRect().top + window.scrollY));
+  for (const link of await heads.getByRole("link").all()) await expect(link).not.toBeInViewport();
+  // The bar is the one thing that stays, where there is one that sticks.
+  const wide = (page.viewportSize()?.width ?? 0) > 820;
+  const signIn = page.getByRole("banner").getByRole("link", { name: "Sign in" });
+  await (wide ? expect(signIn) : expect(signIn).not).toBeInViewport();
 });
 
 test("a link to a chapter opens at it, under the heads, with the fonts in", async ({ page }) => {
@@ -311,6 +396,28 @@ test("on a phone a finger drags a card after a hold, and scrolls the page withou
   await glide(from, { x: target.x + 120, y: from.y + 20 });
   await touch("touchEnd", []);
   await expect(page.locator(".wl-board-line")).toHaveText("HRB-42 You moved To Do to In Progress");
+  // Dropped, it stands in the window whole, as a card moved by its button does.
+  const dropped = (await boardCard(page, "HRB-42").boundingBox())!;
+  expect(dropped.x).toBeGreaterThanOrEqual(0);
+  expect(dropped.x + dropped.width).toBeLessThanOrEqual(390);
+
+  // Back to the first column, and a move the workflow has not got: to In Review from To Do.
+  await page.locator(".wl-board-scroll").evaluate((area) => {
+    area.scrollLeft = 190;
+  });
+  const other = (await boardCard(page, "HRB-45").boundingBox())!;
+  const start = { x: Math.max(other.x, 0) + 45, y: other.y + 60 };
+  await touch("touchStart", [start]);
+  await page.waitForTimeout(350);
+  // Held at the right edge, the board runs on to the columns after the next.
+  await glide(start, { x: 384, y: start.y });
+  await expect
+    .poll(() => column(page, "Done").evaluate((lane) => lane.getBoundingClientRect().left), { timeout: 10_000 })
+    .toBeLessThan(200);
+  await glide({ x: 384, y: start.y }, { x: 300, y: start.y });
+  await touch("touchEnd", []);
+  await expect(page.locator(".wl-board-line")).toHaveText(/^HRB-45: no transition from To Do to (In Review|Done) in this workflow$/);
+  await expect(page.locator(".wl-board-line")).toBeInViewport({ ratio: 1 });
 
   const before = await page.evaluate(() => window.scrollY);
   await touch("touchStart", [{ x: 120, y: 600 }]);
@@ -330,6 +437,74 @@ test("on a phone the cards stand in the text, 340 wide at most, and the board sc
   }
   const board = await page.locator(".wl-board-scroll").evaluate((area) => area.scrollWidth - area.clientWidth);
   expect(board).toBeGreaterThan(0);
+});
+
+test("on a phone HRB-42 stays under the heads while the form changes it, and covers nothing that has the focus", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "One column: beside the form there is no room for the card.");
+  for (const height of [640, 844]) {
+    await page.setViewportSize({ width: 390, height });
+    await open(page);
+    const card = page.locator("#to-do .wl-card");
+    const heads = page.locator(".wl-heads");
+    const form = page.locator("#to-do");
+    const below = () =>
+      page.evaluate(() => {
+        const edge = document.querySelector("#to-do .wl-lane")!.getBoundingClientRect().bottom;
+        const focused = document.activeElement!.closest("label")!.getBoundingClientRect();
+        return { top: focused.top - edge, bottom: window.innerHeight - focused.bottom };
+      });
+
+    // Down the form and back up, by the keyboard alone.
+    await form.getByRole("group", { name: "Type" }).getByRole("radio", { name: "Bug" }).focus();
+    const steps = [...Array(7).fill("Tab"), ...Array(7).fill("Shift+Tab")];
+    for (const key of steps) {
+      await page.keyboard.press(key);
+      await expect.poll(async () => (await below()).top, { message: `${key} at ${height}` }).toBeGreaterThanOrEqual(0);
+      await expect.poll(async () => (await below()).bottom).toBeGreaterThanOrEqual(0);
+    }
+
+    await scrollTo(
+      page,
+      await form.getByRole("radio", { name: "Low" }).evaluate((input) => input.getBoundingClientRect().top + window.scrollY - 400),
+    );
+    await form.locator("label").filter({ has: page.getByRole("radio", { name: "Low" }) }).tap();
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect(card.locator(".priority-bars")).toHaveAttribute("title", "Low priority");
+    expect((await card.boundingBox())!.y).toBeGreaterThanOrEqual((await heads.boundingBox())!.y + 40);
+    // Held, it draws the edge the form goes under.
+    await expect(page.locator("#to-do .wl-lane")).toHaveAttribute("data-held", "");
+  }
+
+  // In a window too low for both, the card goes by with the page.
+  await page.setViewportSize({ width: 390, height: 600 });
+  await expect(page.locator("#to-do .wl-lane")).toHaveCSS("position", "static");
+});
+
+test("offers a phone the next step at the end of Done, and only a phone", async ({ page, isMobile }) => {
+  await open(page);
+  const action = page.locator("#done").getByRole("link", { name: "Get started", exact: true });
+  await expect(action).toHaveCount(isMobile ? 1 : 0);
+});
+
+test("says where Mark hears as his switches are turned", async ({ page }) => {
+  await open(page);
+  const done = page.locator("#done");
+  const telegram = done.getByRole("switch", { name: "Telegram" });
+  await expect(telegram).toHaveAccessibleDescription("Mark Lee");
+  await telegram.click();
+  await expect(telegram).toBeChecked();
+  await expect(done.locator(".is-channels figcaption")).toHaveText("Mark’s settings. He hears in Taska, by email and in Telegram.");
+  // Both captions stand at one height where the two panels stand side by side.
+  for (const width of [640, 820, 1080, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const tops = await done
+      .locator("figcaption")
+      .evaluateAll((captions) => captions.map((caption) => caption.getBoundingClientRect().top));
+    expect(Math.abs(tops[0] - tops[1]), `at ${width}`).toBeLessThan(1);
+  }
 });
 
 test("keeps the product's theme, and the footer's toggle writes it", async ({ page }) => {

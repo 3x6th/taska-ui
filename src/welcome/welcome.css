@@ -59,7 +59,8 @@ a {
   .wl-needs-script,
   .wl-workflow-drawing,
   .wl-card-select,
-  .wl-card-moves {
+  .wl-card-moves,
+  .wl-channels .notification-switch {
     display: none !important;
   }
 }
@@ -148,6 +149,20 @@ code {
 
 .wl-action:hover {
   background: color-mix(in oklab, var(--accent), black 10%);
+}
+
+/* §5.11: white reads at 4.5:1 on this one; §4.1's own dark recipe, the product's, is left as it is. */
+:root[data-theme="dark"] .wl-action {
+  background: color-mix(in oklab, var(--accent), black 10%);
+}
+
+:root[data-theme="dark"] .wl-action:hover {
+  background: color-mix(in oklab, var(--accent), black 18%);
+}
+
+/* At the end of Done, where a phone has no bar left to start from. */
+.wl-phone-action {
+  display: none;
 }
 
 /* ---- The bar and the column heads ---------------------------------------- */
@@ -297,6 +312,7 @@ code {
 }
 
 .wl-board-scroll {
+  position: relative;
   overflow-x: auto;
   scroll-padding-inline: var(--wl-gutter);
   scroll-snap-type: x proximity;
@@ -355,9 +371,23 @@ code {
   margin-top: 12px;
 }
 
+/* The board's answer stays in the window while the board is taller than it: a
+   refusal said below the fold is a card that jumps back for no reason. */
+.wl-board-answer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--bg);
+}
+
+.wl-board .wl-card-select,
+.wl-board .wl-card-moves button {
+  scroll-margin-bottom: 56px;
+}
+
 .wl-board-line {
   margin: 0;
-  padding-top: 14px;
+  padding-block: 10px;
   color: var(--fg-2);
   font-size: 13.5px;
   line-height: 1.55;
@@ -493,6 +523,12 @@ code {
 .wl-field:disabled .issue-type-icon-option {
   cursor: not-allowed;
   opacity: 0.58;
+}
+
+/* §1's floor for a target; §4.30's 26 is for a dialog that has no room. */
+.wl-icons .issue-type-icon-option {
+  width: 28px;
+  height: 28px;
 }
 
 .wl-swatches {
@@ -835,7 +871,7 @@ code {
   text-wrap: pretty;
 }
 
-/* Done: the three places a change is heard, then finding it again. */
+/* Done: what a person is told and where they hear it, then finding it again. */
 .wl-told {
   display: grid;
   gap: 14px;
@@ -855,8 +891,23 @@ code {
   line-height: 1.55;
 }
 
-.wl-bell,
-.wl-mail {
+/* Side by side, both panels are as tall as the taller one and both captions
+   hold two lines, so the captions start at one height whichever of them wraps. */
+.wl-message > div {
+  flex: 1;
+}
+
+@media (min-width: 640px) {
+  .wl-message figcaption {
+    min-height: calc(2lh + 24px);
+  }
+}
+
+.wl-channels .settings-notification-row:last-child {
+  padding-bottom: 0;
+}
+
+.wl-bell {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 13px;
@@ -879,93 +930,6 @@ code {
 
 .wl-bell .notification-item:hover {
   background: transparent;
-}
-
-.wl-mail-subject {
-  border-bottom: 1px solid var(--border);
-  padding: 11px 16px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.wl-mail-card {
-  display: grid;
-  justify-items: start;
-  padding: 16px;
-}
-
-.wl-mail-card p {
-  margin: 0;
-}
-
-.wl-mail-key {
-  padding-top: 16px;
-  color: var(--fg-2);
-  font-size: 12px;
-}
-
-.wl-mail-title {
-  padding-top: 2px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.wl-mail-body {
-  padding-top: 4px;
-  color: var(--fg-2);
-  font-size: 13px;
-}
-
-.wl-mail-button {
-  margin-top: 14px;
-  border-radius: 9px;
-  padding: 7px 13px;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.wl-telegram {
-  display: grid;
-  gap: 4px;
-  width: min(100%, 280px);
-}
-
-.wl-telegram-bubble {
-  position: relative;
-  border-radius: 13px 13px 13px 4px;
-  padding: 11px 14px 20px;
-  background: var(--surface-3);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-
-.wl-telegram-bubble p {
-  margin: 0;
-}
-
-.wl-telegram-bubble p + p {
-  margin-top: 1lh;
-}
-
-.wl-telegram-bubble small {
-  position: absolute;
-  right: 12px;
-  bottom: 7px;
-  color: var(--fg-2);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.wl-telegram-button {
-  border-radius: 8px;
-  padding: 8px;
-  background: var(--surface-3);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: center;
 }
 
 .wl-search {
@@ -1255,7 +1219,7 @@ code {
   }
 
   .wl-told {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .wl-told > .wl-head,
@@ -1265,8 +1229,41 @@ code {
     grid-column: 1 / -1;
   }
 
+  /* The width of a column, as HRB-42's card has it here. */
+  .wl-close-lane {
+    max-width: 340px;
+  }
+
   .wl-all dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1079px) {
+  .wl-all h3 {
+    font-size: 20px;
+  }
+}
+
+/* One column, and a window tall enough for both: HRB-42 stays under the heads
+   while the form that changes it goes by. The band behind it is the page's own
+   ground, from edge to edge, and what takes focus stops below it. */
+@media (max-width: 1079px) and (min-height: 640px) and (scripting: enabled) {
+  .wl-lane[data-lane="0"] {
+    position: sticky;
+    top: var(--wl-top);
+    z-index: 2;
+    margin: -8px calc(-1 * var(--wl-gutter)) 8px;
+    padding: 8px var(--wl-gutter) 16px;
+    background: var(--bg);
+  }
+
+  .wl-lane[data-held] {
+    box-shadow: 0 1px 0 var(--border);
+  }
+
+  .wl-todo input {
+    scroll-margin-top: 208px;
   }
 }
 
@@ -1283,6 +1280,11 @@ code {
 
   .wl-heads {
     top: 0;
+  }
+
+  .wl-phone-action {
+    display: inline-flex;
+    margin-top: 12px;
   }
 
   .wl-heads-row {
@@ -1588,6 +1590,10 @@ code {
   .wl-told > .wl-head,
   .wl-told > .wl-after {
     grid-column: 1 / -1;
+  }
+
+  .is-channels {
+    grid-column: 2 / 4;
   }
 
   .wl-search {

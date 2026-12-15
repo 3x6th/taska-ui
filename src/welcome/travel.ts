@@ -95,6 +95,7 @@ export function useJourney(
     const root = chapters.current;
     if (!root) return;
     const strips = [...root.querySelectorAll<HTMLElement>("[data-strip]")];
+    const first = root.querySelector<HTMLElement>('[data-lane="0"]');
     let frame = 0;
 
     const read = () => {
@@ -113,6 +114,11 @@ export function useJourney(
       // Half way over, the card belongs to the lane it is going to.
       const lane = parts.filter((part) => part >= 0.5).length;
       const current = whole.top > cardTop + 80 || whole.bottom < cardTop + 80 ? null : lane;
+      // In one column To Do's card stays under the heads (welcome.css); held there, it draws the edge the text goes under.
+      if (first) {
+        const home = first.parentElement!.getBoundingClientRect().top + (parseFloat(getComputedStyle(first).marginTop) || 0);
+        first.toggleAttribute("data-held", first.getBoundingClientRect().top > home + 1);
+      }
       setJourney((last) => (last.lane === lane && last.current === current ? last : { lane, current }));
       if (!card) return;
       const lanes = parts.reduce((sum, part) => sum + eased(part), 0);

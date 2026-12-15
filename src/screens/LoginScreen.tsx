@@ -111,6 +111,9 @@ const SIGNUP_FOREIGN_SESSION = "You’re signed in on this browser. Creating you
 const INVITE_LINK_HINT = "Link expired? Ask the person who invited you to send a new one.";
 const SIGNUP_LINK_HINT = "Link expired? Create your account again to get a new one.";
 
+/** `/login?tab=signup`, where the landing's «Get started» leads (TAS-611, §4.31). Any other tab has no address. */
+const asksForSignup = (search: string) => new URLSearchParams(search).get("tab") === "signup";
+
 /**
  * The preview's answers, by token (TAS-425). The token is in the key, so this
  * cache entry is as short-lived as the token itself: memory only, dropped with
@@ -182,6 +185,18 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const [mode, setMode] = useState<AuthMode>(() =>
     providerRefusalFromState(redirect?.providerRefusal)?.tab === "signup" ? "signup" : initialMode,
   );
+  /**
+   * An arrival at `/login?tab=signup` (§4.31): `asked` until the methods say
+   * sign-up is open, `opened` while Create account stands open for it alone.
+   * `null` for every other arrival, and from the reader's first tab press,
+   * focus or character in the card on — the methods' answer never takes a form
+   * from under somebody. It grants nothing: closed, the card is plain `/login`.
+   */
+  const signupInAddress = initialMode !== "invite" && asksForSignup(location.search);
+  const [signupAsked, setSignupAsked] = useState<"asked" | "opened" | null>(() =>
+    signupInAddress && providerRefusal === null ? "asked" : null,
+  );
+  const readerStarted = () => setSignupAsked(null);
   // After a company invitation made the account (§4.44): its address, from the answer — never from the mask.
   const [email, setEmail] = useState(() => accountReady?.email ?? "");
   const [password, setPassword] = useState("");
@@ -254,6 +269,12 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // sign-up is open — an invitation then arrives only as a link.
   const tabs: readonly AuthMode[] =
     initialMode !== "invite" && methods.signupEnabled ? ["signin", "signup"] : ["signin", "invite"];
+  // The address asked for Create account, and it can be shown. Adjusted during
+  // render, like the guard below: one commit, no focus moved, nothing said.
+  if (signupAsked === "asked" && tabs.includes("signup")) {
+    setSignupAsked("opened");
+    setMode("signup");
+  }
   // The answer took the open tab away: Sign in is open instead, what was typed
   // stays in memory, and focus that was in the panel goes to the Sign in tab.
   // When it was Create account, taken because the server refused it as closed
@@ -267,7 +288,10 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
       setSignupClosed({ requestId: apiErrorFacts(signup.request.error).requestId });
       setProviderRefusal(null);
     }
-    setTabTaken({ focus: closedBySignup ? "notice" : "tab" });
+    // Opened by the address over a stored hint the answer then contradicted:
+    // the reader has not been in the panel, so there is no focus to hand over.
+    if (signupAsked === "opened") setSignupAsked(null);
+    else setTabTaken({ focus: closedBySignup ? "notice" : "tab" });
   }
   const active: AuthMode = tabs.includes(mode) ? mode : "signin";
 
@@ -408,6 +432,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const [entrance] = useState<"login" | "none">(() => (initialMode === "invite" && redirect?.enterToken ? "none" : "login"));
   if (arrival !== location.key) {
     setArrival(location.key);
+    if (signupInAddress) setSignupAsked("asked");
     if (redirect?.activated) {
       setMode("signin");
       setActivated(true);
@@ -475,21 +500,25 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // the provider's refusal — again, and take focus a second time, for an
   // arrival long past. The notice itself is this screen's state from here on,
   // and goes the way §4.27 and §4.31 say it goes. The remembered page stays in
-  // the entry: it is where the next sign-in goes, reload or not (§5.1).
-  const stateToDrop = Boolean(
-    redirect?.activated ||
+  // the entry: it is where the next sign-in goes, reload or not (§5.1). The
+  // address's `tab` goes the same way: the tabs are not in the address, so Back
+  // and a reload find plain `/login` (§4.31).
+  const arrivalToDrop = Boolean(
+    signupInAddress ||
+      redirect?.activated ||
       redirect?.recovered ||
       redirect?.providerRefusal ||
       redirect?.enterToken ||
       (companies && redirect?.accountReady),
   );
   useEffect(() => {
-    if (stateToDrop) {
+    if (arrivalToDrop) {
       navigate(location.pathname, { replace: true, state: from ? ({ from } satisfies LoginRedirectState) : null });
     }
-  }, [stateToDrop, from, location.pathname, navigate]);
+  }, [arrivalToDrop, from, location.pathname, navigate]);
 
   const switchTo = (next: AuthMode) => {
+    readerStarted();
     setMode(next);
     setActivated(false);
     setRecovered(false);
@@ -774,7 +803,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
       {/* Tabs (§4.27 «Табы», TAS-426): a tab and a button with the same words
           — «Sign in», «Create account» — are told apart by their role. The
           look is §4.2's, `is-active` included. */}
-      <div className="segmented" onKeyDown={onTabsKeyDown} role="tablist">
+      <div className="segmented" onFocus={readerStarted} onKeyDown={onTabsKeyDown} role="tablist">
         {tabs.map((tab) => (
           <button
             aria-controls={panelId}
@@ -793,7 +822,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         ))}
       </div>
 
-      <div aria-labelledby={tabId(active)} id={panelId} role="tabpanel">
+      <div aria-labelledby={tabId(active)} id={panelId} onFocus={readerStarted} onInput={readerStarted} role="tabpanel">
         {active === "signup" ? (
           <SignupPanel
             onProviderStart={dropNotices}

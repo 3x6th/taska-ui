@@ -76,6 +76,16 @@ export function InProgress({ choice }: { choice: HeroChoice }) {
             <h3>Activity</h3>
             <div className="activity-item">
               <span className="activity-line" />
+              <Avatar decorative size="sm" user={anna} />
+              <div>
+                <p>
+                  <strong>{anna.displayName}</strong> assigned {mark.displayName}
+                </p>
+                <time>Dec 10, 09:58</time>
+              </div>
+            </div>
+            <div className="activity-item">
+              <span className="activity-line" />
               <Avatar decorative size="sm" user={mark} />
               <div>
                 <p>
@@ -121,7 +131,7 @@ export function InProgress({ choice }: { choice: HeroChoice }) {
           <Piece area="watchers" note="Follow an issue without being assigned to it.">
             <h3>Watchers</h3>
             <div className="watcher-list">
-              {[anna, sofia].map((person) => (
+              {[anna, mark, sofia].map((person) => (
                 <div className="watcher-row" key={person.id}>
                   <Avatar decorative size="sm" user={person} />
                   <span className="watcher-name">{person.displayName}</span>
@@ -185,8 +195,7 @@ function AiField({ choice }: { choice: HeroChoice }) {
         <div className="wl-ai-notes">
           <p className="wl-note">Read only, or read and write. You decide when you connect it.</p>
           <p className="wl-note">
-            Settings has the steps for Claude, ChatGPT and Cursor, and lists every app you connected. Disconnect any of them
-            there.
+            Settings has the steps for connecting Claude, and lists every app you connected. Disconnect any of them there.
           </p>
           <p className="wl-note">
             Access tokens for your own scripts last 7, 30 or 90 days, and you can revoke one at any time.

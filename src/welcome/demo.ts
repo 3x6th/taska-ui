@@ -11,7 +11,7 @@ import type { Person } from "../lib/people";
 
 /**
  * The example the landing is drawn with (TAS-611, DESIGN.md §5.11): project
- * Harbour, its workflow, its people and its nine issues. Made up for the page,
+ * Harbour, its workflow, its people and its ten issues. Made up for the page,
  * and said to be there. Days are written out rather than formatted, so the
  * markup the build prints and the one the browser hydrates are the same in
  * every time zone.

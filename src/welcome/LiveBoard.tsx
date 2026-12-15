@@ -68,23 +68,32 @@ export function LiveBoard() {
   const [dragged, setDragged] = useState<string | null>(null);
   const [line, setLine] = useState<BoardLine>(FIRST_LINE);
   const board = useRef<HTMLDivElement>(null);
-  // A card that just moved by its own button is drawn anew in another column;
-  // focus goes to it there, where the reader left it.
-  const refocus = useRef<string | null>(null);
+  // The card that has just moved, until it is drawn in its new column. Moved by
+  // its own button, it gets the focus it had there; and below four lanes, where
+  // the board shows a column or two, the board goes sideways to it — the board
+  // alone: the page stays where the reader has it (§5.11).
+  const moved = useRef<{ key: string; focus: boolean } | null>(null);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
   );
 
   useEffect(() => {
-    if (refocus.current === null) return;
-    board.current?.querySelector<HTMLElement>(`[data-card="${refocus.current}"] .wl-card-select`)?.focus();
-    refocus.current = null;
+    const last = moved.current;
+    moved.current = null;
+    const card = last && board.current?.querySelector<HTMLElement>(`[data-card="${last.key}"]`);
+    if (!card) return;
+    if (last.focus) card.querySelector<HTMLElement>(".wl-card-select")?.focus();
+    const column = card.closest<HTMLElement>(".board-column");
+    const scroller = card.closest<HTMLElement>(".wl-board-scroll");
+    if (!column || !scroller) return;
+    scroller.scrollLeft = column.offsetLeft - (parseFloat(getComputedStyle(scroller).scrollPaddingLeft) || 0);
   }, [columns]);
 
-  const settle = (key: string, result: MoveResult) => {
+  const settle = (key: string, result: MoveResult, focus: boolean) => {
     if (result.kind === "refused") setLine(result);
     if (result.kind !== "moved") return;
+    moved.current = { key, focus };
     setColumns(result.columns);
     setSelected(key);
     setLine({ kind: "moved", key, who: "You", from: result.from, to: result.to });
@@ -92,7 +101,7 @@ export function LiveBoard() {
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setDragged(null);
-    if (over) settle(String(active.id), moveCard(columns, String(active.id), over.id as StatusKey));
+    if (over) settle(String(active.id), moveCard(columns, String(active.id), over.id as StatusKey), false);
   };
 
   return (
@@ -114,10 +123,7 @@ export function LiveBoard() {
                   <Card
                     key={key}
                     issueKey={key}
-                    onMove={(to) => {
-                      refocus.current = key;
-                      settle(key, moveCard(columns, key, to));
-                    }}
+                    onMove={(to) => settle(key, moveCard(columns, key, to), true)}
                     onSelect={() => setSelected((current) => (current === key ? null : key))}
                     selected={selected === key}
                     status={status.key}
@@ -135,7 +141,7 @@ export function LiveBoard() {
           ) : null}
         </DragOverlay>
       </DndContext>
-      <div className="wl-grid">
+      <div className="wl-grid wl-board-answer">
         <p className="wl-board-line" role="status">
           {line.kind === "refused" ? (
             line.text

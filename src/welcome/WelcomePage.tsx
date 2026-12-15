@@ -23,10 +23,11 @@ import { useWelcomeTheme } from "./useWelcomeTheme";
  * between them.
  *
  * The whole tree renders without a window: the build prints it into the page
- * and the browser hydrates it (prerender.tsx, main.tsx). `startUrl` is where
- * both actions lead — the product's sign-in.
+ * and the browser hydrates it (prerender.tsx, main.tsx). `signInUrl` is the
+ * product's sign-in and `startUrl` its Create account tab (§4.31), for
+ * somebody who has no account yet.
  */
-export function WelcomePage({ startUrl }: { startUrl: string }) {
+export function WelcomePage({ signInUrl, startUrl }: { signInUrl: string; startUrl: string }) {
   const [choice, setChoice] = useState<HeroChoice>(INITIAL_CHOICE);
   const chapters = useRef<HTMLDivElement>(null);
   const traveller = useRef<HTMLDivElement>(null);
@@ -42,7 +43,7 @@ export function WelcomePage({ startUrl }: { startUrl: string }) {
             <TaskaLogo compact />
           </a>
           <div className="wl-bar-links">
-            <a className="wl-sign-in" href={startUrl}>
+            <a className="wl-sign-in" href={signInUrl}>
               Sign in
             </a>
             <a className="secondary-button" href={startUrl}>
@@ -74,42 +75,46 @@ export function WelcomePage({ startUrl }: { startUrl: string }) {
           <p className="wl-needs-script">This board works. Drag a card, or select one and use its buttons.</p>
         </div>
 
-        <Heads current={current} />
-        <LiveBoard />
+        {/* The heads stick for as long as this box lasts, so they leave with Done: over the list of
+            everything the product has, «In Progress» would read as «not ready yet» (§5.11). */}
+        <div className="wl-columns">
+          <Heads current={current} />
+          <LiveBoard />
 
-        <div className="wl-journey" data-travels={travels || undefined}>
-          <div className="wl-chapters" ref={chapters}>
-            <ToDo choice={choice} onChoose={setChoice} />
-            <Strip from={0} />
-            <InProgress choice={choice} />
-            <Strip from={1} />
-            <InReview choice={choice} />
-            <Strip from={2} />
-            <Done choice={choice} />
-          </div>
-          {travels ? (
-            <div aria-hidden="true" className="wl-rail">
-              <div className="wl-grid wl-traveller">
-                <div className="wl-traveller-card" ref={traveller}>
-                  <div className="issue-card wl-card">
-                    <IssueFace issue={heroFace(choice, lane)} />
+          <div className="wl-journey" data-travels={travels || undefined}>
+            <div className="wl-chapters" ref={chapters}>
+              <ToDo choice={choice} onChoose={setChoice} />
+              <Strip from={0} />
+              <InProgress choice={choice} />
+              <Strip from={1} />
+              <InReview choice={choice} />
+              <Strip from={2} />
+              <Done choice={choice} startUrl={startUrl} />
+            </div>
+            {travels ? (
+              <div aria-hidden="true" className="wl-rail">
+                <div className="wl-grid wl-traveller">
+                  <div className="wl-traveller-card" ref={traveller}>
+                    <div className="issue-card wl-card">
+                      <IssueFace issue={heroFace(choice, lane)} />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
 
         <Everything />
         <Close startUrl={startUrl} />
       </main>
 
-      <Footer startUrl={startUrl} />
+      <Footer signInUrl={signInUrl} />
     </>
   );
 }
 
-/** The board's column heads: they stick under the bar for the rest of the page and are its navigation. */
+/** The board's column heads: they stick under the bar as far as the end of Done and are the page's navigation. */
 function Heads({ current }: { current: number | null }) {
   return (
     <nav aria-label="Statuses on this page" className="wl-heads">
@@ -130,7 +135,7 @@ function Heads({ current }: { current: number | null }) {
   );
 }
 
-function Footer({ startUrl }: { startUrl: string }) {
+function Footer({ signInUrl }: { signInUrl: string }) {
   const { theme, toggleTheme } = useWelcomeTheme();
   return (
     <footer className="wl-footer">
@@ -144,7 +149,7 @@ function Footer({ startUrl }: { startUrl: string }) {
           <span className="wl-needs-script">
             <ThemeToggle onToggle={toggleTheme} theme={theme} />
           </span>
-          <a href={startUrl}>Sign in</a>
+          <a href={signInUrl}>Sign in</a>
         </div>
       </div>
     </footer>

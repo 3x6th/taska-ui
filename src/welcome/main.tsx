@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import { productRouteUrl } from "../lib/basePaths";
 import "../styles.css";
+import { addresses } from "./addresses";
 import "./welcome.css";
 import { WelcomePage } from "./WelcomePage";
 
@@ -13,7 +13,7 @@ import { WelcomePage } from "./WelcomePage";
 const root = document.getElementById("root")!;
 const page = (
   <StrictMode>
-    <WelcomePage startUrl={productRouteUrl("/login", import.meta.env)} />
+    <WelcomePage {...addresses(import.meta.env)} />
   </StrictMode>
 );
 

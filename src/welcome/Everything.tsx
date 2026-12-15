@@ -40,7 +40,7 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
       ["Watchers", "Follow an issue without being assigned to it."],
       ["Activity", "Who did what, when, and whether an app did it."],
       ["Address", "A short link by key, and a full one that opens on the board."],
-      ["Search", "By key, title or description, across every project you can see."],
+      ["Search", "By key, title or description, across every project you can see in the company."],
     ],
   },
   {
@@ -58,7 +58,7 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
     name: "Company",
     entries: [
       ["Several companies", "One account, and a switcher between them."],
-      ["General", "Rename the company, transfer ownership, pause it."],
+      ["General", "Rename the company or pause it."],
       ["Members", "Owner, Admin and Member. Suspend, reactivate, remove or leave."],
       ["Invitations", "By email, with the projects a person starts with."],
       ["Activity log", "With filters, for the owner and admins."],
@@ -86,7 +86,18 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
         "Tools that read",
         <Tools
           key="read"
-          names={["list_projects", "get_project", "get_board", "get_issue", "search_issues", "list_comments", "list_worklogs"]}
+          names={[
+            "whoami",
+            "list_projects",
+            "get_project",
+            "get_board",
+            "get_issue",
+            "search_issues",
+            "search_users",
+            "list_comments",
+            "list_worklogs",
+            "list_notifications",
+          ]}
         />,
       ],
       [
@@ -101,8 +112,11 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
             "add_comment",
             "log_work",
             "add_label",
+            "remove_label",
             "link_issues",
             "watch_issue",
+            "unwatch_issue",
+            "mark_notifications_read",
           ]}
         />,
       ],
