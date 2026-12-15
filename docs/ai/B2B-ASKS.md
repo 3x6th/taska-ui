@@ -88,7 +88,7 @@ finds the deletion again (develop's same-key replay already returns it); A194 sh
 a project being deleted — 403, 412, 422, then 409 `PROJECT_DELETING` (`ProjectDeletions.java:103-127`).
 
 **Update at develop `38459ba2` (TAS-592, 2026-12-14).** Read in code by the orchestrator against the operation-level diff,
-not measured (the stand is classic until TAS-561). Eighty-five of the blueprint's ninety operations are in the gateway's
+not measured by this story (the stand is native since 2026-12-14). Eighty-five of the blueprint's ninety operations are in the gateway's
 `openapi.yml`. [TAS-565](https://jira.ozero.dev/browse/TAS-565), [TAS-566](https://jira.ozero.dev/browse/TAS-566) and
 [TAS-567](https://jira.ozero.dev/browse/TAS-567) are Done. **Answered:** **A190–A194** (A194 short of the refusal order
 for a new key); TAS-566 **B1–B7**, sign-out on the server among them (ask **A4** closed by `revokeWebSession`);

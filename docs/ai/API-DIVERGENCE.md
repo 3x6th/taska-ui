@@ -2238,8 +2238,9 @@ Everything below is the entry as it stood, in the past tense.
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `38459ba2` (develop, 2026-12-14, PR #441), from `13e240d2`.
   The gateway grew from 153 to 205 operations; none removed, 59 existing ones changed (TENANT_REQUIRED notes on the
   issue and project writes, the admin MFA answers, invitation refusal reasons, the project-deletion shape). The reading
-  is the orchestrator's operation-level diff plus the backend code at that commit; **nothing below was measured on a
-  trusted stand** — the stand is classic until TAS-561, and the flag and the stand switch in one step (TAS-537).
+  is the orchestrator's operation-level diff plus the backend code at that commit; **nothing below was measured on the
+  stand by this story**. The stand has run native companies at `38459ba2` since 2026-12-14 13:28 UTC and Pages is built
+  with `VITE_TASKA_TENANTS=true` since 13:31 UTC, so what is built here goes live with its Pages deploy.
 - **Built (MVP FREE, DESIGN §4.59):** `revokeWebSession` on sign-out (R1–R3); `TENANT_REQUIRED` (R4) and classic
   `SESSION_REQUIRED` (R5) as sentences; the TAS-566 answers on the admin code step (R6); the TAS-567 / TAS-599 invitation
   answers (R7); FREE company creation's refusals (R8); the TAS-565 project-deletion answers (R9); the photo upload's
@@ -2268,7 +2269,8 @@ Everything below is the entry as it stood, in the past tense.
 - **`TENANT_REQUIRED` on classic writes (TAS-584, TAS-585):** at `38459ba2` every issue and project write without a
   verified company context is refused 400 with `details.code` `TENANT_REQUIRED` before any effect
   (`issue-service` `IssueWriteContext.java:22-36`, `project-service` `ProjectOutboxScope.java:15-24`; neither file
-  exists at `13e240d2`). **A classic stand running this commit refuses every issue and project write until TAS-561.**
+  exists at `13e240d2`). **A classic stand running this commit refuses every issue and project write** — the stand did, between 08:37 and
+  13:17 UTC on 2026-12-14 (read in code, not measured).
   Both builds say §4.59 R4 and roll the optimistic edit back. Compensation: none. **The classic mock keeps accepting
   writes** (deliberately: it is the classic build's click-through, and the companies mock has the verified context the
   refusal needs) — a documented mock simplification, not a claim about the server.
@@ -2306,9 +2308,9 @@ Everything below is the entry as it stood, in the past tense.
   `blockedFromStatus`; an unactivated account goes back to INVITED). Taska Admin's note said «makes it active» — a false
   claim about the server, fixed in this story with both mocks (§4.59 R12).
 - **Mock:** `taska.mockServer.v21`.
-- **Removal:** the built part with TAS-537's two-company probe after TAS-561 (sign-out on the stand: the account bearer
+- **Removal:** the built part with TAS-537's two-company probe on the native stand (sign-out: the account bearer
   401 after the 204, a sibling tab's company session 401); the excluded lists when their stories start; the classic
-  `TENANT_REQUIRED` line when the stand is native.
+  `TENANT_REQUIRED` line with the flag-off build.
 
 ### TAS-510: the administrator's emailed code — what the contract (develop `13e240d2`) leaves the UI unable to say
 
@@ -2665,7 +2667,7 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-537: seven company routes are in the gateway contract (develop `a0499412`) and unreachable on the stand
 
-> **At develop `38459ba2` (TAS-592):** eighty-five of the blueprint's ninety operations are in the gateway's yml (`docs/contract/b2b/README.md`); the stand is still classic until TAS-561.
+> **At develop `38459ba2` (TAS-592):** eighty-five of the blueprint's ninety operations are in the gateway's yml (`docs/contract/b2b/README.md`); the stand runs native companies since 2026-12-14 13:28 UTC, the two-company probe is still open.
 
 > **At develop `51aeb232` (TAS-556, 2026-12-08):** the yml publishes twenty-three blueprint operations (README of `docs/contract/b2b/`); six more live only in the controller («TAS-556» above). The stand is still classic: `GET /billing/plans` → 503 «Tenant RPC trust unavailable».
 

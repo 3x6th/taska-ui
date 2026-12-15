@@ -60,13 +60,11 @@ commit.
 - **Not the gateway contract.** `docs/contract/openapi.yml` outranks them. When a
   route here arrives in the gateway contract, the gateway's version is the truth;
   a disagreement is this copy being out of date, not the gateway being wrong.
-- **Not served on the stand yet.** The stand runs classic until TAS-561 moves
-  it to native companies; until then the company routes need B2B session
-  credentials the stand does not issue, and the trusted RPC context is off
-  (`docs/ai/API-DIVERGENCE.md` «TAS-537»). The companies build is behind
-  `VITE_TASKA_TENANTS` and runs on the mock; the flag and Taska Admin's web
-  session switch on in one step with the stand, then the two-company probe of
-  TAS-537 measures what this file only states. Each gap is an entry in
+- **Served on the stand since 2026-12-14, mostly unmeasured.** The stand moved
+  to native companies at 13:28 UTC (TAS-561) and Pages has been built with
+  `VITE_TASKA_TENANTS=true` since 13:31 UTC; e2e still runs on the mock. The
+  two-company probe of TAS-537, which measures what this file only states, is
+  open (TAS-601, TAS-602). Each gap is an entry in
   `docs/ai/API-DIVERGENCE.md` naming the backend story that removes it.
 - **Not frozen.** The backend edits these files as implementation PRs land
   (TAS-310 and TAS-311 both did, the day the package merged). `npm run
