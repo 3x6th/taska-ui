@@ -2902,11 +2902,13 @@ is what recurs.
   to the panel's rounded bottom edge still loses its ring's corners. It takes
   deliberate mixed input and clears itself on the next Tab; the keyboard path,
   which is the one that matters, is fixed.
-- **The notifications popover shows an empty list, and no error, when the
+- ~~**The notifications popover shows an empty list, and no error, when the
   inbox read fails** (`frontend-builder`, TAS-243). Pre-existing: the bell reads
   `notificationsQuery.data?.items ?? []` and never looks at `isError`, so a
   `5xx` and an empty inbox look identical. TAS-243 added notices for the two
-  writes and left the read as it was.
+  writes and left the read as it was.~~ Graduated to
+  [TAS-608](https://jira.ozero.dev/browse/TAS-608) on 2026-12-15, after the
+  stand refused the read on every screen (the refusal itself is TAS-607).
 - **The mock's notifications are not the gateway's recipients**
   (`frontend-builder`, TAS-243). Every notification the mock raises goes to the
   acting user rather than to the assignee or watchers, the inbox is shared by
