@@ -29,6 +29,10 @@ const { fakeApi, state } = vi.hoisted(() => {
     reads: [] as Array<() => Wire>,
     readCount: 0,
     creates: [] as Array<{ includeAttachments: boolean; key: string }>,
+    /** `getTenantCapabilities`' `export.create`; `undefined` — the read fails, as it does for a gateway without it. */
+    exportCreate: undefined as undefined | { allowed: boolean; denialCodes: string[]; restrictions: string[] },
+    /** The list row's restrictions. */
+    restrictions: [] as string[],
     create: (() => null) as (input: { includeAttachments: boolean; key: string }) => Wire | null,
     downloads: 0,
     download: null as null | ((options: { signal?: AbortSignal; onProgress?: (received: number) => void }) => Promise<Blob>),
@@ -39,9 +43,13 @@ const { fakeApi, state } = vi.hoisted(() => {
       return { id: state.me, email: `${state.me}@example.com`, displayName: state.me, status: "ACTIVE" };
     },
     listTenants: async () => ({
-      items: [{ id: NW, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [], createdAt: null, creationDeadline: null, version: "3" }],
+      items: [{ id: NW, name: "Northwind", ownerId: "anna", lifecycle: "ACTIVE", restrictions: [...state.restrictions], createdAt: null, creationDeadline: null, version: "3" }],
       nextCursor: null,
     }),
+    getTenantCapabilities: async () => {
+      if (state.exportCreate === undefined) throw new Error("no capabilities scripted");
+      return { capabilities: [{ action: "export.create", disabledFlags: [], ...state.exportCreate }] };
+    },
     currentWorkspace: () => null,
     onWorkspaceChange: () => () => {},
     getTenantExport: async () => {
@@ -130,6 +138,8 @@ beforeEach(() => {
   state.reads = [];
   state.readCount = 0;
   state.creates = [];
+  state.exportCreate = undefined;
+  state.restrictions = [];
   state.create = () => null;
   state.downloads = 0;
   state.download = null;
@@ -616,6 +626,18 @@ describe("Start (§4.46 «Старт», ruling 6)", () => {
     await waitFor(() => expect(state.creates).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Start export" })).not.toHaveAttribute("aria-disabled"));
     expect(document.querySelector(".company-export-start-failure")).toBeNull();
+  });
+});
+
+describe("the start follows export.create (TAS-592, §4.59 R11)", () => {
+  it("refused with no reason in the element: the plain sentence — the pause the company's row carries is not put in its place", async () => {
+    state.restrictions = ["OWNER_PAUSE"];
+    state.exportCreate = { allowed: false, denialCodes: ["SCOPE_DENIED"], restrictions: [] };
+    renderExport();
+    expect(await screen.findByText("You can’t start an export in Northwind.")).toHaveClass("company-export-withheld");
+    expect(screen.queryByText(/is paused/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });
 

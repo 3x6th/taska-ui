@@ -7,7 +7,7 @@ import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ApiNotice } from "../../components/ApiNotice";
 import { ErrorNote } from "../../components/ErrorNote";
 import { capabilityOf } from "../../api/billing";
-import { useCompanyMarker, useCompanyName } from "../../hooks/useCompanies";
+import { useCompanyName } from "../../hooks/useCompanies";
 import { companyDurationsOptions } from "./companyBilling";
 import { useCompanyAddress } from "../../lib/companyAddress";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
@@ -63,8 +63,9 @@ import {
  * - **Only what this browser started** (art-director B1, api-contract-guard
  *   B3): the blueprint lists no exports, so the section shows the one export
  *   whose id this browser remembers and never says there are none.
- * - **Nothing is read before the press** (guard B1): capabilities never carry
- *   `export.*`, so the create's refusal decides — read by its `reasons`, then
+ * - **The start follows `export.create`** (TAS-592, §4.59 R11): refused — no
+ *   checkbox and no button, and the reason the element itself gives. Allowed,
+ *   or not read, the create's refusal decides — read by its `reasons`, then
  *   its code (B5).
  * - **Only the server's numbers**: no progress but the bytes the client
  *   really receives (art-director B3); the expiry is never computed — the
@@ -156,12 +157,7 @@ function CompanyExport({ companyId }: { companyId: string }) {
   // TAS-592 (§4.59 R11): Start export follows the company's `export.create`, read as Billing reads its
   // durations; until it answers, or when it cannot be read, the button stays and the server decides.
   const capabilities = useQuery(companyDurationsOptions(companyId));
-  const marker = useCompanyMarker(companyId);
-  const startWithheld = exportStartWithheld(
-    capabilityOf(capabilities.data, "export.create"),
-    company,
-    marker === "blocked" ? ["PLATFORM_BLOCK"] : marker === "paused" ? ["OWNER_PAUSE"] : [],
-  );
+  const startWithheld = exportStartWithheld(capabilityOf(capabilities.data, "export.create"), company);
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const meId = me.data?.id ?? null;
   const meSettled = me.isSuccess || me.isError;

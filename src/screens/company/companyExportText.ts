@@ -179,35 +179,31 @@ export interface StartRefusal extends RefusalNote {
   waitSeconds: number | null;
 }
 
-/**
- * §4.46's start table, read by `reasons`, then by the code; `null` for a
- * refusal the shell speaks of (a moved context, a closing code).
- */
-/** §4.59 R11: 403 `CAPABILITY_DISABLED` naming `EXPORT` in `disabledFlags`. */
+/** §4.59 R11: `CAPABILITY_DISABLED` on the start, or in `export.create` — with `EXPORT` in `disabledFlags` or without it. */
 export const EXPORTS_OFF_TEXT = "Exports are turned off for this company.";
 
 /**
  * TAS-592 (§4.59 R11): Start export follows the company's `export.create`.
  * Allowed, or not carried (the read failed or has not answered) — the button,
- * and the server stays the judge. Otherwise no button, and why: the flag off
- * (`CAPABILITY_DISABLED`) — exports are off; a restriction the element names
- * — or, when it names none, the company's own — its clause (§4.35);
- * anything else — the scope's sentence, as a refused
- * start says it.
+ * and the server stays the judge. Otherwise no button, and why, **from the
+ * element alone**: the flag off (`CAPABILITY_DISABLED`) — exports are off; a
+ * restriction it names — its clause (§4.35); neither — the scope's sentence,
+ * as a refused start says it. The server answers a paused or blocked company
+ * here with `SCOPE_DENIED` and no reason; the pause another read knows of is
+ * not put in its place (API-DIVERGENCE «TAS-592»).
  */
-export function exportStartWithheld(
-  capability: CompanyCapability | null,
-  company: string | null,
-  /** The company's own, for an element that names none (tenant-service's `exportCreate` never does). */
-  companyRestrictions: readonly string[] = [],
-): string | null {
+export function exportStartWithheld(capability: CompanyCapability | null, company: string | null): string | null {
   if (capability === null || capability.allowed) return null;
   if (capability.denialCodes.includes("CAPABILITY_DISABLED")) return EXPORTS_OFF_TEXT;
-  const restriction = firstKnownRestriction(capability.restrictions.length > 0 ? capability.restrictions : companyRestrictions);
+  const restriction = firstKnownRestriction(capability.restrictions);
   if (restriction !== null) return `${restrictionClause(restriction, company)}, so its work can’t be exported right now.`;
   return `You can’t start an export in ${companyInside(company)}.`;
 }
 
+/**
+ * §4.46's start table, read by `reasons`, then by the code; `null` for a
+ * refusal the shell speaks of (a moved context, a closing code).
+ */
 export function startRefusal(error: unknown, company: string | null, readyShown: boolean): StartRefusal | null {
   if (isShellsRefusal(error)) return null;
   const plain = (text: string, words: string | null = null): StartRefusal => ({ ...note(error, text, words), keepKey: false, waitSeconds: null });

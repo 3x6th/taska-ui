@@ -127,11 +127,9 @@ describe("a start's refusal (§4.46 «Старт»)", () => {
     expect(exportStartWithheld(element(false, ["SCOPE_DENIED"], ["OWNER_PAUSE"]), "Northwind")).toBe(
       "Northwind is paused, so its work can’t be exported right now.",
     );
-    // tenant-service names no restriction on this element: the company's own stand in.
-    expect(exportStartWithheld(element(false, ["SCOPE_DENIED"]), "Hooli", ["PLATFORM_BLOCK"])).toBe(
-      "Taska has blocked Hooli, so its work can’t be exported right now.",
-    );
+    // No restriction in the element, or one this build does not know: no reason is made up.
     expect(exportStartWithheld(element(false, ["SCOPE_DENIED"]), "Northwind")).toBe("You can’t start an export in Northwind.");
+    expect(exportStartWithheld(element(false, ["SCOPE_DENIED"], ["SOMETHING_NEW"]), "Northwind")).toBe("You can’t start an export in Northwind.");
   });
 
   it("EXPORT among disabledFlags: «Exports are turned off for this company.» (TAS-592, §4.59 R11)", () => {
