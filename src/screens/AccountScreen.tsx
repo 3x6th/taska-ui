@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { ApiNotice } from "../components/ApiNotice";
 import { AuthShell } from "../components/AuthShell";
 import { useDocumentTitle } from "../hooks/useCompanies";
-import { ACCOUNT_DOCUMENT_TITLE, COMPANIES_ROUTE } from "../lib/companies";
+import { ACCOUNT_DOCUMENT_TITLE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE } from "../lib/companies";
 import { focusNonControl } from "../lib/inputModality";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import type { ScreenProps } from "./App";
+import { ACCOUNT_LEAD, CONFIRM_ADDRESS_HINT, CREATE_COMPANY_LINK } from "./accountText";
 import { CompanyConnectedApps, ConnectedAppsLoading } from "./settings/CompanyConnectedApps";
 import { AccountEmail } from "./settings/SettingsAccountSection";
 import { AccessTokens, TokensLoading } from "./settings/SettingsTokensSection";
@@ -46,10 +47,13 @@ const ignore = () => {};
  * Since TAS-592 (§4.59 R8) the page is the account's page, «Account»: its
  * first section is Email — Settings › Account's own row (`AccountEmail`), so
  * a reader with no company can confirm their address for a free company.
- * «Confirm email» on the creation form lands on its heading.
+ * «Confirm email» on the creation form lands on its heading, and only that
+ * arrival is told how to confirm the address and, once it is done, offered
+ * the way back to the form.
  */
 export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
   const location = useLocation();
+  const navigate = useNavigate();
   const state = (location.state ?? {}) as AccountRouteState;
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -65,6 +69,13 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailSaid, setEmailSaid] = useState<{ key: number; text: string } | null>(null);
   const [emailRefocus, setEmailRefocus] = useState<{ visible: boolean } | null>(null);
+  /**
+   * Brought here by «Confirm email» (§4.59 R8): `"asked"` until the address is
+   * confirmed — the line under it says how — then `"done"`, and the way back
+   * to the refused form stands beside the success line. `null` for any other
+   * arrival.
+   */
+  const [confirming, setConfirming] = useState<"asked" | "done" | null>(() => (state.focusEmail ? "asked" : null));
 
   useDocumentTitle(ACCOUNT_DOCUMENT_TITLE);
   useEffect(() => {
@@ -73,6 +84,14 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
     // указателя»); the first screen of a tab, none.
     if (state.focusEmail) focusNonControl(emailHeading.current ?? heading.current);
     else if (state.focusHeading) focusNonControl(heading.current);
+    // The request is this arrival's, not the entry's: history keeps an entry's
+    // state through a reload and Back, when the address may be confirmed
+    // already — here or elsewhere, which no answer says — and the line would
+    // send the reader to a 409. So the entry forgets it once it is read.
+    if (state.focusEmail) {
+      const { focusEmail: _read, ...rest } = state;
+      navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: rest });
+    }
     // On arrival only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -98,10 +117,7 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
         <h1 className="auth-title" ref={heading} tabIndex={-1}>
           Account
         </h1>
-        <p className="account-lead">
-          Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a
-          token, open a company.
-        </p>
+        <p className="account-lead">{ACCOUNT_LEAD}</p>
 
         {user === null && me.isError ? (
           <div className="token-read-failure account-profile-failure">
@@ -126,6 +142,7 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
                 <AccountEmail
                   busy={emailBusy}
                   headingRef={emailHeading}
+                  hint={confirming === "asked" ? CONFIRM_ADDRESS_HINT : undefined}
                   loadFailed={me.isError}
                   onCancel={() => {
                     setEmailOpen(false);
@@ -133,6 +150,8 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
                   }}
                   onDone={(text) => {
                     setEmailSaid((last) => ({ key: (last?.key ?? 0) + 1, text }));
+                    // A changed address is confirmed by its code as the own one is (develop's `EmailChangeStore.confirm`).
+                    setConfirming((current) => (current === null ? null : "done"));
                     setEmailOpen(false);
                     setEmailRefocus({ visible: true });
                   }}
@@ -151,6 +170,14 @@ export function AccountScreen({ theme, toggleTheme }: ScreenProps) {
               {/* Mounted with the section: «Email changed.» / «Email confirmed.» is a change to announce (B11). */}
               <p className="settings-account-success" role="status">
                 {emailSaid ? <span key={emailSaid.key}>{emailSaid.text}</span> : null}
+                {emailSaid && confirming === "done" ? (
+                  <>
+                    {" "}
+                    <Link className="admin-note-link" to={CREATE_COMPANY_ROUTE}>
+                      {CREATE_COMPANY_LINK}
+                    </Link>
+                  </>
+                ) : null}
               </p>
             </section>
             <section className="account-section">

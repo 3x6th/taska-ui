@@ -278,6 +278,7 @@ export function AccountEmail({
   onPending,
   triggerRef,
   headingRef,
+  hint,
 }: {
   placement: "settings" | "account";
   /** `GET /users/me`'s answer, while there is one. */
@@ -295,6 +296,8 @@ export function AccountEmail({
   triggerRef: Ref<HTMLButtonElement>;
   /** `/account`: the heading «Confirm email» focuses (`tabIndex=-1`). */
   headingRef?: Ref<HTMLHeadingElement>;
+  /** `/account` from «Confirm email»: how to confirm the address, under it, the form open or not (§4.59 R8). */
+  hint?: string;
 }) {
   // No password yet (§4.42 «Пароля нет»): `false` only.
   const noPassword = user?.passwordSet === false;
@@ -309,7 +312,10 @@ export function AccountEmail({
           Email
         </h2>
         {user ? (
-          <p className="settings-row-description settings-account-email">{user.email}</p>
+          <>
+            <p className="settings-row-description settings-account-email">{user.email}</p>
+            {hint ? <p className="settings-row-description">{hint}</p> : null}
+          </>
         ) : loadFailed ? (
           // A state found on arrival, not an answer to a press: not live.
           <p className="settings-account-unloaded">Your email could not be loaded.</p>

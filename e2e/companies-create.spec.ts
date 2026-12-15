@@ -322,7 +322,19 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   await alert.getByRole("link", { name: "Confirm email" }).click();
   await expect(page).toHaveURL(`${B2B}/account`);
   await expect(page.getByRole("heading", { level: 2, name: "Email" })).toBeFocused();
+  // How, under the address — the form open too; a reload is another arrival and says nothing.
+  const how = page.getByText("To confirm this address, choose Change email and enter it again. Taska sends a code to it.");
+  await expect(how).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".account-email .settings-account-email")).toHaveText("tom@example.com");
+  await expect(how).toHaveCount(0);
+  await page.goto(`${B2B}/companies/new`);
+  await nameField(page).fill("Tom Free");
+  await page.getByRole("button", { name: "Create company" }).click();
+  await alert.getByRole("link", { name: "Confirm email" }).click();
+  await expect(how).toBeVisible();
   await page.getByRole("button", { name: "Change email" }).click();
+  await expect(how).toBeVisible();
   await page.getByLabel("New email").fill("tom@example.com");
   await page.getByLabel("Current password", { exact: true }).fill("anything");
   await page.getByRole("button", { name: "Send code" }).click();
@@ -335,8 +347,11 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   await page.getByRole("button", { name: "Change email" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Email confirmed." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Change email" })).toBeFocused();
+  await expect(how).toHaveCount(0);
 
-  await page.goto(`${B2B}/companies/new`);
+  // The way back to the refused form, beside the success line.
+  await page.locator(".account-email").getByRole("link", { name: "Create a company" }).click();
+  await expect(page).toHaveURL(`${B2B}/companies/new`);
   await nameField(page).fill("Tom Free");
   await page.getByRole("button", { name: "Create company" }).click();
   await expect(page).toHaveURL(COMPANY_ADDRESS);

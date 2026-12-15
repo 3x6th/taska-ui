@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceClosedError } from "../api/errors";
 import type { AccessTokenList, ConnectedApps } from "../domain/types";
+import { useLocation } from "react-router-dom";
 import { companiesHarness } from "../test/companiesHarness";
 import { AccountScreen } from "./AccountScreen";
 
@@ -21,6 +22,7 @@ const { api } = vi.hoisted(() => ({
   api: {
     getCurrentUser: vi.fn(),
     requestAccountEmailChange: vi.fn(),
+    confirmAccountEmailChange: vi.fn(),
     listAccessTokens: vi.fn(),
     revokeAccessToken: vi.fn(),
     createTenantAccessToken: vi.fn(),
@@ -73,7 +75,7 @@ describe("/account", () => {
     expect(document.title).toBe("Account — Taska");
     expect(
       screen.getByText(
-        "Your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.",
+        "Your email, and your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.",
       ),
     ).toBeVisible();
     const tokenList = await screen.findByRole("list", { name: "Access tokens 1" });
@@ -112,6 +114,81 @@ describe("/account", () => {
     render(<AccountScreen {...props} />, { wrapper });
     expect(screen.getByRole("heading", { level: 2, name: "Email" })).toHaveFocus();
     expect(screen.getByRole("heading", { level: 1, name: "Account" })).not.toHaveFocus();
+  });
+
+  describe("how to confirm the address (§4.59 R8)", () => {
+    const HINT = "To confirm this address, choose Change email and enter it again. Taska sends a code to it.";
+    const createLink = () => screen.queryByRole("link", { name: "Create a company" });
+    function Where() {
+      return <output data-testid="state">{JSON.stringify(useLocation().state)}</output>;
+    }
+    const draw = (state?: unknown) => {
+      const { wrapper } = companiesHarness({ path: "/account", state });
+      return render(
+        <>
+          <AccountScreen {...props} />
+          <Where />
+        </>,
+        { wrapper },
+      );
+    };
+    /** Change email by `address`, to the end. */
+    const confirmAs = async (address: string) => {
+      api.requestAccountEmailChange.mockResolvedValue({ challengeId: "c-1", expiresAt: null, maskedEmail: "a***@example.com", retryAfterSeconds: 0, resendsRemaining: 2 });
+      api.confirmAccountEmailChange.mockResolvedValue(undefined);
+      fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+      fireEvent.change(screen.getByLabelText("New email"), { target: { value: address } });
+      fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "x" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+      fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "12345678" } });
+      fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    };
+
+    it("from «Confirm email»: under the address, the form open too; «Email confirmed.» ends it and offers «Create a company»", async () => {
+      draw({ focusEmail: true });
+      const address = await screen.findByText("anna@example.com");
+      const hint = screen.getByText(HINT);
+      expect(hint).toHaveClass("settings-row-description");
+      expect(address.nextElementSibling).toBe(hint);
+      expect(createLink()).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+      expect(screen.getByText(HINT)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await confirmAs("anna@example.com");
+      const said = await screen.findByText("Email confirmed.");
+      expect(screen.queryByText(HINT)).toBeNull();
+      expect(createLink()).toHaveAttribute("href", "/companies/new");
+      expect(said.parentElement).toContainElement(createLink());
+    });
+
+    it("another address confirms as well: the line goes, the way back is there", async () => {
+      draw({ focusEmail: true });
+      await confirmAs("new@example.com");
+      expect(await screen.findByText("Email changed. Sign in with the new address from now on.")).toBeVisible();
+      expect(screen.queryByText(HINT)).toBeNull();
+      expect(createLink()).not.toBeNull();
+    });
+
+    it("any other arrival has neither, before or after", async () => {
+      draw({ focusHeading: true });
+      expect(await screen.findByText("anna@example.com")).toBeVisible();
+      expect(screen.queryByText(HINT)).toBeNull();
+      await confirmAs("anna@example.com");
+      expect(await screen.findByText("Email confirmed.")).toBeVisible();
+      expect(createLink()).toBeNull();
+    });
+
+    it("the history entry forgets the request once read, so a reload or Back draws no line from it", async () => {
+      const first = draw({ focusEmail: true });
+      await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("{}"));
+      expect(await screen.findByText(HINT)).toBeVisible();
+      const kept: unknown = JSON.parse(screen.getByTestId("state").textContent ?? "null");
+      first.unmount();
+      draw(kept);
+      expect(await screen.findByText("anna@example.com")).toBeVisible();
+      expect(screen.queryByText(HINT)).toBeNull();
+      expect(screen.getByRole("heading", { level: 2, name: "Email" })).not.toHaveFocus();
+    });
   });
 
   it("revokes a token and, with the section's last row gone, puts focus on the section's heading", async () => {
