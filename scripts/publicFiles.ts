@@ -21,3 +21,18 @@ export function pageIcons(publicDir: string): Plugin {
     },
   };
 }
+
+/**
+ * The landing's own share image (TAS-611), beside its page under the one name
+ * its `og:image` gives: the product's preview in `public/` carries the product's
+ * name. `npm run og:welcome` takes it again.
+ */
+export function shareImage(file: string): Plugin {
+  return {
+    name: "taska-share-image",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "og-image.png", source: readFileSync(file) });
+    },
+  };
+}

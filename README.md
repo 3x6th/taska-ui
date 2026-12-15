@@ -46,6 +46,8 @@ npm run dev:welcome
 
 `npm run build` builds it last, into `dist/welcome/`, and writes the page's markup into its HTML (`scripts/prerenderRoot.ts`), so it reads without JavaScript. `VITE_WELCOME_BASE_PATH` moves it from `welcome/` under the product's base. Its canonical link and `og:url` are built on `VITE_SITE_URL`. To see the built page, run `npx vite preview --config vite.welcome.config.ts`.
 
+The landing calls the product by `VITE_PRODUCT_NAME` (default `Ladzu`) and prints `VITE_PRODUCT_HOST` (default `ladzu.app`) in its example link; an empty value counts as unset (`src/lib/brand.ts`). The product and Taska Admin do not read them yet. Its share image, `welcome/og-image.png`, is a capture of the page, so take it again after a new name: `npm run og:welcome`.
+
 ## API Mode
 
 The default mode is `rest`: every call goes to API Gateway, and every reader gets the role the gateway reports.

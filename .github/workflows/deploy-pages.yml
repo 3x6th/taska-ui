@@ -44,6 +44,11 @@ jobs:
           # link are written with (TAS-611). Without it they carry the
           # github.io address, which only redirects here.
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://taska.ozero.dev/' }}
+          # What the landing calls the product and the address it prints
+          # (src/lib/brand.ts). Unset: Ladzu, ladzu.app. After a new name also
+          # run `npm run og:welcome`, which takes the share image again.
+          VITE_PRODUCT_NAME: ${{ vars.VITE_PRODUCT_NAME }}
+          VITE_PRODUCT_HOST: ${{ vars.VITE_PRODUCT_HOST }}
           VITE_ROUTER_MODE: ${{ vars.VITE_ROUTER_MODE || 'hash' }}
           VITE_TASKA_API_MODE: ${{ vars.VITE_TASKA_API_MODE }}
           VITE_TASKA_API_BASE_URL: ${{ vars.VITE_TASKA_API_BASE_URL }}
@@ -65,11 +70,11 @@ jobs:
           # apps say this version can't connect apps to a company yet.
           VITE_TASKA_OAUTH_ORIGIN: ${{ vars.VITE_TASKA_OAUTH_ORIGIN }}
 
-      # The landing (TAS-611) is built and tested on every commit, and left out of
-      # the site until what it says holds on the stand: sign-up mail, issue
-      # notifications, MCP on a free company. To open it, set the repository
-      # variable TASKA_LANDING to "true" and start a new run on main; the list to
-      # check first is docs/ai/API-DIVERGENCE.md «TAS-611».
+      # The landing (TAS-611) is on the site only while the repository variable
+      # TASKA_LANDING is "true"; unset it and start a new run on main to take the
+      # page down. The owner opened it on 2026-12-15 to show it by link, before
+      # everything it says holds on the stand, so it carries `noindex` until
+      # docs/ai/API-DIVERGENCE.md «TAS-611» is cleared.
       - name: Leave the landing out until it is opened
         if: vars.TASKA_LANDING != 'true'
         run: rm -rf dist/welcome

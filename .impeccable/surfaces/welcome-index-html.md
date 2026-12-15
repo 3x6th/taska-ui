@@ -5,7 +5,7 @@ primary_target: "welcome/index.html"
 related_targets: ["src/welcome/main.tsx"]
 ---
 
-# Taska landing (`/welcome/`, TAS-611)
+# Ladzu landing (`/welcome/`, TAS-611; the product was called Taska when this was written)
 
 Scope: a public one-page site, its own app in this repository. Visitor mode: Persuade.
 Audience: someone who runs or joins a software team and is choosing where its issues live. Job: see in a minute what Taska is and everything it does. Action: «Get started», which opens the product's sign-in, where an account can also be created.

@@ -20,6 +20,13 @@ web
 - People who work through an AI app and want it to read and change issues in
   their name.
 
+## Name
+
+The product will be called **Ladzu** and live at **ladzu.app** (the owner,
+2026-12-15). The landing already says so, from `src/lib/brand.ts`; the product
+and Taska Admin still say Taska until TAS-613. This file and the code keep the
+working name.
+
 ## Product Purpose
 
 Taska is a lightweight issue tracker: projects, a board per project, issues

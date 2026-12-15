@@ -1,9 +1,11 @@
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
+import { pageBrand } from "./scripts/pageBrand";
 import { prerenderRoot } from "./scripts/prerenderRoot";
-import { pageIcons } from "./scripts/publicFiles";
+import { pageIcons, shareImage } from "./scripts/publicFiles";
 import { productBase, welcomeBase, welcomePublicUrl } from "./src/lib/basePaths";
+import { brand } from "./src/lib/brand";
 import { sitePublicUrl, worktreeWatchIgnore } from "./vite.config";
 
 /*
@@ -22,8 +24,7 @@ const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig(({ mode }) => {
   // The repository's `.env` files and variables, as the other two builds read them.
   const env = loadEnv(mode, repoRoot, "");
-  const siteUrl = sitePublicUrl(env, productBase(env.VITE_BASE_PATH));
-  const pageUrl = welcomePublicUrl(siteUrl, env);
+  const pageUrl = welcomePublicUrl(sitePublicUrl(env, productBase(env.VITE_BASE_PATH)), env);
 
   return {
     root: `${repoRoot}welcome`,
@@ -36,10 +37,11 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       pageIcons(`${repoRoot}public/`),
+      shareImage(`${repoRoot}welcome/og-image.png`),
+      pageBrand(brand(env)),
       {
         name: "taska-welcome-public-url",
-        transformIndexHtml: (html) =>
-          html.replaceAll("%TASKA_WELCOME_URL%", pageUrl).replaceAll("%TASKA_PUBLIC_URL%", siteUrl),
+        transformIndexHtml: (html) => html.replaceAll("%TASKA_WELCOME_URL%", pageUrl),
       },
       prerenderRoot({ repoRoot, entry: "/src/welcome/prerender.tsx" }),
     ],

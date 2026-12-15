@@ -62,6 +62,9 @@ const HERMETIC_ENV = {
   // Settings → Access tokens puts it into the snippets (TAS-412).
   VITE_TASKA_MCP_URL: "http://localhost:8087/mcp",
   VITE_TASKA_ADMIN_ORIGIN: ADMIN_ORIGIN,
+  // The landing's defaults (TAS-611, src/lib/brand.ts): the suite reads the name off the page.
+  VITE_PRODUCT_NAME: "",
+  VITE_PRODUCT_HOST: "",
 };
 
 // CI runs this suite as shards, each on a runner of its own, so a shard takes

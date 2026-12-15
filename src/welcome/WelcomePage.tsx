@@ -3,6 +3,7 @@ import { Fragment, useRef, useState } from "react";
 import { CategoryDot } from "../components/IssueChips";
 import { TaskaLogo } from "../components/TaskaLogo";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { brand } from "../lib/brand";
 import { STATUSES } from "./demo";
 import { Done } from "./Done";
 import { Close, Everything } from "./Everything";
@@ -15,6 +16,8 @@ import { Strip } from "./Strip";
 import { ToDo } from "./ToDo";
 import { useChapterLink, useJourney, useTravels } from "./travel";
 import { useWelcomeTheme } from "./useWelcomeTheme";
+
+const BRAND = brand();
 
 /**
  * The landing (TAS-611, DESIGN.md §5.11): a Taska board read downwards. Its
@@ -39,8 +42,8 @@ export function WelcomePage({ signInUrl, startUrl }: { signInUrl: string; startU
     <>
       <header className="wl-bar">
         <div className="wl-bar-row">
-          <a aria-label="Taska, top of the page" className="topbar-home" href="#top">
-            <TaskaLogo compact />
+          <a aria-label={`${BRAND.name}, top of the page`} className="topbar-home" href="#top">
+            <TaskaLogo compact name={BRAND.name} />
           </a>
           <div className="wl-bar-links">
             <a className="wl-sign-in" href={signInUrl}>
@@ -60,8 +63,8 @@ export function WelcomePage({ signInUrl, startUrl }: { signInUrl: string; startU
           </h1>
           <div className="wl-hero-side">
             <p className="wl-lead">
-              Taska is an issue tracker for software teams. Each project sets its own issue types and its own workflow, and
-              everything about an issue stays on the issue.
+              {BRAND.name} is an issue tracker for software teams. Each project sets its own issue types and its own
+              workflow, and everything about an issue stays on the issue.
             </p>
             <a className="primary-button wl-action" href={startUrl}>
               Get started
@@ -140,9 +143,9 @@ function Footer({ signInUrl }: { signInUrl: string }) {
   return (
     <footer className="wl-footer">
       <div className="wl-grid wl-footer-row">
-        <TaskaLogo compact />
+        <TaskaLogo compact name={BRAND.name} />
         <div className="wl-footer-text">
-          <p>Taska, issue tracking minus the clutter.</p>
+          <p>{BRAND.name}, issue tracking minus the clutter.</p>
           <p>Harbour, its people and its issues are made up for this page.</p>
         </div>
         <div className="wl-footer-links">

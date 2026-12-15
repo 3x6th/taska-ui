@@ -264,12 +264,9 @@ describe("what a search engine is told", () => {
     expect(head).toContain("<title>Taska Admin</title>");
   });
 
-  it("lets them index the landing, under its own address, with the product's preview image", () => {
-    const head = headOf("welcome/index.html");
-    expect(head).not.toContain('name="robots"');
-    expect(head).toContain("<title>Taska: track work with less noise</title>");
-    expect(head).toContain('<link rel="canonical" href="%TASKA_WELCOME_URL%" />');
-    expect(head).toContain('<meta property="og:url" content="%TASKA_WELCOME_URL%" />');
-    expect(head).toContain('<meta property="og:image" content="%TASKA_PUBLIC_URL%og-image.png" />');
+  // For as long as docs/ai/API-DIVERGENCE.md «TAS-611» is open; the rest of
+  // the landing's head is src/welcome/printedPage.test.ts's.
+  it("keeps the landing out of their results too, until what it says holds on the stand", () => {
+    expect(headOf("welcome/index.html")).toContain('<meta name="robots" content="noindex" />');
   });
 });

@@ -80,14 +80,17 @@ is cheaper than splitting an entry and the reader has to be told which.
 - **The UI instead:** nothing. The bell shows what the inbox holds. **Compensation: none.**
 - **Removal:** [TAS-612](https://jira.ozero.dev/browse/TAS-612).
 
-**Opening the landing.** `/welcome/` is built on every commit and left out of the Pages site until the repository variable
-`TASKA_LANDING` is `true` (GitHub compares without case) and a new run on main has finished. Confirm on the stand first, or take the sentence off
-the page:
+**Announcing the landing.** `/welcome/` is on the Pages site only while the repository variable `TASKA_LANDING` is `true`
+(GitHub compares without case); a change takes effect with a new run on main. The owner asked for it on 2026-12-15, to
+show the page by link before the list below was confirmed. `api-contract-guard` had approved the merge with the page off
+the site, not its opening. So nothing in the product links to it and it carries `noindex`. Before the page is announced,
+linked or indexed, confirm each line on the stand, or take the sentence off the page; then remove `noindex`:
 
 | The page says | Waits for |
 |---|---|
+| The product is Ladzu, at ladzu.app | the product's own screens: TAS-613; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
 | Get started | activation mail: TAS-601 deployed (TAS-610) |
-| The people on an issue are told, in Taska, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
+| The people on an issue are told, in Ladzu, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
 | Invitations by email | a new company's mail without an operator: TAS-605 |
 | Hand it to your AI app; connected apps | Claude connected through OAuth with no operator's help, one write from it in a native free company, then disconnected; `FREE_MCP` defaults to false |
 | Access tokens | one created, used and revoked in a native free company; `FREE_PERSONAL_API_TOKENS` defaults to false |

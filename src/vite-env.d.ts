@@ -22,6 +22,14 @@ interface ImportMetaEnv {
    */
   readonly VITE_WELCOME_BASE_PATH?: string;
   /**
+   * What the product is called, and the address the landing prints in an
+   * example link. Build-time and public. Unset or empty: `Ladzu` and
+   * `ladzu.app`. Read only by `src/lib/brand.ts`; the landing alone says them
+   * so far (TAS-611).
+   */
+  readonly VITE_PRODUCT_NAME?: string;
+  readonly VITE_PRODUCT_HOST?: string;
+  /**
    * The origin Taska Admin is served on when it is not the page's own —
    * `http://localhost:5174` when `npm run dev:admin` runs alongside
    * `npm run dev`; the e2e suite sets it to that server's. Unset, it is the

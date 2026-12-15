@@ -2,11 +2,14 @@ import { Search } from "lucide-react";
 import { useId, useState } from "react";
 import { SEARCH_QUERY_MIN_LENGTH } from "../api/TaskaApi";
 import { PriorityBarsView, TypeLookChip } from "../components/IssueChips";
+import { brand } from "../lib/brand";
 import { priorityLabel } from "../lib/format";
 import { searchIssues } from "./board";
 import { ChapterLane } from "./Chapter";
 import { HERO_KEY, INITIAL_COLUMNS, PEOPLE, TYPES, statusName, type Columns, type DemoIssue } from "./demo";
 import { heroFace, type HeroChoice } from "./hero";
+
+const BRAND = brand();
 
 /** The board as this chapter leaves it: HRB-42 is done. */
 const FINAL_COLUMNS: Columns = {
@@ -34,12 +37,17 @@ type Channel = "taska" | "email" | "telegram";
 
 /** Settings → Notifications (§5.9) in the product's words, for an account with Telegram connected; `heard` is the caption's. */
 const CHANNELS: readonly { key: Channel; name: string; about: string; heard: string }[] = [
-  { key: "taska", name: "In Taska", about: "Notifications in your Taska inbox for this company.", heard: "in Taska" },
+  {
+    key: "taska",
+    name: `In ${BRAND.name}`,
+    about: `Notifications in your ${BRAND.name} inbox for this company.`,
+    heard: `in ${BRAND.name}`,
+  },
   { key: "email", name: "Email", about: "mark@example.com", heard: "by email" },
   { key: "telegram", name: "Telegram", about: PEOPLE.mark.displayName, heard: "in Telegram" },
 ];
 
-/** "in Taska", "in Taska and by email", "in Taska, by email and in Telegram". */
+/** "in Ladzu", "in Ladzu and by email", "in Ladzu, by email and in Telegram". */
 const listed = (words: readonly string[]) =>
   words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 
@@ -57,7 +65,7 @@ export function Done({ choice, startUrl }: { choice: HeroChoice; startUrl: strin
             <h2 id="done-title">The people on it are told.</h2>
             <p className="wl-lead">
               The assignee and the watchers hear when <span className="wl-keep">HRB-42</span> moves, except whoever moved it.
-              In Taska, by email or in Telegram: each person chooses.
+              In {BRAND.name}, by email or in Telegram: each person chooses.
             </p>
           </div>
 
@@ -89,7 +97,7 @@ export function Done({ choice, startUrl }: { choice: HeroChoice; startUrl: strin
 
           <div className="wl-link">
             <p className="wl-mono wl-address">
-              taska.ozero.dev/#/c/…/
+              {BRAND.host}/#/c/…/
               <wbr />
               <span className="wl-keep">browse/{HERO_KEY}</span>
             </p>

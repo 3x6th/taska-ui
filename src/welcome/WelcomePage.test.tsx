@@ -1,9 +1,12 @@
 import { act, fireEvent, render as mount, screen, within } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { brand } from "../lib/brand";
 import { render } from "./prerender";
 import { WelcomePage } from "./WelcomePage";
 
+/** The name this run's environment gives the page; printedPage.test.ts is about which that is. */
+const HERE = `In ${brand().name}`;
 const page = <WelcomePage signInUrl="/login" startUrl="/login?tab=signup" />;
 
 /** The page as the build prints it, parsed. */
@@ -128,16 +131,16 @@ describe("what a reader can do on the page", () => {
     mount(page);
     const said = () => document.querySelector(".is-channels figcaption")!.textContent;
     const channel = (name: string) => screen.getByRole("switch", { name });
-    expect(["In Taska", "Email", "Telegram"].map((name) => channel(name).getAttribute("aria-checked"))).toEqual([
+    expect([HERE, "Email", "Telegram"].map((name) => channel(name).getAttribute("aria-checked"))).toEqual([
       "true",
       "true",
       "false",
     ]);
-    expect(said()).toBe("Mark’s settings. He hears in Taska and by email.");
+    expect(said()).toBe(`Mark’s settings. He hears in ${brand().name} and by email.`);
     fireEvent.click(channel("Telegram"));
     expect(channel("Telegram")).toHaveAttribute("aria-checked", "true");
-    expect(said()).toBe("Mark’s settings. He hears in Taska, by email and in Telegram.");
-    for (const name of ["In Taska", "Email", "Telegram"]) fireEvent.click(channel(name));
+    expect(said()).toBe(`Mark’s settings. He hears in ${brand().name}, by email and in Telegram.`);
+    for (const name of [HERE, "Email", "Telegram"]) fireEvent.click(channel(name));
     expect(said()).toBe("Mark’s settings. He hears nothing until he turns one on.");
   });
 
