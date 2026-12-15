@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CategoryDot } from "../components/IssueChips";
 import { brand } from "../lib/brand";
 
@@ -127,28 +128,111 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
   },
 ];
 
-/** The whole product in type alone (DESIGN.md §5.11): a group in the first lane, its entries across the other three. */
+/**
+ * The whole product in type alone (DESIGN.md §5.11): a group in the first lane,
+ * its entries across the other three.
+ *
+ * In one column it is closed by group, and the groups' rows collect at the top
+ * of the window as they are passed. Where that is so is the stylesheet's alone
+ * — the width, the height that leaves room to read, and a script to press with
+ * — so the markup is one for every reader: nothing is drawn open and then
+ * closed, and without the script everything is open. What is kept here is which
+ * groups are open, for whoever has rows to press.
+ */
 export function Everything() {
+  const [open, setOpen] = useState<readonly string[]>([GROUPS[0].name]);
+  const list = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useUnder(list);
+
+  const press = (button: HTMLElement, name: string) => {
+    // Held in the stack, the row is below its place in the list: the page goes
+    // back by that much, so its group begins right under the rows above it.
+    // Nothing over the row changes with the press, so this can come first. In
+    // whole pixels and never too far, or a line of the list shows between two rows.
+    const past = Math.floor(passed(button.closest("h3")!));
+    if (past > 0) window.scrollBy({ top: -past, behavior: "instant" });
+    setOpen((names) => (names.includes(name) ? names.filter((other) => other !== name) : [...names, name]));
+  };
+
   return (
     <section aria-labelledby="everything-title" className="wl-all" id="everything">
-      <div className="wl-grid">
+      <div className="wl-grid" ref={list}>
         <h2 id="everything-title">All of it, in one list.</h2>
-        {GROUPS.map((group) => (
-          <div className="wl-all-group" key={group.name}>
-            <h3>{group.name}</h3>
-            <dl>
-              {group.entries.map(([name, fact]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{fact}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        ))}
+        {GROUPS.map(({ name, entries }, index) => {
+          const isOpen = open.includes(name);
+          return (
+            <div
+              className="wl-all-group"
+              data-open={isOpen || undefined}
+              key={name}
+              style={{ "--wl-row-at": index } as CSSProperties}
+            >
+              <h3>
+                <span className="wl-all-name">{name}</span>
+                <button
+                  aria-controls={`${id}-${index}`}
+                  aria-expanded={isOpen}
+                  className="wl-all-row"
+                  onClick={(event) => press(event.currentTarget, name)}
+                  type="button"
+                >
+                  {name}{" "}
+                  <span className="count-pill">
+                    {entries.length}
+                    <span className="visually-hidden"> entries</span>
+                  </span>
+                  <ChevronDown aria-hidden="true" size={16} strokeWidth={1.8} />
+                </button>
+              </h3>
+              <div className="wl-all-body" id={`${id}-${index}`}>
+                <dl>
+                  {entries.map(([term, fact]) => (
+                    <div key={term}>
+                      <dt>{term}</dt>
+                      <dd>{fact}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
+}
+
+/** How far a group's row stands below its own place in the list: the entries after it are not held, so they say. */
+const passed = (row: HTMLElement) =>
+  row.getBoundingClientRect().bottom - row.nextElementSibling!.getBoundingClientRect().top;
+
+/** Marks the row its own entries are going under (`data-held`, as To Do's card has it), which draws the edge. */
+function useUnder(list: { readonly current: HTMLElement | null }) {
+  useEffect(() => {
+    const root = list.current;
+    if (!root) return;
+    const rows = [...root.querySelectorAll("h3")];
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      for (const row of rows) {
+        const left = row.nextElementSibling!.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+        row.toggleAttribute("data-held", passed(row) > 1 && left > 1);
+      }
+    };
+    const ask = () => {
+      frame ||= requestAnimationFrame(read);
+    };
+    window.addEventListener("scroll", ask, { passive: true });
+    const size = new ResizeObserver(ask);
+    size.observe(root);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", ask);
+      size.disconnect();
+    };
+  }, [list]);
 }
 
 /** To Do again, with nothing in it yet. */

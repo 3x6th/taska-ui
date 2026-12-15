@@ -1,39 +1,27 @@
-import { STATUSES, TRANSITIONS, issueByKey, statusName, type Columns, type DemoIssue, type StatusKey } from "./demo";
+import { BOARD_TRANSITIONS, STATUSES, issueByKey, type Columns, type DemoIssue, type StatusKey } from "./demo";
 
 /**
  * What the live board and the search of the landing do (TAS-611), apart from
- * how they are drawn: the example's workflow applied to the example's columns.
+ * how they are drawn: the board's twelve moves applied to the example's columns.
  */
 
 export const columnOf = (columns: Columns, key: string): StatusKey | null =>
   STATUSES.find((status) => columns[status.key].includes(key))?.key ?? null;
 
-/** Where a card in `from` may go, in column order, each with the transition that takes it there. */
-export const transitionsFrom = (from: StatusKey) =>
-  TRANSITIONS.filter((transition) => transition.from === from).map((transition) => ({
-    to: transition.to as StatusKey,
-    name: transition.name,
-  }));
+/** The transitions out of `from`, one to each of the other columns: the moves forward, then the ones back. */
+export const transitionsFrom = (from: StatusKey) => BOARD_TRANSITIONS.filter((transition) => transition.from === from);
 
-export type MoveResult =
-  | { kind: "moved"; columns: Columns; from: StatusKey; to: StatusKey }
-  /** The workflow has no such transition: the columns stay, and `text` is the product's own sentence. */
-  | { kind: "refused"; text: string }
-  /** Dropped where it was lifted, or nowhere. */
-  | { kind: "nothing" };
+export interface Move {
+  columns: Columns;
+  from: StatusKey;
+  to: StatusKey;
+}
 
-/** Moves the card `key` to the top of `to`, if the workflow has a transition there. */
-export function moveCard(columns: Columns, key: string, to: StatusKey): MoveResult {
+/** Moves the card `key` to the top of `to`; `null` for one dropped where it was lifted. */
+export function moveCard(columns: Columns, key: string, to: StatusKey): Move | null {
   const from = columnOf(columns, key);
-  if (from === null || from === to) return { kind: "nothing" };
-  if (!transitionsFrom(from).some((transition) => transition.to === to)) {
-    return {
-      kind: "refused",
-      text: `${key}: no transition from ${statusName(from)} to ${statusName(to)} in this workflow`,
-    };
-  }
+  if (from === null || from === to) return null;
   return {
-    kind: "moved",
     from,
     to,
     columns: {

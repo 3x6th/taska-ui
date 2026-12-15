@@ -3,11 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <!--
-      The theme on <html> before anything is drawn (DESIGN.md §4.17): the
-      product's key, values and default, so the landing (TAS-611) and the
-      product on one origin share the reader's choice. A classic script in
+      The theme on <html> before anything is drawn. The landing is light unless
+      the reader chose dark on it (DESIGN.md §5.11), under a key of its own: the
+      product's `taska.theme` holds the system's theme for everybody who has ever
+      opened the product (§4.17), so it says nothing of a choice. Neither it nor
+      the system is read here, and without this script the page is light too:
+      `color-scheme` above has no other. A classic script in
       <head> runs before the first paint; the page's module does not.
       src/lib/readerPrefs.test.ts runs this script too.
     -->
@@ -15,18 +18,11 @@
       (function () {
         var theme = null;
         try {
-          theme = window.localStorage.getItem("taska.theme");
+          theme = window.localStorage.getItem("taska.welcomeTheme");
         } catch (error) {
           theme = null;
         }
-        if (theme !== "light" && theme !== "dark") {
-          try {
-            theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-          } catch (error) {
-            theme = "light";
-          }
-        }
-        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
       })();
     </script>
     <meta name="theme-color" content="#4f46e5" />

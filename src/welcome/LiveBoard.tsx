@@ -11,7 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { useEffect, useRef, useState } from "react";
 import { CategoryDot } from "../components/IssueChips";
-import { moveCard, transitionsFrom, type MoveResult } from "./board";
+import { moveCard, transitionsFrom, type Move } from "./board";
 import {
   HERO_KEY,
   INITIAL_COLUMNS,
@@ -45,11 +45,15 @@ const SILENT = {
   screenReaderInstructions: { draggable: "" },
 };
 
-/** The last thing that happened on the board, as the issue's activity words a move (§4.26) and the board a refusal. */
-type BoardLine = { kind: "moved"; key: string; who: string; from: StatusKey; to: StatusKey } | { kind: "refused"; text: string };
+/** The last move on the board, as the issue's activity words one (§4.26). */
+interface BoardLine {
+  key: string;
+  who: string;
+  from: StatusKey;
+  to: StatusKey;
+}
 
 const FIRST_LINE: BoardLine = {
-  kind: "moved",
   key: "HRB-40",
   who: PEOPLE.sofia.displayName,
   from: "IN_PROGRESS",
@@ -59,8 +63,7 @@ const FIRST_LINE: BoardLine = {
 /**
  * The board of the first screen (DESIGN.md §5.11): four real columns over the
  * example's data. A card is dragged with the product's own sensors, or selected
- * and moved by the buttons of its transitions; either way the workflow decides,
- * and a move it does not have is refused in the product's words.
+ * and moved by the buttons of its transitions, from any column to any other.
  */
 export function LiveBoard() {
   const [columns, setColumns] = useState<Columns>(INITIAL_COLUMNS);
@@ -90,13 +93,12 @@ export function LiveBoard() {
     scroller.scrollLeft = column.offsetLeft - (parseFloat(getComputedStyle(scroller).scrollPaddingLeft) || 0);
   }, [columns]);
 
-  const settle = (key: string, result: MoveResult, focus: boolean) => {
-    if (result.kind === "refused") setLine(result);
-    if (result.kind !== "moved") return;
+  const settle = (key: string, move: Move | null, focus: boolean) => {
+    if (!move) return;
     moved.current = { key, focus };
-    setColumns(result.columns);
+    setColumns(move.columns);
     setSelected(key);
-    setLine({ kind: "moved", key, who: "You", from: result.from, to: result.to });
+    setLine({ key, who: "You", from: move.from, to: move.to });
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -143,14 +145,8 @@ export function LiveBoard() {
       </DndContext>
       <div className="wl-grid wl-board-answer">
         <p className="wl-board-line" role="status">
-          {line.kind === "refused" ? (
-            line.text
-          ) : (
-            <>
-              <span className="wl-mono">{line.key}</span> <strong>{line.who}</strong> moved {statusName(line.from)} to{" "}
-              {statusName(line.to)}
-            </>
-          )}
+          <span className="wl-mono">{line.key}</span> <strong>{line.who}</strong> moved {statusName(line.from)} to{" "}
+          {statusName(line.to)}
         </p>
       </div>
     </div>

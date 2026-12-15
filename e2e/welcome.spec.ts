@@ -156,25 +156,31 @@ test("selects a card from the keyboard and moves it from there", async ({ page, 
   await expect(column(page, "In Review").getByRole("button", { name: /^HRB-38/ })).toBeFocused();
 });
 
-test("drags a card where its workflow lets it, and refuses where it does not", async ({ page, isMobile }) => {
-  test.skip(isMobile, "The mouse's gesture; the finger's is below.");
+test("a card goes from Done back to In Review, by its button and by a drag", async ({ page, isMobile }) => {
   await open(page);
-  await drag(page, boardCard(page, "HRB-42"), column(page, "In Progress"));
-  await expect(column(page, "In Progress").locator('[data-card="HRB-42"]')).toBeVisible();
-  await expect(page.locator(".wl-board-line")).toHaveText("HRB-42 You moved To Do to In Progress");
+  const line = page.locator(".wl-board-line");
+  await page.getByRole("button", { name: /^HRB-31/ }).click();
+  const moves = page.getByRole("group", { name: "Move HRB-31" }).getByRole("button");
+  await expect(moves).toHaveText(["Put back", "Reopen", "Review again"]);
+  await moves.filter({ hasText: "Review again" }).click();
+  await expect(column(page, "In Review").locator('[data-card="HRB-31"]')).toBeVisible();
+  await expect(line).toHaveText("HRB-31 You moved Done to In Review");
+  await expect(moves).toHaveText(["Approve", "Put back", "Ask for changes"]);
 
-  await drag(page, boardCard(page, "HRB-45"), column(page, "Done"));
-  await expect(page.locator(".wl-board-line")).toHaveText("HRB-45: no transition from To Do to Done in this workflow");
-  await expect(column(page, "To Do").locator('[data-card="HRB-45"]')).toBeVisible();
+  // The mouse's gesture; the finger's is below.
+  if (isMobile) return;
+  await drag(page, boardCard(page, "HRB-33"), column(page, "In Review"));
+  await expect(column(page, "In Review").locator('[data-card="HRB-33"]')).toBeVisible();
+  await expect(line).toHaveText("HRB-33 You moved Done to In Review");
 });
 
-test("a refused drop is answered in the window, however tall the board is", async ({ page, isMobile }) => {
+test("a move is said in the window, however tall the board is", async ({ page, isMobile }) => {
   test.skip(isMobile, "The mouse's gesture; the finger's is below.");
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await drag(page, boardCard(page, "HRB-45"), column(page, "Done"));
   const line = page.locator(".wl-board-line");
-  await expect(line).toHaveText("HRB-45: no transition from To Do to Done in this workflow");
+  await expect(line).toHaveText("HRB-45 You moved To Do to Done");
   await expect(line).toBeInViewport({ ratio: 1 });
   // And there it is the top thing, not a line under a card.
   expect(
@@ -183,6 +189,29 @@ test("a refused drop is answered in the window, however tall the board is", asyn
       return element.contains(document.elementFromPoint(x + 4, y + height / 2));
     }),
   ).toBe(true);
+});
+
+test("holds a card's three moves inside it, in every status", async ({ page }) => {
+  await open(page);
+  const wide = hasLanes(page) ? [1080, 1280, 1440] : [360, 390];
+  for (const width of wide) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const key of ["HRB-45", "HRB-38", "HRB-36", "HRB-31"]) {
+      const card = boardCard(page, key);
+      await card.locator(".wl-card-select").evaluate((select: HTMLButtonElement) => {
+        if (select.getAttribute("aria-expanded") === "false") select.click();
+      });
+      await expect(card.locator(".wl-card-moves button")).toHaveCount(3);
+      const out = await card.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return [...element.querySelectorAll<HTMLElement>(".wl-card-moves button")].filter((button) => {
+          const { left, right, bottom } = button.getBoundingClientRect();
+          return left < box.left || right > box.right || bottom > box.bottom || button.scrollWidth > button.clientWidth;
+        }).length;
+      });
+      expect(out, `${key} at ${width}`).toBe(0);
+    }
+  }
 });
 
 for (const width of [360, 390]) {
@@ -401,7 +430,7 @@ test("on a phone a finger drags a card after a hold, and scrolls the page withou
   expect(dropped.x).toBeGreaterThanOrEqual(0);
   expect(dropped.x + dropped.width).toBeLessThanOrEqual(390);
 
-  // Back to the first column, and a move the workflow has not got: to In Review from To Do.
+  // Back to the first column, and on past the next one.
   await page.locator(".wl-board-scroll").evaluate((area) => {
     area.scrollLeft = 190;
   });
@@ -416,7 +445,7 @@ test("on a phone a finger drags a card after a hold, and scrolls the page withou
     .toBeLessThan(200);
   await glide({ x: 384, y: start.y }, { x: 300, y: start.y });
   await touch("touchEnd", []);
-  await expect(page.locator(".wl-board-line")).toHaveText(/^HRB-45: no transition from To Do to (In Review|Done) in this workflow$/);
+  await expect(page.locator(".wl-board-line")).toHaveText(/^HRB-45 You moved To Do to (In Review|Done)$/);
   await expect(page.locator(".wl-board-line")).toBeInViewport({ ratio: 1 });
 
   const before = await page.evaluate(() => window.scrollY);
@@ -532,19 +561,290 @@ test("says where Mark hears as his switches are turned", async ({ page }) => {
   }
 });
 
-test("keeps the product's theme, and the footer's toggle writes it", async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!window.localStorage.getItem("taska.theme")) window.localStorage.setItem("taska.theme", "dark");
+/** The list's groups with how many entries each has, in their order. */
+const GROUPS: readonly (readonly [string, number])[] = [
+  ["Board", 5],
+  ["Issue", 13],
+  ["Project", 6],
+  ["Company", 6],
+  ["You", 5],
+  ["AI and API", 6],
+];
+const ROW = 48;
+
+const everything = (page: Page) => page.locator("#everything");
+
+const groupRow = (page: Page, name: string) =>
+  everything(page).getByRole("button", { name: new RegExp(`^${name} \\d+ entries$`) });
+
+/** Each group's row, by where its top is in the window, and where its entries begin. */
+const rowsAt = (page: Page) =>
+  everything(page).evaluate((list) =>
+    [...list.querySelectorAll("h3")].map((row) => ({
+      top: Math.round(row.getBoundingClientRect().top),
+      entries: Math.round(row.nextElementSibling!.getBoundingClientRect().top),
+    })),
+  );
+
+/** With the end of the list `fromTop` below the top of the window. */
+const scrollToListEnd = async (page: Page, fromTop: number) =>
+  scrollTo(
+    page,
+    await everything(page).evaluate((list, offset) => list.getBoundingClientRect().bottom + window.scrollY - offset, fromTop),
+  );
+
+const STACKED = GROUPS.map((_, index) => index * ROW);
+
+test.describe("the list in one column", () => {
+  test.beforeEach(({ isMobile }) => test.skip(!isMobile, "One column is a phone's."));
+
+  test("is closed by group but for the first, in about a screen, and opens and closes a group at a time", async ({ page }) => {
+    await open(page);
+    await expect(everything(page).getByRole("button")).toHaveText(GROUPS.map(([name, count]) => `${name} ${count} entries`));
+    for (const [name] of GROUPS) {
+      await expect(groupRow(page, name)).toHaveAttribute("aria-expanded", String(name === "Board"));
+      expect((await groupRow(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(ROW);
+    }
+    expect((await everything(page).boundingBox())!.height).toBeLessThanOrEqual(844);
+    await expect(everything(page).getByText("Drag and drop")).toBeVisible();
+    await expect(everything(page).getByText("Work log")).toBeHidden();
+
+    await groupRow(page, "Issue").tap();
+    await expect(groupRow(page, "Issue")).toHaveAttribute("aria-expanded", "true");
+    await expect(everything(page).getByText("Work log")).toBeVisible();
+    // The others are as they were.
+    await expect(everything(page).getByText("Drag and drop")).toBeVisible();
+    await groupRow(page, "Board").tap();
+    await expect(everything(page).getByText("Drag and drop")).toBeHidden();
+    await expect(everything(page).getByText("Work log")).toBeVisible();
+
+    // A name is a heading still, and what its row opens is what it says it does.
+    const issue = everything(page).getByRole("heading", { level: 3, name: "Issue 13 entries" });
+    const opens = await issue.getByRole("button").getAttribute("aria-controls");
+    await expect(page.locator(`[id="${opens}"] dt`)).toHaveCount(13);
   });
-  await open(page);
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "Switch to light theme" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  expect(await page.evaluate(() => window.localStorage.getItem("taska.theme"))).toBe("light");
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(page.getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
+
+  test("opens and closes from the keyboard, with focus on the row", async ({ page }) => {
+    await open(page);
+    await groupRow(page, "Board").focus();
+    await page.keyboard.press("Tab");
+    await expect(groupRow(page, "Issue")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(groupRow(page, "Issue")).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Space");
+    await expect(groupRow(page, "Issue")).toHaveAttribute("aria-expanded", "false");
+    await expect(groupRow(page, "Issue")).toBeFocused();
+  });
+
+  for (const width of [360, 390]) {
+    test(`at ${width} the passed rows stack under one another and leave together`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page);
+      await groupRow(page, "Issue").tap();
+      await groupRow(page, "AI and API").tap();
+
+      // Between two groups' entries: the passed two are held, the edge is under the second alone.
+      await scrollTo(page, await everything(page).getByText("Work log").evaluate((term) => term.getBoundingClientRect().top + window.scrollY - 200));
+      const rows = await rowsAt(page);
+      expect(rows.slice(0, 2).map(({ top }) => top)).toEqual([0, ROW]);
+      expect(rows[2].top).toBeGreaterThan(2 * ROW);
+      await expect(everything(page).locator("h3[data-held]")).toHaveText(["Issue"].map((name) => new RegExp(name)));
+      // The page's own heads are gone, and what is at a row's place is the row.
+      await expect(page.locator(".wl-heads")).not.toBeInViewport();
+      for (const index of [0, 1]) {
+        expect(
+          await page.evaluate(([x, y]) => document.elementFromPoint(x, y)!.closest("h3")?.textContent, [width / 2, (index + 0.5) * ROW]),
+        ).toContain(GROUPS[index][0]);
+      }
+
+      await scrollToListEnd(page, 6 * ROW + 60);
+      expect((await rowsAt(page)).map(({ top }) => top)).toEqual(STACKED);
+      await scrollToListEnd(page, 6 * ROW - 100);
+      expect((await rowsAt(page)).map(({ top }) => top)).toEqual(STACKED.map((top) => top - 100));
+    });
+  }
+
+  test("a press on a held row begins its group right under the rows above it", async ({ page }) => {
+    await open(page);
+    for (const [name] of GROUPS.slice(1)) await groupRow(page, name).tap();
+    for (const [index, [name]] of GROUPS.entries()) {
+      for (const expanded of ["false", "true"]) {
+        await scrollToListEnd(page, 400);
+        // Held: with everything open, every row is.
+        if (expanded === "false") expect((await rowsAt(page)).map(({ top }) => top)).toEqual(STACKED);
+        await groupRow(page, name).press("Enter");
+        await expect(groupRow(page, name)).toHaveAttribute("aria-expanded", expanded);
+        await expect(groupRow(page, name)).toBeFocused();
+        // Where the browser would have moved the page after the press, it has by now.
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const { top, entries } = (await rowsAt(page))[index];
+        // To the pixel a page scrolls by; the last group closed is the end of the list, which takes the stack up with it by less.
+        expect(Math.abs(entries - top - ROW), `${name}, aria-expanded ${expanded}`).toBeLessThanOrEqual(1);
+        expect(top).toBeGreaterThanOrEqual(index * ROW - 1);
+        // The last rows have less page under them than the window is tall: they stop where it ends.
+        if (index < 4) expect(top).toBe(index * ROW);
+      }
+    }
+  });
+
+  test("holds no row where the stack would take more than half of the window", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 576 });
+    await open(page);
+    await groupRow(page, "AI and API").tap();
+    await scrollToListEnd(page, 400);
+    expect((await rowsAt(page)).map(({ top }) => top)).toEqual(STACKED);
+    expect(GROUPS.length * ROW).toBeLessThanOrEqual(576 / 2);
+
+    await page.setViewportSize({ width: 390, height: 575 });
+    await scrollToListEnd(page, 400);
+    for (const { top, entries } of await rowsAt(page)) expect(entries - top).toBe(ROW);
+    await expect(groupRow(page, "Board")).not.toBeInViewport();
+
+    // On its side a phone is wide enough for two columns: nothing folds and nothing is held.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(everything(page).getByRole("button")).toHaveCount(0);
+    await scrollToListEnd(page, 300);
+    await expect(everything(page).getByRole("heading", { level: 3, name: "Board" })).not.toBeInViewport();
+  });
+
+  test("without the script is open, every group of it", async ({ page, browser }) => {
+    await open(page);
+    // As drawn and before anybody pressed anything, which is what the build prints.
+    const html = await page.content();
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+    const still = await context.newPage();
+    await still.setContent(html);
+    await expect(everything(still).getByRole("button")).toHaveCount(0);
+    for (const [name] of GROUPS) await expect(everything(still).getByRole("heading", { level: 3, name, exact: true })).toBeVisible();
+    const entries = everything(still).locator("dt");
+    await expect(entries).toHaveCount(GROUPS.reduce((sum, [, count]) => sum + count, 0));
+    for (const entry of await entries.all()) await expect(entry).toBeVisible();
+    await context.close();
+  });
+
+  test("a link to it opens at its heading", async ({ page }) => {
+    await page.goto(`${LANDING}#everything`);
+    await expect(page.locator("html")).toHaveAttribute("data-settled", "");
+    await expect(page.getByRole("heading", { level: 2, name: "All of it, in one list." })).toBeInViewport();
+    await expect(groupRow(page, "Board")).toBeInViewport();
+  });
 });
+
+test("from two columns up the list is open and has nothing to press", async ({ page }) => {
+  await open(page);
+  for (const width of [640, 768, 1080, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(everything(page).getByRole("button")).toHaveCount(0);
+    await expect(everything(page).getByRole("heading", { level: 3 })).toHaveText(GROUPS.map(([name]) => new RegExp(`^${name}`)));
+    await expect(everything(page).getByRole("heading", { level: 3, name: "AI and API", exact: true })).toBeVisible();
+    for (const term of ["Drag and drop", "Work log", "Tools that write"]) await expect(everything(page).getByText(term)).toBeVisible();
+  }
+});
+
+const themeSwitch = (page: Page) => page.getByRole("button", { name: /^Switch to (light|dark) theme$/ });
+
+/** The landing's own key and the product's. */
+const storedThemes = (page: Page) =>
+  page.evaluate(() => ["taska.welcomeTheme", "taska.theme"].map((key) => window.localStorage.getItem(key)));
+
+/** Which of the switch's two icons is drawn: the moon offers dark, the sun light. */
+const drawnIcon = (page: Page) =>
+  themeSwitch(page).evaluate((button) =>
+    ["moon", "sun"].filter((icon) => button.querySelector(`.wl-theme-${icon}`)!.getBoundingClientRect().width > 0),
+  );
+
+test.describe("on a dark system", () => {
+  test.use({ colorScheme: "dark" });
+
+  test("is light until the bar's switch is pressed, and keeps the choice", async ({ page }) => {
+    await open(page);
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await expect(html).toHaveCSS("color-scheme", "light");
+    await expect(themeSwitch(page)).toHaveCount(1);
+    await expect(page.getByRole("banner").getByRole("button", { name: "Switch to dark theme" })).toBeVisible();
+    expect(await drawnIcon(page)).toEqual(["moon"]);
+    expect(await storedThemes(page)).toEqual([null, null]);
+
+    // By keyboard: after the logo, before «Sign in».
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(themeSwitch(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByRole("button", { name: "Switch to light theme" })).toBeFocused();
+    expect(await drawnIcon(page)).toEqual(["sun"]);
+    expect(await storedThemes(page)).toEqual(["dark", "dark"]);
+
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    expect(await drawnIcon(page)).toEqual(["sun"]);
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+    await expect(html).toHaveAttribute("data-theme", "light");
+    expect(await storedThemes(page)).toEqual(["light", "light"]);
+  });
+
+  // The product stores the theme it opens in, which is the system's: no choice of the reader's.
+  test("is light again after a visit to the product, which is dark", async ({ page }) => {
+    await open(page);
+    await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
+    await expect(page.getByLabel("Email")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect.poll(() => storedThemes(page)).toEqual([null, "dark"]);
+    await open(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    expect(await drawnIcon(page)).toEqual(["moon"]);
+  });
+});
+
+test("takes a theme chosen on it into the product", async ({ page }) => {
+  await open(page);
+  await themeSwitch(page).click();
+  await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+for (const width of [320, 360, 390]) {
+  test(`at ${width} the bar is one line, with 44 under a finger for each of its three`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, "A phone's bar.");
+    await page.setViewportSize({ width, height: 844 });
+    await open(page);
+    const bar = page.getByRole("banner");
+    const controls = [bar.getByRole("link", { name: /top of the page$/ }), themeSwitch(page)];
+    for (const name of ["Sign in", "Get started"]) controls.push(bar.getByRole("link", { name, exact: true }));
+    const boxes = await Promise.all(controls.map(async (control) => (await control.boundingBox())!));
+    for (const [index, box] of boxes.entries()) {
+      expect(Math.abs(box.y + box.height / 2 - 26)).toBeLessThan(1);
+      if (index > 0) expect(box.x).toBeGreaterThanOrEqual(boxes[index - 1].x + boxes[index - 1].width + 8);
+    }
+    expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(width - 16);
+    // The switch's area is wider than it is drawn, and ends before its neighbours begin.
+    const reach = await controls[1].evaluate((button) => -parseFloat(getComputedStyle(button, "::after").right));
+    expect(boxes[1].width + 2 * reach).toBeGreaterThanOrEqual(44);
+    expect(boxes[1].x + boxes[1].width + reach).toBeLessThanOrEqual(boxes[2].x);
+    expect(boxes[1].x - reach).toBeGreaterThanOrEqual(boxes[0].x + boxes[0].width);
+
+    // What a finger hits: each of the three for 44 about its middle and to its own edges.
+    for (const [index, control] of controls.entries()) {
+      if (index === 0) continue;
+      const missed = await control.evaluate((element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+        const points = [
+          [x - 21.5, y],
+          [x + 21.5, y],
+          [x, y - 21.5],
+          [x, y + 21.5],
+          [left + 0.5, y],
+          [right - 0.5, y],
+        ];
+        return points.filter(([px, py]) => !element.contains(document.elementFromPoint(px, py)));
+      });
+      expect(missed).toEqual([]);
+    }
+  });
+}
 
 test.describe("with no script", () => {
   test.use({ javaScriptEnabled: false });

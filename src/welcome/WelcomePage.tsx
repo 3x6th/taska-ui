@@ -1,8 +1,7 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Moon, Sun } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
 import { CategoryDot } from "../components/IssueChips";
 import { TaskaLogo } from "../components/TaskaLogo";
-import { ThemeToggle } from "../components/ThemeToggle";
 import { brand } from "../lib/brand";
 import { STATUSES } from "./demo";
 import { Done } from "./Done";
@@ -46,6 +45,7 @@ export function WelcomePage({ signInUrl, startUrl }: { signInUrl: string; startU
             <TaskaLogo compact name={BRAND.name} />
           </a>
           <div className="wl-bar-links">
+            <ThemeSwitch />
             <a className="wl-sign-in" href={signInUrl}>
               Sign in
             </a>
@@ -117,6 +117,23 @@ export function WelcomePage({ signInUrl, startUrl }: { signInUrl: string; startU
   );
 }
 
+/**
+ * §4.17's toggle, with both icons in it: the page is printed for everybody and
+ * the script arrives after the first paint, so the stylesheet shows the one for
+ * the theme `<html>` already has. The product's `ThemeToggle` draws one by its
+ * state, which here would turn the moon into the sun under a reader who chose dark.
+ */
+function ThemeSwitch() {
+  const { theme, toggleTheme } = useWelcomeTheme();
+  const label = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  return (
+    <button aria-label={label} className="icon-button wl-theme wl-needs-script" onClick={toggleTheme} title={label} type="button">
+      <Moon className="wl-theme-moon" size={16} strokeWidth={1.8} />
+      <Sun className="wl-theme-sun" size={16} strokeWidth={1.8} />
+    </button>
+  );
+}
+
 /** The board's column heads: they stick under the bar as far as the end of Done and are the page's navigation. */
 function Heads({ current }: { current: number | null }) {
   return (
@@ -139,7 +156,6 @@ function Heads({ current }: { current: number | null }) {
 }
 
 function Footer({ signInUrl }: { signInUrl: string }) {
-  const { theme, toggleTheme } = useWelcomeTheme();
   return (
     <footer className="wl-footer">
       <div className="wl-grid wl-footer-row">
@@ -148,12 +164,9 @@ function Footer({ signInUrl }: { signInUrl: string }) {
           <p>{BRAND.name}, issue tracking minus the clutter.</p>
           <p>Harbour, its people and its issues are made up for this page.</p>
         </div>
-        <div className="wl-footer-links">
-          <span className="wl-needs-script">
-            <ThemeToggle onToggle={toggleTheme} theme={theme} />
-          </span>
-          <a href={signInUrl}>Sign in</a>
-        </div>
+        <a className="wl-footer-link" href={signInUrl}>
+          Sign in
+        </a>
       </div>
     </footer>
   );

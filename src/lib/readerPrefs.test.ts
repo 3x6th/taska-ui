@@ -203,12 +203,16 @@ describe("the inline script in index.html", () => {
 });
 
 /**
- * Taska Admin's page (TAS-526) and the landing's (TAS-611) carry the same theme
- * rule — the product's key, values and default, so the apps on one origin
- * agree — and only the theme: the issue panel and the board's columns are the
- * product's.
+ * Taska Admin's page (TAS-526) carries the product's theme rule — its key, its
+ * values, the system's when nothing is stored — so the two on one origin agree.
+ * The landing (TAS-611, DESIGN.md §5.11) is light unless the reader chose dark
+ * on it, under a key of its own. Both set only the theme: the issue panel and
+ * the board's columns are the product's.
  */
-describe.each(["admin/index.html", "welcome/index.html"])("the inline script in %s", (page) => {
+describe.each([
+  ["admin/index.html", THEME_STORAGE_KEY, "dark"],
+  ["welcome/index.html", "taska.welcomeTheme", "light"],
+])("the inline script in %s", (page, key, onDarkSystem) => {
   const html = readFileSync(resolve(process.cwd(), page), "utf8");
   const head = html.slice(0, html.indexOf("</head>"));
   const inline = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, body]) => body);
@@ -224,23 +228,31 @@ describe.each(["admin/index.html", "welcome/index.html"])("the inline script in 
   });
 
   it.each([
-    [{}, "light"],
-    [{ [THEME_STORAGE_KEY]: "dark" }, "dark"],
-    [{ [THEME_STORAGE_KEY]: "sepia" }, "light"],
-  ])("puts the theme the module would read on <html>, and nothing else (%o)", (stored, expected) => {
-    Object.entries(stored).forEach(([key, value]) => window.localStorage.setItem(key, value));
+    [null, "light"],
+    ["light", "light"],
+    ["dark", "dark"],
+    ["sepia", "light"],
+  ])("puts the reader's theme on <html>, and nothing else (%o)", (stored, expected) => {
+    if (stored) window.localStorage.setItem(key, stored);
     runScript();
     expect(root.dataset.theme).toBe(expected);
-    expect(initialTheme()).toBe(expected);
+    if (key === THEME_STORAGE_KEY) expect(initialTheme()).toBe(expected);
     expect(Object.keys(root.dataset)).toEqual(["theme"]);
   });
 
-  it("follows the system's dark preference on a first visit", () => {
+  it(`is ${onDarkSystem} on a first visit from a dark system, and stores nothing`, () => {
     vi.spyOn(window, "matchMedia").mockImplementation(
       (query: string) => ({ matches: query === "(prefers-color-scheme: dark)", media: query }) as MediaQueryList,
     );
     runScript();
-    expect(root.dataset.theme).toBe("dark");
+    expect(root.dataset.theme).toBe(onDarkSystem);
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  // What the browser paints with no script, or before the stylesheet is in.
+  it("offers the browser the schemes it can open in", () => {
+    const schemes = onDarkSystem === "dark" ? "light dark" : "light";
+    expect(head).toContain(`<meta name="color-scheme" content="${schemes}" />`);
   });
 
   it("still sets the theme when storage throws", () => {
@@ -248,7 +260,13 @@ describe.each(["admin/index.html", "welcome/index.html"])("the inline script in 
     expect(runScript).not.toThrow();
     expect(root.dataset.theme).toBe("light");
   });
+});
 
+it("the landing does not take the product's stored theme for a choice", () => {
+  window.localStorage.setItem(THEME_STORAGE_KEY, "dark");
+  const [, script] = readFileSync(resolve(process.cwd(), "welcome/index.html"), "utf8").match(/<script>([\s\S]*?)<\/script>/)!;
+  new Function(script)();
+  expect(root.dataset.theme).toBe("light");
 });
 
 describe("what a search engine is told", () => {

@@ -62,6 +62,33 @@ describe("the page the build prints", () => {
     }
   });
 
+  it("holds every entry of the list, whichever groups a phone has closed", () => {
+    const list = printed().querySelector("#everything")!;
+    const groups = [...list.querySelectorAll(".wl-all-group")];
+    expect(groups.map((group) => group.querySelector(".wl-all-name")!.textContent)).toEqual([
+      "Board",
+      "Issue",
+      "Project",
+      "Company",
+      "You",
+      "AI and API",
+    ]);
+    for (const group of groups) {
+      const entries = group.querySelectorAll("dl > div").length;
+      expect(group.querySelector("h3 > button")!.textContent).toBe(`${group.querySelector(".wl-all-name")!.textContent} ${entries} entries`);
+    }
+    expect(list.querySelectorAll("[hidden]")).toHaveLength(0);
+  });
+
+  it("has one theme switch, in the bar, with both icons for the stylesheet to choose from", () => {
+    const html = printed();
+    const switches = [...html.querySelectorAll('button[aria-label^="Switch to"]')];
+    expect(switches.map((button) => button.getAttribute("aria-label"))).toEqual(["Switch to dark theme"]);
+    expect(switches[0].closest("header")).not.toBeNull();
+    expect(switches[0].nextElementSibling!.textContent).toBe("Sign in");
+    expect(switches[0].querySelectorAll(".wl-theme-moon, .wl-theme-sun")).toHaveLength(2);
+  });
+
   it("is hydrated without a word in the console", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
