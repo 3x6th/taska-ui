@@ -2915,6 +2915,17 @@ is what recurs.
   another window and comes back; the focus return re-reads failed queries, the
   read answers, and the notice unmounts with the focused copy button. `Esc`
   still closes the panel and hands focus to the bell.
+- **«Copied» beside a request id can wrap to its own line, so the notice grows
+  about 16px for two seconds** (`frontend-builder`, TAS-608). Measured in the
+  notifications panel at 1440. Harmless there, where only the panel's bottom
+  edge moves; above content, as on the board's banner, it would shift what is
+  below. Shared `RequestId`: the answer should not change the box's height.
+- **No test pins the bell's two rollbacks** (`release-reviewer`, TAS-608).
+  Deleting either `onError` body in `NotificationsBell.tsx` leaves the unit
+  tests green: the two refusal tests in `BoardScreen.test.tsx` pass because the
+  re-read that follows restores the rows. Make the inbox read fail too in both.
+  With it, the open handler's comment: reopening is not the notice's only
+  retry, a return to the tab re-reads a refused inbox as well.
 - **The mock's notifications are not the gateway's recipients**
   (`frontend-builder`, TAS-243). Every notification the mock raises goes to the
   acting user rather than to the assignee or watchers, the inbox is shared by
