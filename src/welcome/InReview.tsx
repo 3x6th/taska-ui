@@ -84,6 +84,9 @@ export function InReview({ choice }: { choice: HeroChoice }) {
         </div>
 
         <div className="wl-rules-notes">
+          <p className="wl-note">
+            The board at the top lets a card go anywhere. A project can keep to a path like this one instead.
+          </p>
           <p className="wl-note">Rename, reorder or delete statuses, and give every transition a name.</p>
           <p className="wl-note">
             Run different issue types on different workflows, so a bug can take one path and a story another.

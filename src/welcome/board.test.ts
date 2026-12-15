@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { columnOf, moveCard, searchIssues, transitionsFrom } from "./board";
-import { INITIAL_COLUMNS, ISSUES, STATUSES, buildWorkflow } from "./demo";
+import { BOARD_TRANSITIONS, INITIAL_COLUMNS, ISSUES, STATUSES, TRANSITIONS, buildWorkflow } from "./demo";
 
 describe("the landing's board", () => {
   it("holds every issue of the example in one column", () => {
@@ -8,34 +8,35 @@ describe("the landing's board", () => {
     expect([...placed].sort()).toEqual(ISSUES.map((issue) => issue.key).sort());
   });
 
-  it("offers the transitions of the status a card is in, in column order", () => {
-    expect(transitionsFrom("TODO")).toEqual([{ to: "IN_PROGRESS", name: "Start Progress" }]);
-    expect(transitionsFrom("IN_PROGRESS").map(({ name }) => name)).toEqual(["Send to review", "Stop Progress"]);
-    expect(transitionsFrom("IN_REVIEW").map(({ name }) => name)).toEqual(["Approve", "Ask for changes"]);
-    expect(transitionsFrom("DONE").map(({ name }) => name)).toEqual(["Reopen"]);
+  it.each([
+    ["TODO", ["Start Progress", "Send to review", "Finish"]],
+    ["IN_PROGRESS", ["Send to review", "Finish", "Stop Progress"]],
+    ["IN_REVIEW", ["Approve", "Ask for changes", "Put back"]],
+    ["DONE", ["Review again", "Reopen", "Put back"]],
+  ] as const)("offers a card in %s a transition to each of the other columns, forward first and nearest first back", (from, names) => {
+    expect(transitionsFrom(from).map(({ name }) => name)).toEqual(names);
+    const order = STATUSES.map(({ key }) => key);
+    const at = order.indexOf(from);
+    expect(transitionsFrom(from).map(({ to }) => to)).toEqual([...order.slice(at + 1), ...order.slice(0, at).reverse()]);
   });
 
-  it("moves a card to the top of the column its transition leads to", () => {
-    const result = moveCard(INITIAL_COLUMNS, "HRB-42", "IN_PROGRESS");
-    if (result.kind !== "moved") throw new Error(result.kind);
-    expect(result).toMatchObject({ from: "TODO", to: "IN_PROGRESS" });
-    expect(result.columns.TODO).toEqual(["HRB-45", "HRB-47"]);
-    expect(result.columns.IN_PROGRESS[0]).toBe("HRB-42");
-    expect(columnOf(result.columns, "HRB-42")).toBe("IN_PROGRESS");
-    // The columns it was given are as they were.
-    expect(INITIAL_COLUMNS.TODO).toContain("HRB-42");
-  });
-
-  it("refuses a move the workflow does not have, in the product's words", () => {
-    expect(moveCard(INITIAL_COLUMNS, "HRB-45", "DONE")).toEqual({
-      kind: "refused",
-      text: "HRB-45: no transition from To Do to Done in this workflow",
-    });
-  });
+  it.each(BOARD_TRANSITIONS.map(({ from, to, name }) => [from, to, name] as const))(
+    "moves a card from %s to %s: «%s»",
+    (from, to) => {
+      const key = INITIAL_COLUMNS[from][1];
+      const move = moveCard(INITIAL_COLUMNS, key, to)!;
+      expect(move).toMatchObject({ from, to });
+      expect(move.columns[to]).toEqual([key, ...INITIAL_COLUMNS[to]]);
+      expect(move.columns[from]).toEqual(INITIAL_COLUMNS[from].filter((other) => other !== key));
+      expect(columnOf(move.columns, key)).toBe(to);
+      // The columns it was given are as they were.
+      expect(INITIAL_COLUMNS[from]).toContain(key);
+    },
+  );
 
   it("does nothing for a card dropped where it was lifted, or one it does not have", () => {
-    expect(moveCard(INITIAL_COLUMNS, "HRB-42", "TODO")).toEqual({ kind: "nothing" });
-    expect(moveCard(INITIAL_COLUMNS, "HRB-999", "TODO")).toEqual({ kind: "nothing" });
+    expect(moveCard(INITIAL_COLUMNS, "HRB-42", "TODO")).toBeNull();
+    expect(moveCard(INITIAL_COLUMNS, "HRB-999", "TODO")).toBeNull();
   });
 
   it("finds an issue by its key, or a word in its title or description, whatever the case", () => {
@@ -49,14 +50,12 @@ describe("the landing's board", () => {
 });
 
 describe("the landing's workflow", () => {
-  it("is the one the live board runs on", () => {
+  it("is a path through the live board's: the same statuses, and some of its transitions under the same names", () => {
     const { definition } = buildWorkflow([]);
     expect(definition.statuses.map((status) => status.name)).toEqual(["To Do", "In Progress", "In Review", "Done"]);
-    for (const status of STATUSES) {
-      expect(
-        definition.transitions.filter(({ fromStatusId }) => fromStatusId === status.key).map(({ toStatusId }) => toStatusId).sort(),
-      ).toEqual(transitionsFrom(status.key).map(({ to }) => to).sort());
-    }
+    expect(definition.transitions).toHaveLength(6);
+    for (const transition of TRANSITIONS) expect(BOARD_TRANSITIONS).toContainEqual(transition);
+    expect(TRANSITIONS.length).toBeLessThan(BOARD_TRANSITIONS.length);
   });
 
   it("takes Blocked and QA into their places, with transitions in and out, and lets them go", () => {

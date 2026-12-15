@@ -6020,6 +6020,10 @@ Backend ask: [TAS-612](https://jira.ozero.dev/browse/TAS-612) (no issue or proje
 on the stand before the page is announced, linked or indexed is in `API-DIVERGENCE.md` «TAS-611»; the owner opened it by
 link on 2026-12-15.
 
+- **The landing's feature list does not fold on a phone held sideways** (art-director, PR #177): from 640 px wide it is all open,
+  6.4 screens at 844×390 and 7.0 at 667×375. The owner asked about the upright phone.
+- **The landing's folding rows have not been seen on a real phone** (art-director, PR #177): on a small iPhone Safari's bars may
+  carry the window across the 576 px limit while scrolling, so the pinned stack could come and go.
 - **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client
   authentication but `none`, and ChatGPT sends both; Cursor has had no real run. The landing names Claude only. Settings
   still shows the steps for all three.
