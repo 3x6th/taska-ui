@@ -1661,12 +1661,13 @@ the next session in this image exactly as it bit this one.
 - **`.segmented button` still has no focus style at all** — TAS-185 closed the
   `.icon-button` half of §7's entry and left this one open. Recorded so the
   half-closed register is not read as a closed one.
-- **The empty and loading inbox is a bare 45.8px strip**, with "Mark all read"
+- ~~**The empty and loading inbox is a bare 45.8px strip**, with "Mark all read"
   enabled over nothing (§5.6 wants four distinguishable states; §4.1 has a
   `disabled` recipe). Unchanged by TAS-185, but its exposure changed in kind
   rather than degree: on a board an empty inbox was something you reached after
   opening a project, and on `/projects` it is what a new account meets on its
-  first screen. (`art-director`)
+  first screen. (`art-director`)~~ Done in TAS-608: each state has its words
+  (DESIGN.md §4.12), and the button is drawn only over rows.
 - **The bell is 32×32 at every width** against §7's 44 touch floor, ~~and its
   accessible name still carries no unread count~~ (the name half closed in
   TAS-243). Pre-existing, and now on three screens rather than one. The touch half folds into the pseudo-element
@@ -2902,11 +2903,29 @@ is what recurs.
   to the panel's rounded bottom edge still loses its ring's corners. It takes
   deliberate mixed input and clears itself on the next Tab; the keyboard path,
   which is the one that matters, is fixed.
-- **The notifications popover shows an empty list, and no error, when the
+- ~~**The notifications popover shows an empty list, and no error, when the
   inbox read fails** (`frontend-builder`, TAS-243). Pre-existing: the bell reads
   `notificationsQuery.data?.items ?? []` and never looks at `isError`, so a
   `5xx` and an empty inbox look identical. TAS-243 added notices for the two
-  writes and left the read as it was.
+  writes and left the read as it was.~~ Graduated to
+  [TAS-608](https://jira.ozero.dev/browse/TAS-608) on 2026-12-15, after the
+  stand refused the read on every screen (the refusal itself is TAS-607).
+- **Focus drops to `<body>` when the popover's failure heals on return to the
+  tab** (`art-director`, TAS-608). The reader copies the request id, goes to
+  another window and comes back; the focus return re-reads failed queries, the
+  read answers, and the notice unmounts with the focused copy button. `Esc`
+  still closes the panel and hands focus to the bell.
+- **«Copied» beside a request id can wrap to its own line, so the notice grows
+  about 16px for two seconds** (`frontend-builder`, TAS-608). Measured in the
+  notifications panel at 1440. Harmless there, where only the panel's bottom
+  edge moves; above content, as on the board's banner, it would shift what is
+  below. Shared `RequestId`: the answer should not change the box's height.
+- **No test pins the bell's two rollbacks** (`release-reviewer`, TAS-608).
+  Deleting either `onError` body in `NotificationsBell.tsx` leaves the unit
+  tests green: the two refusal tests in `BoardScreen.test.tsx` pass because the
+  re-read that follows restores the rows. Make the inbox read fail too in both.
+  With it, the open handler's comment: reopening is not the notice's only
+  retry, a return to the tab re-reads a refused inbox as well.
 - **The mock's notifications are not the gateway's recipients**
   (`frontend-builder`, TAS-243). Every notification the mock raises goes to the
   acting user rather than to the assignee or watchers, the inbox is shared by

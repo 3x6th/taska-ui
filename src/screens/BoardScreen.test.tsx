@@ -2749,10 +2749,28 @@ describe("the notifications popover", () => {
   };
 
   it("closes on Escape and on a press outside, and still toggles from its own bell", async () => {
+    // A row, and a read one: "Mark all read", which stands for the open panel
+    // below, is only there over rows (TAS-608), and an unread one would rename
+    // the bell.
+    seedNotifications([
+      {
+        id: "n1",
+        notificationType: "MEMBER_ADDED",
+        title: "Added to a project",
+        body: "Sofia added you to Taska Platform",
+        issueId: null,
+        issueKey: null,
+        projectId: null,
+        createdAt: "2026-08-01T08:00:00Z",
+        readAt: "2026-08-01T08:30:00Z",
+        sourceEventId: "event-n1",
+        tenantId: null,
+      },
+    ]);
     renderBoard();
 
     const bell = await openBell();
-    expect(screen.getByRole("button", { name: "Mark all read" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Mark all read" })).toBeVisible();
     expect(bell).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.keyDown(document, { key: "Escape" });
