@@ -2264,7 +2264,7 @@ Everything below is the entry as it stood, in the past tense.
   `listUnmatchedWireReceipts`, `assignUnmatchedWireReceipt`, `returnUnallocatedReceipt` (frontend TAS-517).
 - **Sign-out (R1–R3):** `DELETE /auth/web-sessions/current` needs the account session's WEB_GLOBAL bearer — a company
   session's bearer is refused `SESSION_REQUIRED` (`TenantManagementClient.java` `global()`, `:239-245`, used by
-  `revokeWebSession` `:367-382`); the cascade to company sessions and refresh tokens is the yml's word, not measured.
+  `revokeWebSession` `:367-382`); the cascade to company sessions and refresh tokens is in the code (`WebSessionStore.revokeWeb`, `:799`), not measured.
   Replaces the local-only sign-out of «TAS-510» B5 and the blueprint's missing route (ask A4). Compensation: none.
 - **`TENANT_REQUIRED` on classic writes (TAS-584, TAS-585):** at `38459ba2` every issue and project write without a
   verified company context is refused 400 with `details.code` `TENANT_REQUIRED` before any effect
@@ -2287,9 +2287,6 @@ Everything below is the entry as it stood, in the past tense.
   Classic Taska Admin unchanged.
 - **Contract says more than the code** (Compensation: none; the UI reads the code's answer where the route leaves no
   doubt, and says so in DESIGN):
-  - `createTenantExport` refuses `CAPABILITY_DISABLED` with no `disabledFlags` (`tenant-service` `TenantExports.java:225`),
-    while the capabilities description promises `EXPORT` in it. The route has one flag, so the UI says «Exports are
-    turned off» either way (§4.59 R11); the mock sends none, as the code.
   - `avatarUpload` on `/users/me` is sent only when the profile carries it (`UserServiceImpl.java:47`); the UI falls back
     to the contract's 2 000 000-byte limit when it is absent.
   - `POST /tenants` checks `CONFIRMATION_REQUIRED` before the FREE ledger (`FreeIdentityRpc.java:73-98`): an unconfirmed
@@ -2302,8 +2299,16 @@ Everything below is the entry as it stood, in the past tense.
     evaluated under `INVITE_ACCEPT`), which `InvitationPreview`'s enum does not list — the default «can't join right now».
   - `revokeTenantInvitation`'s 409 `TENANT_INACTIVE` happens only for an administrative session
     (`TenantInvitations.java:348,361`); the yml says any caller.
-  - `export.create` never fills `restrictions`; a paused or blocked company answers `SCOPE_DENIED` in the element
-    (`TenantCapabilities.java:384-405`), so the UI names the company's own pause or block for it (§4.59 R11).
+- **Export refusals without a reason** (`TAS-609`; Compensation: none — the UI says what the element says, §4.59 R11):
+  a paused or blocked company answers `SCOPE_DENIED` in `export.create` with empty `restrictions`
+  (`TenantCapabilities.java:384-405`), so the page says «You can’t start an export in {company}.» and not why; the start's
+  403 `CAPABILITY_DISABLED` carries no `disabledFlags` (`TenantExports.java:225`), unlike the element, where the yml
+  promises `EXPORT` and the code sends it.
+- **Taska Admin on a web session sees only auth-service.** Without a company the platform reads cover `auth` alone
+  (`AdminReadScope.java:23-29`), the outbox summary lists only its events, and a retry for `project` or `issue` is 403
+  `ADMIN_SCOPE_DENIED` (`AdminAuditAccess.retry`, `OutboxRetryServiceImpl.java:85-92`). The other services need the
+  administrative company session (TAS-521). The header goes on all three retry routes as the yml says; the mock refuses
+  the two the server refuses.
 - **Unblock restores the pre-block status** in both modes (`AdminUserManagementServiceImpl.statusAfterUnblock`,
   `blockedFromStatus`; an unactivated account goes back to INVITED). Taska Admin's note said «makes it active» — a false
   claim about the server, fixed in this story with both mocks (§4.59 R12).
@@ -3874,7 +3879,7 @@ Everything below is the entry as it stood, in the past tense.
 
 ### TAS-505: the company's work export ships ahead of the gateway, on the B2B blueprint
 
-> **At develop `38459ba2` (TAS-592):** the export routes are on the gateway and `export.create` is in the company's capabilities (A181 answered). The start's `CAPABILITY_DISABLED` carries no `disabledFlags`, though the capabilities text promises `EXPORT` (`TenantExports.java:225`) — «TAS-592». The UI follows `export.create` and says «Exports are turned off for this company.» either way (DESIGN §4.59 R11).
+> **At develop `38459ba2` (TAS-592):** the export routes are on the gateway and `export.create` is in the company's capabilities (A181 answered). The element carries `EXPORT` in `disabledFlags`; the start's own `CAPABILITY_DISABLED` carries none (`TenantExports.java:225`) — «TAS-592». The UI follows `export.create` and says «Exports are turned off for this company.» either way (DESIGN §4.59 R11).
 
 - **Endpoints** (`docs/contract/b2b/b2b-openapi.yaml` at develop `758f8fc6`, identical for these at `a0499412` — the
   TAS-537 re-pin changes nothing here; none in `openapi.yml`): `POST /api/v1/tenants/{tenantId}/exports`

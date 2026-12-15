@@ -95,9 +95,8 @@ for a new key); TAS-566 **B1–B7**, sign-out on the server among them (ask **A4
 **C-1…C-14** (C-5 for the invitation email only); **A181** (`export.create`); **BA2** (TAS-573 published the six
 controller-only company routes); **A22** in its other half (the `state` filter); **A23** (English messages); **NEW-5** (`ErrorCodeDto` and
 `CapabilityDenialCode` are one list of 44). **Not re-checked in this pass:** **A158** (TAS-482), **N4**, A127 (the join
-URL on the stand), A136 (terms). New: the export start's `CAPABILITY_DISABLED` without
-`disabledFlags` (the contract promises `EXPORT`), `avatarUpload` sent only when the profile has it — both read as the
-code says, not re-asked. `API-DIVERGENCE.md` «TAS-592» lists what was built and the twenty-nine paid operations left out
+URL on the stand), A136 (terms). New asks, from api-contract-guard's review, are in `TAS-609`: the reason
+of an `export.create` refused by a pause or block, and the yml's gaps on invitations. `API-DIVERGENCE.md` «TAS-592» lists what was built and the twenty-nine paid operations left out
 on purpose. The table rows below keep their `a0499412` verdicts; the paragraphs above override them.
 
 Verdicts:

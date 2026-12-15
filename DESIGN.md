@@ -3127,7 +3127,7 @@ recognize»; `?logout` — своя карточка «You’re signed out of Ta
 `margin-top:16; padding-top:14` (рецепт §4.11, без второй поверхности); по центру `.auth-hint` 11.5
 `--fg-2` «Signed in as {email}» (адрес целиком, `overflow-wrap:anywhere`) и под ним ряд ghost-кнопок
 (32, 12.5/550 `--fg-2` — рецепт «Use a different email» §4.31, `.auth-ghost`), ряд `display:flex; flex-wrap:wrap;
-justify-content:center; gap:8`: ссылка «Tokens and apps» (`/account`, §4.45) · «Log out» · ссылка «Delete account»
+justify-content:center; gap:8`: ссылка «Account» (`/account`, §4.45, §4.59 R8) · «Log out» · ссылка «Delete account»
 (§4.47) — на всех состояниях экрана (TAS-509, TAS-508; 115.2 + 63.3 + 106.3 + 16 = 300.8 — один ряд при 1440, при 390
 и 320 «Delete account» уходит вторым рядом по центру; решение art-director 2026-12-01, поезд слияния). Строка «Signed in as» занимает своё
 место с первого кадра (пустая, пока адрес не известен), чтобы карточка не подпрыгивала после входа.
@@ -3181,7 +3181,7 @@ inside a company. Create one, or ask a company admin to invite you.» Подва
 `Plus` 15 `--fg-2` и 13/550 `--fg-2`, на hover — `--fg`. Вне `ul`: это не компания, и счёт списка её
 не включает; `margin-top:2`. Первая группа пуста (только закрытые) — вместо строки primary «Create a
 company» во всю ширину, 39, `margin-top:14`, как в «Нет компаний». Tab: строки → Create a company →
-Tokens and apps → Log out → Delete account → тема.
+Account → Log out → Delete account → тема.
 
 **Загрузка** (экран открыт первым — перезагрузка `/companies`, чистая вкладка): одна строка 13/400
 `--fg-2` по центру, `role="status"`, «Loading your companies»; без спиннера и скелетона — число
@@ -3195,7 +3195,7 @@ Tokens and apps → Log out → Delete account → тема.
 никогда не «нет компаний».
 
 **Фокус.** После входа и изнутри приложения — на `h1` (исключение 4 §7); первым экраном вкладки —
-не ставится. Tab: строки → «Tokens and apps» → «Log out» → «Delete account» → тема.
+не ставится. Tab: строки → «Account» → «Log out» → «Delete account» → тема.
 
 **Что ещё меняет сборка B2B** (api-contract-guard §2, B8): на `/login` нет кнопок провайдеров (§4.31)
 — вход через провайдера в B2B контракт ещё не описал; в Settings → Access tokens (§5.9) «Create token»
@@ -4244,15 +4244,15 @@ B1). Settings внутри компании не повторяют: там де
 
 **Маршрут и оболочка.** `/account`, по сессии аккаунта (выше — какой именно), рамка `AuthShell` экрана `/companies` (свечение,
 логотип, карточка 392, сноска, тема); в `OUTSIDE_COMPANY_ROUTES`, поэтому `/c/{id}/account` уходит из
-префикса компании. Заголовок документа «Tokens and apps — Taska». Из `/companies` — смена содержимого той
+префикса компании. Заголовок документа «Account — Taska» (§4.59 R8). Из `/companies` — смена содержимого той
 же карточки, второго входа нет (§3); первым экраном вкладки — `tk-pop var(--dur-enter)`.
 
 **Как попасть.** На `/companies` во всех состояниях (список, нет компаний, первая группа пуста, отказ
-чтения) — ряд ghost-кнопок подвала: «Tokens and apps» (`<a href="/account">`, клик с модификатором —
+чтения) — ряд ghost-кнопок подвала: «Account» (`<a href="/account">`, клик с модификатором —
 новая вкладка), «Log out» и «Delete account» (§4.47) — порядок по §4.33. Из Settings и меню профиля ссылки нет: внутри компании Settings и
 так перечисляют все токены и подключения.
 
-**Анатомия.** `h1.auth-title` «Tokens and apps» 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access
+**Анатомия.** (С §4.59 R8: `h1` «Account», первой секцией — Email, лид оттуда же.) `h1.auth-title` 14/650, `tabIndex=-1`. Лид 12.5/400 `--fg-2`: «Your access
 tokens and connected apps in every company. You can revoke tokens here. To create a token or to disconnect
 an app from a company, open the company.» (§4.56 S11(c), TAS-562; с develop `13e240d2` лид — §4.57 R12) Две секции по рецепту групп §4.38: `h2` 12/600 `--fg-2` и счёт 12/400 `tabular-nums`;
 `h2` «Access tokens» — 14 под лидом, `h2` «Connected apps» — 22 под первой секцией; строки — 4 под своим
@@ -4282,7 +4282,7 @@ Revoke 56.8×44 у края колонки текста, кольцо §7 вну
 Новых токенов и анимаций нет; `--fg-2` на `--surface` 7.26 / 6.75.
 
 ### 4.46 Экспорт компании (TAS-505)
-Только сборка B2B. Решение art-director 2026-11-20 до сборки (`docs/ai/reviews/TAS-505/art-director-prebuild.md`), сведённое оркестратором с вердиктом api-contract-guard того же дня (`docs/ai/reviews/TAS-505/api-contract-guard-prebuild.md`, `docs/ai/API-DIVERGENCE.md` «TAS-505»). Из двух вариантов art-director взяты те, что выбрал контракт: экспорт запускает **каждый** участник (вариант A: D168/D169, access matrix; `x-policy` блюпринта говорит «только админы» — ask A180); **capabilities не читаются** (ответ компании не несёт `export.*`, guard B1) — ветки «экспорт выключен, известно заранее» нет; отказ читается сначала по `reasons`, потом по `code` (guard B5). Места, где оркестратор свёл два вердикта и текст отличается от ruling art-director, помечены «(сведение)». Числа — только сервера; прогресса нет (B3).
+(Обновлено §4.59 R11: старт следует `export.create` возможностей компании; отказ `CAPABILITY_DISABLED` — «Exports are turned off for this company.») Только сборка B2B. Решение art-director 2026-11-20 до сборки (`docs/ai/reviews/TAS-505/art-director-prebuild.md`), сведённое оркестратором с вердиктом api-contract-guard того же дня (`docs/ai/reviews/TAS-505/api-contract-guard-prebuild.md`, `docs/ai/API-DIVERGENCE.md` «TAS-505»). Из двух вариантов art-director взяты те, что выбрал контракт: экспорт запускает **каждый** участник (вариант A: D168/D169, access matrix; `x-policy` блюпринта говорит «только админы» — ask A180); **capabilities не читаются** (ответ компании не несёт `export.*`, guard B1) — ветки «экспорт выключен, известно заранее» нет; отказ читается сначала по `reasons`, потом по `code` (guard B5). Места, где оркестратор свёл два вердикта и текст отличается от ruling art-director, помечены «(сведение)». Числа — только сервера; прогресса нет (B3).
 
 **Где.** Зона Company → «Export» (`FolderDown` 15; не `Download` — это знак скачивания вложения, не `Database` — Admin › Data), `/c/{companyId}/company/export`, за Plan (§5.10). Видит каждый участник любой роли; ролевого гейта нет ни у раздела, ни у кнопки старта. Шапка — рецепт §5.10 («Company ›» + «Export»), заголовок документа — «{Company} — Taska». Слова: «company», «export», «archive», «attachments», «queued»; никогда «tenant», «workspace», «job», «flag», «manifest», «scope», проценты.
 
@@ -4340,7 +4340,7 @@ Revoke 56.8×44 у края колонки текста, кольцо §7 вну
 | --- | --- |
 | `OWNER_PAUSE` или `PLATFORM_BLOCK` в `reasons`, любой код | оборот §4.35 + «, so its work can’t be exported right now.» |
 | `PENDING_FIRST_PAYMENT` в `reasons` или код `PAYMENT_PENDING` | «{Company} hasn’t opened yet, so its work can’t be exported.» |
-| 403 `CAPABILITY_DISABLED` без этих причин (флаг экспорта выключен, D101) | «Taska has turned off company exports for now, so this one was not started.»; при показанном READY — ещё « The ready one can still be downloaded until it expires.» Кнопка остаётся нажимаемой, о флаге ничего не запоминается |
+| 403 `CAPABILITY_DISABLED` без этих причин (флаг экспорта выключен, D101) | «Exports are turned off for this company.» (§4.59 R11); при показанном READY — ещё « The ready one can still be downloaded until it expires.» Кнопка остаётся нажимаемой, о флаге ничего не запоминается |
 | 403 `SCOPE_DENIED` | **(сведение)** «You can’t start an export in {Company}.» — никогда «only admins» (guard, правило 2) |
 | закрывающие коды (`MEMBERSHIP_INACTIVE`, `TENANT_NOT_FOUND` …) | слой сессии, §4.35 — в разделе ничего |
 | 409 `INVALID_STATE` | «An export can’t be started right now.» |
@@ -4486,7 +4486,7 @@ work in. You’ll confirm on the next page.» {App}: `client_id` — `https:` UR
 **Действия.** Стек `margin-top:14; gap:13` (§4.36): primary «Continue» во всю ширину, 39 — единственный акцент экрана;
 `ErrorNote` отказа; ghost «Cancel» 32, 12.5/550 `--fg-2`, по центру. Ничего не выбрано — Continue `aria-disabled`
 (.58), нажатие ставит фокус в группу: на выбранное радио, иначе на первое доступное, доступных нет — никуда. Подвал —
-линия §4.33 и только «Signed in as {email}»: ни «Tokens and apps», ни «Log out» — уход теряет запрос. Tab: группа (одна
+линия §4.33 и только «Signed in as {email}»: ни «Account», ни «Log out» — уход теряет запрос. Tab: группа (одна
 остановка) → Continue → Cancel → тема.
 
 **Состояния.**
@@ -5566,7 +5566,9 @@ Log out шлёт один `DELETE /api/v1/auth/web-sessions/current` с bearer *
 компаний под ней (каскад сервера), поэтому отдельного `revokeTenantSession` при выходе нет. Выход без выбранной
 компании — тот же запрос. Остальные входы аккаунта (другие браузеры) действительны — UI не обещает обратного. Запись
 сессии удаляется локально **при любом исходе**: выход никогда не оставляет читателя внутри. Пока запрос в полёте —
-рецепт «в полёте» у кнопки выхода (её прежняя надпись «Logging out…», `aria-disabled`), запрос ограничен 8 с; дольше —
+рецепт «в полёте» §4.1 у кнопки выхода (её прежняя надпись «Logging out…», `aria-disabled`, не `disabled`: без
+затухания, `cursor:progress`, фокус остаётся на кнопке, второе нажатие ничего не шлёт) — во всех трёх местах: меню
+профиля, `/companies`, закрытая компания; запрос ограничен 8 с; дольше —
 как «без статуса» (R2).
 - *Истёкший доступ.* 401 на выходе при живом refresh — одна ротация аккаунта под замком (как у любой команды
   аккаунта), затем тот же `DELETE` с тем же ключом; отказ ротации 401 — сессии уже нет, выход тихий.
@@ -5577,7 +5579,8 @@ Log out шлёт один `DELETE /api/v1/auth/web-sessions/current` с bearer *
 
 **R2. Ошибки выхода.** 204 и 401 после R1 — обычный экран входа, без строки. Без статуса, 408, 5xx, 403, 404 и прочее —
 экран входа и под заголовком карточки строка `.auth-notice`: «You’re signed out on this device. Taska couldn’t
-confirm the session ended on the server — it ends on its own when it expires.» + строка id §5.6, когда шлюз ответил.
+confirm the session ended on the server — it ends on its own when it expires.» и, когда шлюз ответил, строка id §5.6 своим
+рядом `.error-note-detail` через 8 под фразой (как §4.58 вне плашки), 16 до того, что ниже. В обоих приложениях.
 Строка живёт до следующего входа или перезагрузки, в хранилище не пишется. Повтора выхода нет: учётных данных на
 устройстве уже нет.
 
@@ -5615,7 +5618,8 @@ companies. Reload the page to get the current version.» + id. Обновлен�
   умолчанию. Новые: `OWNER_PAUSE`, `PLATFORM_BLOCK`, `PAYMENT_DISPUTE`, `PAYMENT_EXPIRED`, `OVER_QUOTA` — фразы
   ограничений компании §4.38; `INVITATIONS` — «Invitations are turned off for this company.»; `INVITATION_ADMIN_REQUIRED` —
   «Only company admins can manage invitations.»; `INVITATION_PROJECT_DUPLICATE` — как `INVITATION_INPUT`; 422
-  `INVITATION_EXPIRED` на повторе — «This invitation has expired. Revoke it and send a new one.»; 422 `QUOTA_EXCEEDED` —
+  `INVITATION_EXPIRED` на повторе — «This invitation has expired, so nothing was sent. Invite them again.» (строка
+  перечитывается в «Expired invitations», её действие — «Invite again»; Revoke там нет); 422 `QUOTA_EXCEEDED` —
   фраза мест §4.57.
 - `INVITATION_PROJECT_UNAVAILABLE` с `details.projectIds` — эти строки проектов помечаются (рецепт поля с ошибкой), фраза
   над списком «Some projects can’t be added. Remove the marked ones.».
@@ -5623,11 +5627,11 @@ companies. Reload the page to get the current version.» + id. Обновлен�
 - `resendAvailableAt` строки PENDING — Resend удерживается до этого момента без запроса (отсчёт §4.57 R3); 429 остаётся
   запасным путём.
 - Открытые приглашения — два чтения с `state=PENDING` и `state=EXPIRED` вместо обхода всей истории.
-- `/join`: `acceptanceBlockedReasons` предпросмотра называет причину (фразы ограничений §4.38, `TENANT_DELETING` — «This
-  company is being deleted.»); 403 `READ_ONLY` с `reasons` на приёме — те же фразы; 409 `INVALID_STATE`
+- `/join`: `acceptanceBlockedReasons` предпросмотра называет причину (фразы ограничений §4.38; `TENANT_DELETING` — «This
+  company is being deleted.» без хвоста «isn’t used up»: возвращаться некуда); 403 `READ_ONLY` с `reasons` на приёме — те же фразы; 409 `INVALID_STATE`
   `MEMBERSHIP_SUSPENDED` — «Your membership in {company} is suspended. Ask a company admin to restore it.», приглашение
-  цело. Пароль нового аккаунта: `details.reason` `PASSWORD_*` — фраза правила под Password вместо вывода «пустой 400 — это
-  пароль».
+  цело. Пароль нового аккаунта: `details.reason` `PASSWORD_*` — фраза §4.57 R9 под Password (она указывает на
+  правило под полем) вместо вывода «пустой 400 — это пароль».
 
 **R8. Бесплатная компания** (`POST /tenants`). 422 `CONFIRMATION_REQUIRED` — «Confirm your email address before creating
 a free company.» и ссылка «Confirm email»; 409 `FREE_ELIGIBILITY_USED` — «This account has already created its free
@@ -5637,11 +5641,20 @@ company.». Оба — `ErrorNote` формы создания. Смена по�
   главный случай: первая бесплатная компания), фокус на заголовке секции Email. `/account` получает первой секцией
   **Email** — тот же блок смены почты §4.55, что в Settings › Account (один компонент на два места, команды идут с сессией
   аккаунта), над «Access tokens» и «Connected apps». Страница становится общей страницей аккаунта: `h1` «Account»,
-  заголовок документа «Account — Taska», ссылка на неё в списке компаний — «Account». Остальное на странице не меняется.
+  заголовок документа «Account — Taska», ссылка на неё в списке компаний — «Account». Лид — «Your email, and your access tokens and connected apps in
+  every company. You can revoke and disconnect them here; to create a token, open a company.» `h2` Email — рецепт
+  двух других заголовков секций.
+- *Как подтвердить.* Только при приходе по «Confirm email» под адресом — строка рецепта `.settings-row-description`: «To
+  confirm this address, choose Change email and enter it again. Taska sends a code to it.» Стоит и при открытой форме,
+  уходит с «Email confirmed.»; тогда же рядом с ней — ссылка «Create a company» (`/companies/new`, рецепт инлайн-ссылки):
+  путь назад к отказанной форме. При любом другом приходе ни строки, ни ссылки: подтверждённый адрес сервер отклоняет
+  409 `EMAIL_IN_USE`, и строка была бы неправдой.
 
 **R9. Удаление проекта — ответы TAS-565** (обновляет §4.53). Идущие удаления приходят в `deletions` списка `GET /projects`:
-после перезагрузки и у другого администратора на месте проекта — строка «Deleting {key}…» (`RUNNING`, при `failureCode`
-— «…still retrying») или «Deletion needs a check by Taska’s operators.» (`MANUAL_REVIEW`), без действий, `--fg-2`.
+после перезагрузки и у другого администратора в полосе `.projects-deletions` (§4.53 R5) — строка «Deleting {key}…»
+(`RUNNING`; при `failureCode` — «Deleting {key}… still retrying») или «{key} · Deletion needs a check by Taska’s
+operators.» (`MANUAL_REVIEW`; без ключа две такие строки не различить), без действий, `--fg-2`. Своё удаление вкладка
+показывает своей строкой, второй раз оно не рисуется.
 Опрос операции — только у инициатора, как раньше; 404 `RESOURCE_NOT_FOUND` операции — «This deletion can’t be found any
 more.» `includeArchived` не используется: в сборке компаний ни один экран не перечисляет архивные проекты, новой двери нет.
 
@@ -5651,10 +5664,15 @@ more.» `includeArchived` не используется: в сборке ком�
 из констант. 400 `AVATAR_SIZE_INVALID` — «The photo must be {size} or smaller.» по `maxSizeBytes`; 403
 `CAPABILITY_DISABLED` — фраза «turned off».
 
-**R11. Экспорт** (TAS-372). Кнопка запуска экспорта следует элементу `export.create` возможностей компании (§4.46):
-нет — кнопки нет, причина — фразой ограничений; 403 `CAPABILITY_DISABLED` на запуске экспорта — «Exports are turned off
-for this company.» с `EXPORT` в `disabledFlags` или без него (контракт обещает флаг, tenant-service его не шлёт —
-API-DIVERGENCE «TAS-592»; у этой операции один флаг, так что это прочтение кода маршрута, а не догадка).
+**R11. Экспорт** (TAS-372). Блок старта следует элементу `export.create` возможностей компании (§4.46). Отказано — блока
+нет, на его месте причина из самого элемента: `CAPABILITY_DISABLED` — «Exports are turned off for this company.»;
+ограничение из его `restrictions` — фраза ограничения §4.35; ни того, ни другого — «You can’t start an export in
+{company}.»: сервер сейчас шлёт `SCOPE_DENIED` без причины, и пауза или блокировка из другого чтения сюда **не**
+подставляется (компенсаций нет, API-DIVERGENCE «TAS-592»). 403 `CAPABILITY_DISABLED` на запуске — та же фраза «turned
+off», с `EXPORT` в `disabledFlags` или без: у операции один флаг.
+- *Блок уходит на открытой странице* (перечитали возможности): фокус из блока — на строку состояния, её нет — на `h1`
+  (§4.46 «Фокус, когда контрол уходит в фоне»); заметка прежнего отказа старта снимается, причина стоит один раз;
+  «A new export takes this one’s place on this page.» — только пока старт возможен.
 
 **R12. Taska Admin в режиме веб-сессии** (TAS-346, TAS-485). Чтения Data, Events, Audit и повтор события идут с
 заголовком `X-Admin-Scope: PLATFORM` (только в режиме веб-сессии; classic его не шлёт). Block и Unblock в Users — та же
