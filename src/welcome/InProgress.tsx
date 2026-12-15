@@ -115,7 +115,7 @@ export function InProgress({ choice }: { choice: HeroChoice }) {
             <div className="attachment-open is-inert">
               <FileText aria-hidden="true" className="attachment-icon" size={16} strokeWidth={1.8} />
               <span className="attachment-name">gate-log-dec-08.csv</span>
-              <span className="attachment-meta">84 KB · {sofia.displayName} · Dec 9, 14:21</span>
+              <span className="attachment-meta">84 KB · {mark.displayName} · Dec 9, 15:40</span>
             </div>
           </Piece>
 

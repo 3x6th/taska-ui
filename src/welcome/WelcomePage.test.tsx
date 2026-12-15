@@ -154,6 +154,8 @@ describe("what a reader can do on the page", () => {
     expect([...record.querySelectorAll(".watcher-name")].map((name) => name.textContent)).toContain("Mark Lee");
     expect(record.querySelector(".is-activity")!.textContent).toContain("Anna Ivanova assigned Mark Lee");
     expect(record.querySelector(".comment-head strong")!.textContent).toBe("Sofia Reyes");
+    // A watcher hears of somebody else's file too, so the one here is his.
+    expect(record.querySelector(".attachment-meta")!.textContent).toContain("Mark Lee");
     expect([...printed().querySelectorAll(".wl-strip-note strong")].pop()!.textContent).toBe("Anna Ivanova");
   });
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { HashRouter, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcceptInvitationInput, TaskaApi } from "../api/TaskaApi";
 import { ApiError } from "../api/rest/RestTaskaApi";
@@ -1041,6 +1041,45 @@ describe("LoginScreen, /login?tab=signup", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Sign in" }));
     signIn();
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/projects/p-1/board"));
+  });
+
+  // On Pages the address opened in a tab already on the card is a hash change:
+  // no load, the same card, and the same router key as the first load had.
+  it("opens Create account over a card that is already up, and keeps what was typed on Sign in", async () => {
+    methodsState.answer = OPEN;
+    window.location.hash = "#/login";
+    const screenProps = { logoutPending: false, onLogout: () => {}, theme: "light" as const, toggleTheme: () => {} };
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <HashRouter>
+          <Routes>
+            <Route path="/login" element={<LoginScreen {...screenProps} initialMode="signin" />} />
+          </Routes>
+          <Where />
+        </HashRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(tabNames()).toEqual(["Sign in", "Create account"]));
+    fireEvent.input(screen.getByLabelText("Email"), { target: { value: "rosa@example.com" } });
+    fireEvent.input(screen.getByLabelText("Password"), { target: { value: "Correct-horse-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+
+    // Twice: the address is cleared once read, so opening it again asks again.
+    for (const _ of [1, 2]) {
+      act(() => {
+        window.location.hash = "#/login?tab=signup";
+      });
+      await waitFor(() => expect(opened()).toBe("Create account"));
+      await waitFor(() => expect(window.location.hash).toBe("#/login"));
+
+      fireEvent.click(screen.getByRole("tab", { name: "Sign in" }));
+      expect(opened()).toBe("Sign in");
+      expect(screen.getByLabelText("Email")).toHaveValue("rosa@example.com");
+      expect(screen.getByLabelText("Password")).toHaveValue("Correct-horse-1");
+      expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+    }
+    unmount();
+    window.location.hash = "";
   });
 
   it("means nothing on /invite, or with another value", async () => {

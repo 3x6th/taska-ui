@@ -115,9 +115,9 @@ export function useJourney(
       const lane = parts.filter((part) => part >= 0.5).length;
       const current = whole.top > cardTop + 80 || whole.bottom < cardTop + 80 ? null : lane;
       // In one column To Do's card stays under the heads (welcome.css); held there, it draws the edge the text goes under.
+      // At rest the two tops are one: the lane's negative margin collapses through its parent.
       if (first) {
-        const home = first.parentElement!.getBoundingClientRect().top + (parseFloat(getComputedStyle(first).marginTop) || 0);
-        first.toggleAttribute("data-held", first.getBoundingClientRect().top > home + 1);
+        first.toggleAttribute("data-held", first.getBoundingClientRect().top > first.parentElement!.getBoundingClientRect().top + 1);
       }
       setJourney((last) => (last.lane === lane && last.current === current ? last : { lane, current }));
       if (!card) return;

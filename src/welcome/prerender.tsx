@@ -7,6 +7,6 @@ import { WelcomePage } from "./WelcomePage";
 export const render = () =>
   renderToString(
     <StrictMode>
-      <WelcomePage {...addresses(import.meta.env)} />
+      <WelcomePage {...addresses()} />
     </StrictMode>,
   );

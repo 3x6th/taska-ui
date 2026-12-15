@@ -20,7 +20,9 @@ const FINAL_COLUMNS: Columns = {
  * of all three because he is both: assigned to HRB-42, and one of its watchers
  * (`InProgress`), who alone hear of a comment. None of them is his own doing,
  * which nobody is told of: Sofia commented on Dec 9, Anna assigned it to him on
- * Dec 10 and approved it on Dec 12, two minutes before this list is read.
+ * Dec 10 and approved it on Dec 12, two minutes before this list is read. The
+ * file on HRB-42 is his own for the same reason: anybody else's would be a
+ * fourth row here.
  */
 const INBOX: readonly { title: string; body: string; when: string; unread?: boolean }[] = [
   { title: "Status changed", body: `The status of ${HERO_KEY} changed`, when: "2m ago", unread: true },
@@ -92,7 +94,7 @@ export function Done({ choice, startUrl }: { choice: HeroChoice; startUrl: strin
               <span className="wl-keep">browse/{HERO_KEY}</span>
             </p>
             <p className="wl-note">
-              A link for every issue. It opens for the people in the project and gives nothing away to anyone else.
+              Every issue has a short link. It opens for the people in the project and gives nothing away to anyone else.
             </p>
           </div>
 

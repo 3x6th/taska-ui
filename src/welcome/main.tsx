@@ -13,7 +13,7 @@ import { WelcomePage } from "./WelcomePage";
 const root = document.getElementById("root")!;
 const page = (
   <StrictMode>
-    <WelcomePage {...addresses(import.meta.env)} />
+    <WelcomePage {...addresses()} />
   </StrictMode>
 );
 

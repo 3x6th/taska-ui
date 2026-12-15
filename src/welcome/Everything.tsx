@@ -39,7 +39,7 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
       ["Work log", "1h 30m, 90m or 1.5h: write it the way you say it."],
       ["Watchers", "Follow an issue without being assigned to it."],
       ["Activity", "Who did what, when, and whether an app did it."],
-      ["Address", "A short link by key, and a full one that opens on the board."],
+      ["Address", "A short link by key, and a full link that opens on the board."],
       ["Search", "By key, title or description, across every project you can see in the company."],
     ],
   },

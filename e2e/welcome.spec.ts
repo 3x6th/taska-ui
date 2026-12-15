@@ -483,6 +483,31 @@ test("on a phone HRB-42 stays under the heads while the form changes it, and cov
   await expect(page.locator("#to-do .wl-lane")).toHaveCSS("position", "static");
 });
 
+test("draws the edge under HRB-42 only while the heads hold it", async ({ page }) => {
+  await open(page);
+  const lane = page.locator("#to-do .wl-lane");
+  const heads = () => page.locator(".wl-heads").evaluate((element) => element.getBoundingClientRect().height);
+  for (const { width, height, holds } of [
+    { width: 390, height: 844, holds: true },
+    { width: 820, height: 900, holds: true },
+    { width: 1079, height: 900, holds: true },
+    { width: 390, height: 600, holds: false },
+    { width: 1440, height: 900, holds: false },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await scrollTo(page, 0);
+    const top = await lane.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
+    const stop = (await heads()) + (width > 820 ? 52 : 0);
+    const at = `${width}×${height}`;
+    for (const above of [300, 10]) {
+      await scrollTo(page, top - stop - above);
+      await expect(lane, `${at}, ${above} short of the heads`).not.toHaveAttribute("data-held");
+    }
+    await scrollTo(page, top - stop + 40);
+    await (holds ? expect(lane, at) : expect(lane, at).not).toHaveAttribute("data-held");
+  }
+});
+
 test("offers a phone the next step at the end of Done, and only a phone", async ({ page, isMobile }) => {
   await open(page);
   const action = page.locator("#done").getByRole("link", { name: "Get started", exact: true });

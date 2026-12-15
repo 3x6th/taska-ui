@@ -218,6 +218,20 @@ describe.each(WELCOME_ENTRIES)("the landing's import graph from %s", (entry) => 
     );
   });
 
+  // Vite replaces `import.meta.env.NAME` with that one value, and anything else
+  // — the object passed on, destructured or indexed — with the whole object,
+  // every `VITE_` variable of the build in it, on a public page.
+  it("reads the environment by name, one variable at a time", () => {
+    const offenders = [...reachedFrom.keys()]
+      .filter((file) => /\.tsx?$/.test(file))
+      .filter((file) => {
+        const code = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+        return /\bimport\.meta\b(?!\.env\.[A-Z])/.test(code);
+      })
+      .map((file) => chain(reachedFrom, file));
+    expect(offenders).toEqual([]);
+  });
+
   it("reaches no screen, nothing of Taska Admin's, no client and no server implementation", () => {
     const offenders = [...reachedFrom.keys()].filter(isServerOrScreen).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);

@@ -269,11 +269,23 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // sign-up is open — an invitation then arrives only as a link.
   const tabs: readonly AuthMode[] =
     initialMode !== "invite" && methods.signupEnabled ? ["signin", "signup"] : ["signin", "invite"];
+  // The same address opened over a card that is already up — by hand, on the
+  // Pages build, where it is a hash change. Told by the address and not by
+  // `location.key`: a first load and a hash change both carry the key "default".
+  // It is the reader's own act, like a press on the tab, so it counts whatever
+  // they had begun on Sign in, which stays in memory.
+  const [addressAsked, setAddressAsked] = useState(signupInAddress);
+  if (addressAsked !== signupInAddress) {
+    setAddressAsked(signupInAddress);
+    if (signupInAddress) setSignupAsked("asked");
+  }
   // The address asked for Create account, and it can be shown. Adjusted during
   // render, like the guard below: one commit, no focus moved, nothing said.
   if (signupAsked === "asked" && tabs.includes("signup")) {
     setSignupAsked("opened");
     setMode("signup");
+    // As on any change of tab (§4.27).
+    setShowPassword(false);
   }
   // The answer took the open tab away: Sign in is open instead, what was typed
   // stays in memory, and focus that was in the panel goes to the Sign in tab.
@@ -432,7 +444,6 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   const [entrance] = useState<"login" | "none">(() => (initialMode === "invite" && redirect?.enterToken ? "none" : "login"));
   if (arrival !== location.key) {
     setArrival(location.key);
-    if (signupInAddress) setSignupAsked("asked");
     if (redirect?.activated) {
       setMode("signin");
       setActivated(true);

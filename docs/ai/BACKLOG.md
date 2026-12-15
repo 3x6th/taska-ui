@@ -6024,3 +6024,7 @@ on the stand before the page is opened is in `API-DIVERGENCE.md` «TAS-611».
   still shows the steps for all three.
 - **Seen in Chromium only.** Safari, Firefox, a real phone and a screen reader have not opened the page.
 - **The product's dark primary button is 3.85:1** (§4.1). The landing darkens its own; the product's recipe is unchanged.
+- **The `github-pages` environment still allows deploys from `feature/TAS-136`** (api-contract-guard), an old branch. Remove
+  the rule in the repository's settings; the owner's to do.
+- **A failure in the landing's prerender stops the product's deploy too** (release-reviewer): the three builds are one chain.
+  PR CI runs the same build, so it would be red there first. Accepted.
