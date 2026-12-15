@@ -20,6 +20,13 @@ web
 - People who work through an AI app and want it to read and change issues in
   their name.
 
+## Name
+
+The product will be called **Ladzu** and live at **ladzu.app** (the owner,
+2026-12-15). The landing already says so, from `src/lib/brand.ts`; the product
+and Taska Admin still say Taska until TAS-613. This file and the code keep the
+working name.
+
 ## Product Purpose
 
 Taska is a lightweight issue tracker: projects, a board per project, issues
@@ -46,7 +53,9 @@ there are no external customers yet.
   and `docs/ai/API-DIVERGENCE.md` say it can do. A capability that is
   mock-backed is not a capability yet. One that is in the backend and the UI but
   not confirmed on the stand may be written on the landing, and the landing is not
-  opened until it is confirmed (`docs/ai/API-DIVERGENCE.md` «TAS-611»).
+  announced, linked from the product or indexed until it is confirmed
+  (`docs/ai/API-DIVERGENCE.md` «TAS-611»). The owner opened it by link on
+  2026-12-15.
 - Roles in a project: `ADMIN`, `MEMBER`, `VIEWER`.
 - Priorities are Low, Medium and High. An issue type is the project's own: one
   of 7 colours, and one of 3 shapes or 8 icons. The default workflow is To Do,

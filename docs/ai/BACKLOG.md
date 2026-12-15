@@ -6017,7 +6017,8 @@ invitations and the password, the invitations filter by two states). The paid op
 ### Left by TAS-611 (the landing at `/welcome/`, 2026-12-15)
 
 Backend ask: [TAS-612](https://jira.ozero.dev/browse/TAS-612) (no issue or project notifications in native). What has to hold
-on the stand before the page is opened is in `API-DIVERGENCE.md` «TAS-611».
+on the stand before the page is announced, linked or indexed is in `API-DIVERGENCE.md` «TAS-611»; the owner opened it by
+link on 2026-12-15.
 
 - **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client
   authentication but `none`, and ChatGPT sends both; Cursor has had no real run. The landing names Claude only. Settings

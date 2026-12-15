@@ -1,11 +1,13 @@
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "../components/Avatar";
+import { brand } from "../lib/brand";
 import { ChapterLane } from "./Chapter";
 import { PEOPLE, issueByKey } from "./demo";
 import { heroFace, type HeroChoice } from "./hero";
 import { IssueFace } from "./IssueFace";
 
+const BRAND = brand();
 const { anna, mark, sofia } = PEOPLE;
 const linked = issueByKey("HRB-41");
 
@@ -169,8 +171,8 @@ function AiField({ choice }: { choice: HeroChoice }) {
         <div className="wl-ai-head">
           <h2 id="ai-title">Hand it to your AI app.</h2>
           <p className="wl-lead">
-            Taska has an MCP server. Connect an AI app and it works on the same issues you do, in one company you choose,
-            within your own role.
+            {BRAND.name} has an MCP server. Connect an AI app and it works on the same issues you do, in one company you
+            choose, within your own role.
           </p>
         </div>
         <div className="wl-ai-talk">

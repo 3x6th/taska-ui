@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import { CategoryDot } from "../components/IssueChips";
+import { brand } from "../lib/brand";
+
+const BRAND = brand();
 
 /** MCP tool names, in the mono they are typed in. */
 const Tools = ({ names }: { names: readonly string[] }) => (
@@ -69,10 +72,10 @@ const GROUPS: readonly { name: string; entries: readonly [string, ReactNode][] }
     name: "You",
     entries: [
       ["Profile", "Your name and your photo."],
-      ["Notifications", "In Taska, by email and in Telegram, each switched on its own."],
+      ["Notifications", `In ${BRAND.name}, by email and in Telegram, each switched on its own.`],
       ["Theme", "Light and dark."],
       ["Account", "Recover a password, change your email, delete the account."],
-      ["Phone", "The same Taska in a phone’s browser."],
+      ["Phone", `The same ${BRAND.name} in a phone’s browser.`],
     ],
   },
   {
@@ -163,7 +166,7 @@ export function Close({ startUrl }: { startUrl: string }) {
         </div>
         <div className="wl-close-text">
           <h2 id="close-title">What needs doing?</h2>
-          <p className="wl-lead">Open Taska and write the first one down.</p>
+          <p className="wl-lead">Open {BRAND.name} and write the first one down.</p>
           <a className="primary-button wl-action" href={startUrl}>
             Get started
           </a>

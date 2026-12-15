@@ -32,30 +32,39 @@
     <meta name="theme-color" content="#4f46e5" />
     <meta
       name="description"
-      content="Taska is an issue tracker for software teams: each project has its own issue types and its own workflow, and everything about an issue stays on the issue."
+      content="%TASKA_PRODUCT_NAME% is an issue tracker for software teams: each project has its own issue types and its own workflow, and everything about an issue stays on the issue."
     />
-    <!-- `%TASKA_WELCOME_URL%` is this page's own public address, filled by vite.welcome.config.ts. -->
+    <!-- Out of search results for now: this goes when docs/ai/API-DIVERGENCE.md «TAS-611» is cleared. -->
+    <meta name="robots" content="noindex" />
+    <!--
+      `%TASKA_PRODUCT_NAME%` is the product's name (src/lib/brand.ts, by
+      scripts/pageBrand.ts) and `%TASKA_WELCOME_URL%` this page's own public
+      address, filled by vite.welcome.config.ts.
+    -->
     <link rel="canonical" href="%TASKA_WELCOME_URL%" />
-    <meta property="og:site_name" content="Taska" />
+    <meta property="og:site_name" content="%TASKA_PRODUCT_NAME%" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="%TASKA_WELCOME_URL%" />
-    <meta property="og:title" content="Taska: track work with less noise" />
+    <meta property="og:title" content="%TASKA_PRODUCT_NAME%: track work with less noise" />
     <meta
       property="og:description"
       content="An issue tracker for software teams: your own issue types, your own workflow, and everything about an issue on the issue."
     />
-    <meta property="og:image" content="%TASKA_PUBLIC_URL%og-image.png" />
+    <meta property="og:image" content="%TASKA_WELCOME_URL%og-image.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Taska issue tracker preview" />
+    <meta
+      property="og:image:alt"
+      content="%TASKA_PRODUCT_NAME%: the headline “Track work with less noise” over a board of issues"
+    />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Taska: track work with less noise" />
+    <meta name="twitter:title" content="%TASKA_PRODUCT_NAME%: track work with less noise" />
     <meta
       name="twitter:description"
       content="An issue tracker for software teams: your own issue types, your own workflow, and everything about an issue on the issue."
     />
-    <meta name="twitter:image" content="%TASKA_PUBLIC_URL%og-image.png" />
+    <meta name="twitter:image" content="%TASKA_WELCOME_URL%og-image.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -65,7 +74,7 @@
       href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;450;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <title>Taska: track work with less noise</title>
+    <title>%TASKA_PRODUCT_NAME%: track work with less noise</title>
   </head>
   <body>
     <!-- The build writes the page's markup in here (scripts/prerenderRoot.ts); in dev it is drawn by the script alone. -->

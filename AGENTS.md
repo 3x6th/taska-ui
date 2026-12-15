@@ -353,8 +353,9 @@ Credentials for any of these are covered by *Safety* at the end of this file.
   API client, and neither other app imports `src/welcome` — the same lint rule
   and graph walk enforce it. Its markup is written into the HTML at build time
   and hydrated. `PRODUCT.md` is what it may claim: a capability that leaves
-  the product, or that the stand does not have, leaves the page in the same
-  PR. `DESIGN.md` §5.11 holds what it may do that the product may not.
+  the product leaves the page in the same PR, and one the stand does not have
+  yet is on the list in `API-DIVERGENCE.md` «TAS-611», which keeps the page
+  `noindex` and unannounced. `DESIGN.md` §5.11 holds what it may do that the product may not.
 - Never commit secrets, build output, or IDE state.
 
 ### Skills rank below the design system

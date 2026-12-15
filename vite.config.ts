@@ -3,6 +3,8 @@ import { loadEnv, type ProxyOptions } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { callbackLanding } from "./scripts/callbackLanding";
+import { pageBrand } from "./scripts/pageBrand";
+import { brand } from "./src/lib/brand";
 
 function withTrailingSlash(value: string) {
   return value.endsWith("/") ? value : `${value}/`;
@@ -109,6 +111,8 @@ export default defineConfig(({ mode }) => {
         name: "taska-public-url",
         transformIndexHtml: (html) => html.replaceAll("%TASKA_PUBLIC_URL%", publicUrl),
       },
+      // Only the landing's page, which the dev server serves at `/welcome/`, has the placeholder (TAS-611).
+      pageBrand(brand(env)),
       // `dist/auth/callback/index.html`, byte-equal to the built `index.html`:
       // where a provider sign-in lands on Pages (TAS-426, scripts/callbackLanding.ts).
       // The companies build adds `dist/join/index.html`, where a company

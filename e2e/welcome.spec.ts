@@ -59,7 +59,7 @@ async function drag(page: Page, from: Locator, to: Locator) {
   await page.mouse.up();
 }
 
-test("says what Taska is and leads into it", async ({ page }) => {
+test("says what the product is and leads into it", async ({ page }) => {
   const noise: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error" || message.type() === "warning") noise.push(message.text());
@@ -67,7 +67,7 @@ test("says what Taska is and leads into it", async ({ page }) => {
   page.on("pageerror", (error) => noise.push(error.message));
   await open(page);
 
-  await expect(page).toHaveTitle("Taska: track work with less noise");
+  await expect(page).toHaveTitle("Ladzu: track work with less noise");
   await expect(page.getByRole("heading", { level: 1, name: "Track work with less noise." })).toBeVisible();
   await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
   await expect(page).toHaveURL(/\/login$/);
@@ -521,7 +521,7 @@ test("says where Mark hears as his switches are turned", async ({ page }) => {
   await expect(telegram).toHaveAccessibleDescription("Mark Lee");
   await telegram.click();
   await expect(telegram).toBeChecked();
-  await expect(done.locator(".is-channels figcaption")).toHaveText("Mark’s settings. He hears in Taska, by email and in Telegram.");
+  await expect(done.locator(".is-channels figcaption")).toHaveText("Mark’s settings. He hears in Ladzu, by email and in Telegram.");
   // Both captions stand at one height where the two panels stand side by side.
   for (const width of [640, 820, 1080, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -552,10 +552,9 @@ test.describe("with no script", () => {
   // The dev server prints nothing into the page; this is the half of «no
   // script» the stylesheet and the head own. The printed page itself is
   // checked by the unit suite and by CI's build step.
-  test("the page still has its name, its description and a way to be found", async ({ page }) => {
+  test("the page still has its name and its description", async ({ page }) => {
     await page.goto(LANDING);
-    await expect(page).toHaveTitle("Taska: track work with less noise");
-    await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
-    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /^Taska is an issue tracker/);
+    await expect(page).toHaveTitle("Ladzu: track work with less noise");
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /^Ladzu is an issue tracker/);
   });
 });
