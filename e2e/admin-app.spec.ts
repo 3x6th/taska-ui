@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ADMIN, enterAdminCode, openConsole, signInToAdmin } from "./adminApp";
 
 // Taska Admin as an app of its own (TAS-526): its own address, sign-in,
@@ -161,6 +161,34 @@ test("signs out of the web session on the server: its record goes, and the ended
   await page.evaluate((value) => window.localStorage.setItem("taska.admin.webSession", value ?? ""), ended);
   await page.reload();
   await expect(page.getByText("Your session expired. Sign in to continue.")).toBeVisible();
+});
+
+/** The console with a sign-out whose answer is seconds away. */
+async function signingOut(page: Page) {
+  await openConsole(page);
+  await page.evaluate(() =>
+    window.localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ delayMs: { revokeWebSession: 6000 } })),
+  );
+  const button = page.locator(".topbar").getByRole("button", { name: "Sign out" });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).not.toBeNull();
+}
+
+test("the console reloaded while signing out opens signed out (TAS-592, §4.59 R1, R3)", async ({ page }) => {
+  await signingOut(page);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
+});
+
+test("the console closed while signing out — the next tab opens signed out (TAS-592, §4.59 R1, R3)", async ({ page, context }) => {
+  await signingOut(page);
+  await page.close();
+  const next = await context.newPage();
+  await next.goto(ADMIN);
+  await expect(next.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  expect(await next.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 });
 
 test("an end the server did not confirm still signs out, and the card says so (TAS-592, §4.59 R2–R3)", async ({ page }) => {

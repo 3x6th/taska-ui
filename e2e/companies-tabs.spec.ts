@@ -363,6 +363,62 @@ test("TAS-592: a sign-out the server did not confirm still signs out, and says s
   await expect(line).toHaveCount(0);
 });
 
+const accountRecord = (page: Page) => page.evaluate(() => window.localStorage.getItem("taska.webSession"));
+
+/** Northwind with «Logging out…» on screen and an answer that is seconds away. */
+async function loggingOut(page: Page) {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await setHooks(page, { delayMs: { revokeWebSession: 6000 } });
+  await logOut(page);
+  await expect(page.getByRole("button", { name: "Logging out…" })).toBeVisible();
+  expect(await accountRecord(page)).not.toBeNull();
+}
+
+test("TAS-592: the page reloaded while logging out opens signed out", async ({ page }) => {
+  await loggingOut(page);
+  await page.reload();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  expect(await accountRecord(page)).toBeNull();
+  expect(await page.evaluate(() => window.sessionStorage.getItem("taska.tab"))).toBeNull();
+});
+
+test("TAS-592: the tab closed while logging out — the next one opens signed out", async ({ page, context }) => {
+  await loggingOut(page);
+  await page.close();
+  const next = await context.newPage();
+  await next.goto(companyPath(COMPANY.northwind));
+  await expect(next).toHaveURL(`${B2B}/login`);
+  await expect(next.getByLabel("Email")).toBeVisible();
+  expect(await accountRecord(next)).toBeNull();
+});
+
+test("TAS-592: a sign-in made in another tab while this one is logging out stays, and this tab goes on into it", async ({ context }) => {
+  const leaving = await context.newPage();
+  await inCompany(leaving, "Northwind", COMPANY.northwind);
+  const other = await context.newPage();
+  await other.goto(companyPath(COMPANY.globex));
+  await expect(keys(other)).toHaveText(["OPS"]);
+
+  // Within the 8-second bound, and long enough for the other tab to sign out and in.
+  await setHooks(leaving, { delayMs: { revokeWebSession: 7500 } });
+  await logOut(leaving);
+  await expect(leaving.getByRole("button", { name: "Logging out…" })).toBeVisible();
+  await setHooks(other, {});
+  await logOut(other);
+  await expect(other).toHaveURL(`${B2B}/login`);
+  await signIn(other, "tom@example.com");
+  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+  const theirs = await accountRecord(other);
+  await expect(leaving.getByRole("button", { name: "Logging out…" })).toBeVisible();
+
+  // One account session per browser: the tab that signed out meets the newer one, as any tab of it would.
+  await expect(leaving.getByText("Signed in as tom@example.com")).toBeVisible({ timeout: 12_000 });
+  expect(await accountRecord(other)).toBe(theirs);
+  await other.reload();
+  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+});
+
 test("TAS-592: with no company selected, Log out is the same sign-out", async ({ page }) => {
   await signIn(page, "nina@example.com");
   await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();

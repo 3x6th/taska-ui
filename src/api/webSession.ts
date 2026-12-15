@@ -231,9 +231,9 @@ export const companySessionLock = (tenantSessionId: string) => `taska.tenant-ses
 export const OWNERSHIP_WAIT_MS = 1500;
 /**
  * How long a sign-out waits for the server to confirm the session ended
- * (TAS-592, DESIGN.md §4.59 R1): the whole exchange — the `DELETE`, and the
- * one rotation and second `DELETE` an expired access token asks for. Longer
- * is answered as no status (R2).
+ * (TAS-592, DESIGN.md §4.59 R1), from the press: its turn behind a transition
+ * already under way, the `DELETE`, and the one rotation and second `DELETE` an
+ * expired access token asks for. Longer is answered as no status (R2).
  */
 export const SIGN_OUT_BOUND_MS = 8000;
 
@@ -808,17 +808,12 @@ export class WebSessionClient {
   private readonly ownershipWaitMs: number;
   private readonly signOutBoundMs: number;
   /**
-   * Sign-outs asked of this tab and not finished (TAS-592): while one is out,
-   * the account going — by this tab's own drop, or by another tab's — is no
-   * expiry to announce; the reader asked to leave.
+   * Sign-outs asked of this tab and not finished (TAS-592), each with the
+   * account session it ends and its 8 seconds: while one is out, the account
+   * going — by this tab's own drop, or by another tab's — is no expiry to
+   * announce; the reader asked to leave.
    */
-  private signingOut = 0;
-  /**
-   * Moved each time a sign-out drops the account record (TAS-592): a rotation
-   * that was still out then must not write its pair back, which would sign the
-   * browser in again after the reader signed out.
-   */
-  private accountDrops = 0;
+  private readonly signOuts = new Set<{ account: AccountRecord | null; readonly bound: AbortController }>();
   /** This document's own id — kept by a reload (the record's), replaced in a duplicate. */
   private readonly documentTabId: string;
 
@@ -921,6 +916,8 @@ export class WebSessionClient {
     this.documentTabId = this.newKey();
     this.accountUserId = this.readAccount()?.userId ?? null;
     deps.events?.addEventListener("storage", this.onStorage);
+    deps.events?.addEventListener("pagehide", this.onPageHide);
+    deps.events?.addEventListener("pageshow", this.onPageShow);
     const tab = this.readTab();
     this.restoringTenantId = tab !== null && tab.userId === this.accountUserId ? tab.tenantId : null;
     // At once, so the ownership wait starts with the page rather than with the
@@ -1071,7 +1068,8 @@ export class WebSessionClient {
    * The epochs move at the call, not when the queue reaches it: a company
    * switch in flight answers `WorkspaceClosedError`, as does whatever the tab
    * asked meanwhile, unsent. The record stays while the request is out, so
-   * the page can say it is in flight; a sibling tab learns of the end from
+   * the page can say it is in flight — and goes at once with a page that is
+   * left meanwhile (`onPageHide`); a sibling tab learns of the end from
    * the record going (`storage`), when the server has already ended its
    * company session, so its late 401s find no account to renew with and end
    * in the expired-session branch.
@@ -1082,34 +1080,47 @@ export class WebSessionClient {
    * No status, the 8-second bound (`SIGN_OUT_BOUND_MS`), a 408, a 5xx, a 403,
    * a 404 and the rest are `unconfirmed`, with the gateway's request id when
    * it answered (R2). Never retried: nothing is left to retry with.
+   *
+   * The bound counts from the press, the wait for a hung switch included: out
+   * of time there, the records go and the caller is answered all the same.
+   * The queue keeps its order — what is asked next still waits for the switch,
+   * which finds no account when it answers, as after another tab's sign-out.
    */
   signOut(): Promise<SignOutResult> {
-    this.signingOut += 1;
+    const bound = new AbortController();
+    const asked = { account: this.readAccount(), bound };
+    this.signOuts.add(asked);
     this.moveAccountEpoch();
-    return this.serialize(async () => {
+    const timer = setTimeout(() => bound.abort(), this.signOutBoundMs);
+    const ended = this.serialize(async (): Promise<SignOutResult> => {
+      await this.restoring;
+      if (bound.signal.aborted) return SIGNED_OUT;
+      // The asked session's pair may have been rotated in the wait. Another session there is a newer sign-in's
+      // (another tab's), and not the one asked to end.
+      const held = this.readAccount();
+      if (held === null || asked.account === null || held.sessionId === asked.account.sessionId) asked.account = held;
       try {
-        await this.restoring;
-        const account = this.readAccount();
-        let result: SignOutResult = SIGNED_OUT;
-        try {
-          if (account !== null) result = await this.endAccountSession(account);
-        } finally {
-          this.dropSignedOut(account);
-        }
-        return result;
+        return asked.account === null ? SIGNED_OUT : await this.endAccountSession(asked.account, bound.signal);
       } finally {
-        this.signingOut -= 1;
+        if (!bound.signal.aborted) this.dropSignedOut(asked.account);
       }
     });
+    return untilAborted(ended, bound.signal)
+      .catch((error: unknown): SignOutResult => {
+        this.dropSignedOut(asked.account);
+        return { unconfirmed: { requestId: apiErrorFacts(error).requestId } };
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        this.signOuts.delete(asked);
+      });
   }
 
-  /** `DELETE /auth/web-sessions/current` for `account`, within the bound — what it confirmed. */
-  private async endAccountSession(account: AccountRecord): Promise<SignOutResult> {
+  /** `DELETE /auth/web-sessions/current` for `account`, within the sign-out's bound — what it confirmed. */
+  private async endAccountSession(account: AccountRecord, bound: AbortSignal): Promise<SignOutResult> {
     const key = this.newKey();
-    const bound = new AbortController();
-    const timer = setTimeout(() => bound.abort(), this.signOutBoundMs);
     const unconfirmed = (error: unknown): SignOutResult => ({ unconfirmed: { requestId: apiErrorFacts(error).requestId } });
-    const send = (bearer: string) => untilAborted(this.transport.revokeWebSession(bearer, key, bound.signal), bound.signal);
+    const send = (bearer: string) => untilAborted(this.transport.revokeWebSession(bearer, key, bound), bound);
     try {
       try {
         await send(account.accessToken);
@@ -1117,12 +1128,13 @@ export class WebSessionClient {
       } catch (error) {
         if (apiErrorFacts(error).status !== 401) return unconfirmed(error);
       }
-      const outcome = await untilAborted(this.rotateAccount(account), bound.signal);
+      const outcome = await untilAborted(this.rotateAccount(account), bound);
       if (outcome === "unreachable") return { unconfirmed: { requestId: null } };
       // Refused: the session had ended already. Replaced: nothing of this account is left here to end it with.
       if (outcome !== "rotated") return SIGNED_OUT;
       const renewed = this.readAccount();
-      if (renewed === null || renewed.userId !== account.userId) return SIGNED_OUT;
+      // «Rotated» may also be another tab's new sign-in of the same account: a session nobody asked to end.
+      if (renewed === null || renewed.sessionId !== account.sessionId) return SIGNED_OUT;
       try {
         await send(renewed.accessToken);
         return SIGNED_OUT;
@@ -1132,14 +1144,21 @@ export class WebSessionClient {
     } catch (error) {
       // The bound: no answer within it, as no status.
       return unconfirmed(error);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
-  /** Everything this browser holds for the account, dropped by a sign-out — after the server's answer, or without one. */
+  /**
+   * Everything this browser holds for the account, dropped by a sign-out —
+   * after the server's answer, or without one. Only for the session that was
+   * signed out: another one in the record is another tab's sign-in since, and
+   * it stays with what the browser keeps for its account. This tab lets go of
+   * its own all the same, and holds that account from then on, as every tab of
+   * the browser does (`onStorage`): `/login` finds a session and goes on into
+   * it.
+   */
   private dropSignedOut(account: AccountRecord | null): void {
-    this.accountDrops += 1;
+    const held = this.readAccount();
+    const newer = held !== null && held.sessionId !== account?.sessionId ? held : null;
     this.moveAccountEpoch();
     if (this.owned) this.dropOwned();
     this.removeTab();
@@ -1147,15 +1166,36 @@ export class WebSessionClient {
       this.removeItem(this.session, TENANT_CREATION_KEY);
       // TAS-513: the account's payment attempts go with it (`taska.checkout.{userId}.*`).
       const userId = account?.userId ?? this.accountUserId;
-      if (userId) clearCheckoutAttempts(this.local, userId);
+      if (userId && userId !== newer?.userId) clearCheckoutAttempts(this.local, userId);
       // The exports this browser remembers are the account's (TAS-505, ruling 3).
-      forgetAllTenantExportRecords(this.local);
+      if (newer === null) forgetAllTenantExportRecords(this.local);
     }
-    this.removeItem(this.local, this.profile.accountKey);
-    if (this.profile.companies) clearLastCompany(this.local);
-    this.accountUserId = null;
+    if (newer === null) {
+      this.removeItem(this.local, this.profile.accountKey);
+      if (this.profile.companies) clearLastCompany(this.local);
+    }
+    this.accountUserId = newer?.userId ?? null;
     this.notifyChange();
   }
+
+  /**
+   * The page is going — closed, reloaded, left — while a sign-out is out
+   * (TAS-592, §4.59 R1): its answer may never be read here, so the records go
+   * now, and the next page opens signed out.
+   */
+  private readonly onPageHide = () => {
+    for (const { account } of this.signOuts) this.dropSignedOut(account);
+  };
+
+  /**
+   * Back from the browser's page cache with that sign-out still out: its
+   * records went with `onPageHide`, so nothing is waited for any more — it is
+   * answered unconfirmed at once, and the page goes to its sign-in.
+   */
+  private readonly onPageShow = (event: Event) => {
+    if (!(event as PageTransitionEvent).persisted) return;
+    for (const { bound } of this.signOuts) bound.abort();
+  };
 
   lastCompanyHint(): string | null {
     const account = this.profile.companies ? this.readAccount() : null;
@@ -2515,7 +2555,7 @@ export class WebSessionClient {
       return await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
     } catch (error) {
       if (isWorkspaceClosed(error) || account === null || apiErrorFacts(error).status !== 401) throw error;
-      const outcome: RotateOutcome = isRetry ? "refused" : await this.rotateAccount(account);
+      const outcome: RotateOutcome = isRetry ? (this.holds(account) ? "refused" : "replaced") : await this.rotateAccount(account);
       if (epoch !== this.epoch) throw new WorkspaceClosedError();
       if (outcome === "rotated") return this.withCredential(epoch, send, true, options);
       if (outcome === "unreachable") throw error;
@@ -2794,7 +2834,7 @@ export class WebSessionClient {
       } catch (retryError) {
         if (apiErrorFacts(retryError).status === 401) {
           if (options.proof === true) throw retryError;
-          throw new AccountGone(true);
+          throw new AccountGone(this.holds(renewed));
         }
         throw retryError;
       }
@@ -2806,12 +2846,17 @@ export class WebSessionClient {
    * lock the record is read again: another tab may have rotated it already
    * (its access token is no longer the one that was refused), or left a
    * rotation half-done (`pending`), which is then finished with the same key.
+   *
+   * And read once more when the answer comes (TAS-592): a sign-out does not
+   * take the lock, so this tab or another may have ended the session meanwhile
+   * — the record gone, or a later sign-in's in its place. Then the pair is not
+   * written, which would sign the browser in again after the reader signed
+   * out, and a refusal says nothing about the session there now: `replaced`.
    */
   private rotateAccount(stale: AccountRecord): Promise<RotateOutcome> {
     if (this.rotating) return this.rotating;
     const run = this.locks
       .request(this.profile.refreshLock, {}, async (): Promise<RotateOutcome> => {
-        const drops = this.accountDrops;
         let record = this.readAccount();
         if (record === null || record.userId !== stale.userId) return "replaced";
         if (record.accessToken !== stale.accessToken && record.pending === undefined) return "rotated";
@@ -2822,9 +2867,8 @@ export class WebSessionClient {
         }
         try {
           const session = toAccessSession(await this.transport.refreshWebSession(record.refreshToken, key));
+          if (!this.holds(record)) return "replaced";
           if (session === null || session.tenantId !== null || session.userId !== record.userId) return "refused";
-          // Signed out while the rotation was out (TAS-592): its pair is not written back.
-          if (drops !== this.accountDrops) return "replaced";
           this.writeAccount({
             v: 1,
             userId: record.userId,
@@ -2834,7 +2878,8 @@ export class WebSessionClient {
           });
           return "rotated";
         } catch (error) {
-          return isTransportFailure(error) ? "unreachable" : "refused";
+          if (isTransportFailure(error)) return "unreachable";
+          return this.holds(record) ? "refused" : "replaced";
         }
       })
       .catch((): RotateOutcome => "unreachable");
@@ -2884,7 +2929,7 @@ export class WebSessionClient {
     this.accountUserId = null;
     this.notifyChange();
     // A sign-out under way is the reader's own leaving, not an expiry (TAS-592).
-    if (had && this.signingOut === 0) this.expired.emit();
+    if (had && this.signOuts.size === 0) this.expired.emit();
   }
 
   /**
@@ -2920,7 +2965,7 @@ export class WebSessionClient {
     }
     this.accountUserId = account?.userId ?? null;
     this.notifyChange();
-    if (account === null && hadAccount && this.signingOut === 0) this.expired.emit();
+    if (account === null && hadAccount && this.signOuts.size === 0) this.expired.emit();
   };
 
   /* ---------------------------------------------------------------- plumbing */
@@ -2989,6 +3034,12 @@ export class WebSessionClient {
 
   private readAccount(): AccountRecord | null {
     return toAccountRecord(this.readJson(this.local, this.profile.accountKey));
+  }
+
+  /** The browser still holds `account`'s session — a rotation keeps its id, a sign-out or another sign-in does not. */
+  private holds(account: AccountRecord): boolean {
+    const held = this.readAccount();
+    return held !== null && held.userId === account.userId && held.sessionId === account.sessionId;
   }
 
   /** One record, one `setItem`: the pair and its pending key never land apart. */
