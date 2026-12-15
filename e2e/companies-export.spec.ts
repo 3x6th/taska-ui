@@ -114,6 +114,25 @@ test("export.create refused on arrival: no Start, the reason in its place (TAS-5
   await expect(page.getByRole("checkbox")).toHaveCount(0);
 });
 
+test("export.create refused on an open page: the start goes, focus from it to the status line, the reason once (TAS-592, §4.59 R11)", async ({ page }) => {
+  await openExport(page, { exportStepMs: 0 });
+  await page.getByRole("button", { name: "Start export" }).click();
+  await expect(statusLine(page)).toContainText("Ready to download.");
+  await setHooks(page, { exportStepMs: 0, exportEnabled: false });
+  const again = page.getByRole("button", { name: "Start a new export" });
+  await again.click();
+  await expect(startNote(page)).toContainText("Exports are turned off for this company.");
+  await expect(again).toBeFocused();
+  // A return to the window re-reads the capabilities.
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator(".company-export-withheld")).toHaveText("Exports are turned off for this company.");
+  await expect(again).toHaveCount(0);
+  await expect(startNote(page)).toHaveCount(0);
+  await expect(statusLine(page)).toBeFocused();
+  await expect(page.getByText("A new export takes this one’s place on this page.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download archive" })).toBeVisible();
+});
+
 test("at expiresAt the page reads once more: Expired, the date it could be downloaded until, and a primary new start", async ({ page }) => {
   await openExport(page, { exportStepMs: 0, exportTtlMs: 2500 });
   await page.getByRole("button", { name: "Start export" }).click();

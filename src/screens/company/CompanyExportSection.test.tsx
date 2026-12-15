@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { TaskaApi } from "../../api/TaskaApi";
 import { forgetAllTenantExportRecords, tenantExportKey } from "../../api/tenantExports";
 import { companiesHarness } from "../../test/companiesHarness";
+import { COMPANY_DURATIONS_KEY } from "./companyBilling";
 import { CompanyExportSection } from "./CompanyExportSection";
 import { resetExportTab } from "./companyExportTab";
 
@@ -638,6 +639,98 @@ describe("the start follows export.create (TAS-592, §4.59 R11)", () => {
     expect(screen.queryByText(/is paused/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  const off = { allowed: false, denialCodes: ["CAPABILITY_DISABLED"], restrictions: [] };
+  const OFF = "Exports are turned off for this company.";
+  /** The page re-reads the capabilities — a return to the window does it — and finds the start withheld. */
+  const withholdNow = async (view: ReturnType<typeof renderExport>) => {
+    state.exportCreate = off;
+    await act(async () => {
+      await view.client.invalidateQueries({ queryKey: COMPANY_DURATIONS_KEY });
+    });
+    await waitFor(() => expect(document.querySelector(".company-export-withheld")).toHaveTextContent(OFF));
+    expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
+  };
+  const allow = () => {
+    state.exportCreate = { allowed: true, denialCodes: [], restrictions: [] };
+  };
+
+  it("withheld while focus is on Start: focus goes to the heading with no status line, to the status line with one", async () => {
+    allow();
+    const view = renderExport();
+    (await screen.findByRole("button", { name: "Start export" })).focus();
+    await withholdNow(view);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    view.unmount();
+
+    allow();
+    remember();
+    state.reads = [() => wire({ state: "FAILED" })];
+    const again = renderExport();
+    await waitFor(() => expect(statusLine()).toHaveTextContent("Failed."));
+    screen.getByRole("checkbox").focus();
+    await withholdNow(again);
+    expect(statusLine()).toHaveFocus();
+  });
+
+  it("withheld while focus is elsewhere: it stays there — on Download, with the ready archive whole and nothing said about replacing it", async () => {
+    allow();
+    remember();
+    state.reads = [() => READY()];
+    const view = renderExport();
+    const download = await screen.findByRole("button", { name: "Download archive" });
+    expect(screen.getByText("A new export takes this one’s place on this page.")).toBeInTheDocument();
+    download.focus();
+    await withholdNow(view);
+    expect(download).toHaveFocus();
+    expect(statusLine()).toHaveTextContent("Ready to download.");
+    expect(screen.queryByText("A new export takes this one’s place on this page.")).toBeNull();
+    // Possible again: the start and its line are back.
+    allow();
+    await act(async () => {
+      await view.client.invalidateQueries({ queryKey: COMPANY_DURATIONS_KEY });
+    });
+    expect(await screen.findByRole("button", { name: "Start a new export" })).toBeInTheDocument();
+    expect(screen.getByText("A new export takes this one’s place on this page.")).toBeInTheDocument();
+    expect(download).toHaveFocus();
+  });
+
+  it("a refused start's note goes when the start is withheld: the sentence stands once, and the note does not come back", async () => {
+    allow();
+    state.create = () => {
+      throw refusal(403, "CAPABILITY_DISABLED");
+    };
+    const view = renderExport();
+    fireEvent.click(await screen.findByRole("button", { name: "Start export" }));
+    expect(await inStart().findByText(OFF)).toBeInTheDocument();
+    expect(document.querySelector(".company-export-start-failure")).not.toBeNull();
+    await withholdNow(view);
+    expect(inStart().getAllByText(OFF)).toHaveLength(1);
+    expect(document.querySelector(".company-export-start-failure")).toBeNull();
+    allow();
+    await act(async () => {
+      await view.client.invalidateQueries({ queryKey: COMPANY_DURATIONS_KEY });
+    });
+    expect(await screen.findByRole("button", { name: "Start export" })).toBeInTheDocument();
+    expect(document.querySelector(".company-export-start-failure")).toBeNull();
+  });
+
+  it("a start refused after the block was withheld adds no second sentence", async () => {
+    allow();
+    const answer = deferred<Wire>();
+    state.create = () => answer.promise.then(() => Promise.reject(refusal(403, "CAPABILITY_DISABLED"))) as unknown as Wire;
+    const view = renderExport();
+    const start = await screen.findByRole("button", { name: "Start export" });
+    start.focus();
+    fireEvent.click(start);
+    await waitFor(() => expect(state.creates).toHaveLength(1));
+    await withholdNow(view);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await act(async () => answer.resolve(wire()));
+    await waitFor(() => expect(said()).toBe(OFF));
+    expect(inStart().getAllByText(OFF)).toHaveLength(1);
+    expect(document.querySelector(".company-export-start-failure")).toBeNull();
   });
 });
 
