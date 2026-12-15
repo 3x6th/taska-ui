@@ -14,7 +14,7 @@ import { DEFAULT_SIGNED_IN_ROUTE } from "../components/RequireSession";
 import { AuthShell } from "../components/AuthShell";
 import { useCompanyAddress } from "../lib/companyAddress";
 import { FORGOT_PASSWORD_ROUTE } from "../lib/recoveryLink";
-import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice, useSignOutNotice } from "../lib/signOutNotice";
+import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice, holdSignOutOutcome, useSignOutNotice } from "../lib/signOutNotice";
 import { RECOVERED_NOTICE } from "./accountText";
 import type { ForgotPasswordState } from "./ForgotPasswordScreen";
 import { ErrorNote } from "../components/ErrorNote";
@@ -342,9 +342,10 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
   // explanation only belongs over the sign-in form: "Your session expired. Sign
   // in to continue." above a form headed "Activate account" describes neither.
   const expiredNotice = active === "signin" && redirect?.expired ? "Your session expired. Sign in to continue." : null;
-  // A sign-out the server did not confirm (TAS-592, §4.59 R2): from memory, until the next sign-in.
+  // A sign-out the server did not confirm (TAS-592, §4.59 R2): from memory, until the next sign-in. Its own
+  // line, above what the reader arrived with — a password just set, an invitation to go back to — not in its place.
   const signedOut = useSignOutNotice();
-  const signOutText = active === "signin" && signedOut !== null ? SIGN_OUT_UNCONFIRMED_TEXT : null;
+  const signOutShown = active === "signin" && expiredNotice === null ? signedOut : null;
   const activatedNotice =
     active !== "signin"
       ? null
@@ -604,7 +605,8 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
       // session dying (§5.1), and nothing cached for it belongs to whoever is
       // activating. The notice above said this would happen.
       if (taskaApi.hasSession()) {
-        await taskaApi.logout();
+        // The sign-in card the activation leads to says what the server could not confirm (TAS-592, §4.59 R2).
+        holdSignOutOutcome(await taskaApi.logout());
         // Everything that session read goes, and its writes with it — all but
         // the link's preview, which no session read and which the form on
         // screen is drawn from.
@@ -671,7 +673,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
 
   const passwordRefused = active === "invite" && submit.isError && isPasswordRefusal(submit.error);
   const nameRefused = active === "invite" && submit.isError && isDisplayNameInvalid(submit.error);
-  const notice = expiredNotice ?? signOutText ?? activatedNotice ?? accountReadyText ?? joinNotice ?? foreignSessionNotice;
+  const notice = expiredNotice ?? activatedNotice ?? accountReadyText ?? joinNotice ?? foreignSessionNotice;
   // Where a provider flow comes back to (guard §4): the path the guard
   // remembered, or `/projects` — said explicitly.
   const returnTo = oauthReturnTo(redirect?.from);
@@ -746,26 +748,29 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
         <div className="auth-refusal" ref={signupClosedRef} tabIndex={-1}>
           <ErrorNote requestId={signupClosed.requestId}>{SIGNUP_CLOSED_TEXT}</ErrorNote>
         </div>
-      ) : notice ? (
+      ) : (
         <>
-          <p
-            className="auth-notice"
-            id={noticeId}
-            ref={noticeRef}
-            // Focusable only as the expiry's own announcement; the other two
-            // are read through the control they describe, or simply read.
-            tabIndex={expiredNotice ? -1 : undefined}
-          >
-            {notice}
-          </p>
+          {signOutShown !== null ? <p className="auth-notice">{SIGN_OUT_UNCONFIRMED_TEXT}</p> : null}
           {/* §5.6's id line on its own row, outside a box as §4.58 has it (§4.59 R2). */}
-          {notice === signOutText && signedOut?.requestId ? (
+          {signOutShown?.requestId ? (
             <p className="error-note-detail auth-notice-request">
-              <RequestId value={signedOut.requestId} />
+              <RequestId value={signOutShown.requestId} />
+            </p>
+          ) : null}
+          {notice ? (
+            <p
+              className="auth-notice"
+              id={noticeId}
+              ref={noticeRef}
+              // Focusable only as the expiry's own announcement; the other two
+              // are read through the control they describe, or simply read.
+              tabIndex={expiredNotice ? -1 : undefined}
+            >
+              {notice}
             </p>
           ) : null}
         </>
-      ) : null}
+      )}
       {/* Tabs (§4.27 «Табы», TAS-426): a tab and a button with the same words
           — «Sign in», «Create account» — are told apart by their role. The
           look is §4.2's, `is-active` included. */}

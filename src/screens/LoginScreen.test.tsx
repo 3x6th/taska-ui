@@ -6,6 +6,7 @@ import type { AcceptInvitationInput, TaskaApi } from "../api/TaskaApi";
 import { ApiError } from "../api/rest/RestTaskaApi";
 import { formatLockDeadline } from "../lib/accountLock";
 import { forgetInviteToken, holdInviteToken } from "../lib/inviteLink";
+import { SIGN_OUT_UNCONFIRMED_TEXT, forgetSignOutNotice } from "../lib/signOutNotice";
 import { LoginScreen } from "./LoginScreen";
 
 /**
@@ -26,6 +27,8 @@ const { fakeApi, refuseWith, inviteState, loginState, previewState, methodsState
     release: () => {},
     calls: [] as string[],
     accepted: [] as AcceptInvitationInput[],
+    /** What `logout` could not confirm (TAS-592, §4.59 R2); `null` — the server ended the session. */
+    unconfirmed: null as { requestId: string | null } | null,
   };
   /** `POST /auth/invitations/preview` (TAS-425): what it answers, what it refuses, and the tokens it was asked about. */
   const previewState = {
@@ -85,6 +88,7 @@ const { fakeApi, refuseWith, inviteState, loginState, previewState, methodsState
     logout: async () => {
       inviteState.calls.push("logout");
       inviteState.session = false;
+      return { unconfirmed: inviteState.unconfirmed };
     },
     previewInvitation: async (token: string) => {
       previewState.tokens.push(token);
@@ -309,7 +313,8 @@ async function activate(password = "Correct-horse-1") {
 describe("LoginScreen, accepting an invitation", () => {
   afterEach(() => {
     forgetInviteToken();
-    Object.assign(inviteState, { session: false, refusal: undefined, hold: false, calls: [], accepted: [] });
+    forgetSignOutNotice();
+    Object.assign(inviteState, { session: false, refusal: undefined, hold: false, calls: [], accepted: [], unconfirmed: null });
     Object.assign(previewState, { refusal: undefined, hold: false, release: () => {}, tokens: [], kind: "INVITATION" });
   });
 
@@ -380,6 +385,24 @@ describe("LoginScreen, accepting an invitation", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/login"));
     expect(inviteState.calls).toEqual(["logout", "acceptInvitation:false"]);
     expect(queryClient.getQueryData(["projects"])).toBeUndefined();
+    expect(screen.queryByText(SIGN_OUT_UNCONFIRMED_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("a sign-out of that session the server did not confirm is said after the activation, above «Password set.» (TAS-592, §4.59 R2)", async () => {
+    inviteState.session = true;
+    inviteState.unconfirmed = { requestId: "rid-503" };
+    holdInviteToken(TOKEN);
+    renderAuth();
+    await activate();
+
+    const line = await screen.findByText(SIGN_OUT_UNCONFIRMED_TEXT);
+    const set = screen.getByText("Password set. Sign in with your email and new password.");
+    expect(screen.getByTestId("where")).toHaveTextContent("/login");
+    expect(screen.getByRole("button", { name: "Copy request id rid-503" })).toBeVisible();
+    expect(line.compareDocumentPosition(set) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    // The activation's line still describes Email, where focus is.
+    expect(screen.getByLabelText("Email")).toHaveFocus();
+    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("Password set. Sign in with your email and new password.");
   });
 
   it("says the link no longer works in its own words on a 401, as an alert", async () => {
