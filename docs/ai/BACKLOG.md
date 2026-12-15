@@ -1661,12 +1661,13 @@ the next session in this image exactly as it bit this one.
 - **`.segmented button` still has no focus style at all** — TAS-185 closed the
   `.icon-button` half of §7's entry and left this one open. Recorded so the
   half-closed register is not read as a closed one.
-- **The empty and loading inbox is a bare 45.8px strip**, with "Mark all read"
+- ~~**The empty and loading inbox is a bare 45.8px strip**, with "Mark all read"
   enabled over nothing (§5.6 wants four distinguishable states; §4.1 has a
   `disabled` recipe). Unchanged by TAS-185, but its exposure changed in kind
   rather than degree: on a board an empty inbox was something you reached after
   opening a project, and on `/projects` it is what a new account meets on its
-  first screen. (`art-director`)
+  first screen. (`art-director`)~~ Done in TAS-608: each state has its words
+  (DESIGN.md §4.12), and the button is drawn only over rows.
 - **The bell is 32×32 at every width** against §7's 44 touch floor, ~~and its
   accessible name still carries no unread count~~ (the name half closed in
   TAS-243). Pre-existing, and now on three screens rather than one. The touch half folds into the pseudo-element
@@ -2909,6 +2910,11 @@ is what recurs.
   writes and left the read as it was.~~ Graduated to
   [TAS-608](https://jira.ozero.dev/browse/TAS-608) on 2026-12-15, after the
   stand refused the read on every screen (the refusal itself is TAS-607).
+- **Focus drops to `<body>` when the popover's failure heals on return to the
+  tab** (`art-director`, TAS-608). The reader copies the request id, goes to
+  another window and comes back; the focus return re-reads failed queries, the
+  read answers, and the notice unmounts with the focused copy button. `Esc`
+  still closes the panel and hands focus to the bell.
 - **The mock's notifications are not the gateway's recipients**
   (`frontend-builder`, TAS-243). Every notification the mock raises goes to the
   acting user rather than to the assignee or watchers, the inbox is shared by
