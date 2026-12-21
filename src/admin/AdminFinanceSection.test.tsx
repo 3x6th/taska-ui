@@ -122,6 +122,8 @@ describe("Finance UI", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("€5");
     expect(dialog).not.toHaveTextContent("€25");
+    expect(dialog).not.toHaveTextContent("The server may record a partial payment");
+    expect(within(dialog.querySelector<HTMLElement>(".modal-footer")!).getByRole("checkbox")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await open("Record receipt");
     field("Bank reference", "new/bank");
@@ -440,4 +442,30 @@ it("does not reset confirmation when an event only rotates tokens in the same fa
   expect(within(dialog).getByRole("checkbox")).toBeChecked();
   expect(api.listAdminFinance).toHaveBeenCalledTimes(calls);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("offers the excess return after DAY refinement without needing an invented raw exact time", async () => {
+  const payment = finance.payments.find(row => row.id === ids.day)!;
+  payment.amount.amountMinor = "2500";
+  payment.unallocated.amountMinor = "2500";
+  const refined = finance.execute({ action: "refine", actorId: actor, key: crypto.randomUUID(), id: payment.id,
+    body: { occurredPrecision: "EXACT", occurredAt: payment.occurredNotBefore!, payerRef: payment.payerRef!,
+      evidenceRef: "mock/exact", digest: "b".repeat(64), confirmed: true } });
+  if (!("evidenceId" in refined)) throw new Error("Expected verified refinement");
+  finance.execute({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: payment.id,
+    body: { confirmed: true, evidenceReference: "mock/exact", evidenceId: refined.evidenceId } });
+  expect(payment.occurredPrecision).toBe("DAY");
+  expect(payment.occurredAt).toBeUndefined();
+  setup(`/finance?company=${ids.company}&view=receipts&row=${payment.id}`);
+  await screen.findByRole("region", { name: "Financial record" });
+  await verify();
+  const request = screen.getByRole("button", { name: "Request excess return" });
+  expect(request).toBeEnabled();
+  fireEvent.click(request);
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Request excess return" }));
+  const result = await screen.findByRole("region", { name: "Financial action result" });
+  expect(result).toHaveTextContent("€5");
+  expect(result).toHaveTextContent("Unallocated return");
 });

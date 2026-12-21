@@ -15468,7 +15468,8 @@ a.settings-account-trigger {
 .finance-review { gap: 10px; }
 .finance-review .finance-facts { margin: 0; gap: 8px 16px; }
 .finance-review-ids dd { font-size: 12px; font-family: var(--font-mono); }
-.finance-review .finance-confirm { position: sticky; bottom: 0; background: var(--surface); padding-block: 8px; border-top: 1px solid var(--border); }
+.finance-command-dialog .modal-footer { flex-wrap: wrap; flex-shrink: 0; }
+.finance-footer-confirm { flex-basis: 100%; width: 100%; min-width: 0; }
 .finance-row { grid-template-columns: minmax(140px, 2fr) minmax(50px, .7fr) minmax(90px, 1fr) minmax(130px, 1.4fr) minmax(160px, 1.6fr); }
 .finance-row-time { color: var(--fg-2); font-size: 11px; overflow-wrap: anywhere; }
 @media (max-width: 820px) {
@@ -15477,7 +15478,6 @@ a.settings-account-trigger {
 }
 
 @media (max-width: 820px) {
-  .finance-command-dialog .modal-footer { flex-wrap: wrap; flex-shrink: 0; }
   .finance-command-dialog .modal-header > .icon-button { width: 44px; height: 44px; }
   .finance-command-dialog .modal-footer button,
   .finance-form button,

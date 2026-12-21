@@ -1205,9 +1205,10 @@ export class WebSessionClient {
     return account ? readLastCompany(this.local, account.userId) : null;
   }
 
-  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
+  /** The locally observed family; rotating tokens does not replace it. */
   currentAccountSessionId(): string | null { return this.accountFamilyId; }
 
+  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
   currentAccountId(): string | null {
     return this.accountUserId;
   }

@@ -52,6 +52,9 @@ export class MockAdminFinance {
   readonly refunds: FinanceRefund[] = [];
   readonly disputes: FinanceDispute[] = [];
   readonly periods: FinancePeriod[] = [];
+  // Each demo INITIAL invoice represents its own creation attempt, not a VOID invoice.
+  readonly creationFacts = new Map<string, { lifecycle: string; deadlineAt: string; invoiceValidityMs: number }>();
+  private applied = new Map<string, { periodId: string; lateRenewal: boolean }>();
   private receipts = new Map<string, {
     fingerprint: string;
     result: FinanceResult;
@@ -80,10 +83,16 @@ export class MockAdminFinance {
     this.invoices.push(invoice(1), invoice(2), invoice(3), invoice(4, "RENEWAL"), invoice(5), invoice(6));
     this.invoices[3].dueAt = new Date(now - 3600000).toISOString();
     this.invoices[4].dueAt = new Date(now - 3600000).toISOString();
-    this.invoices[5].state = "VOID";
+    for (const invoice of this.invoices.filter(row => row.purpose === "INITIAL")) {
+      this.creationFacts.set(invoice.id, {
+        lifecycle: invoice === this.invoices[5] ? "OWNER_CANCELLED" : "AWAITING_PAYMENT",
+        deadlineAt: new Date(now + 7 * 86400000).toISOString(),
+        invoiceValidityMs: 86400000,
+      });
+    }
     const payment = (paymentId: string, bank: string, amount: string, inv: FinanceInvoice, precision = "EXACT"): FinancePayment => ({
       id: paymentId, source: "WIRE", sourceReference: bank, providerAccountId: "mock-bank", payerRef: "mock-payer",
-      amount: money(amount), unallocated: money(amount), matchedUnallocated: money("0"), state: "OBSERVED",
+      amount: money(amount), unallocated: money(amount), matchedUnallocated: money("0"), state: precision === "EXACT" ? "OBSERVED" : "MANUAL_REVIEW",
       observedAt: nowIso(), invoiceId: inv.id, occurredPrecision: precision,
       ...(precision === "EXACT" ? { occurredAt: nowIso(), reconciliationTargetAt: new Date(now + 86400000).toISOString() }
         : { occurredNotBefore: new Date(now - 3600000).toISOString(), occurredBefore: new Date(now + 3600000).toISOString() }),
@@ -97,7 +106,7 @@ export class MockAdminFinance {
       occurredPrecision: "EXACT", occurredAt: nowIso(), state: "UNMATCHED", observedAt: nowIso()
     });
     const unassigned = this.unmatched[0];
-    this.payments.push({ ...unassigned, id: unassigned.id, source: "WIRE", sourceReference: unassigned.bankReference, state: "OBSERVED", unallocated: unassigned.amount, matchedUnallocated: money("0") });
+    this.payments.push({ ...unassigned, id: unassigned.id, source: "WIRE", sourceReference: unassigned.bankReference, state: "MANUAL_REVIEW", unallocated: unassigned.amount, matchedUnallocated: money("0") });
     this.evidence.set(unassigned.id, unassigned.evidenceReference);
     this.refunds.push({
       id: FINANCE_IDS.refund, tenantId: FINANCE_IDS.company, invoiceId: this.invoices[0].id,
@@ -198,7 +207,7 @@ export class MockAdminFinance {
           fail();
         const row: FinanceUnmatched = { ...b, id: id(), state: "UNMATCHED", observedAt: now, evidenceDigest: b.evidenceDigest!, amount: b.amount };
         this.unmatched.push(row);
-        this.payments.push({ ...row, source: "WIRE", sourceReference: row.bankReference, state: "OBSERVED", unallocated: row.amount, matchedUnallocated: money("0") });
+        this.payments.push({ ...row, source: "WIRE", sourceReference: row.bankReference, state: "MANUAL_REVIEW", unallocated: row.amount, matchedUnallocated: money("0") });
         this.evidence.set(row.id, row.evidenceReference);
         return row;
       }
@@ -208,7 +217,8 @@ export class MockAdminFinance {
         denied("RESOURCE_NOT_FOUND", 404);
       const row: FinancePayment = {
         ...b, id: id(), source: "WIRE", sourceReference: b.bankReference,
-        state: "OBSERVED", observedAt: now, amount: b.amount, unallocated: b.amount, matchedUnallocated: money("0")
+        state: b.invoiceId && b.occurredPrecision === "EXACT" ? "OBSERVED" : "MANUAL_REVIEW",
+        observedAt: now, amount: b.amount, unallocated: b.amount, matchedUnallocated: money("0")
       };
       this.payments.push(row);
       this.evidence.set(row.id, b.evidenceReference);
@@ -223,7 +233,7 @@ export class MockAdminFinance {
         denied("EVIDENCE_MISMATCH", 422);
       const payment: FinancePayment = {
         ...row, id: row.id, source: "WIRE", sourceReference: row.bankReference,
-        invoiceId: inv.id, payerRef: c.body.payerRef, state: "OBSERVED", unallocated: row.amount, matchedUnallocated: money("0")
+        invoiceId: inv.id, payerRef: c.body.payerRef, state: "MANUAL_REVIEW", unallocated: row.amount, matchedUnallocated: money("0")
       };
       const original = this.payments.find(p => p.id === payment.id);
       if (original)
@@ -243,77 +253,7 @@ export class MockAdminFinance {
       this.refinements.set(evidenceId, { payment: row.id, evidence: b.evidenceRef, occurredAt: b.occurredAt });
       return { ...b, evidenceId, sourceFactId: row.id, verifiedBy: c.actorId, verifiedAt: now };
     }
-    if (c.action === "reconcile") {
-      const p = this.payments.find(x => x.id === c.id) ?? denied("RESOURCE_NOT_FOUND", 404);
-      const inv = this.invoices.find(x => x.id === p.invoiceId) ?? denied("INVOICE_REQUIRED", 422);
-      const e = c.body.evidenceId ? this.refinements.get(c.body.evidenceId) : undefined;
-      if (c.body.expectedInvoiceId && c.body.expectedInvoiceId !== inv.id)
-        denied("VERSION_CONFLICT", 412);
-      if (e ? e.payment !== p.id || e.evidence !== c.body.evidenceReference : this.evidence.get(p.id) !== c.body.evidenceReference)
-        denied("EVIDENCE_MISMATCH", 422);
-      const previous = this.returnIds.get(p.id);
-      if (previous)
-        return { payment: p, invoiceId: inv.id, ...previous };
-      if (p.occurredPrecision === "DAY" && !e)
-        return { payment: p, outcome: "MANUAL_REVIEW", invoiceId: inv.id };
-      const occurredAt = e?.occurredAt ?? p.occurredAt ?? now;
-      const late = Date.parse(occurredAt) > Date.parse(inv.dueAt);
-      const expiredPartial = p.state === "CONFIRMED" && BigInt(p.matchedUnallocated.amountMinor) > 0n && Date.now() > Date.parse(inv.dueAt);
-      const total = BigInt(inv.total.amountMinor);
-      const matched = this.payments.filter(x => x.invoiceId === inv.id && x.state === "CONFIRMED" && BigInt(x.matchedUnallocated.amountMinor) > 0n);
-      if (inv.state === "VOID" || expiredPartial || (late && (inv.purpose === "INITIAL" || BigInt(p.amount.amountMinor) < total || matched.length > 0))) {
-        const refundId = id();
-        p.state = "CONFIRMED";
-        p.confirmedAt = now;
-        p.confirmedBy = c.actorId;
-        const outcome = inv.state === "VOID" ? "CLOSED_CREATION_REFUND_REQUIRED" : matched.length ? "MANUAL_REVIEW" : "LATE_INITIAL_REFUND_AND_REINVOICE";
-        let replacementInvoiceId: string | undefined;
-        if (outcome === "LATE_INITIAL_REFUND_AND_REINVOICE") {
-          const replacement = { ...structuredClone(inv), id: id(), number: `${inv.number}-R`, replacesInvoiceId: inv.id, state: "OPEN", version: "1" };
-          this.invoices.push(replacement);
-          replacementInvoiceId = replacement.id;
-        }
-        const reserved = { outcome, refundId, ...(replacementInvoiceId ? { replacementInvoiceId } : {}) };
-        this.returnIds.set(p.id, reserved);
-        return { payment: p, invoiceId: inv.id, ...reserved };
-      }
-      if (inv.state === "PAID")
-        return { payment: p, invoiceId: inv.id, outcome: BigInt(p.unallocated.amountMinor) > 0n ? "EXCESS_REFUND_REQUIRED" : "PAID" };
-      // The backend transaction rejects all contributors if any matched money is reserved for return.
-      // Check before changing this receipt or invoice so a refusal cannot create a confirmation or coverage.
-      if (matched.some(payment => this.returnIds.has(payment.id)))
-        denied("SETTLEMENT_CASE_CONFLICT", 400);
-      p.state = "CONFIRMED";
-      p.confirmedAt = now;
-      p.confirmedBy = c.actorId;
-      p.matchedUnallocated = { ...p.amount };
-      const available = this.payments.filter(x => x.invoiceId === inv.id && x.state === "CONFIRMED" &&
-        !this.returnIds.has(x.id) && BigInt(x.matchedUnallocated.amountMinor) > 0n);
-      const sum = available.reduce((n, x) => n + BigInt(x.matchedUnallocated.amountMinor), 0n);
-      if (sum < total) {
-        inv.state = "PARTIALLY_PAID";
-        inv.matchedUnallocated = money(String(sum));
-        inv.remaining = money(String(total - sum));
-        return { payment: p, invoiceId: inv.id, outcome: "PARTIAL_WAITING" };
-      }
-      let left = total;
-      for (const item of available) {
-        const allocation = BigInt(item.unallocated.amountMinor) < left ? BigInt(item.unallocated.amountMinor) : left;
-        item.unallocated = money(String(BigInt(item.unallocated.amountMinor) - allocation));
-        item.matchedUnallocated = money("0");
-        left -= allocation;
-      }
-      inv.state = "PAID";
-      inv.allocated = inv.total;
-      inv.remaining = money("0");
-      inv.matchedUnallocated = money("0");
-      const period: FinancePeriod = {
-        id: id(), tenantId: inv.tenantId, invoiceId: inv.id, planVersionId: inv.planVersionId,
-        startsAt: now, endsAt: this.monthAfter(now), anchorDay: new Date().getUTCDate(), state: "GRANTED", confirmedAt: now, paymentSource: "WIRE"
-      };
-      this.periods.push(period);
-      return { payment: p, invoiceId: inv.id, periodId: period.id, outcome: BigInt(p.unallocated.amountMinor) > 0n ? "EXCESS_REFUND_REQUIRED" : late ? "LATE_RENEWAL_NEW_PERIOD" : "PAID" };
-    }
+    if (c.action === "reconcile") return this.reconcile(c, now);
     if (c.action === "excess") {
       const p = this.payments.find(x => x.id === c.body.paymentFactId) ?? denied("RESOURCE_NOT_FOUND", 404);
       const inv = this.invoices.find(x => x.id === p.invoiceId) ?? denied("RESOURCE_NOT_FOUND", 404);
@@ -398,4 +338,113 @@ export class MockAdminFinance {
     r.version = String(BigInt(r.version) + 1n);
     return r;
   }
+  private reconciliation(payment: FinancePayment, invoice: FinanceInvoice,
+    applied: { periodId: string; lateRenewal: boolean }): FinanceReconciliation {
+    return {
+      payment, invoiceId: invoice.id, periodId: applied.periodId,
+      outcome: applied.lateRenewal ? "LATE_RENEWAL_NEW_PERIOD"
+        : BigInt(payment.unallocated.amountMinor) > 0n ? "EXCESS_REFUND_REQUIRED" : "PAID",
+    };
+  }
+
+  private reserve(payment: FinancePayment, invoice: FinanceInvoice,
+    outcome: FinanceReconciliation["outcome"], replacementInvoiceId?: string): FinanceReconciliation {
+    const result = { outcome, refundId: id(), ...(replacementInvoiceId ? { replacementInvoiceId } : {}) };
+    this.returnIds.set(payment.id, result);
+    // Reserving money does not insert a wire confirmation or rewrite its original author/time.
+    return { payment, invoiceId: invoice.id, ...result };
+  }
+
+  private reconcile(c: Extract<FinanceCommand, { action: "reconcile" }>, now: string): FinanceReconciliation {
+    const p = this.payments.find(row => row.id === c.id) ?? denied("RESOURCE_NOT_FOUND", 404);
+    const invoice = this.invoices.find(row => row.id === p.invoiceId) ?? denied("INVOICE_REQUIRED", 422);
+    if (c.body.expectedInvoiceId && c.body.expectedInvoiceId !== invoice.id) fail();
+    const applied = this.applied.get(p.id);
+    if (applied) return this.reconciliation(p, invoice, applied);
+    const previous = this.returnIds.get(p.id);
+    if (previous) return { payment: p, invoiceId: invoice.id, ...previous };
+    const proof = c.body.evidenceId ? this.refinements.get(c.body.evidenceId) : undefined;
+    if (proof ? proof.payment !== p.id || proof.evidence !== c.body.evidenceReference
+      : this.evidence.get(p.id) !== c.body.evidenceReference) denied("SETTLEMENT_CASE_CONFLICT", 400);
+    const review = (): FinanceReconciliation => ({ payment: p, invoiceId: invoice.id, outcome: "MANUAL_REVIEW" });
+    if (p.occurredPrecision === "DAY" && !proof) return review();
+    const occurred = proof?.occurredAt ?? p.occurredAt;
+    if (!occurred || !financeInstant(occurred) || Date.parse(occurred) > Date.parse(now))
+      return denied("SETTLEMENT_CASE_CONFLICT", 400);
+    const late = Date.parse(occurred) > Date.parse(invoice.dueAt);
+    const total = BigInt(invoice.total.amountMinor);
+    const amount = BigInt(p.amount.amountMinor);
+    if (p.confirmedAt) {
+      if (Date.parse(now) <= Date.parse(invoice.dueAt))
+        return { payment: p, invoiceId: invoice.id, outcome: "PARTIAL_WAITING" };
+      return this.reserve(p, invoice, "MANUAL_REVIEW");
+    }
+    if (invoice.paymentMethod !== "WIRE" || !["OPEN", "PARTIALLY_PAID"].includes(invoice.state)) return review();
+    if (invoice.replacesInvoiceId && Date.parse(occurred) < Date.parse(invoice.issuedAt)) return review();
+    const matched = this.payments.filter(row => row.invoiceId === invoice.id && row.confirmedAt &&
+      BigInt(row.matchedUnallocated.amountMinor) > 0n);
+    const availableMatches = matched.filter(row => !this.returnIds.has(row.id) &&
+      BigInt(row.unallocated.amountMinor) >= BigInt(row.matchedUnallocated.amountMinor));
+    const previousAmount = availableMatches.reduce((sum, row) => sum + BigInt(row.matchedUnallocated.amountMinor), 0n);
+    // D246 outranks D247: a late incomplete renewal is reserved even when an older partial is waiting.
+    if (invoice.purpose === "RENEWAL" && late && amount < total)
+      return this.reserve(p, invoice, "MANUAL_REVIEW");
+    const company = this.companies().find(row => row.id === invoice.tenantId);
+    const creation = this.creationFacts.get(invoice.id);
+    const superseded = this.invoices.some(row => row.replacesInvoiceId === invoice.id);
+    if (invoice.purpose === "INITIAL") {
+      const timely = !late && creation && Date.parse(occurred) <= Date.parse(creation.deadlineAt);
+      const eligible = creation && ["AWAITING_PAYMENT", "AUTO_CLOSED"].includes(creation.lifecycle);
+      if (!timely || !eligible || superseded) {
+        const open = creation?.lifecycle === "AWAITING_PAYMENT" && Date.parse(now) < Date.parse(creation.deadlineAt);
+        if (!open) return this.reserve(p, invoice, "CLOSED_CREATION_REFUND_REQUIRED");
+        if (amount < total - previousAmount) return this.reserve(p, invoice, "MANUAL_REVIEW");
+        let replacement = this.invoices.find(row => row.replacesInvoiceId === invoice.id);
+        if (!replacement) {
+          replacement = {
+            ...structuredClone(invoice), id: id(), number: `${invoice.number}-R`, replacesInvoiceId: invoice.id,
+            issuedAt: now, dueAt: new Date(Math.min(Date.parse(now) + creation.invoiceValidityMs, Date.parse(creation.deadlineAt))).toISOString(),
+            state: "OPEN", version: "1", allocated: money("0"), matchedUnallocated: money("0"), remaining: { ...invoice.total },
+          };
+          this.invoices.push(replacement);
+          this.creationFacts.set(replacement.id, { ...creation });
+        }
+        return this.reserve(p, invoice, "LATE_INITIAL_REFUND_AND_REINVOICE", replacement.id);
+      }
+    } else if (company?.lifecycle !== "ACTIVE" || (late && company.restrictions.some(value =>
+      value === "PLATFORM_BLOCK" || value === "UNSPECIFIED" || value === "UNRECOGNIZED"))) return review();
+    if (matched.some(row => this.returnIds.has(row.id) ||
+      BigInt(row.unallocated.amountMinor) < BigInt(row.matchedUnallocated.amountMinor)))
+      denied("SETTLEMENT_CASE_CONFLICT", 400);
+    const remaining = total - previousAmount;
+    if (remaining <= 0n) denied("SETTLEMENT_CASE_CONFLICT", 400);
+    p.state = "CONFIRMED";
+    p.confirmedAt = now;
+    p.confirmedBy = c.actorId;
+    p.matchedUnallocated = money(String(amount < remaining ? amount : remaining));
+    const contributors = [...availableMatches, p];
+    const sum = contributors.reduce((value, row) => value + BigInt(row.matchedUnallocated.amountMinor), 0n);
+    if (sum < total) {
+      invoice.state = "PARTIALLY_PAID";
+      invoice.matchedUnallocated = money(String(sum));
+      invoice.remaining = money(String(total - sum));
+      return { payment: p, invoiceId: invoice.id, outcome: "PARTIAL_WAITING" };
+    }
+    for (const row of contributors) {
+      row.unallocated = money(String(BigInt(row.unallocated.amountMinor) - BigInt(row.matchedUnallocated.amountMinor)));
+      row.matchedUnallocated = money("0");
+    }
+    invoice.state = "PAID";
+    invoice.allocated = { ...invoice.total };
+    invoice.remaining = money("0");
+    invoice.matchedUnallocated = money("0");
+    const period: FinancePeriod = {
+      id: id(), tenantId: invoice.tenantId, invoiceId: invoice.id, planVersionId: invoice.planVersionId,
+      startsAt: now, endsAt: this.monthAfter(now), anchorDay: new Date(now).getUTCDate(), state: "GRANTED", confirmedAt: now, paymentSource: "WIRE",
+    };
+    this.periods.push(period);
+    for (const row of contributors) this.applied.set(row.id, { periodId: period.id, lateRenewal: late && invoice.purpose === "RENEWAL" });
+    return this.reconciliation(p, invoice, this.applied.get(p.id)!);
+  }
+
 }

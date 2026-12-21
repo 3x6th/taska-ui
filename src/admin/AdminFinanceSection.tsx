@@ -232,7 +232,7 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
   };
   const titleOf = (row: FinanceRows[View]) => "sourceReference" in row ? row.sourceReference : "bankReference" in row ? row.bankReference : "number" in row ? row.number : row.id;
   const reconcileDisabled = !invoice || !selected || !("invoiceId" in selected) || selected.invoiceId !== invoice.id;
-  const excess = selected && view === "receipts" && "invoiceId" in selected && selected.invoiceId === invoice?.id && invoice?.tenantId === tenantId && invoice?.purpose === "INITIAL" && invoice.state === "PAID" && invoice.paymentMethod === "WIRE" && (selected as FinancePayment).state === "CONFIRMED" && BigInt((selected as FinancePayment).unallocated.amountMinor) > 0n && Date.parse((selected as FinancePayment).occurredAt ?? "") <= Date.parse(invoice.dueAt);
+  const excess = selected && view === "receipts" && "invoiceId" in selected && selected.invoiceId === invoice?.id && invoice?.tenantId === tenantId && invoice?.purpose === "INITIAL" && invoice.state === "PAID" && invoice.paymentMethod === "WIRE" && (selected as FinancePayment).state === "CONFIRMED" && BigInt((selected as FinancePayment).unallocated.amountMinor) > 0n;
   const actions = selected ? view === "receipts" ? receiptActions(selected as FinancePayment)
     : view === "unmatched" && selected.state === "UNMATCHED" ? ["assign" as const]
     : view === "refunds" ? refundActions(selected as FinanceRefund, actor)

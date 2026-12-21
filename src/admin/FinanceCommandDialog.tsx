@@ -302,7 +302,13 @@ export function FinanceCommandDialog(p: Props) {
     }}
     title={review ? `Confirm · ${financeActionLabels[p.action]}` : financeActionLabels[p.action]}
     titleRef={title}
+    focusableBody={review !== null}
     footer={<>
+      {review ? <label className="finance-confirm finance-footer-confirm">
+        <input
+          checked={confirmed}
+          onChange={e => setConfirmed(e.target.checked)}
+          type="checkbox" />I verified the facts and explicitly confirm this action.</label> : null}
       <button
         className="secondary-button"
         disabled={busy}
@@ -350,18 +356,14 @@ export function FinanceCommandDialog(p: Props) {
             <dd>{review.command.id}</dd>
           </div> : null}</dl>
         {review.command.version ? <p>Expected version: {review.command.version}.</p> : null}
-        {review.invoice ? <p>Verified invoice {review.invoice.number} · {review.invoice.id}. Total {formatMoney(review.invoice.total)}. Due {review.invoice.dueAt}. The server may record a partial payment without granting coverage.</p> : null}
+        {review.invoice ? <p>Verified invoice {review.invoice.number} · {review.invoice.id}. Total {formatMoney(review.invoice.total)}. Due {review.invoice.dueAt}.{review.command.action === "reconcile" ? " The server may record a partial payment without granting coverage." : ""}</p> : null}
         <FinanceFacts value={review.command.body} />
         {Object.entries(review.command.body).filter(([k]) => ["evidenceReference", "externalReference", "evidenceRef", "digest", "evidenceDigest", "reason", "decision", "outcome", "bankReference", "providerAccountId", "payerRef",].includes(k)).map(([k, v]) => <p key={k}>
           <strong>{commonLabels[k] ?? k}:</strong> <span>{["decision", "outcome"].includes(k) ? financeStateText(String(v)) : String(v)}</span>
         </p>)}
         <p>{p.action === "assign" ? "This assigns a receipt to an invoice. It does not activate the company or confirm payment." : p.action === "submit" ? "This records sending the refund. It does not confirm that money was returned." : p.action === "confirm" ? "Confirm only a verified external money movement, not an administrative approval." : p.action === "decision" ? "This records an administrative decision, separate from sending and confirming money." : p.action === "outcome" ? "The server applies the final outcome. A partial loss revokes the whole linked period without a proportional remainder or an additional refund." : p.action === "excess" ? "Reserve the entire eligible excess. This does not revoke the paid period or confirm a payout." : "Only the server response establishes the result. No money or coverage is confirmed before it answers."}</p>
         {review.unknown ? <p role="status">The response was lost. This command may already have taken effect. Retry uses exactly the same account, target, version, body and key. Do not start another financial action. Keep this tab open: reloading loses the original request, so check the server record before any new action.</p> : null}
-        <label className="finance-confirm">
-          <input
-            checked={confirmed}
-            onChange={e => setConfirmed(e.target.checked)}
-            type="checkbox" />I verified the facts and explicitly confirm this action.</label>
+
       </> : <>
         <p>{p.companyName || "Company linkage unverified"}{row ? ` · ${row.id}` : ""}</p>
         {p.action === "record" || p.action === "recordUnmatched" ? <>

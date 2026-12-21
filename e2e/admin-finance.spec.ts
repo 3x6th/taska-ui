@@ -46,6 +46,17 @@ async function assertFooterTargets(page: Page) {
     expect(target.hit).toBe(true);
   }
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  const checkbox = dialog.locator(".modal-footer").getByRole("checkbox");
+  await expect(checkbox).toBeVisible();
+  const clear = await checkbox.evaluate(element => {
+    const label = element.closest("label")!.getBoundingClientRect();
+    const footer = element.closest(".modal-footer")!.getBoundingClientRect();
+    const body = element.closest('[role="dialog"]')!.querySelector(".modal-body")!.getBoundingClientRect();
+    return { full: label.top >= footer.top && label.bottom <= footer.bottom, separate: body.bottom <= footer.top, height: label.height };
+  });
+  expect(clear.full).toBe(true);
+  expect(clear.separate).toBe(true);
+  expect(clear.height).toBeGreaterThanOrEqual(44);
 }
 async function confirm(page: Page, action: string, fields: Record<string, string>) {
   await record(page).getByRole("button", { name: action, exact: true }).click();
@@ -79,6 +90,7 @@ test("excess reserves the whole 5 separately from the paid period", async ({ pag
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Review action" }).click();
   await expect(dialog).toContainText("€5");
+  await expect(dialog).not.toContainText("The server may record a partial payment");
   await dialog.getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Request excess return", exact: true }).click();
   const result = page.getByRole("region", { name: "Financial action result" });
@@ -271,7 +283,19 @@ for (const width of [320, 390]) {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Review action" }).click();
     await assertFooterTargets(page);
-    await dialog.getByRole("checkbox").check();
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("checkbox")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    const body = dialog.locator(".modal-body");
+    await expect(body).toBeFocused();
+    if (await body.evaluate(element => element.scrollHeight > element.clientHeight)) {
+      await page.keyboard.press("PageDown");
+      await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    }
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("checkbox")).toBeFocused();
+    await page.keyboard.press("Space");
     await dialog.getByRole("button", { name: "Request excess return", exact: true }).click();
     const result = page.getByRole("region", { name: "Financial action result" });
     const refundId = await result.locator("dt").filter({ hasText: /^Id$/ }).locator("..").locator("dd").innerText();
@@ -285,3 +309,85 @@ for (const width of [320, 390]) {
     await expect(record(page)).toContainText("Confirmed");
   });
 }
+
+async function recordForInvoice(page: Page, invoiceId: string, bank: string, amount: string, precision = "EXACT") {
+  await page.getByRole("button", { name: "Record receipt", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  for (const [label, value] of Object.entries({
+    "Bank reference": bank, "Amount in EUR minor units": amount, "Provider account ID": "mock-bank",
+    "Verified payer reference": "mock-payer", "Verified evidence reference": "mock/evidence",
+    "Invoice UUID": invoiceId,
+  })) await dialog.getByLabel(label, { exact: true }).fill(value);
+  await dialog.getByLabel("Time precision", { exact: true }).selectOption(precision);
+  if (precision === "EXACT") await dialog.getByLabel("Verified exact time (ISO with timezone)").fill(new Date().toISOString());
+  else {
+    await dialog.getByLabel("Interval start (inclusive, ISO with timezone)").fill(new Date(Date.now() - 3600000).toISOString());
+    await dialog.getByLabel("Interval end (exclusive, ISO with timezone)").fill(new Date(Date.now() + 3600000).toISOString());
+  }
+  await dialog.getByRole("button", { name: "Verify invoice for receipt" }).click();
+  await expect(dialog.getByText(/^Verified invoice/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Record receipt", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await receipt(page, bank);
+}
+
+test("a first late incomplete INITIAL reserves money without confirmation, replacement or coverage", async ({ page }) => {
+  await finance(page);
+  const invoice = "51700000-0000-4000-8000-000000000005";
+  await recordForInvoice(page, invoice, "Late incomplete creation", "1200");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  const result = page.getByRole("region", { name: "Financial action result" });
+  await expect(result).toContainText("Manual review is required");
+  await expect(result).toContainText("Return reserved");
+  await expect(result).not.toContainText("Replacement Invoice Id");
+  await expect(record(page)).not.toContainText("Confirmed At");
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByRole("listitem")).toHaveCount(1);
+});
+
+test("a full late renewal with excess retains its server period and priority on a new command", async ({ page }) => {
+  await finance(page);
+  const invoice = "51700000-0000-4000-8000-000000000004";
+  await recordForInvoice(page, invoice, "Late full renewal 25", "2500");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  const result = page.getByRole("region", { name: "Financial action result" });
+  await expect(result).toContainText("new renewal period from manual confirmation");
+  const period = await result.locator("dt").filter({ hasText: /^Period Id$/ }).locator("..").locator("dd").innerText();
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(result).toContainText("new renewal period from manual confirmation");
+  await expect(result.locator("dt").filter({ hasText: /^Period Id$/ }).locator("..").locator("dd")).toHaveText(period);
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByRole("listitem")).toHaveCount(2);
+});
+
+test("a new wire receipt for an already paid invoice stays in review without another period", async ({ page }) => {
+  await finance(page);
+  await receipt(page, "First payment 25 of 20");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await recordForInvoice(page, "51700000-0000-4000-8000-000000000002", "Another receipt on paid invoice", "2000");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  const result = page.getByRole("region", { name: "Financial action result" });
+  await expect(result).toContainText("Manual review is required");
+  await expect(result).not.toContainText("Return reserved");
+  await expect(record(page)).not.toContainText("Confirmed At");
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByRole("listitem")).toHaveCount(2);
+});
+
+test("verified DAY refinement exposes the eligible excess return without changing the original time precision", async ({ page }) => {
+  await finance(page);
+  await recordForInvoice(page, ids.invoice, "Refined day excess", "2500", "DAY");
+  const start = await record(page).locator("dt").filter({ hasText: /^Occurred Not Before$/ }).locator("..").locator("dd").innerText();
+  await confirm(page, "Refine statement time", { "Verified evidence reference": "mock/exact", "Evidence digest (SHA-256)": "b".repeat(64), "Verified exact time (ISO with timezone)": start });
+  const result = page.getByRole("region", { name: "Financial action result" });
+  const proof = await result.locator("dt").filter({ hasText: /^Evidence Id$/ }).locator("..").locator("dd").innerText();
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/exact", "Verified refinement UUID (optional)": proof });
+  await expect(record(page)).toContainText("Day");
+  await expect(record(page).locator("dt").filter({ hasText: /^Occurred At$/ })).toHaveCount(0);
+  await expect(record(page).getByRole("button", { name: "Request excess return" })).toBeEnabled();
+  await confirm(page, "Request excess return", {});
+  await expect(result).toContainText("Unallocated return");
+  await expect(result).toContainText("€5");
+});
