@@ -1,3 +1,6 @@
+import { toTenantPage } from "../tenants";
+import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -103,6 +106,7 @@ import { newIdempotencyKey } from "../tenantCreation";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
+  WorkspaceClosedError,
   errorDetails,
   toFieldViolations,
   toReasons,
@@ -1683,7 +1687,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   onWorkspaceChange(listener: () => void): () => void {
-    return this.web ? this.web.onWorkspaceChange(listener) : () => {};
+    return this.webSession ? this.webSession.onWorkspaceChange(listener) : () => {};
   }
 
   onWorkspaceClosed(listener: (event: WorkspaceClosedEvent) => void): () => void {
@@ -1707,7 +1711,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   currentAccountId(): string | null {
-    return this.web?.currentAccountId() ?? null;
+    return this.webSession?.currentAccountId() ?? null;
   }
 
   /*
@@ -3961,6 +3965,57 @@ export class RestTaskaApi implements TaskaApi {
     }));
   }
 
+  private administrativeGrantSession(operation: string): string {
+    if (this.webSession === null || this.web !== null) throw new TenancyUnavailableError(operation);
+    const actor = this.webSession.currentAccountId();
+    if (actor === null) throw new WorkspaceClosedError();
+    return actor;
+  }
+
+  private administrativePage(page: AdminCursorPage): string {
+    const search = new URLSearchParams();
+    if (page.cursor) search.set("cursor", page.cursor);
+    if (page.limit !== undefined) search.set("limit", String(page.limit));
+    return this.query(search);
+  }
+
+  async listAdminIntegrationGrants(page: AdminCursorPage = {}): Promise<AdminGrantPage> {
+    const expectedAccountId = this.administrativeGrantSession("listAdminIntegrationGrants");
+    return toAdminGrantPage(await this.request<unknown>(`/admin/integration-grants${this.administrativePage(page)}`, { expectedAccountId }));
+  }
+
+  async createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated> {
+    const expectedAccountId = this.administrativeGrantSession("createAdminIntegrationGrant");
+    const result = toAdminGrantCreated(await this.request<unknown>("/admin/integration-grants", {
+      method: "POST", body: adminGrantBody(body), headers: { "Idempotency-Key": key }, expectedAccountId,
+    }));
+    if (result.grant.actorUserId !== expectedAccountId || result.grant.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant> {
+    const expectedAccountId = this.administrativeGrantSession("replaceAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    const result = toAdminGrant(await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "PUT", body: adminGrantBody(body), headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    }));
+    if (result.id !== id || result.actorUserId !== expectedAccountId || result.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void> {
+    const expectedAccountId = this.administrativeGrantSession("revokeAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "DELETE", headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    });
+  }
+
+  async listAdministrativeTenants(page: AdminCursorPage = {}): Promise<TenantPage> {
+    const expectedAccountId = this.administrativeGrantSession("listAdministrativeTenants");
+    return toTenantPage(await this.request<unknown>(`/admin/tenants${this.administrativePage(page)}`, { expectedAccountId }));
+  }
+
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {
     if (this.web) return Promise.reject(new TenancyUnavailableError("listAuditEntries"));
     const search = new URLSearchParams();
@@ -4824,7 +4879,7 @@ export class RestTaskaApi implements TaskaApi {
         // A read: a refusal of the company's content is an answer about the
         // company (§4.35); a read of its content that answers lifts a pause's
         // or a block's mark (TAS-504).
-        { read, content: read && isContentPath(path) },
+        { read, content: read && isContentPath(path), expectedAccountId: options.expectedAccountId },
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*
@@ -5045,6 +5100,7 @@ function subresourceHeaders(idempotencyKey: string, expectedVersion: number | nu
 }
 
 interface RequestOptions {
+  expectedAccountId?: string;
   method?: string;
   body?: unknown;
   skipAuth?: boolean;

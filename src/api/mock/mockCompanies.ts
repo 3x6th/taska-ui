@@ -1,3 +1,6 @@
+import type { AdminCursorPage, AdminGrantRequest } from "../adminGrants";
+import { toTenantPage } from "../tenants";
+import { MockAdminGrants } from "./MockAdminGrants";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
@@ -274,6 +277,11 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getAdminRow: "withheld",
   getProblematicOutboxSummary: "withheld",
   listAuditEntries: "withheld",
+  listAdminIntegrationGrants: "withheld",
+  createAdminIntegrationGrant: "withheld",
+  replaceAdminIntegrationGrant: "withheld",
+  revokeAdminIntegrationGrant: "withheld",
+  listAdministrativeTenants: "withheld",
   retryOutboxEvent: "withheld",
   blockUser: "withheld",
   unblockUser: "withheld",
@@ -580,6 +588,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
         },
         args,
       ),
+      { expectedAccountId: web.currentAccountId() ?? undefined },
     );
   const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
     const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
@@ -595,6 +604,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     if (change === null) throw new UnreadableGlobalAccountError();
     return change;
   };
+  const grants = new MockAdminGrants(local, options.now);
   // The account's own web session, answered by the session layer itself.
   const own: Partial<Record<keyof TaskaApi, unknown>> = {
     signIn: (input: LoginInput) => web.signIn(input),
@@ -604,6 +614,13 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
+    currentAccountId: () => web.currentAccountId(),
+    onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
+    listAdminIntegrationGrants: (page?: AdminCursorPage) => asAccount("listAdminIntegrationGrants", () => grants.list(store, page), [page]),
+    createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),
+    replaceAdminIntegrationGrant: (id: string, body: AdminGrantRequest, version: string, key: string) => asAccount("replaceAdminIntegrationGrant", () => grants.mutate(store, body, id, version, key).grant, [id, body, version, key]),
+    revokeAdminIntegrationGrant: async (id: string, version: string, key: string) => { await asAccount("revokeAdminIntegrationGrant", () => grants.mutate(store, null, id, version, key), [id, version, key]); },
+    listAdministrativeTenants: async (page?: AdminCursorPage) => toTenantPage(await asAccount("listAdministrativeTenants", () => server.listAdministrativeTenants(store, page), [page])),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };

@@ -4198,6 +4198,20 @@ export class MockTenantServer {
    * `createProject` — 422 when `used + 1 > limit`; `createAttachmentUploadUrl`
    * — 422 when `used + reserved + size > limit`. `args` are the method's.
    */
+  /** TAS-511's company picker: metadata only, without fabricating membership. */
+  listAdministrativeTenants(store: MockTaskaStore, page: { cursor?: string; limit?: number } = {}) {
+    if (store.currentUser().globalRole !== "GLOBAL_ADMIN") throw problem(403, "SCOPE_DENIED", "Global administrator required");
+    const limit = page.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "Invalid page size");
+    return this.read(state => {
+      const rows = state.tenants.filter(t => t.lifecycle !== "DELETED").sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const previous = page.cursor === undefined ? -1 : rows.findIndex(t => t.id === page.cursor);
+      if (page.cursor !== undefined && previous < 0) throw problem(400, "VALIDATION_FAILED", "Invalid cursor");
+      const selected = rows.slice(previous + 1, previous + 1 + limit);
+      return { items: selected.map(t => this.wireTenant(t)), nextCursor: previous + 1 + limit < rows.length ? selected.at(-1)?.id : null };
+    });
+  }
+
   async serve<T>(
     bearer: string | null,
     kind: MockRouteKind,

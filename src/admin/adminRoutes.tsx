@@ -1,3 +1,4 @@
+import { AdminGrantsSection } from "./AdminGrantsSection";
 import { Navigate, Route } from "react-router-dom";
 import { AdminAuditSection } from "./AdminAuditSection";
 import { AdminDataSection } from "./AdminDataSection";
@@ -52,6 +53,7 @@ export function adminSectionRoutes() {
       {/* The audit log (TAS-251). No child routes: an entry has no id, so it
           opens in place under its row rather than at an address. */}
       <Route path="/audit" element={<AdminAuditSection />} />
+      {import.meta.env.TASKA_ADMIN_WEB_SESSION === true ? <Route path="/integration-grants" element={<AdminGrantsSection />} /> : null}
       {/* Every section is drawn, including the ones with no endpoints yet
           (§4.19) — the shape of the area is itself information. */}
       {adminSections
