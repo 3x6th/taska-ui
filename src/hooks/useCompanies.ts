@@ -55,9 +55,10 @@ export function useRefusedThisVisit(): ReadonlySet<string> {
 export function useCompanyName(companyId: string | null): string | null {
   const companies = useCompanies();
   const workspace = useWorkspace();
+  const tenant = useQuery({ ...companyTenantOptions(companyId ?? ""), enabled: false }, companyId === null ? inertClient : undefined);
   if (companyId === null) return null;
   const listed = companies.data?.find((tenant) => tenant.id === companyId)?.name ?? null;
-  return listed ?? (workspace?.tenantId === companyId ? workspace.tenantName : null);
+  return listed ?? tenant.data?.name ?? (workspace?.tenantId === companyId ? workspace.tenantName : null);
 }
 
 /**
@@ -123,4 +124,12 @@ export function usePrefetchPlans(active = true): void {
     if (!active || accountClient === null) return;
     void accountClient.prefetchQuery(plansQueryOptions(taskaApi));
   }, [active, accountClient]);
+}
+
+/** A mode acknowledged by the current company session, never inferred from role or membership. */
+export function usePlatformWorkspace(): boolean {
+  const address = useCompanyAddress();
+  const workspace = useWorkspace();
+  return address?.companyId !== null && address?.companyId === workspace?.tenantId &&
+    workspace?.administrative === true && workspace.mfaVerified === true;
 }

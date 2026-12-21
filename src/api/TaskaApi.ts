@@ -1255,6 +1255,9 @@ export const SIGNED_OUT: SignOutResult = Object.freeze({ unconfirmed: null });
  * cached under the old one survives it (§4).
  */
 export interface Workspace {
+  /** Confirmed by the selected session response, never inferred from role or membership. */
+  administrative?: boolean;
+  mfaVerified?: boolean;
   tenantId: string;
   /** From the reader's list of companies, when the tab has read it; otherwise `null`. */
   tenantName: string | null;
@@ -1473,8 +1476,9 @@ export interface TaskaApi {
    * account session on the server first — `DELETE /auth/web-sessions/current`
    * with the account's bearer, which ends every company session under it —
    * and drops its records locally whatever the answer (TAS-592, §4.59 R1).
+   * An expected account prevents a late account-bound outcome from ending a replacement session.
    */
-  logout(): Promise<SignOutResult>;
+  logout(expectedAccountId?: string): Promise<SignOutResult>;
   /**
    * The signed-in account as the server describes it. `globalRole` may be
    * absent — an older gateway, or the contract's UNSPECIFIED — and callers must
@@ -1678,6 +1682,8 @@ export interface TaskaApi {
    * follows `nextCursor` (`readAllTenants` in src/api/tenants.ts).
    */
   listTenants(params?: ListTenantsParams): Promise<TenantPage>;
+  /** Separate platform directory, with this product account’s WEB_GLOBAL. */
+  listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage>;
   /**
    * Makes `tenantId` this tab's company and answers the workspace — the one
    * call a shell makes when the address names a company. Nothing is sent when
@@ -1732,6 +1738,12 @@ export interface TaskaApi {
    * told by `onWorkspaceChange`. `null` in today's build.
    */
   currentAccountId(): string | null;
+  /** Storage owner read without waiting for the browser storage event; for account-bound outcomes. */
+  observedAccountId(): string | null;
+  accountMfaVerified(): boolean;
+  currentAccountSessionId(): string | null;
+  /** Account cache generation; local completion of sign-in retains its continuation. */
+  accountContextVersion(): number;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — of them only

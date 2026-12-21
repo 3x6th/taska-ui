@@ -182,7 +182,7 @@ function CompanyGeneral({ companyId }: { companyId: string }) {
   const applyTenant = useCallback(
     (answer: Tenant) => {
       queryClient.setQueryData(companyTenantKey(companyId), answer);
-      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list ? upsertTenant(list, answer) : list));
+      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list ? upsertTenant(list, answer, taskaApi.currentWorkspace()?.administrative !== true) : list));
       void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
     },
     [accountClient, companyId, queryClient],
@@ -483,7 +483,7 @@ function CompanyGeneral({ companyId }: { companyId: string }) {
       // The 200 is the server's: the list row follows it now (G2), and the re-entry does the rest.
       transferIntent.current = null;
       setHandingOver(true);
-      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list && answer ? upsertTenant(list, answer) : list));
+      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list && answer ? upsertTenant(list, answer, taskaApi.currentWorkspace()?.administrative !== true) : list));
       void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
       await handOverTo(sent.recipient, transferredStatus(sent.recipient.name, companyRef.current), answer);
     },

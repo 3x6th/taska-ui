@@ -44,6 +44,7 @@ import { AuthCallbackScreen } from "./AuthCallbackScreen";
 import { BillingReturnScreen } from "./BillingReturnScreen";
 import { BILLING_CANCEL_ROUTE, BILLING_RETURN_ROUTE } from "./billingReturn";
 import { BoardScreen } from "./BoardScreen";
+import { PlatformCompaniesScreen } from "./PlatformCompaniesScreen";
 import { CompaniesScreen } from "./CompaniesScreen";
 import { ConnectScreen } from "./ConnectScreen";
 import { CreateCompanyScreen } from "./CreateCompanyScreen";
@@ -258,6 +259,7 @@ export function App() {
                   </RequireSession>
                 }
               />
+              <Route path="/companies/platform" element={<RequireSession><PlatformCompaniesScreen {...screenProps} /></RequireSession>} />
               {/* TAS-527: the two pages of a password reset — public, and not
                   behind `RedirectSignedIn`: a link opened while signed in
                   works, and Settings › Account links here. */}

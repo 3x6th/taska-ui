@@ -243,7 +243,7 @@ describe("the companies build calls exactly the blueprint's routes (§1, §2, B8
     const { sent } = blueprintGateway();
     const { api, session, local } = companiesApi();
     await api.signIn({ email: "anna@example.com", password: "x" });
-    await expect(api.enterCompany(NORTHWIND)).resolves.toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-1" });
+    await expect(api.enterCompany(NORTHWIND)).resolves.toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-1", administrative: false, mfaVerified: false });
     await api.listProjects();
     await api.getCurrentUser();
     await api.listTenants({ limit: 100 });
@@ -1491,5 +1491,26 @@ describe("Block and Unblock on Taska Admin's web session go through the global a
     const api = new RestTaskaApi("/api/v1", { tenancy: false, tokenKeys: { access: "taska.admin.accessToken", refresh: "taska.admin.refreshToken" } });
     await api.blockUser(SOFIA, "Why");
     expect(paths(sent)).toEqual([`POST /api/v1/admin/users/${SOFIA}/block`]);
+  });
+});
+
+describe("platform directory with the product's global family (TAS-521)", () => {
+  it("uses WEB_GLOBAL inside a selected company and sends only cursor/limit, preserving server flags", async () => {
+    const { sent } = blueprintGateway((request) => {
+      if (request.url === "/api/v1/auth/web-sessions") return json(200, { ...accessSession("account-session", "global"), mfaVerified: true });
+      if (request.url === "/api/v1/auth/tenant-sessions") return json(201, { ...accessSession("admin-company", "selected", NORTHWIND), administrative: true, mfaVerified: true });
+      if (request.url.startsWith("/api/v1/admin/tenants")) return json(200, { items: [{ id: GLOBEX, name: "Globex" }], nextCursor: "opaque" });
+    });
+    const { api } = companiesApi();
+    await api.signIn({ email: "mark@example.com", password: "x" });
+    await api.enterCompany(NORTHWIND);
+    await expect(api.listAdministrativeTenants({ limit: 50, cursor: "a+b &c" })).resolves.toMatchObject({ nextCursor: "opaque" });
+    const request = sent.at(-1)!;
+    expect(request.url).toBe("/api/v1/admin/tenants?cursor=a%2Bb+%26c&limit=50");
+    expect(request.headers.Authorization).toBe("Bearer global-access");
+    expect(request.headers["X-Admin-Scope"]).toBeUndefined();
+    expect(request.headers["X-Tenant-Id"]).toBeUndefined();
+    expect(request.body).toBeUndefined();
+    expect(api.currentWorkspace()).toMatchObject({ administrative: true, mfaVerified: true });
   });
 });

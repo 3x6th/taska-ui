@@ -1,7 +1,7 @@
 # Vendored snapshot of the API Gateway contract.
 # Source: https://github.com/VladislavYurin/taska-backend/blob/develop/api-gateway/src/main/resources/static/openapi.yml
-# Backend commit: 38459ba2 (develop, 2026-12-14)
-# Fetched: 2026-12-14
+# Backend commit: a5afe23b (develop, 2026-12-21)
+# Fetched: 2026-12-21
 #
 # The backend repository is the single source of truth for this contract.
 # This copy exists so read-only reviewers without network access can audit
@@ -1425,6 +1425,7 @@ paths:
         '200':
           description: >-
             SIGNED_IN возвращает сессию, SIGNUP_REQUIRED — одноразовый signupToken на 15 минут.
+            В native SIGNED_IN возвращает глобальную веб-сессию с реквизитами обновления и выбора компании.
             MFA_REQUIRED возвращает mfaChallenge без сессии. Для завершения входа нужно подтвердить код из письма.
           content:
             application/json:
@@ -1438,7 +1439,8 @@ paths:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
           description: >-
-            PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil), SIGNUP_DISABLED.
+            PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil),
+            SIGNUP_DISABLED или INVITATION_REGISTRATION_PENDING для незавершённой регистрации по приглашению.
             При отсутствии подтверждённой почты администратора details.code содержит MFA_DESTINATION_UNVERIFIED.
           content:
             application/json:
@@ -1475,7 +1477,9 @@ paths:
             schema: {$ref: '#/components/schemas/OAuthSignupRequestDto'}
       responses:
         '200':
-          description: Active USER account with OAUTH origin and no password or project membership
+          description: >-
+            Активный аккаунт USER с источником OAUTH. В native ответ содержит глобальную
+            веб-сессию с реквизитами обновления и выбора компании.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/LoginResponseDto'}
@@ -1490,7 +1494,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
         '403':
-          description: PERMISSION_DENIED with details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (also details.lockedUntil as UTC date-time), or SIGNUP_DISABLED
+          description: >-
+            PERMISSION_DENIED с details.reason ACCOUNT_BLOCKED, ACCOUNT_LOCKED (с details.lockedUntil),
+            SIGNUP_DISABLED или INVITATION_REGISTRATION_PENDING для незавершённой регистрации по приглашению.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RestErrorResponse'}
@@ -6970,6 +6976,9 @@ paths:
     post:
       operationId: createTenantExport
       summary: Запросить ZIP рабочих данных доступных проектов
+      description: >-
+        При выключенном флаге EXPORT новый запрос возвращает 403 с кодом CAPABILITY_DISABLED
+        и значением EXPORT в details.disabledFlags.
       x-pat-scope: write
       tags:
       - tenant-exports
@@ -7110,6 +7119,8 @@ paths:
         возможность запустить новый экспорт. Для запуска требуется scope write,
         в том числе у администратора с правом изменения. Если флаг EXPORT выключен и остальные
         условия запуска выполнены, действие возвращает CAPABILITY_DISABLED и disabledFlags с EXPORT.
+        При выключенном READ_WHILE_RESTRICTED пауза владельца и блокировка платформы запрещают запуск,
+        а restrictions содержит действующие причины запрета OWNER_PAUSE и PLATFORM_BLOCK.
         Ответ нельзя использовать как разрешение на операцию или сохранять в общем HTTP-кеше.
       x-pat-scope: read
       security:
@@ -7667,10 +7678,19 @@ paths:
       - name: state
         in: query
         required: false
-        description: Эффективное состояние на момент чтения.
+        description: >-
+          Эффективные состояния на момент чтения. Передайте одно значение или оба в виде
+          state=PENDING&state=EXPIRED.
+        style: form
+        explode: true
         schema:
-          type: string
-          enum: [PENDING, EXPIRED]
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items:
+            type: string
+            enum: [PENDING, EXPIRED]
       - name: cursor
         in: query
         required: false
@@ -7835,7 +7855,8 @@ paths:
         Для ожидающего приглашения освобождается резерв. Нужна актуальная версия в If-Match.
         Пауза владельца, блокировка платформой и платёжный спор запрещают отзыв обычному администратору.
         Истечение оплаты, превышение квоты и выключение INVITATIONS не мешают отзыву.
-        Проверенная административная сессия требует активной компании.
+        Код 409 TENANT_INACTIVE возможен только для проверенной административной сессии,
+        если компания существует и не активна.
         Возможные причины перечислены в x-error-reasons. Для общих ошибок reasons может быть пустым.
       x-error-reasons:
         '400': [INVITATION_INPUT]
@@ -10941,7 +10962,7 @@ components:
           description: Только причины, препятствующие приёму. Пустой список при acceptanceOpen=true.
           items:
             type: string
-            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, TENANT_DELETING, TENANT_INACTIVE]
+            enum: [OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE, PENDING_FIRST_PAYMENT, TENANT_DELETING, TENANT_INACTIVE]
       required:
       - acceptanceBlockedReasons
       - acceptanceOpen
@@ -10966,7 +10987,7 @@ components:
           description: >-
             Не более 72 байт UTF-8. По умолчанию обязательны заглавная буква, цифра и специальный символ
             (не буква, не цифра, не пробел). Auth применяет текущую политику. При отказе поле password
-            отмечено в violations, details.reason может содержать PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
+            отмечено в violations, details.reason может содержать PASSWORD_REQUIRED, PASSWORD_LENGTH, PASSWORD_UTF8_LIMIT,
             PASSWORD_UPPER_REQUIRED, PASSWORD_DIGIT_REQUIRED или PASSWORD_SPECIAL_REQUIRED.
           minLength: 12
           maxLength: 128
@@ -13607,6 +13628,7 @@ components:
 
     LoginResponseDto:
       type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
         accessToken:
           type: string
@@ -13615,6 +13637,20 @@ components:
         expiresIn:
           type: integer
           format: int64
+        sessionId:
+          type: string
+          format: uuid
+          description: Идентификатор глобальной веб-сессии при успешном входе через OAuth в native.
+        userId:
+          type: string
+          format: uuid
+        tokenType:
+          type: string
+          enum: [Bearer]
+        mfaVerified:
+          type: boolean
+        administrative:
+          type: boolean
 
     RefreshRequestDto:
       type: object
@@ -14166,6 +14202,10 @@ components:
           type: string
           nullable: true
           format: uri
+        deleted:
+          type: boolean
+          description: Признак подтверждённого удаления аккаунта. При отсутствии поля удаление не подтверждено.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
 
     NullableUserSummaryDto:
       type: object
@@ -14183,6 +14223,10 @@ components:
           type: string
           nullable: true
           format: uri
+        deleted:
+          type: boolean
+          description: Признак подтверждённого удаления аккаунта. При отсутствии поля удаление не подтверждено.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
 
     TargetIssueDto:
       type: object
@@ -15175,6 +15219,10 @@ components:
           type: string
         email:
           type: string
+        deleted:
+          type: boolean
+          description: Признак подтверждённого удаления аккаунта. При отсутствии поля удаление не подтверждено.
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
         avatar:
           allOf:
             - $ref: '#/components/schemas/AvatarDto'

@@ -1,5 +1,5 @@
 import { DeletionUnconfirmedError, isAccountDeleting, leavesDeletionUnknown, type AccountDeletionOperation } from "../api/accountDeletion";
-import { isWorkspaceClosed } from "../api/errors";
+import { isWorkspaceClosed, WorkspaceClosedError } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 
 /*
@@ -45,6 +45,10 @@ export type DeletionOutcome = { kind: "started"; operation: AccountDeletionOpera
 type Phase = "idle" | "sending" | "lost";
 
 let phase: Phase = "idle";
+let activeSend: object | null = null;
+let phaseOwner: string | null = null;
+let phaseApi: AccountWatch | null = null;
+const outcomeOwners = new WeakMap<DeletionOutcome, string | null>();
 let held: DeletionOutcome | null = null;
 /** A session expiry the deletion took while it was out (`deletionTakesExpiry`), not yet answered. */
 let expiryTaken = false;
@@ -80,12 +84,23 @@ function watchAccount(api: AccountWatch, userId: string | null): void {
   if (userId === null || unwatchAccount !== null) return;
   lostFor = userId;
   unwatchAccount = api.onWorkspaceChange(() => {
-    const now = api.currentAccountId();
-    if (phase === "lost" && now !== null && now !== lostFor) setPhase("idle");
+    const now = currentOwner(api);
+    if (now !== null && now !== lostFor && (phase !== "idle" || held !== null)) forgetAccountDeletion();
   });
 }
 
-type AccountWatch = Pick<TaskaApi, "currentAccountId" | "onWorkspaceChange">;
+type AccountWatch = Pick<TaskaApi, "currentAccountId" | "onWorkspaceChange"> & Partial<Pick<TaskaApi, "observedAccountId">>;
+const currentOwner = (api: Partial<Pick<TaskaApi, "currentAccountId" | "observedAccountId">>) =>
+  api.observedAccountId ? api.observedAccountId() : api.currentAccountId?.() ?? null;
+
+export function deletionOutcomeBelongsTo(
+  outcome: DeletionOutcome,
+  api: Partial<Pick<TaskaApi, "currentAccountId" | "observedAccountId">>,
+): boolean {
+  const owner = outcomeOwners.get(outcome);
+  const now = currentOwner(api);
+  return owner === undefined || now === null || owner === now;
+}
 
 function setHeld(next: DeletionOutcome | null): void {
   if (held === next) return;
@@ -131,7 +146,9 @@ export function onDeletionOutcome(listener: (outcome: DeletionOutcome) => void):
 function settle(outcome: DeletionOutcome): void {
   expiryTaken = false;
   held = outcome;
+  outcomeOwners.set(outcome, phaseOwner);
   setPhase("idle", true);
+  if (phaseApi !== null) watchAccount(phaseApi, phaseOwner);
   changed();
   for (const listener of [...listeners]) listener(outcome);
 }
@@ -165,6 +182,11 @@ function endWithoutOutcome(next: Phase): void {
  * variant. Answers whether it took the expiry.
  */
 export function deletionTakesExpiry(): boolean {
+  const owner = phaseApi === null ? null : currentOwner(phaseApi);
+  if (owner !== null && owner !== phaseOwner) {
+    forgetAccountDeletion();
+    return false;
+  }
   if (held !== null) return true;
   if (phase === "sending") {
     expiryTaken = true;
@@ -202,12 +224,28 @@ export async function sendAccountDeletion(
 ): Promise<AccountDeletionOperation | null> {
   const before = phase;
   const account = api.currentAccountId();
+  if (currentOwner(api) !== account) {
+    if (phaseOwner === account) forgetAccountDeletion();
+    throw new WorkspaceClosedError();
+  }
+  const attempt = {};
+  activeSend = attempt;
+  phaseOwner = account;
+  phaseApi = api;
+  const discardForeign = () => {
+    const now = currentOwner(api);
+    if (activeSend === attempt && (now === null || now === account)) return;
+    if (activeSend === attempt) forgetAccountDeletion();
+    throw new WorkspaceClosedError();
+  };
   expiryTaken = false;
   setPhase("sending");
+  watchAccount(api, account);
   let operation: AccountDeletionOperation | null;
   try {
     operation = await api.deleteAccount(challengeId, code, idempotencyKey, { afterUnknown: before === "lost" });
   } catch (error) {
+    discardForeign();
     if (isAccountDeleting(error)) {
       settle({ kind: "started", operation: null });
       return null;
@@ -225,6 +263,7 @@ export async function sendAccountDeletion(
     }
     throw error;
   }
+  discardForeign();
   if (operation !== null && operation.state === "FAILED") {
     endWithoutOutcome("idle");
     return operation;
@@ -240,7 +279,10 @@ export function showDeletionOutcome(outcome: DeletionOutcome): void {
 
 /** `/account-deleted` left: the outcome goes with it, and Back to it is `/login`. */
 export function releaseDeletionOutcome(outcome: DeletionOutcome): void {
-  if (held === outcome) setHeld(null);
+  if (held === outcome) {
+    setHeld(null);
+    if (phase === "idle") stopWatchingAccount();
+  }
 }
 
 /**
@@ -249,17 +291,26 @@ export function releaseDeletionOutcome(outcome: DeletionOutcome): void {
  * the way and no `/login` frame comes between (R11). Other tabs follow through
  * the session record, as they do any sign-out.
  */
-export function signOutAfterDeletion(outcome: DeletionOutcome, api: Pick<TaskaApi, "logout">, cleared: () => void): void {
-  if (signedOut.has(outcome)) return;
+export function signOutAfterDeletion(
+  outcome: DeletionOutcome,
+  api: Pick<TaskaApi, "logout"> & Partial<Pick<TaskaApi, "currentAccountId" | "observedAccountId">>,
+  cleared: () => void,
+): void {
+  if (!deletionOutcomeBelongsTo(outcome, api) || signedOut.has(outcome)) return;
   signedOut.add(outcome);
   void api
-    .logout()
+    .logout(outcomeOwners.get(outcome) ?? undefined)
     .catch(() => undefined)
-    .finally(cleared);
+    .finally(() => {
+      if (deletionOutcomeBelongsTo(outcome, api)) cleared();
+    });
 }
 
 /** A deliberate Log out, and the tests: nothing of a deletion outlives the account that sent it. */
 export function forgetAccountDeletion(): void {
+  activeSend = null;
+  phaseOwner = null;
+  phaseApi = null;
   expiryTaken = false;
   stopWatchingAccount();
   const before = phase !== "idle" || held !== null;

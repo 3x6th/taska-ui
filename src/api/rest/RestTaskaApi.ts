@@ -1448,8 +1448,8 @@ export class RestTaskaApi implements TaskaApi {
     return tokens;
   }
 
-  async logout(): Promise<SignOutResult> {
-    if (this.webSession) return this.webSession.signOut();
+  async logout(expectedAccountId?: string): Promise<SignOutResult> {
+    if (this.webSession) return this.webSession.signOut(expectedAccountId);
     this.authVersion += 1;
     this.signInVersion += 1;
     // Deliberately clearTokens() and not expireSession(): signing out is the
@@ -1664,6 +1664,20 @@ export class RestTaskaApi implements TaskaApi {
 
   async listTenants(params: ListTenantsParams = {}): Promise<TenantPage> {
     return this.companies("listTenants").listTenants(params);
+  }
+
+  observedAccountId(): string | null { return this.web?.observedAccountId() ?? null; }
+
+  accountContextVersion(): number { return this.web?.accountContextVersion() ?? 0; }
+
+  currentAccountSessionId(): string | null {
+    return this.web?.currentAccountSessionId() ?? null;
+  }
+
+  accountMfaVerified(): boolean { return this.web?.accountMfaVerified() ?? false; }
+
+  async listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage> {
+    return this.companies("listAdministrativeTenants").listAdministrativeTenants(params);
   }
 
   async enterCompany(tenantId: string): Promise<Workspace> {
@@ -2062,6 +2076,12 @@ export class RestTaskaApi implements TaskaApi {
         if (params.cursor !== undefined) search.set("cursor", params.cursor);
         if (params.limit !== undefined) search.set("limit", String(params.limit));
         return send(`/tenants${this.query(search)}`, {}, bearer, signal);
+      },
+      listAdministrativeTenants: (bearer, params, signal) => {
+        const search = new URLSearchParams();
+        if (params.cursor !== undefined) search.set("cursor", params.cursor);
+        if (params.limit !== undefined) search.set("limit", String(params.limit));
+        return send(`/admin/tenants${this.query(search)}`, {}, bearer, signal);
       },
       createTenantSession: (bearer, tenantId, idempotencyKey) =>
         send("/auth/tenant-sessions", { method: "POST", body: { tenantId }, headers: key(idempotencyKey) }, bearer),
@@ -4824,7 +4844,7 @@ export class RestTaskaApi implements TaskaApi {
         // A read: a refusal of the company's content is an answer about the
         // company (§4.35); a read of its content that answers lifts a pause's
         // or a block's mark (TAS-504).
-        { read, content: read && isContentPath(path) },
+        { read, content: read && isContentPath(path), membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences" },
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*

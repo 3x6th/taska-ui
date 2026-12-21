@@ -1,5 +1,7 @@
-import type { QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { taskaApi } from "../api/client";
+import { createQueryClient } from "../lib/queryClient";
+import { Fragment, useCallback, useEffect, useState, useSyncExternalStore, useRef, type AnchorHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
 import { BrowserRouter, HashRouter, useLocation } from "react-router-dom";
 import { ROUTER_MODE } from "../lib/appLinks";
 import { splitCompanyRoute } from "../lib/companies";
@@ -140,7 +142,34 @@ export function LeaveCompanyPrefix() {
  * company session — the company list, the account on `/companies` — while
  * each company session gets a client of its own (`CompanyGate`, DESIGN.md §6).
  */
+const subscribeAccount = (listener: () => void) => taskaApi.onWorkspaceChange(listener);
+const accountVersion = () => taskaApi.accountContextVersion?.() ?? 0;
+
 export function AccountClientProvider({ client, children }: { client: QueryClient; children: ReactNode }) {
-  return <AccountClientContext.Provider value={client}>{children}</AccountClientContext.Provider>;
+  const version = useSyncExternalStore(subscribeAccount, accountVersion, accountVersion);
+  const [held, setHeld] = useState(() => ({ version, client }));
+  const current = held.version === version ? held : { version, client: createQueryClient() };
+  if (current !== held) setHeld(current);
+  const pendingClear = useRef<{ client: QueryClient; timer: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => {
+    if (pendingClear.current?.client === current.client) {
+      clearTimeout(pendingClear.current.timer);
+      pendingClear.current = null;
+    }
+    return () => {
+      const timer = setTimeout(() => { void current.client.cancelQueries(); current.client.clear(); }, 0);
+      pendingClear.current = { client: current.client, timer };
+    };
+  }, [current.client]);
+  return (
+    <AccountClientContext.Provider value={current.client}>
+      <QueryClientProvider client={current.client}>{children}</QueryClientProvider>
+    </AccountClientContext.Provider>
+  );
 }
 
+/** Remount session readers while keeping the browser router and its history alive. */
+export function AccountSessionBoundary({ children }: { children: ReactNode }) {
+  const version = useSyncExternalStore(subscribeAccount, accountVersion, accountVersion);
+  return <Fragment key={version}>{children}</Fragment>;
+}

@@ -95,6 +95,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   verifyAdminMfa: "session",
   resendAdminMfa: "session",
   listTenants: "session",
+  listAdministrativeTenants: "session",
+  accountMfaVerified: "session",
+  currentAccountSessionId: "session",
+  accountContextVersion: "session",
   enterCompany: "session",
   leaveCompany: "session",
   currentWorkspace: "session",
@@ -107,6 +111,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
+  observedAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -304,6 +309,10 @@ type SessionMethods = Pick<
   | "verifyAdminMfa"
   | "resendAdminMfa"
   | "listTenants"
+  | "listAdministrativeTenants"
+  | "accountMfaVerified"
+  | "currentAccountSessionId"
+  | "accountContextVersion"
   | "enterCompany"
   | "leaveCompany"
   | "currentWorkspace"
@@ -315,6 +324,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
+  | "observedAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -414,7 +424,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
   const methodOf = (api: MockTaskaApi, name: keyof TaskaApi) => (api[name] as AnyMethod).bind(api);
 
   const sessionMethods: SessionMethods = {
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener) => web.onSessionExpired(listener),
     getTenancy: () => B2B_TENANCY,
@@ -422,6 +432,10 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     verifyAdminMfa: (challengeId, code) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId) => web.resendAdminMfa(challengeId),
     listTenants: (params) => web.listTenants(params),
+    listAdministrativeTenants: (params) => web.listAdministrativeTenants(params),
+    accountMfaVerified: () => web.accountMfaVerified(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
+    accountContextVersion: () => web.accountContextVersion(),
     enterCompany: (tenantId) => web.enterCompany(tenantId),
     leaveCompany: () => web.leaveCompany(),
     currentWorkspace: () => web.currentWorkspace(),
@@ -433,6 +447,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
+    observedAccountId: () => web.observedAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -516,7 +531,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
             (bearer) => server.serve(bearer, route, name, (store) => Promise.resolve(methodOf(apiFor(store), name)(...args)), args),
             // The company's project content: a refusal is an answer about the
             // company (§4.35), and an answer lifts a pause's mark (TAS-504).
-            { read: route === "tenant-read", content: route === "tenant-read" },
+            { read: route === "tenant-read", membershipBound: route === "tenant-self", content: route === "tenant-read" },
           );
     }
   }
@@ -600,7 +615,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     signIn: (input: LoginInput) => web.signIn(input),
     verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId: string) => web.resendAdminMfa(challengeId),
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,

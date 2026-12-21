@@ -16,6 +16,7 @@ import { LEGACY_ADMIN_ROUTE } from "./taskaAdmin";
 
 /** The picker (§4.33). Outside every company. */
 export const COMPANIES_ROUTE = "/companies";
+export const PLATFORM_COMPANIES_ROUTE = "/companies/platform";
 
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
@@ -225,6 +226,7 @@ export function chooseCompanyRoute(input: {
   refusedThisVisit: ReadonlySet<string>;
 }): { route: string } | { picker: true; from: string | null } {
   const { remembered, hint, tenants, refusedThisVisit } = input;
+  if (remembered !== null && pathnameOf(remembered).replace(/\/$/, "") === PLATFORM_COMPANIES_ROUTE) return { route: PLATFORM_COMPANIES_ROUTE };
   if (remembered === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
   if (remembered !== null && splitCompanyRoute(remembered) !== null) return { route: remembered };
   const rest = remembered === null ? null : inCompanyRest(remembered);
@@ -340,8 +342,8 @@ export function restrictedSearchText(error: unknown, company: string | null): st
  * the reader's list does not name gets: a title never names a company the
  * screen would call «This company».
  */
-export function documentTitleFor(path: { companyName: string | null; inCompany: boolean; picker: boolean }): string {
-  if (path.inCompany) return path.companyName === null ? "Taska" : `${path.companyName} — Taska`;
+export function documentTitleFor(path: { companyName: string | null; inCompany: boolean; picker: boolean; administrative?: boolean }): string {
+  if (path.inCompany) return path.companyName === null ? "Taska" : `${path.companyName}${path.administrative ? " (platform access)" : ""} — Taska`;
   if (path.picker) return "Choose a company — Taska";
   return "Taska";
 }
@@ -365,9 +367,9 @@ export const isNeverOpened = (lifecycle: string | null | undefined): boolean =>
   lifecycle !== null && lifecycle !== undefined && NEVER_OPENED_LIFECYCLES.has(lifecycle);
 
 /** The list with `tenant` in it — replacing the row of the same id, or added at the end. */
-export function upsertTenant(list: readonly Tenant[] | undefined, tenant: Tenant): Tenant[] {
+export function upsertTenant(list: readonly Tenant[] | undefined, tenant: Tenant, allowInsert = true): Tenant[] {
   const rows = list ?? [];
-  return rows.some((row) => row.id === tenant.id) ? rows.map((row) => (row.id === tenant.id ? tenant : row)) : [...rows, tenant];
+  return rows.some((row) => row.id === tenant.id) ? rows.map((row) => (row.id === tenant.id ? tenant : row)) : allowInsert ? [...rows, tenant] : [...rows];
 }
 
 /**

@@ -3,7 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { AuthShell } from "../components/AuthShell";
-import { heldDeletionOutcome, releaseDeletionOutcome, showDeletionOutcome, signOutAfterDeletion } from "../lib/accountDeletion";
+import {
+  deletionOutcomeBelongsTo,
+  heldDeletionOutcome,
+  releaseDeletionOutcome,
+  showDeletionOutcome,
+  signOutAfterDeletion,
+} from "../lib/accountDeletion";
 import { forgetFreeUsed } from "../lib/companies";
 import { DeletionDataLines } from "./AccountDeletion";
 import {
@@ -41,9 +47,14 @@ export function AccountDeletedScreen({ theme, toggleTheme }: Pick<ScreenProps, "
   const queryClient = useQueryClient();
   const [outcome] = useState(() => heldDeletionOutcome());
   const heading = useRef<HTMLHeadingElement>(null);
+  const belongs = outcome === null || deletionOutcomeBelongsTo(outcome, taskaApi);
 
   useEffect(() => {
     if (outcome === null) return;
+    if (!deletionOutcomeBelongsTo(outcome, taskaApi)) {
+      releaseDeletionOutcome(outcome);
+      return;
+    }
     showDeletionOutcome(outcome);
     signOutAfterDeletion(outcome, taskaApi, () => {
       // The answers belonged to an account this browser no longer holds.
@@ -51,13 +62,14 @@ export function AccountDeletedScreen({ theme, toggleTheme }: Pick<ScreenProps, "
       forgetFreeUsed();
     });
     return () => releaseDeletionOutcome(outcome);
-  }, [outcome, queryClient]);
+  }, [outcome, belongs, queryClient]);
 
   // On arrival (§7 exception 4): the page replaced the one the reader acted on.
   useEffect(() => {
     heading.current?.focus();
   }, []);
 
+  if (!belongs) return <Navigate replace to="/companies" />;
   if (outcome === null) return <Navigate replace to="/login" />;
 
   const started = outcome.kind === "started";
