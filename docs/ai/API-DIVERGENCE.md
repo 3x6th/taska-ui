@@ -2264,6 +2264,32 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-506 — owner deletion, operation reads and the D244 administrative exception
+
+- **Source.** Gateway snapshot from backend develop `a5afe23b`, checked against that commit on 2026-12-21.
+  The blueprint blob is unchanged since `38459ba2`. The snapshot also carries intervening changes to
+  OAuth, invitations, exports, sessions and deletion markers. This story covers company deletion only.
+  No deletion command was sent to the stand.
+- **Owner path.** `createTenantDeletionChallenge` and `deleteTenant` belong to a company web session.
+  The first takes a channel. There is no separate company-deletion channel discovery endpoint.
+  `auth-service/.../TenantConfirmationRpc.java` checks current delivery readiness and channel binding.
+  Account deletion prerequisites cannot establish either for a company. The returned challenge must have
+  purpose `DELETE_TENANT`. The second request binds the exact company name, confirmation, code and
+  challenge ID to the company version. Each POST has its own UUID idempotency key.
+- **D244 gap.** The story mentions a `GLOBAL_ADMIN` exception. At this revision
+  [TenantDeletions.java](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/tenant-service/src/main/java/ru/taska/tenant/TenantDeletions.java#L37-L109)
+  requires a non-administrative `WEB_TENANT` session, the current owner and active admin membership.
+  The service rejects a platform block, payment dispute or pending first payment. Its ordinary owner
+  path permits a voluntary pause and financial read-only when the server allows `tenant.delete`.
+  No separate administrative deletion path is exposed. An exception requires server support and a
+  defined entry point. The UI cannot grant it or claim acceptance of that part.
+- **After acceptance.** The operation endpoint's OpenAPI note names provisioning and project deletion.
+  [TenantProvisioning.get](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/tenant-service/src/main/java/ru/taska/tenant/TenantProvisioning.java#L113-L166)
+  also looks up a deletion by tenant, operation and original actor with a global web session. The response
+  type is `DELETE_TENANT`. A 202 is acceptance. Poll the returned ID after the company closes. Without an
+  ID the API offers no lookup by idempotency key. A lost response, 403 or 404 cannot prove completion.
+- **Compensation: none.** Do not recreate the operation on reload or use a different company's session.
+
 ### TAS-592: the gateway at develop `38459ba2` — sign-out through the gateway, the TAS-565/566/567/573 answers, and the paid operations deliberately not built
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `38459ba2` (develop, 2026-12-14, PR #441), from `13e240d2`.
@@ -2278,8 +2304,8 @@ Everything below is the entry as it stood, in the past tense.
   availability and limits (R10); `export.create` (R11); Taska Admin's `X-Admin-Scope` and block/unblock through
   `changeGlobalAccount` in its web-session build (R12); the six company routes TAS-573 published, the export routes and
   the activity read checked against the gateway's definitions.
-- **On the gateway, not built here, each with its own frontend story:** `createTenantDeletionChallenge`, `deleteTenant`
-  (TAS-506); `listAdministrativeTenants` and the administrative company session `AccessSessionDto.administrative`
+- **On the gateway, outside the TAS-592 pass:** `createTenantDeletionChallenge`, `deleteTenant`
+  (owner flow covered separately in TAS-506 above); `listAdministrativeTenants` and the administrative company session `AccessSessionDto.administrative`
   (TAS-521); `getGlobalAccount` / `changeGlobalAccount` beyond block and unblock, `adminDeleteAccount` (TAS-530);
   `listAdminIntegrationGrants`, `createAdminIntegrationGrant`, `replaceAdminIntegrationGrant`,
   `revokeAdminIntegrationGrant` (TAS-511); `createAdminAvatarUploadUrl`, `confirmAdminAvatarUpload` (no story yet);

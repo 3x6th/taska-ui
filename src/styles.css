@@ -15426,3 +15426,27 @@ a.settings-account-trigger {
   line-height: 1.45;
   text-wrap: pretty;
 }
+
+/* TAS-506: the Company zone uses the account deletion recipes (§4.47). */
+.company-deletion {
+  max-width: 520px;
+  min-width: 0;
+}
+.company-deletion .field { min-width: 0; }
+.company-deletion input:not([type="checkbox"]):not([type="radio"]) { min-width: 0; width: 100%; box-sizing: border-box; }
+.company-deletion-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+}
+.company-deletion-channels legend { margin-bottom: 6px; color: var(--fg-2); }
+.company-deletion-recovery { display: flex; flex-direction: column; gap: 8px; margin-block: 14px; font-size: 12.5px; }
+
+.company-deletion .auth-field-hint { overflow-wrap: anywhere; }
+.company-deletion .settings-account-code { scroll-margin-block: 8px 44px; }

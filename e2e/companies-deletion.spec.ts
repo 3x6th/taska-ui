@@ -1,0 +1,130 @@
+import { expect, test, type Page } from "@playwright/test";
+import { ANNA, B2B, COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, setHooks } from "./companiesFixtures";
+
+// Only the hermetic companies mock; codes are read solely from its test inbox.
+const statusPath = `${B2B}/companies/deletion?company=${COMPANY.northwind}`;
+const deletionKey = `taska.tenantDeletion.v1:${ANNA}:${COMPANY.northwind}`;
+async function openForm(page: Page, hooks: Record<string, unknown> = {}) {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await setHooks(page, hooks);
+  await page.goto(companyPath(COMPANY.northwind, "/company/delete"));
+  await expect(page.getByRole("heading", { level: 1, name: /Company.*Delete company/ })).toBeVisible();
+}
+async function sendCode(page: Page) {
+  await page.getByLabel("Company name", { exact: true }).fill("Northwind");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Send code", exact: true }).click();
+  await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  return page.evaluate(() => {
+    const mailbox = JSON.parse(localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ kind: string; code?: string }>;
+    return mailbox.filter(row => row.kind === "TENANT_DELETION_CODE").at(-1)?.code ?? "";
+  });
+}
+const count = (page: Page) => page.evaluate(() => {
+  const hooks = JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}") as { calls?: Record<string, number> };
+  return hooks.calls?.deleteTenant ?? 0;
+});
+
+test("owner deletes A with typed name and code; reload tracks the saved operation, B and the global account remain", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], tenantDeletion: { stepMs: 60_000 } });
+  await expect(page.getByRole("navigation", { name: "Company", exact: true }).getByRole("link")).toHaveText([
+    "General", "Members", "Plan", "Billing", "Export", "Delete company", "Activity", "Back to projects",
+  ]);
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(`${code.slice(0, 4)}-${code.slice(4)}`);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page).toHaveURL(statusPath);
+  await expect(page.getByRole("status")).toContainText("Company deletion is in progress");
+  expect(await count(page)).toBe(1);
+  const stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!) as Record<string, unknown>, deletionKey);
+  expect(stored.operationId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(Object.keys(stored).sort()).toEqual(["v", "userId", "tenantId", "version", "challengeId", "key", "operationId"].sort());
+  expect(JSON.stringify(stored)).not.toContain(code);
+  expect(JSON.stringify(stored)).not.toContain("Northwind");
+  await page.reload();
+  await expect(page.getByRole("status")).toContainText("Company deletion is in progress");
+  expect(await count(page)).toBe(1);
+  await page.getByRole("link", { name: "Back to companies", exact: true }).click();
+  await expect(page.getByRole("link", { name: /^Northwind/ })).toHaveCount(0);
+  await expect(page.getByText("Signed in as anna@example.com")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Check company deletion", exact: true })).toBeVisible();
+  await page.goto(companyPath(COMPANY.globex));
+  await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
+  await page.goto(`${B2B}/projects`);
+  await expect(page).toHaveURL(companyPath(COMPANY.globex));
+});
+
+test("incorrect code is not reported as deletion and can be corrected without losing the account", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], tenantDeletion: { stepMs: 0 } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code === "00000000" ? "11111111" : "00000000");
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("It may be incorrect, expired or no longer available");
+  await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), deletionKey)).toBeNull();
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page).toHaveURL(statusPath);
+  await expect(page.getByRole("status")).toContainText("Company deletion completed");
+  expect(await count(page)).toBe(2);
+});
+
+test("lost create response stays unknown after reload and never automatically sends another POST", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], loseAnswer: ["deleteTenant"], tenantDeletion: { stepMs: 0 } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("The request’s outcome is unknown");
+  expect(await count(page)).toBe(1);
+  await page.goto(statusPath);
+  await expect(page.getByRole("status")).toContainText("Its operation ID was not received");
+  await page.reload();
+  await expect(page.getByRole("status")).toContainText("Its operation ID was not received");
+  expect(await count(page)).toBe(1);
+  await expect(page.getByRole("button", { name: /Delete company|Retry same request/ })).toHaveCount(0);
+});
+
+test("owner pause permits deletion while platform block refuses it", async ({ page }) => {
+  await openForm(page, { restrict: { [COMPANY.northwind]: ["PLATFORM_BLOCK"] } });
+  await expect(page.getByRole("status")).toContainText("Deletion is not allowed");
+  await expect(page.getByRole("button", { name: "Send code", exact: true })).toBeDisabled();
+  await setHooks(page, { restrict: { [COMPANY.northwind]: ["OWNER_PAUSE"] } });
+  await page.reload();
+  await sendCode(page);
+  await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
+});
+
+test("non-owner gets no rail entry and cannot initiate deletion through a direct address", async ({ page }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind, "sofia@example.com");
+  await page.goto(companyPath(COMPANY.northwind, "/company/delete"));
+  await expect(page.getByText("Only the company’s owner can delete it.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Company", exact: true }).getByRole("link", { name: "Delete company", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send code", exact: true })).toHaveCount(0);
+});
+
+test("the code form keeps standard phone insets and keyboard targets at 320 and 390", async ({ page }) => {
+  await openForm(page);
+  await page.evaluate(({ key, companyId }) => {
+    const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; name: string }> };
+    state.tenants.find(tenant => tenant.id === companyId)!.name = "X".repeat(120);
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, companyId: COMPANY.northwind });
+  await page.reload();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const bounds = await page.locator(".company-deletion").boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(14);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width - 14);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const target = await page.getByRole("radio", { name: "Verified email" }).locator("..").boundingBox();
+    expect(target!.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.getByLabel("Company name", { exact: true }).fill("X".repeat(120));
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Send code", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByLabel("Code", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Code", { exact: true })).toBeInViewport();
+});

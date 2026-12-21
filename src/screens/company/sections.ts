@@ -1,4 +1,4 @@
-import { Building2, FolderDown, Gauge, Receipt, ScrollText, Users } from "lucide-react";
+import { Building2, FolderDown, Gauge, Receipt, ScrollText, Trash2, Users } from "lucide-react";
 import type { AreaSection } from "../../components/SectionArea";
 
 /** The Company zone's own address (TAS-522, DESIGN.md §5.10): it only redirects into General. */
@@ -34,6 +34,7 @@ export const companySections: readonly AreaSection[] = [
   { id: "plan", label: "Plan", path: "/company/plan", icon: Gauge },
   BILLING_SECTION,
   { id: "export", label: "Export", path: "/company/export", icon: FolderDown },
+  { id: "delete", label: "Delete company", path: "/company/delete", icon: Trash2 },
   ACTIVITY_SECTION,
 ];
 
@@ -44,7 +45,7 @@ export const companySections: readonly AreaSection[] = [
  */
 export const railSections = ({ owner, activity }: { owner: boolean; activity: boolean }): readonly AreaSection[] =>
   companySections.filter(
-    (section) => (owner || section.id !== BILLING_SECTION.id) && (activity || section.id !== ACTIVITY_SECTION.id),
+    (section) => (owner || (section.id !== BILLING_SECTION.id && section.id !== "delete")) && (activity || section.id !== ACTIVITY_SECTION.id),
   );
 
 /**

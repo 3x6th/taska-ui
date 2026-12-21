@@ -1,3 +1,6 @@
+import { readDeletion, rememberAcceptedDeletion } from "../lib/tenantDeletion";
+import { tenantDeletionChallenge, tenantDeletionOperation } from "./tenantDeletion";
+import type { DeleteTenantBody, TenantDeletionChallenge } from "./tenantDeletion";
 import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
 import type { IssuedAccessToken } from "../domain/types";
@@ -274,6 +277,9 @@ export interface B2bTransport {
   getTenant(bearer: string | null, tenantId: string, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/operations/{operationId}` with that company's WEB_TENANT. */
   getTenantOperation(bearer: string | null, tenantId: string, operationId: string, signal: AbortSignal): Promise<unknown>;
+  createTenantDeletionChallenge(bearer: string | null, tenantId: string, channel: DeletionChannelName, key: string): Promise<unknown>;
+  deleteTenant(bearer: string | null, tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<unknown>;
+
   /** `POST /tenants/{tenantId}/cancel-creation` with WEB_TENANT, `Idempotency-Key` and `If-Match: "{version}"`. */
   cancelTenantCreation(bearer: string | null, tenantId: string, version: string, idempotencyKey: string): Promise<unknown>;
 
@@ -1412,6 +1418,49 @@ export class WebSessionClient {
   }
 
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
+  async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
+    return tenantDeletionChallenge(await this.inCompany(tenantId, bearer => this.transport.createTenantDeletionChallenge(bearer, tenantId, channel, key)), channel);
+  }
+
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<TenantOperation> {
+    const request: DeleteTenantBody = { challengeId: body.challengeId, code: body.code, confirmed: true, confirmedName: body.confirmedName };
+    const userId = this.currentAccountId();
+    const accountEpoch = this.accountEpoch;
+    const companyEpoch = this.epoch;
+    const source = this.owned;
+    let accepted: TenantOperation | null = null;
+    try {
+      return await this.inCompany(tenantId, async bearer => {
+        const op = tenantDeletionOperation(await this.transport.deleteTenant(bearer, tenantId, request, version, key), tenantId);
+        // A parallel read may have closed A, or the tab may now hold B. Keep
+        // the actor's proven 202 before answerFor cuts off the company epoch.
+        accepted = op;
+        if (userId !== null) {
+          const record = readDeletion(this.local, userId, tenantId);
+          if (record?.key === key) rememberAcceptedDeletion(this.local, { ...record, operationId: op.id });
+        }
+        if (accountEpoch !== this.accountEpoch) throw new WorkspaceClosedError();
+        if (source !== null && this.owned === source && this.epoch === companyEpoch) {
+          this.moveEpoch();
+          this.liftRestriction();
+          this.dropOwned();
+          if (userId !== null && readLastCompany(this.local, userId) === tenantId) clearLastCompany(this.local);
+          void this.revokeQuietly(source.record.tenantSessionId);
+          this.notifyChange();
+        }
+        return op;
+      });
+    } catch (error) {
+      if (accepted !== null && accountEpoch === this.accountEpoch) return accepted;
+      throw error;
+    }
+  }
+
+  async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
+    // Account epoch, never the tab's WEB_TENANT (which may already belong to B).
+    return tenantDeletionOperation(await this.accountCommand(bearer => this.transport.getTenantOperation(bearer, tenantId, operationId, new AbortController().signal)), tenantId, operationId);
+  }
+
   async getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
     const operation = toTenantOperation(
       await this.call("session", (bearer, signal) => this.transport.getTenantOperation(bearer, tenantId, operationId, signal)),

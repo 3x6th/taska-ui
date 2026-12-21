@@ -1,3 +1,5 @@
+import type { DeletionChannelName } from "../accountDeletion";
+import type { DeleteTenantBody } from "../tenantDeletion";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
 import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
@@ -609,7 +611,7 @@ export const MOCK_MAILBOX_KEY = "taska.mockMailbox.v1";
 export interface MockMailboxEntry {
   to: string;
   /** TAS-510: `ADMIN_LOGIN_CODE` — a GLOBAL_ADMIN's sign-in code, with the challenge it confirms. */
-  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE" | "ACCOUNT_DELETION_CODE" | "ADMIN_LOGIN_CODE";
+  kind: "PASSWORD_RECOVERY" | "EMAIL_CHANGE_CODE" | "ACCOUNT_DELETION_CODE" | "TENANT_DELETION_CODE" | "ADMIN_LOGIN_CODE";
   /** TAS-559: a deletion code sent to the account's Telegram (`accountDeletionChannels`) rather than its address. */
   channel?: "TELEGRAM";
   /** `PASSWORD_RECOVERY`: `{origin}{base}reset-password?token={token}` — the A99 shape. */
@@ -714,6 +716,7 @@ export interface MockTenantHooks {
    * Unset, every address is confirmed.
    */
   freeUnconfirmed?: string[];
+  tenantDeletion?: { stepMs?: number; outcome?: string };
   projectDeletion?: { steps?: number; stepMs?: number; outcome?: string; retrying?: boolean };
 }
 
@@ -1667,6 +1670,7 @@ interface ServerState {
    */
   billingReceipts: Record<string, { hash: string; answer?: unknown; refusal?: { status: number; code: string; title: string } }>;
   /** TAS-531: every project's permanent deletion, in the order accepted. */
+  tenantChallenges: Record<string, { tenantId: string; userId: string; code: string; expiresAt: number; sentAt: number; used: boolean; attempts: number; rejectedKeys: string[] }>;
   projectDeletions: StoredProjectDeletion[];
 }
 
@@ -1687,7 +1691,7 @@ interface ServerState {
  * adds its one (`projectDeletions`) with the bump; v20, which joins v18 and
  * v19, adds none.
  */
-type AdditiveStore = "exports" | "exportReceipts";
+type AdditiveStore = "exports" | "exportReceipts" | "tenantChallenges";
 
 /** The record as stored: the additive stores may be absent, and read as empty. */
 type StoredState = Omit<ServerState, AdditiveStore> & Partial<Pick<ServerState, AdditiveStore>>;
@@ -4063,6 +4067,8 @@ export class MockTenantServer {
       listBillingPlans: (params) => this.listBillingPlans(params),
       createTenant: (bearer, input, key) => this.createTenant(bearer, input, key),
       getTenant: (bearer, tenantId) => this.getTenant(bearer, tenantId),
+      createTenantDeletionChallenge: (bearer, tenantId, channel, key) => this.createTenantDeletionChallenge(bearer, tenantId, channel, key),
+      deleteTenant: (bearer, tenantId, body, version, key) => this.deleteTenant(bearer, tenantId, body, version, key),
       getTenantOperation: (bearer, tenantId, operationId) => this.getTenantOperation(bearer, tenantId, operationId),
       cancelTenantCreation: (bearer, tenantId, version, key) => this.cancelTenantCreation(bearer, tenantId, version, key),
       listTenantMembers: (bearer, tenantId, params) => this.listTenantMembers(bearer, tenantId, params),
@@ -5004,6 +5010,14 @@ export class MockTenantServer {
   private async getTenantOperation(bearer: string | null, tenantId: string, operationId: string): Promise<unknown> {
     await this.delay("getTenantOperation");
     return this.write((state) => {
+      const actor = this.sessionOf(state, bearer ?? "");
+      const ownDeletion = state.operations.find(op => op.id === operationId && op.tenantId === tenantId && op.actorId === actor.userId && op.type === "DELETE_TENANT");
+      if (ownDeletion && (actor.kind === "WEB_GLOBAL" || actor.tenantId === tenantId)) {
+        const refusal = this.takeRefusal("getTenantOperation");
+        if (refusal) throw refusal;
+        return this.wireOperation(ownDeletion, false);
+      }
+      if (actor.kind === "WEB_GLOBAL") throw problem(404, "RESOURCE_NOT_FOUND", "Operation not found");
       const { session, tenant } = this.authorizeControl(state, bearer, tenantId, "getTenantOperation");
       if (!UUID_PATTERN.test(operationId)) throw problem(400, "VALIDATION_FAILED", "operationId must be a UUID");
       // TAS-531 (develop `TenantOperationController.java:38-77`, `ProjectDeletions.java:218-223`): a project
@@ -7084,10 +7098,89 @@ export class MockTenantServer {
           ...(target === null ? {} : { WIRE_RECONCILIATION_TARGET_SECONDS: target }),
         },
         expiresAt: new Date(now + 30_000).toISOString(),
-        items: [this.exportCreateCapability(tenant)],
+        items: [this.exportCreateCapability(tenant), this.tenantDeleteCapability(state, tenant, session.userId)],
       };
     });
     if (this.takeLostAnswer("getTenantCapabilities")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  private tenantDeleteCapability(state: ServerState, tenant: StoredTenant, userId: string) {
+    const member = state.memberships.find(m => m.tenantId === tenant.id && m.userId === userId);
+    const restrictions = this.restrictionsOf(tenant).filter(r => ["PLATFORM_BLOCK", "PAYMENT_DISPUTE", "PENDING_FIRST_PAYMENT"].includes(r));
+    const owner = tenant.ownerId === userId && member?.state === "ACTIVE" && member.role === "TENANT_ADMIN";
+    return { action: "tenant.delete", allowed: owner && tenant.lifecycle === "ACTIVE" && restrictions.length === 0,
+      denialCodes: !owner ? ["OWNER_REQUIRED"] : tenant.lifecycle !== "ACTIVE" ? ["INVALID_STATE"] : restrictions.length ? ["READ_ONLY"] : [], restrictions, disabledFlags: [] };
+  }
+
+  private deletionOwner(state: ServerState, bearer: string | null, tenantId: string, operation: string) {
+    const context = this.authorizeControl(state, bearer, tenantId, operation);
+    const capability = this.tenantDeleteCapability(state, context.tenant, context.session.userId);
+    if (!capability.allowed) throw problem(capability.denialCodes.includes("OWNER_REQUIRED") ? 403 : 409, capability.denialCodes[0], "Company deletion is not allowed", capability.restrictions);
+    return context;
+  }
+
+  private async createTenantDeletionChallenge(bearer: string | null, tenantId: string, channel: DeletionChannelName, key: string): Promise<unknown> {
+    await this.delay("createTenantDeletionChallenge");
+    const answer = this.write(state => {
+      const { session } = this.deletionOwner(state, bearer, tenantId, "createTenantDeletionChallenge");
+      this.requireKey(key);
+      if (channel !== "EMAIL" && channel !== "TELEGRAM") throw accountViolation("channel");
+      const selected = this.deletionChannels(session.userId).find(c => c.channel === channel);
+      if (!selected || !this.deletionChannelReady(channel)) throw accountRefusal(409, "INVALID_STATE");
+      const receiptKey = `${session.userId}:tenantChallenge:${key}`;
+      const hash = `${tenantId}:${channel}`;
+      const receipt = state.receipts[receiptKey];
+      if (receipt) { if (receipt.hash !== hash) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT"); return receipt.answer; }
+      const sentAt = this.lifecycleNow();
+      if (Object.values(state.tenantChallenges).some(c => c.userId === session.userId && sentAt - c.sentAt < RESEND_WAIT_MS)) {
+        throw accountRefusal(429, "RATE_LIMITED", 60);
+      }
+      const challengeId = uuid(), code = confirmationCode(), expiresAt = sentAt + CHALLENGE_TTL_MS;
+      state.tenantChallenges[challengeId] = { tenantId, userId: session.userId, code: digest(code), expiresAt, sentAt, used: false, attempts: 0, rejectedKeys: [] };
+      this.deliver({ to: selected.to, kind: "TENANT_DELETION_CODE", code, challengeId, ...(channel === "TELEGRAM" ? { channel } : {}) });
+      const reply = { challengeId, purpose: "DELETE_TENANT", expiresAt: new Date(expiresAt).toISOString(), delivery: channel, maskedDestination: selected.maskedDestination ?? "Linked Telegram" };
+      state.receipts[receiptKey] = { operation: "createTenantDeletionChallenge", hash, at: this.now(), answer: reply };
+      return reply;
+    });
+    if (this.takeLostAnswer("createTenantDeletionChallenge")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  private async deleteTenant(bearer: string | null, tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<unknown> {
+    await this.delay("deleteTenant");
+    const answer = this.write(state => {
+      const session = this.sessionOf(state, bearer ?? "");
+      this.requireKey(key);
+      if (body.confirmed !== true) throw accountViolation("confirmed");
+      if (!/^[0-9]{8}$/.test(body.code)) throw accountViolation("code", "FORMAT");
+      const receiptKey = `${session.userId}:deleteTenant:${key}`;
+      const hash = digest(JSON.stringify([tenantId, version, body]));
+      const receipt = state.receipts[receiptKey];
+      if (receipt) { if (receipt.hash !== hash) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT"); return receipt.answer; }
+      const { tenant } = this.deletionOwner(state, bearer, tenantId, "deleteTenant");
+      if (!/^[1-9][0-9]{0,18}$/.test(version) || version !== tenant.version) throw accountRefusal(412, "VERSION_CONFLICT");
+      if (body.confirmedName !== tenant.name) throw accountViolation("confirmedName", "MISMATCH");
+      const challenge = state.tenantChallenges[body.challengeId];
+      if (!challenge || challenge.userId !== session.userId || challenge.tenantId !== tenantId || challenge.used) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      if (challenge.expiresAt <= this.lifecycleNow() || challenge.attempts >= CHALLENGE_ATTEMPTS) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      if (challenge.code !== digest(body.code) || challenge.rejectedKeys.includes(key)) {
+        if (!challenge.rejectedKeys.includes(key)) { challenge.attempts += 1; challenge.rejectedKeys.push(key); }
+        throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      }
+      challenge.used = true;
+      tenant.lifecycle = "DELETING";
+      tenant.version = nextVersion(tenant.version);
+      // Immediate access closure; the account and every other company remain intact.
+      for (const member of state.memberships) if (member.tenantId === tenantId) { member.state = "REMOVED"; member.version += 1; }
+      const at = new Date(this.lifecycleNow()).toISOString();
+      const op: StoredOperation = { id: uuid(), tenantId, actorId: session.userId, type: "DELETE_TENANT", state: "RUNNING", createdAt: at, updatedAt: at };
+      state.operations.push(op);
+      const reply = this.wireOperation(op, false);
+      state.receipts[receiptKey] = { operation: "deleteTenant", hash, at: this.now(), answer: reply };
+      return reply;
+    });
+    if (this.takeLostAnswer("deleteTenant")) throw new TypeError("Failed to fetch");
     return answer;
   }
 
@@ -9675,6 +9768,7 @@ export class MockTenantServer {
         if (isStoredState(parsed)) {
           return {
             ...parsed,
+            tenantChallenges: isPlainRecord(parsed.tenantChallenges) ? parsed.tenantChallenges : {},
             exports: Array.isArray(parsed.exports) ? parsed.exports : [],
             exportReceipts: isPlainRecord(parsed.exportReceipts) ? parsed.exportReceipts : {},
           };
@@ -9708,6 +9802,7 @@ export class MockTenantServer {
       oauthGrants: [],
       exports: [],
       exportReceipts: {},
+      tenantChallenges: {},
       projectDeletions: [],
     };
   }
@@ -9765,6 +9860,18 @@ export class MockTenantServer {
       if (TERMINAL_OPERATION_STATES.has(operation.state)) continue;
       // TAS-531: a project deletion moves by its own rule, below.
       if (operation.type === PROJECT_DELETE_TYPE) continue;
+      if (operation.type === "DELETE_TENANT") {
+        const step = this.hooks().tenantDeletion?.stepMs ?? 3000;
+        if (now - Date.parse(operation.createdAt) >= step) {
+          operation.state = this.hooks().tenantDeletion?.outcome ?? "SUCCEEDED";
+          operation.updatedAt = new Date(now).toISOString();
+          const company = state.tenants.find(t => t.id === operation.tenantId);
+          if (company && operation.state === "SUCCEEDED") company.lifecycle = "DELETED";
+          changed = true;
+        }
+        continue;
+      }
+
       const removal = operation.type === REMOVE_OPERATION_TYPE;
       const step = removal ? memberStepMs : stepMs;
       const end = removal ? memberTerminal : terminal;

@@ -239,8 +239,8 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
     expect(ownedResolution(["CANCEL_CREATION"])).toEqual({ text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" });
     expect(ownedResolution(["WAIT_FOR_DELETION"])).toEqual({ text: "It’s being deleted. Check again once it’s gone.", to: null });
     expect(ownedResolution(["DELETE"])).toEqual({
-      text: "It has to be deleted, and this version of Taska can’t delete companies yet.",
-      to: null,
+      text: "Delete it in Company\u00a0›\u00a0Delete company.",
+      to: "/company/delete",
     });
     expect(ownedResolution([])).toEqual({ text: null, to: "/company/general" });
     expect(ownedResolution(["SOMETHING_NEW"])).toEqual({ text: null, to: "/company/general" });

@@ -1,0 +1,177 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { companiesHarness } from "../../test/companiesHarness";
+import { createLocalLockManager } from "../../api/webSession";
+import { readDeletion, rememberDeletion } from "../../lib/tenantDeletion";
+import { CompanyDeletionSection } from "./CompanyDeletionSection";
+
+const { api, state } = vi.hoisted(() => {
+  const user = "6d774efa-57d8-4ae0-a27e-2984d1dfbbf6";
+  const tenantId = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
+  const challengeId = "7a2c9d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+  const state = {
+    user, tenantId, challengeId,
+    workspace: { tenantId, tenantSessionId: "source-a", tenantName: "Northwind" } as { tenantId: string; tenantSessionId: string; tenantName: string } | null,
+    company: { id: tenantId, ownerId: user, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] as string[], version: "2" },
+    actor: user, allowed: true, expiresMs: 30_000,
+  };
+  const api = {
+    getCurrentUser: vi.fn(async () => ({ id: state.user })),
+    getTenant: vi.fn(async () => ({ ...state.company })),
+    getTenantCapabilities: vi.fn(async () => ({ tenantId, actorUserId: state.actor, expiresAt: new Date(Date.now() + state.expiresMs).toISOString(), capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }], wireReconciliationTargetSeconds: null })),
+    currentAccountId: () => state.user,
+    currentWorkspace: () => state.workspace,
+    createTenantDeletionChallenge: vi.fn(async () => ({ challengeId, expiresAt: new Date(Date.now() + 600_000).toISOString(), delivery: "EMAIL", maskedDestination: "a***@example.com" })),
+    deleteTenant: vi.fn(async () => ({ id: challengeId, tenantId, type: "DELETE_TENANT", state: "RUNNING" })),
+  };
+  return { api, state };
+});
+vi.mock("../../api/client", () => ({ taskaApi: api }));
+const A = state.tenantId;
+function open() {
+  const harness = companiesHarness({ companyId: A, path: "/company/delete" });
+  const view = render(<CompanyDeletionSection />, { wrapper: harness.wrapper });
+  return { ...harness, ...view };
+}
+async function confirmName() {
+  await screen.findByLabelText("Company name");
+  fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Northwind" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+}
+async function codeStep() {
+  const scope = open();
+  await confirmName();
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  await screen.findByLabelText("Code");
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "00-12 34\u00a056" } });
+  return scope;
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  Object.assign(state.company, { name: "Northwind", ownerId: state.user, lifecycle: "ACTIVE", version: "2", restrictions: [] });
+  state.workspace = { tenantId: A, tenantSessionId: "source-a", tenantName: "Northwind" };
+  state.actor = state.user; state.allowed = true; state.expiresMs = 30_000;
+  api.deleteTenant.mockResolvedValue({ id: state.challengeId, tenantId: A, type: "DELETE_TENANT", state: "RUNNING" });
+  vi.stubGlobal("navigator", { ...navigator, locks: createLocalLockManager() });
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe("Company deletion form", () => {
+  it.each(["owner", "capability", "actor"])("does not send for invalid %s authority", async guard => {
+    if (guard === "owner") state.company.ownerId = "another-owner";
+    if (guard === "capability") state.allowed = false;
+    if (guard === "actor") state.actor = "another-actor";
+    open();
+    await screen.findByText(guard === "owner" ? "Only the company’s owner can delete it." : /Deletion is not allowed/);
+    expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+  });
+  it("requires exact name and acknowledgement, normalizes pasted code, uses separate keys, and preserves account scope", async () => {
+    const scope = open();
+    await screen.findByLabelText("Company name");
+    fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "northwind" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Send code" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Northwind" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "00-12 34\u00a056" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await waitFor(() => expect(api.deleteTenant).toHaveBeenCalledTimes(1));
+    const [company, body, version, key] = api.deleteTenant.mock.calls[0] as unknown as [string, Record<string, unknown>, string, string];
+    expect([company, body, version]).toEqual([A, { challengeId: state.challengeId, code: "00123456", confirmed: true, confirmedName: "Northwind" }, "2"]);
+    expect(key).not.toBe((api.createTenantDeletionChallenge.mock.calls[0] as unknown[])[2]);
+    await waitFor(() => expect(scope.go).toHaveBeenCalledWith(`/companies/deletion?company=${A}`, { replace: true }));
+    const record = readDeletion(localStorage, state.user, A)!;
+    expect(record.operationId).toBe(state.challengeId);
+    expect(JSON.stringify(record)).not.toContain("Northwind");
+    expect(JSON.stringify(record)).not.toContain("00123456");
+  });
+  it.each(["name", "version"])("does not delete if %s changed after sending the code", async field => {
+    await codeStep();
+    if (field === "name") state.company.name = "New name";
+    else state.company.version = "3";
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText("The company changed. Review its current name and confirm again.");
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Code")).toBeNull();
+  });
+  it("refreshes expiring permissions without losing an unchanged confirmation", async () => {
+    state.expiresMs = 90;
+    await codeStep();
+    await waitFor(() => expect(api.getTenantCapabilities.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(screen.getByLabelText("Company name")).toHaveValue("Northwind");
+    expect(screen.getByLabelText("Code")).toHaveValue("00123456");
+    expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+  it("422 may mean a wrong code: keeps input and offers another attempt", async () => {
+    await codeStep();
+    api.deleteTenant.mockRejectedValueOnce(Object.assign(new Error(), { status: 422, code: "CONFIRMATION_EXPIRED" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText(/It may be incorrect, expired or no longer available/);
+    expect(screen.getByLabelText("Code")).toHaveValue("00123456");
+    expect(screen.getByRole("button", { name: "Delete company" })).toBeEnabled();
+    expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  });
+  it("unknown outcomes repeat the same key/body, not a fresh create; a different code is held back", async () => {
+    const scope = await codeStep();
+    api.deleteTenant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText(/The request’s outcome is unknown/);
+    expect(readDeletion(localStorage, state.user, A)?.operationId).toBeNull();
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "11111111" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+    await screen.findByText(/Retry with the same code/);
+    expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "00123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+    await waitFor(() => expect(api.deleteTenant).toHaveBeenCalledTimes(2));
+    expect(api.deleteTenant.mock.calls[1]).toEqual(api.deleteTenant.mock.calls[0]);
+    await waitFor(() => expect(scope.go).toHaveBeenCalled());
+  });
+  it("does not navigate B or send after the old form waited for another tab's lock", async () => {
+    let release!: () => void;
+    vi.stubGlobal("navigator", { ...navigator, locks: { request: async (_key: string, _options: object, run: () => Promise<void>) => { await new Promise<void>(done => { release = done; }); return run(); } } });
+    const scope = await codeStep();
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await waitFor(() => expect(release).toBeDefined());
+    scope.unmount();
+    state.workspace = { tenantId: "B", tenantSessionId: "source-b", tenantName: "Globex" };
+    release();
+    await new Promise(done => setTimeout(done, 10));
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+    expect(scope.go).not.toHaveBeenCalled();
+  });
+  it("does not send if the final capability belongs to a different actor", async () => {
+    await codeStep();
+    state.actor = "another-actor";
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText(/Company deletion was not accepted/);
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+  });
+  it("cannot send when the pending intent cannot be persisted", async () => {
+    await codeStep();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText(/Company deletion was not accepted/);
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+  });
+  it.each([412, 428])("treats %s as a version conflict without silently retrying", async status => {
+    await codeStep();
+    api.deleteTenant.mockRejectedValueOnce(Object.assign(new Error(), { status, code: "VERSION_CONFLICT" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await screen.findByText("The company changed. Cancel and review it before trying again.");
+    expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+    expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  });
+
+  it("another tab's saved request wins over a fresh final press", async () => {
+    const scope = await codeStep();
+    rememberDeletion(localStorage, { v: 1, userId: state.user, tenantId: A, version: "2", challengeId: state.challengeId, key: crypto.randomUUID(), operationId: null });
+    fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+    await waitFor(() => expect(scope.go).toHaveBeenCalled());
+    expect(api.deleteTenant).not.toHaveBeenCalled();
+  });
+});

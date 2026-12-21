@@ -177,6 +177,8 @@ function fakeTransport() {
       challengeId, purpose: "CHANGE_EMAIL", expiresAt: "2026-11-11T10:10:00Z", delivery: "EMAIL", maskedDestination: "a***@example.com", retryAfterSeconds: 60,
     })),
     confirmAccountEmailChange: vi.fn<B2bTransport["confirmAccountEmailChange"]>(async () => undefined),
+    createTenantDeletionChallenge: vi.fn<B2bTransport["createTenantDeletionChallenge"]>(),
+    deleteTenant: vi.fn<B2bTransport["deleteTenant"]>(),
     // TAS-508.
     getAccountDeletionPrerequisites: vi.fn<B2bTransport["getAccountDeletionPrerequisites"]>(async () => ({
       allowed: true, ownedTenantIds: [], lastAdminTenantIds: [], policyReady: true, ownedTenantCount: "0", lastAdminTenantCount: "0", hasMore: false,

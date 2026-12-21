@@ -1,3 +1,4 @@
+import { CompanyDeletionLinks } from "./CompanyDeletionScreen";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -172,6 +173,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
           {leftSaid ?? ""}
         </p>
 
+        <CompanyDeletionLinks />
         <footer className="companies-footer">
           {/* Its place is kept from the first frame, empty until the address is
               known, so the card does not jump when it arrives (§4.33). */}

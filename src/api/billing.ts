@@ -634,6 +634,8 @@ export const WIRE_RECONCILIATION_TARGET_MAX_S = 31_536_000;
  * `items`, and **no default**: without it a sentence says no number.
  */
 export interface CompanyDurations {
+  /** Actor whose capabilities were evaluated; deletion requires an exact match. */
+  actorUserId?: string | null;
   tenantId: string | null;
   wireReconciliationTargetSeconds: number | null;
   expiresAt: string | null;
@@ -677,6 +679,7 @@ export function toCompanyDurations(wire: unknown): CompanyDurations | null {
   const target = durations?.WIRE_RECONCILIATION_TARGET_SECONDS;
   return {
     tenantId: text(row.tenantId),
+    ...(row.actorUserId === undefined ? {} : { actorUserId: text(row.actorUserId) }),
     wireReconciliationTargetSeconds:
       typeof target === "number" && Number.isInteger(target) && target >= 1 && target <= WIRE_RECONCILIATION_TARGET_MAX_S ? target : null,
     expiresAt: instant(row.expiresAt),
