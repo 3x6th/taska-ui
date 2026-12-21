@@ -440,3 +440,16 @@ test("TAS-592: with no company selected, Log out is the same sign-out", async ({
   await expect(page.locator(".auth-notice")).toHaveCount(0);
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
+
+test("TAS-521: local logout starts while offline instead of remaining paused", async ({ page, context }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await context.setOffline(true);
+  try {
+    await logOut(page);
+    await expect(page).toHaveURL(`${B2B}/login`);
+    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("taska.webSession") === null)).toBe(true);
+  } finally {
+    await context.setOffline(false);
+  }
+});

@@ -1,18 +1,19 @@
-import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLayoutEffect } from "react";
+import { MemoryRouter } from "react-router-dom";
 import type { ScreenProps } from "./App";
 import { AccountClientProvider, CompanyRouter } from "../components/CompanyRouter";
 import { App } from "./App";
 
 const { state, api } = vi.hoisted(() => {
-  const state = { user: "A" as string | null, version: 0, listeners: new Set<() => void>(),
+  const state = { user: "A" as string | null, version: 0, familyMissing: false, listeners: new Set<() => void>(),
     release: (_result: { unconfirmed: null }) => {} };
   const api = {
     hasSession: () => state.user !== null,
     currentAccountId: () => state.user,
-    currentAccountSessionId: () => state.user === null ? null : `family-${state.version}`,
+    currentAccountSessionId: () => state.user === null || state.familyMissing ? null : `family-${state.version}`,
     currentWorkspace: () => null,
     settleWorkspace: async () => null,
     lastCompanyHint: () => null,
@@ -21,6 +22,7 @@ const { state, api } = vi.hoisted(() => {
     onSessionExpired: () => () => {},
     onAccountChanged: () => () => {},
     listTenants: async () => ({ items: [], nextCursor: null }),
+    getMeta: async () => ({}),
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     logout: vi.fn(() => new Promise<{ unconfirmed: null }>(resolve => { state.release = resolve; })),
   };
@@ -50,8 +52,11 @@ function start(onMutate?: () => Promise<void>) {
 beforeEach(() => {
   state.user = "A";
   state.version = 0;
+  state.familyMissing = false;
   api.logout.mockClear();
 });
+
+afterEach(() => onlineManager.setOnline(true));
 
 it("keeps the original focused logout control while the account generation is unchanged", async () => {
   start();
@@ -118,4 +123,59 @@ it.each(["A", "B"])("does not start logout under %s's new family when the mutati
   expect(await screen.findByRole("heading", { name: `Companies for ${user}` })).toBeVisible();
   expect(api.logout).not.toHaveBeenCalled();
   expect(state.user).toBe(user);
+});
+
+
+it("does not queue logout when a replacement family is stored before the click and its event arrives during delayed start", async () => {
+  let begin!: () => void;
+  const wait = new Promise<void>(resolve => { begin = resolve; });
+  const onMutate = vi.fn(() => wait);
+  const initial = start(onMutate);
+  state.familyMissing = true;
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await act(async () => {});
+  expect(onMutate).not.toHaveBeenCalled();
+  expect(initial.getMutationCache().getAll()).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Logging out…" })).not.toBeInTheDocument();
+  act(() => {
+    state.familyMissing = false;
+    state.version += 1;
+    state.listeners.forEach(listener => listener());
+  });
+  await act(async () => begin());
+  expect(api.logout).not.toHaveBeenCalled();
+  expect(screen.getByRole("heading", { name: "Companies for A" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Log out" })).toBeEnabled();
+});
+
+it("starts local logout while offline instead of leaving a paused mutation behind the account boundary", async () => {
+  const initial = start();
+  onlineManager.setOnline(false);
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await waitFor(() => expect(api.logout).toHaveBeenCalledExactlyOnceWith("A"));
+  expect(initial.getMutationCache().getAll()[0].state.isPaused).toBe(false);
+  await act(async () => {
+    state.user = null;
+    state.version += 1;
+    state.listeners.forEach(listener => listener());
+    state.release({ unconfirmed: null });
+  });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Logging out…" })).not.toBeInTheDocument());
+  expect(state.user).toBeNull();
+});
+
+vi.mock("./ProjectsScreen", () => ({ ProjectsScreen: ({ onLogout, logoutPending }: ScreenProps) => <>
+  <h1>Classic projects</h1>
+  <button onClick={onLogout} aria-disabled={logoutPending || undefined} type="button">Log out</button>
+</> }));
+
+it("keeps classic logout independent of account-family metadata and calls its original no-argument API", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  state.familyMissing = true;
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/projects"]}><App /></MemoryRouter></QueryClientProvider>);
+  expect(screen.getByRole("heading", { name: "Classic projects" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await waitFor(() => expect(api.logout).toHaveBeenCalledExactlyOnceWith());
+  await act(async () => { state.user = null; state.release({ unconfirmed: null }); });
+  expect(await screen.findByLabelText("Email")).toBeVisible();
 });

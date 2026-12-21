@@ -150,3 +150,11 @@ it("retains the session's company marker when the profile cannot be loaded, with
   expect(screen.getByText("platform access", { exact: true })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Platform companies" })).not.toBeInTheDocument();
 });
+
+
+it("uses the standard company empty-state spacing when the platform catalog is empty", async () => {
+  api.listAdministrativeTenants.mockResolvedValueOnce({ items: [], nextCursor: null });
+  render(<PlatformCompaniesScreen {...props} />, { wrapper: companiesHarness({ path: "/companies/platform" }).wrapper });
+  expect(await screen.findByText("No companies were returned.")).toHaveClass("auth-text", "companies-empty");
+  expect(screen.queryByRole("list", { name: "Platform companies" })).not.toBeInTheDocument();
+});

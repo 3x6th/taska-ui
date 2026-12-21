@@ -108,9 +108,11 @@ export function App() {
   const companies = useCompanyAddress();
   const appPath = useAppPath();
   const logout = useMutation({
+    networkMode: "always",
     mutationFn: async (request: { client: QueryClient; actor: string | null; family: string | null }) => {
-      if ((request.actor !== null && taskaApi.currentAccountId() !== request.actor) ||
-          (request.family !== null && taskaApi.currentAccountSessionId() !== request.family)) return { unconfirmed: null };
+      if (request.actor !== null && (request.family === null ||
+          taskaApi.currentAccountId() !== request.actor ||
+          taskaApi.currentAccountSessionId() !== request.family)) return { unconfirmed: null };
       return request.actor === null ? taskaApi.logout() : taskaApi.logout(request.actor);
     },
     onSuccess: (result, request) => {
@@ -130,11 +132,13 @@ export function App() {
       navigate("/login", { replace: true });
     },
   });
-  const beginLogout = () => logout.mutate({
-    client: queryClient,
-    actor: companies !== null ? taskaApi.currentAccountId() : null,
-    family: companies !== null ? taskaApi.currentAccountSessionId() : null,
-  });
+  const beginLogout = () => {
+    const actor = companies !== null ? taskaApi.currentAccountId() : null;
+    const family = companies !== null ? taskaApi.currentAccountSessionId() : null;
+    // A different family is already stored, but its storage event has not arrived.
+    if (actor !== null && family === null) return;
+    logout.mutate({ client: queryClient, actor, family });
+  };
   const screenProps = {
     theme,
     toggleTheme,

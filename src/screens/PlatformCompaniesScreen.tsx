@@ -101,7 +101,7 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
               </ul>
             ) : directory.isPending ? (
               <p className="companies-loading" role="status">Loading platform companies</p>
-            ) : !directory.isError ? <p className="auth-text">No companies were returned.</p> : null}
+            ) : !directory.isError ? <p className="auth-text companies-empty">No companies were returned.</p> : null}
             {directory.isError ? (
               <div className="companies-failure">
                 <ErrorNote live="alert" requestId={facts.requestId}>Platform companies could not be loaded.</ErrorNote>
