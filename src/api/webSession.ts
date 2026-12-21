@@ -767,6 +767,8 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
 export interface RequestOptions {
   read?: boolean;
   content?: boolean;
+  /** Confirmation flows may veto a fresh company selection after their original family changed. */
+  canReselect?: () => boolean;
 }
 
 /** Something that never got an answer from a server: no HTTP status (`fetch`'s `TypeError`, an abort). */
@@ -836,7 +838,7 @@ export class WebSessionClient {
   /** The company a switch has been asked for and not finished — one transition per company at a time. */
   private entering: { tenantId: string; promise: Promise<Workspace> } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  private renewing: Promise<RenewOutcome> | null = null;
+  private renewing: { promise: Promise<RenewOutcome>; guards: Set<() => boolean> } | null = null;
   private rotating: Promise<RotateOutcome> | null = null;
   private readonly names = new Map<string, string>();
   /**
@@ -1436,7 +1438,7 @@ export class WebSessionClient {
           this.ensureDeletionAccount(account, sent);
           throw error;
         }
-      });
+      }, { canReselect: () => this.holdsDeletionAccount(account) });
       this.ensureDeletionAccount(account, sent);
       return tenantDeletionChallenge(answer, channel);
     } catch (error) {
@@ -1499,7 +1501,7 @@ export class WebSessionClient {
           this.notifyChange();
         }
         return op;
-      });
+      }, { canReselect: () => this.holdsDeletionAccount(account) });
     } catch (error) {
       if (accepted !== null && accountEpoch === this.accountEpoch && this.holdsDeletionAccount(account, true)) return accepted;
       if ((!requestSent && isWorkspaceClosed(error)) || !this.holdsDeletionAccount(account, accepted !== null))
@@ -2633,7 +2635,7 @@ export class WebSessionClient {
         if (isWorkspaceClosed(error)) throw error;
         const { status, requestId, message } = apiErrorFacts(error);
         if (status === 401 && !isRetry) {
-          const outcome = await this.renewCompany(owned, sent);
+          const outcome = await this.renewCompany(owned, sent, options.canReselect);
           if (epoch !== this.epoch) throw new WorkspaceClosedError();
           if (outcome === "renewed") return this.withCredential(epoch, send, true, options);
           throw error;
@@ -2711,18 +2713,26 @@ export class WebSessionClient {
   /* ------------------------------------------------------- the company family */
 
   /** Renews the tab's company family once per stale token; re-selects the company when the renewal is refused. */
-  private renewCompany(owned: Owned, staleAccessToken: string): Promise<RenewOutcome> {
-    if (this.renewing) return this.renewing;
+  private renewCompany(owned: Owned, staleAccessToken: string, canReselect?: () => boolean): Promise<RenewOutcome> {
+    if (this.renewing) {
+      if (canReselect) this.renewing.guards.add(canReselect);
+      return this.renewing.promise;
+    }
+    const guards = new Set(canReselect ? [canReselect] : []);
+    // A confirmation can join a read's existing refresh: its family veto belongs to that same flight.
+    const allowed = () => [...guards].every(check => check());
     const run = (async (): Promise<RenewOutcome> => {
       if (owned !== this.owned) return "closed";
       if (owned.record.accessToken !== staleAccessToken) return "renewed";
       const refreshed = await this.refreshCompany(owned);
       if (refreshed !== "refused") return refreshed;
-      return this.reselect(owned);
+      if (!allowed()) return "closed";
+      return this.reselect(owned, allowed);
     })();
-    this.renewing = run;
+    const renewal = { promise: run, guards };
+    this.renewing = renewal;
     void run.finally(() => {
-      if (this.renewing === run) this.renewing = null;
+      if (this.renewing === renewal) this.renewing = null;
     });
     return run;
   }
@@ -2757,21 +2767,21 @@ export class WebSessionClient {
    * `TRANSPORT_FAILURE`; a dead account signs every tab out. Either way the
    * request that asked is answered `WorkspaceClosedError`.
    */
-  private async reselect(owned: Owned): Promise<RenewOutcome> {
+  private async reselect(owned: Owned, canReselect?: () => boolean): Promise<RenewOutcome> {
     const { tenantId, tenantName } = owned.record;
     try {
-      const session = await this.createSession(tenantId);
+      const session = await this.createSession(tenantId, canReselect);
       if (owned !== this.owned) {
         void this.revokeQuietly(session.sessionId);
         return "closed";
       }
       this.moveEpoch();
       this.dropOwned();
-      await this.install(session, tenantName);
+      await this.install(session, tenantName, canReselect);
       this.notifyChange();
       return "closed";
     } catch (error) {
-      if (owned !== this.owned) return "closed";
+      if (owned !== this.owned || (canReselect && !canReselect())) return "closed";
       if (error instanceof AccountGone) {
         if (error.refused) this.expireAccount();
         else {
@@ -2795,9 +2805,13 @@ export class WebSessionClient {
   }
 
   /** `POST /auth/tenant-sessions`, checked: a session for exactly this company and this account. */
-  private async createSession(tenantId: string): Promise<AccessSession> {
+  private async createSession(tenantId: string, canReselect?: () => boolean): Promise<AccessSession> {
     const key = this.newKey();
-    const answer = await this.withAccount((bearer) => this.transport.createTenantSession(bearer, tenantId, key));
+    const answer = await this.withAccount((bearer) => {
+      if (canReselect && !canReselect()) throw new WorkspaceClosedError();
+      return this.transport.createTenantSession(bearer, tenantId, key);
+    });
+    if (canReselect && !canReselect()) throw new WorkspaceClosedError();
     const session = toAccessSession(answer);
     const account = this.readAccount();
     if (account === null) throw new AccountGone(false);
@@ -2812,10 +2826,14 @@ export class WebSessionClient {
     await this.install(await this.createSession(tenantId), tenantName);
   }
 
-  private async install(session: AccessSession, tenantName: string | null): Promise<void> {
+  private async install(session: AccessSession, tenantName: string | null, canInstall?: () => boolean): Promise<void> {
     const tenantId = session.tenantId as string;
     // A brand-new id: nobody else can hold its lock, so this does not wait.
     const release = await this.acquire(session.sessionId);
+    if (canInstall && !canInstall()) {
+      release?.();
+      throw new WorkspaceClosedError();
+    }
     const record: TabRecord = {
       v: 1,
       tabId: this.documentTabId,

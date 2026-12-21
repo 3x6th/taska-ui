@@ -332,6 +332,101 @@ describe("company deletion REST and session boundaries", () => {
     }
   });
 
+  it.each(["challenge", "delete"].flatMap(action => [USER, B].map(userId => ({ action, userId }))))(
+    "does not reselect under $userId after $action → 401 → replaced family → refresh 401", async ({ action, userId }) => {
+      const local = new MemoryStorage();
+      const route = action === "challenge" ? "/deletion-challenges" : "/deletion";
+      const sent = gateway(request => {
+        if (request.path.endsWith(route)) return json(401, { code: "AUTHENTICATION_REQUIRED" });
+        if (request.path === "/auth/web-sessions/refresh") {
+          local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), userId,
+            sessionId: "replacement-family", accessToken: "replacement-access" }));
+          return json(401, { code: "TOKEN_REVOKED" });
+        }
+      });
+      const { api } = await open(local);
+      const workspace = api.currentWorkspace();
+      if (action === "delete") remember(local);
+      const command = action === "challenge" ? api.createTenantDeletionChallenge(A, "EMAIL", ID) : api.deleteTenant(A, body, "2", KEY);
+      await expect(command).rejects.toMatchObject({ name: "TenantDeletionContextChangedError", requestSent: true });
+      expect(sent.filter(row => row.path === "/auth/tenant-sessions")).toHaveLength(1);
+      expect(sent.filter(row => row.path.endsWith(route))).toHaveLength(1);
+      expect(sent.filter(row => row.method === "DELETE")).toHaveLength(0);
+      expect(api.currentWorkspace()).toBe(workspace);
+      expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+    },
+  );
+
+  it("checks the original family again where a replacement company bearer would actually be sent", async () => {
+    const local = new MemoryStorage();
+    const get = local.getItem.bind(local);
+    let replaceAfterCheck = false;
+    const sent = gateway(request => {
+      if (request.path.endsWith("/deletion")) return json(401, { code: "AUTHENTICATION_REQUIRED" });
+      if (request.path === "/auth/web-sessions/refresh") {
+        replaceAfterCheck = true;
+        return json(401, { code: "TOKEN_REVOKED" });
+      }
+    });
+    const { api } = await open(local);
+    remember(local);
+    local.getItem = key => {
+      const value = get(key);
+      if (key === WEB_SESSION_KEY && replaceAfterCheck) {
+        replaceAfterCheck = false;
+        local.setItem(key, JSON.stringify({ ...JSON.parse(value!), sessionId: "replacement-family", accessToken: "replacement-access" }));
+      }
+      return value;
+    };
+    await expect(api.deleteTenant(A, body, "2", KEY)).rejects.toBeInstanceOf(TenantDeletionContextChangedError);
+    expect(sent.filter(row => row.path === "/auth/tenant-sessions")).toHaveLength(1);
+    expect(JSON.parse(get(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+  });
+
+  it("keeps valid same-family reselection after a refusal and a sibling token rotation", async () => {
+    const local = new MemoryStorage();
+    const sent = gateway(request => {
+      if (request.path.endsWith("/deletion-challenges")) return json(401, { code: "AUTHENTICATION_REQUIRED" });
+      if (request.path === "/auth/web-sessions/refresh") {
+        local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), accessToken: "rotated-global-access" }));
+        return json(401, { code: "TOKEN_REVOKED" });
+      }
+    });
+    const { api } = await open(local);
+    await expect(api.createTenantDeletionChallenge(A, "EMAIL", ID)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    const selections = sent.filter(row => row.path === "/auth/tenant-sessions");
+    expect(selections).toHaveLength(2);
+    expect(selections[1].headers.Authorization).toBe("Bearer rotated-global-access");
+    expect(api.currentWorkspace()?.tenantId).toBe(A);
+    expect(api.currentWorkspace()?.tenantSessionId).toBe("s-t2");
+    expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("s-global");
+  });
+
+  it("keeps the dangerous family's veto when a read already owns the shared renewal", async () => {
+    const refresh = pending<Response>();
+    const sent = gateway(request => {
+      if (request.path === `/tenants/${A}` || request.path.endsWith("/deletion"))
+        return json(401, { code: "AUTHENTICATION_REQUIRED" });
+      if (request.path === "/auth/web-sessions/refresh") return refresh.promise;
+    });
+    const { api, local } = await open();
+    remember(local);
+    const read = api.getTenant(A).catch(error => error as unknown);
+    await vi.waitFor(() => expect(sent.some(row => row.path === "/auth/web-sessions/refresh")).toBe(true));
+    const command = api.deleteTenant(A, body, "2", KEY);
+    const refused = expect(command).rejects.toBeInstanceOf(TenantDeletionContextChangedError);
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+    // Let the received 401 join the pending single-flight before resolving its refresh.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!),
+      sessionId: "replacement-family", accessToken: "replacement-access" }));
+    refresh.resolve(json(401, { code: "TOKEN_REVOKED" }));
+    await refused;
+    expect(sent.filter(row => row.path === "/auth/tenant-sessions")).toHaveLength(1);
+    expect(await read).toMatchObject({ status: 401 });
+    expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+  });
+
   it("quota after 202 retains known proof without sending another request", async () => {
     const sent = gateway();
     const { api, local } = await open();

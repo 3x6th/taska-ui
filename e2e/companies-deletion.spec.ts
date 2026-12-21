@@ -167,6 +167,22 @@ test("the code form keeps standard phone insets and keyboard targets at 320 and 
   await expect(page.getByLabel("Code", { exact: true })).toBeInViewport();
 });
 
+async function replaceAccountFamily(page: Page) {
+  return page.evaluate(async () => {
+    const clientModule = "/src/api/mock/mockCompanies.ts";
+    const storageModule = "/src/test/memoryStorage.ts";
+    const { createCompaniesMockApi } = await import(clientModule) as typeof import("../src/api/mock/mockCompanies");
+    const { MemoryStorage } = await import(storageModule) as typeof import("../src/test/memoryStorage");
+    const before = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
+    const api = createCompaniesMockApi({ session: new MemoryStorage(), events: null, latencyMs: 0 });
+    await api.signIn({ email: "anna@example.com", password: "mock-accepts-anything" });
+    const after = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
+    if (after.userId !== before.userId || after.sessionId === before.sessionId)
+      throw new Error("Expected a new family of the original account");
+    return after.sessionId;
+  });
+}
+
 test.describe("company deletion family boundary", () => {
   for (const stage of ["code request", "final confirmation"]) {
     test(`a same-account sign-in before Storage delivery holds back the old ${stage}`, async ({ page }) => {
@@ -179,19 +195,7 @@ test.describe("company deletion family boundary", () => {
         await page.getByRole("checkbox").check();
       }
       // A genuine new family in this window writes no Storage event to the old SDK.
-      const family = await page.evaluate(async () => {
-        const clientModule = "/src/api/mock/mockCompanies.ts";
-        const storageModule = "/src/test/memoryStorage.ts";
-        const { createCompaniesMockApi } = await import(clientModule) as typeof import("../src/api/mock/mockCompanies");
-        const { MemoryStorage } = await import(storageModule) as typeof import("../src/test/memoryStorage");
-        const before = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
-        const api = createCompaniesMockApi({ session: new MemoryStorage(), events: null, latencyMs: 0 });
-        await api.signIn({ email: "anna@example.com", password: "mock-accepts-anything" });
-        const after = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
-        if (after.userId !== before.userId || after.sessionId === before.sessionId)
-          throw new Error("Expected a new family of the original account");
-        return after.sessionId;
-      });
+      const family = await replaceAccountFamily(page);
       await page.getByRole("button", { name: stage === "code request" ? "Send code" : "Delete company", exact: true }).click();
       const reload = page.getByRole("button", { name: "Reload company", exact: true });
       await expect(reload).toBeFocused();
@@ -209,4 +213,30 @@ test.describe("company deletion family boundary", () => {
       if ((page.viewportSize()?.width ?? 1920) <= 820) expect((await reload.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     });
   }
+
+  test("a refused refresh after same-account replacement never reselects with the replacement global session", async ({ page }) => {
+    await openForm(page);
+    const code = await sendCode(page);
+    await page.getByLabel("Code", { exact: true }).fill(code);
+    await setHooks(page, { count: ["deleteTenant", "refreshWebSession", "createTenantSession"],
+      delayMs: { refreshWebSession: 1500 }, refuseNext: {
+        deleteTenant: { status: 401, code: "AUTHENTICATION_REQUIRED" },
+        refreshWebSession: { status: 401, code: "TOKEN_REVOKED" },
+      },
+    });
+    await page.getByRole("button", { name: "Delete company", exact: true }).click();
+    const calls = () => page.evaluate(() => (JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}") as {
+      calls?: Record<string, number>;
+    }).calls ?? {});
+    await expect.poll(async () => (await calls()).refreshWebSession ?? 0).toBe(1);
+    const family = await replaceAccountFamily(page);
+    await expect(page.getByRole("button", { name: "Reload company", exact: true })).toBeFocused();
+    const counted = await calls();
+    expect(counted.deleteTenant).toBe(1);
+    expect(counted.refreshWebSession).toBe(1);
+    expect(counted.createTenantSession ?? 0).toBe(0);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("taska.webSession")!).sessionId as string)).toBe(family);
+    await expect(page).not.toHaveURL(statusPath);
+  });
+
 });
