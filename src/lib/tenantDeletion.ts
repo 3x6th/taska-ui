@@ -45,7 +45,10 @@ export function rememberDeletion(storage: DeletionStorage, record: TenantDeletio
 
 /** A late refusal cannot erase a newer tab's accepted operation. */
 export function forgetDeletion(storage: DeletionStorage, record: TenantDeletionRecord): void {
-  if (readDeletion(storage, record.userId, record.tenantId)?.key === record.key) storage.removeItem(deletionRecordKey(record.userId, record.tenantId));
+  const current = readDeletion(storage, record.userId, record.tenantId);
+  if (current?.key !== record.key || current.operationId !== null) return;
+  storage.removeItem(deletionRecordKey(record.userId, record.tenantId));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(TENANT_DELETION_CHANGED));
 }
 
 export function withDeletionLock<T>(userId: string, tenantId: string, run: () => Promise<T>): Promise<T> {

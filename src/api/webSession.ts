@@ -1,6 +1,6 @@
-import { readDeletion, rememberAcceptedDeletion } from "../lib/tenantDeletion";
+import { forgetDeletion, readDeletion, rememberAcceptedDeletion } from "../lib/tenantDeletion";
 import { tenantDeletionChallenge, tenantDeletionOperation } from "./tenantDeletion";
-import type { DeleteTenantBody, TenantDeletionChallenge } from "./tenantDeletion";
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
 import type { IssuedAccessToken } from "../domain/types";
@@ -1422,7 +1422,7 @@ export class WebSessionClient {
     return tenantDeletionChallenge(await this.inCompany(tenantId, bearer => this.transport.createTenantDeletionChallenge(bearer, tenantId, channel, key)), channel);
   }
 
-  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<TenantOperation> {
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options: DeleteTenantOptions = {}): Promise<TenantOperation> {
     const request: DeleteTenantBody = { challengeId: body.challengeId, code: body.code, confirmed: true, confirmedName: body.confirmedName };
     const userId = this.currentAccountId();
     const accountEpoch = this.accountEpoch;
@@ -1431,7 +1431,26 @@ export class WebSessionClient {
     let accepted: TenantOperation | null = null;
     try {
       return await this.inCompany(tenantId, async bearer => {
-        const op = tenantDeletionOperation(await this.transport.deleteTenant(bearer, tenantId, request, version, key), tenantId);
+        let wire: unknown;
+        try {
+          wire = await this.transport.deleteTenant(bearer, tenantId, request, version, key);
+        } catch (error) {
+          // Record a definite first refusal before answerFor cuts off A's
+          // epoch. A delayed 422 must not strand its actor in unknown forever.
+          // After a previously lost response, however, this refusal cannot
+          // disprove an earlier acceptance of the same frozen request.
+          const status = apiErrorFacts(error).status;
+          if (!options.afterUnknown && userId !== null && status !== null &&
+              ([400, 403, 404, 409, 412, 422, 428, 429].includes(status) ||
+                (status >= 500 && isDefiniteDeletionRefusal(error)))) {
+            const record = readDeletion(this.local, userId, tenantId);
+            if (record?.key === key) {
+              try { forgetDeletion(this.local, record); } catch { /* Keep the conservative record when storage refuses. */ }
+            }
+          }
+          throw error;
+        }
+        const op = tenantDeletionOperation(wire, tenantId);
         // A parallel read may have closed A, or the tab may now hold B. Keep
         // the actor's proven 202 before answerFor cuts off the company epoch.
         accepted = op;

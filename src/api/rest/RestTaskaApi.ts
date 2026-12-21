@@ -1,4 +1,4 @@
-import type { DeleteTenantBody, TenantDeletionChallenge } from "../tenantDeletion";
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -1732,8 +1732,8 @@ export class RestTaskaApi implements TaskaApi {
   async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
     return this.companies("createTenantDeletionChallenge").createTenantDeletionChallenge(tenantId, channel, key);
   }
-  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<TenantOperation> {
-    return this.companies("deleteTenant").deleteTenant(tenantId, body, version, key);
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options?: DeleteTenantOptions): Promise<TenantOperation> {
+    return this.companies("deleteTenant").deleteTenant(tenantId, body, version, key, options);
   }
   async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
     return this.companies("getTenantDeletionOperation").getTenantDeletionOperation(tenantId, operationId);

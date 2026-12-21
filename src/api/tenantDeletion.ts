@@ -11,6 +11,11 @@ export interface TenantDeletionChallenge {
   maskedDestination: string;
 }
 
+/** A refusal after an earlier lost answer cannot prove that nothing was applied. */
+export interface DeleteTenantOptions {
+  afterUnknown?: boolean;
+}
+
 export interface DeleteTenantBody {
   challengeId: string;
   code: string;

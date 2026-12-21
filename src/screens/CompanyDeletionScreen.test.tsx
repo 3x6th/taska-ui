@@ -24,7 +24,7 @@ function open() {
   return render(<CompanyDeletionScreen theme="light" toggleTheme={() => {}} />, { wrapper: harness.wrapper });
 }
 beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); state.user = USER; state.status = "RUNNING"; });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("account-bound company deletion recovery", () => {
   it("reload with no operation ID is unknown and makes no request", async () => {
@@ -68,6 +68,22 @@ describe("account-bound company deletion recovery", () => {
     expect(screen.queryByRole("link", { name: "Check company deletion" })).toBeNull();
     expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(before);
   });
+  it("polls at 1, 2, 4 seconds after the initial read", async () => {
+    vi.useFakeTimers();
+    rememberDeletion(localStorage, { ...record, operationId: ID });
+    open();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+    expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(4);
+  });
+
   it("quota after a proven 202 keeps the known ID in memory, warns before reload, and never offers retry POST", async () => {
     rememberDeletion(localStorage, record);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });

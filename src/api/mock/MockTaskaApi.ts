@@ -1,4 +1,4 @@
-import type { DeleteTenantBody, TenantDeletionChallenge } from "../tenantDeletion";
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -10660,7 +10660,7 @@ export class MockTaskaApi implements TaskaApi {
   async createTenantDeletionChallenge(_tenantId: string, _channel: DeletionChannelName, _key: string): Promise<TenantDeletionChallenge> {
     throw new TenancyUnavailableError("createTenantDeletionChallenge");
   }
-  async deleteTenant(_tenantId: string, _body: DeleteTenantBody, _version: string, _key: string): Promise<TenantOperation> {
+  async deleteTenant(_tenantId: string, _body: DeleteTenantBody, _version: string, _key: string, _options?: DeleteTenantOptions): Promise<TenantOperation> {
     throw new TenancyUnavailableError("deleteTenant");
   }
   async getTenantDeletionOperation(_tenantId: string, _operationId: string): Promise<TenantOperation> {

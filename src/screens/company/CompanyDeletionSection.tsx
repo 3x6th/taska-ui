@@ -139,7 +139,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
         rememberDeletion(localStorage, press);
         setIntent(press);
         sent = true;
-        const op = await taskaApi.deleteTenant(companyId, { challengeId: press.challengeId, code, confirmed: true, confirmedName: frozen.name }, press.version, press.key);
+        const op = await taskaApi.deleteTenant(companyId, { challengeId: press.challengeId, code, confirmed: true, confirmedName: frozen.name }, press.version, press.key, { afterUnknown: intent !== null });
         rememberAcceptedDeletion(localStorage, { ...press, operationId: op.id });
         if (taskaApi.currentAccountId() === userId) {
           accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, rows => rows?.filter(row => row.id !== companyId));

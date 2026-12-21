@@ -76,7 +76,7 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
     enabled: !!record?.operationId && taskaApi.currentAccountId() === userId,
     retry: false,
     refetchOnWindowFocus: true,
-    refetchInterval: query => !query.state.error && ["PENDING", "RUNNING"].includes(query.state.data?.state ?? "") && Date.now() - started.current < POLL_LIMIT_MS && !document.hidden ? pollDelay(reads.current) : false,
+    refetchInterval: query => !query.state.error && ["PENDING", "RUNNING"].includes(query.state.data?.state ?? "") && Date.now() - started.current < POLL_LIMIT_MS && !document.hidden ? pollDelay(Math.max(0, reads.current - 1)) : false,
   });
   const op = operation.data;
   if (!record) {

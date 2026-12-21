@@ -128,7 +128,9 @@ describe("Company deletion form", () => {
     fireEvent.change(screen.getByLabelText("Code"), { target: { value: "00123456" } });
     fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
     await waitFor(() => expect(api.deleteTenant).toHaveBeenCalledTimes(2));
-    expect(api.deleteTenant.mock.calls[1]).toEqual(api.deleteTenant.mock.calls[0]);
+    expect(api.deleteTenant.mock.calls[1].slice(0, 4)).toEqual(api.deleteTenant.mock.calls[0].slice(0, 4));
+    expect((api.deleteTenant.mock.calls[0] as unknown[])[4]).toEqual({ afterUnknown: false });
+    expect((api.deleteTenant.mock.calls[1] as unknown[])[4]).toEqual({ afterUnknown: true });
     await waitFor(() => expect(scope.go).toHaveBeenCalled());
   });
   it("does not navigate B or send after the old form waited for another tab's lock", async () => {

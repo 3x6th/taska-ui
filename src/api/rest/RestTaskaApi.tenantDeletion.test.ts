@@ -153,6 +153,63 @@ describe("company deletion REST and session boundaries", () => {
     expect(sent.at(-1)?.headers.Authorization).toBe("Bearer global-access");
   });
 
+  it.each(["first refusal", "definite 503", "prior unknown", "network loss", "already accepted", "newer key"])(
+    "a delayed refusal after A→B preserves the correct record: %s", async mode => {
+      const answer = pending<Response>();
+      const sent = gateway(request => request.path.endsWith("/deletion")
+        ? answer.promise.then(value => { if (mode === "network loss") throw new TypeError("Failed to fetch"); return value; })
+        : undefined);
+      const { api, local } = await open();
+      remember(local);
+      const command = api.deleteTenant(A, body, "2", KEY, { afterUnknown: mode === "prior unknown" });
+      const refusal = expect(command).rejects.toBeInstanceOf(WorkspaceClosedError);
+      await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+      await api.enterCompany(B);
+      const active = api.currentWorkspace();
+      if (mode === "already accepted") {
+        rememberDeletion(local, { ...readDeletion(local, USER, A)!, operationId: ID });
+      }
+      if (mode === "newer key") {
+        rememberDeletion(local, { ...readDeletion(local, USER, A)!, key: ID });
+      }
+      answer.resolve(mode === "definite 503"
+        ? json(503, { code: "POLICY_NOT_CONFIGURED", details: { outcome: "NOT_APPLIED" }, title: "Not applied" })
+        : json(422, { code: "CONFIRMATION_EXPIRED", title: "Confirmation not accepted" }));
+      await refusal;
+      expect(api.currentWorkspace()).toBe(active);
+      expect(api.currentAccountId()).toBe(USER);
+      if (mode === "first refusal" || mode === "definite 503") {
+        expect(readDeletion(local, USER, A)).toBeNull();
+        await api.enterCompany(A);
+        expect(api.currentWorkspace()?.tenantId).toBe(A);
+      } else {
+        expect(readDeletion(local, USER, A)).not.toBeNull();
+        if (mode === "already accepted") expect(readDeletion(local, USER, A)?.operationId).toBe(ID);
+        if (mode === "newer key") expect(readDeletion(local, USER, A)?.key).toBe(ID);
+      }
+    },
+  );
+
+  it("a late first refusal clears only X's matching intent after Storage replaces X with Y", async () => {
+    const answer = pending<Response>();
+    const sent = gateway(request => request.path.endsWith("/deletion") ? answer.promise : undefined);
+    const local = new MemoryStorage(), events = new EventTarget();
+    const { api } = await open(local, events);
+    remember(local);
+    rememberDeletion(local, { ...readDeletion(local, USER, A)!, userId: B });
+    const command = api.deleteTenant(A, body, "2", KEY);
+    const refused = expect(command).rejects.toBeInstanceOf(WorkspaceClosedError);
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+    const next = { ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), userId: B, sessionId: "another", accessToken: "another-access" };
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(next));
+    events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY, newValue: JSON.stringify(next) }));
+    answer.resolve(json(422, { code: "CONFIRMATION_EXPIRED", title: "Confirmation not accepted" }));
+    await refused;
+    expect(readDeletion(local, USER, A)).toBeNull();
+    expect(readDeletion(local, B, A)?.key).toBe(KEY);
+    expect(api.currentAccountId()).toBe(B);
+  });
+
   it("quota after 202 retains known proof without sending another request", async () => {
     const sent = gateway();
     const { api, local } = await open();

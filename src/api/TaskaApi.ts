@@ -1,4 +1,4 @@
-import type { DeleteTenantBody, TenantDeletionChallenge } from "./tenantDeletion";
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1765,7 +1765,7 @@ export interface TaskaApi {
   getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
   /** TAS-506: company owner, WEB_TENANT, distinct challenge and deletion keys. */
   createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, idempotencyKey: string): Promise<TenantDeletionChallenge>;
-  deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, idempotencyKey: string): Promise<TenantOperation>;
+  deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, idempotencyKey: string, options?: DeleteTenantOptions): Promise<TenantOperation>;
   /** Actor's operation with WEB_GLOBAL, independent of the currently open company. */
   getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
 
