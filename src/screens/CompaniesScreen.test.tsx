@@ -28,6 +28,8 @@ const { fakeApi, state } = vi.hoisted(() => {
       return { id: "anna", email: "anna@example.com", displayName: "Anna", status: "ACTIVE" };
     },
     currentWorkspace: () => state.workspace,
+    currentAccountId: () => "anna",
+    onAccountChanged: () => () => {},
     onWorkspaceChange: () => () => {},
     listBillingPlans: async () => {
       state.planReads += 1;
