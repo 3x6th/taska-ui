@@ -59,10 +59,12 @@ describe("admin grants REST without administrative scope headers", () => {
     expect(requests[2].headers["If-Match"]).toBe('"9223372036854775807"');
     expect(requests[3].body).toBeUndefined();
   });
-  it.each(["list", "create", "replace", "revoke", "companies"])("does not send %s as a replacement actor before Storage delivery", async operation => {
+  it.each(["list", "create", "replace", "revoke", "companies"].flatMap(operation =>
+    [USER, OTHER].map(userId => ({ operation, userId })),
+  ))("does not send $operation under replacement family $userId before Storage delivery", async ({ operation, userId }) => {
     const sent = gateway(), { api, local } = await open();
     const saved = JSON.parse(local.getItem(profile.accountKey)!);
-    local.setItem(profile.accountKey, JSON.stringify({ ...saved, userId: OTHER, sessionId: "another-session", accessToken: "another-access" }));
+    local.setItem(profile.accountKey, JSON.stringify({ ...saved, userId, sessionId: "another-session", accessToken: "another-access" }));
     const commands = {
       list: () => api.listAdminIntegrationGrants(), create: () => api.createAdminIntegrationGrant(body, key()),
       replace: () => api.replaceAdminIntegrationGrant(ID, body, "1", key()), revoke: () => api.revokeAdminIntegrationGrant(ID, "1", key()), companies: () => api.listAdministrativeTenants(),
@@ -101,17 +103,18 @@ describe("admin grants REST without administrative scope headers", () => {
   });
 });
 
-it.each([201, 403])("discards a late %s after the stored account changes, before its storage event", async (status) => {
+it.each([201, 403].flatMap(status => [USER, OTHER].map(userId => ({ status, userId }))))(
+  "discards a late $status after family replacement by $userId before its storage event", async ({ status, userId }) => {
   const local = new MemoryStorage();
   const sent = gateway(request => {
     if (request.path !== "/admin/integration-grants" || request.method !== "POST") return;
     const saved = JSON.parse(local.getItem(profile.accountKey)!);
-    local.setItem(profile.accountKey, JSON.stringify({ ...saved, userId: OTHER, sessionId: "replacement-family", accessToken: "replacement-access" }));
+    local.setItem(profile.accountKey, JSON.stringify({ ...saved, userId, sessionId: "replacement-family", accessToken: "replacement-access" }));
     return status === 201 ? json(201, { grant, secret: "not-a-real-credential-just-a-test-marker" }) : json(403, { code: "SCOPE_DENIED" });
   });
   const { api } = await open(local);
   await expect(api.createAdminIntegrationGrant(body, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
-  expect(JSON.parse(local.getItem(profile.accountKey)!).userId).toBe(OTHER);
+  expect(JSON.parse(local.getItem(profile.accountKey)!).userId).toBe(userId);
   const requests = sent.filter(request => request.path === "/admin/integration-grants");
   expect(requests).toHaveLength(1);
   expect(requests[0].headers.Authorization).toBe("Bearer admin-access");
@@ -159,4 +162,46 @@ it("retries once after renewal in the original family without changing request b
   expect(requests.map(request => request.body)).toEqual([body, body]);
   expect(requests.map(request => request.headers["Idempotency-Key"])).toEqual([press, press]);
   expect(requests.map(request => request.headers.Authorization)).toEqual(["Bearer admin-access", "Bearer renewed-access"]);
+});
+
+
+it("rejects the old refusal when renewal becomes unreachable after same-actor family replacement", async () => {
+  const local = new MemoryStorage();
+  const sent = gateway(request => {
+    if (request.path === "/admin/integration-grants" && request.method === "POST")
+      return json(401, { code: "AUTHENTICATION_REQUIRED" });
+    if (request.path === "/auth/web-sessions/refresh") {
+      const saved = JSON.parse(local.getItem(profile.accountKey)!);
+      local.setItem(profile.accountKey, JSON.stringify({ ...saved, sessionId: "replacement-family" }));
+      throw new TypeError("Failed to fetch");
+    }
+  });
+  const { api } = await open(local);
+  await expect(api.createAdminIntegrationGrant(body, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(sent.filter(request => request.path === "/admin/integration-grants")).toHaveLength(1);
+  expect(JSON.parse(local.getItem(profile.accountKey)!).sessionId).toBe("replacement-family");
+});
+
+it("adopts a same-actor sign-in only after its Storage event, while token rotation keeps the family", async () => {
+  const events = new EventTarget();
+  const sent = gateway();
+  const { api, local } = await open(new MemoryStorage(), events);
+  const changed = vi.fn();
+  api.onWorkspaceChange(changed);
+  const saved = JSON.parse(local.getItem(profile.accountKey)!);
+  local.setItem(profile.accountKey, JSON.stringify({ ...saved, accessToken: "rotated-access" }));
+  events.dispatchEvent(new StorageEvent("storage", { key: profile.accountKey }));
+  expect(api.currentAccountSessionId()).toBe("s-admin");
+  expect(changed).not.toHaveBeenCalled();
+  await api.createAdminIntegrationGrant(body, key());
+  expect(sent.at(-1)?.headers.Authorization).toBe("Bearer rotated-access");
+  local.setItem(profile.accountKey, JSON.stringify({ ...saved, sessionId: "replacement-family", accessToken: "replacement-access" }));
+  expect(api.currentAccountSessionId()).toBeNull();
+  await expect(api.createAdminIntegrationGrant(body, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(sent.filter(request => request.path === "/admin/integration-grants")).toHaveLength(1);
+  events.dispatchEvent(new StorageEvent("storage", { key: profile.accountKey }));
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(api.currentAccountSessionId()).toBe("replacement-family");
+  await api.createAdminIntegrationGrant(body, key());
+  expect(sent.at(-1)?.headers.Authorization).toBe("Bearer replacement-access");
 });

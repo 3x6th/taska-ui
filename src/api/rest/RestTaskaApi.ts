@@ -1710,6 +1710,8 @@ export class RestTaskaApi implements TaskaApi {
     return this.web?.lastCompanyHint() ?? null;
   }
 
+  currentAccountSessionId(): string | null { return this.webSession?.currentAccountSessionId() ?? null; }
+
   currentAccountId(): string | null {
     return this.webSession?.currentAccountId() ?? null;
   }

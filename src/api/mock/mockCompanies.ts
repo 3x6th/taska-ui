@@ -110,6 +110,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
+  currentAccountSessionId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -323,6 +324,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
+  | "currentAccountSessionId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -441,6 +443,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -615,6 +618,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     listAdminIntegrationGrants: (page?: AdminCursorPage) => asAccount("listAdminIntegrationGrants", () => grants.list(store, page), [page]),
     createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),

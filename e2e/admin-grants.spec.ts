@@ -230,3 +230,57 @@ test("grant confirmation and unknown-result recovery have disjoint 44px targets 
     }
   }
 });
+
+/** A second tab's genuine mock sign-in, without removing the first family's record first. */
+async function newAdminFamily(page: Page) {
+  await page.evaluate(async () => {
+    const path = "/admin/src/api/mock/mockCompanies.ts";
+    const { createAccountSessionMockApi } = await import(path) as typeof import("../src/api/mock/mockCompanies");
+    const key = "taska.admin.webSession";
+    const before = JSON.parse(localStorage.getItem(key)!) as { userId: string; sessionId: string };
+    // The first successful MFA delivery has a 60-second cooldown; move only the mock lifecycle clock.
+    const hooks = JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}");
+    localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ ...hooks, clockOffsetMs: 61_000 }));
+    const api = createAccountSessionMockApi({
+      profile: { accountKey: key, refreshLock: "taska.admin.webSessionRefresh", companies: false },
+      events: null,
+      latencyMs: 0,
+    });
+    const started = await api.signIn({ email: "mark@example.com", password: "mock-accepts-anything" });
+    if (started.status !== "ADMIN_MFA_REQUIRED") throw new Error("Expected the administrator's code step");
+    const inbox = JSON.parse(localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ to: string; kind: string; code: string }>;
+    const code = inbox.filter(mail => mail.to === "mark@example.com" && mail.kind === "ADMIN_LOGIN_CODE").at(-1)?.code;
+    if (!code || !/^[0-9]{8}$/.test(code)) throw new Error("Expected the mock sign-in delivery");
+    await api.verifyAdminMfa(started.challenge.challengeId, code);
+    const after = JSON.parse(localStorage.getItem(key)!) as { userId: string; sessionId: string };
+    if (after.userId !== before.userId || after.sessionId === before.sessionId)
+      throw new Error("Expected a new family of the same administrator");
+  });
+}
+
+for (const unknown of [false, true]) {
+  test(`a new family of the same administrator discards ${unknown ? "unknown recovery" : "an old confirmation"}`, async ({ page, context }) => {
+    await open(page);
+    const name = unknown ? "Old family unknown OAuth" : "Old family unsent OAuth";
+    if (unknown) await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: ["createAdminIntegrationGrant"] })));
+    await oauth(page, name);
+    if (unknown) {
+      await dialog(page).getByRole("button", { name: "Create grant", exact: true }).click();
+      await expect(dialog(page).getByRole("alert")).toContainText("outcome is unknown");
+      await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Resume original request" })).toBeVisible();
+    }
+    const sibling = await context.newPage();
+    await sibling.goto(adminUrl("/integration-grants"));
+    await expect(grants(sibling)).toBeVisible();
+    await newAdminFamily(sibling);
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Resume original request" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create grant", exact: true })).toBeEnabled();
+    const count = await page.evaluate(({ key, name }) =>
+      (JSON.parse(localStorage.getItem(key)!) as { grants: Array<{ name: string }> }).grants.filter(grant => grant.name === name).length,
+    { key: STORE, name });
+    expect(count).toBe(unknown ? 1 : 0);
+    await sibling.close();
+  });
+}

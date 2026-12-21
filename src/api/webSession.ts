@@ -825,6 +825,7 @@ export class WebSessionClient {
   private owned: Owned | null = null;
   private view: Workspace | null = null;
   private accountUserId: string | null;
+  private accountFamilyId: string | null;
   private readonly restoring: Promise<void>;
   /** The tab record's company while `restore()` has not finished: the company the tab is already in. */
   private restoringTenantId: string | null = null;
@@ -916,7 +917,9 @@ export class WebSessionClient {
     this.ownershipWaitMs = deps.ownershipWaitMs ?? OWNERSHIP_WAIT_MS;
     this.signOutBoundMs = deps.signOutBoundMs ?? SIGN_OUT_BOUND_MS;
     this.documentTabId = this.newKey();
-    this.accountUserId = this.readAccount()?.userId ?? null;
+    const initialAccount = this.readAccount();
+    this.accountUserId = initialAccount?.userId ?? null;
+    this.accountFamilyId = initialAccount?.sessionId ?? null;
     deps.events?.addEventListener("storage", this.onStorage);
     deps.events?.addEventListener("pagehide", this.onPageHide);
     deps.events?.addEventListener("pageshow", this.onPageShow);
@@ -1202,6 +1205,12 @@ export class WebSessionClient {
   lastCompanyHint(): string | null {
     const account = this.profile.companies ? this.readAccount() : null;
     return account ? readLastCompany(this.local, account.userId) : null;
+  }
+
+  /** The held family, only while the browser still holds that same account and family. */
+  currentAccountSessionId(): string | null {
+    const account = this.readAccount();
+    return account?.userId === this.accountUserId && account.sessionId === this.accountFamilyId ? this.accountFamilyId : null;
   }
 
   /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
@@ -2489,7 +2498,7 @@ export class WebSessionClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const epoch = this.epoch;
-    const expectedSessionId = options.expectedAccountId === undefined ? undefined : this.readAccount()?.sessionId;
+    const expectedSessionId = options.expectedAccountId === undefined ? undefined : this.accountFamilyId ?? undefined;
     await this.settled();
     if (epoch !== this.epoch) throw new WorkspaceClosedError();
     if (credential === "none") return this.answerFor(epoch, () => send(null, epoch.controller.signal));
@@ -2503,10 +2512,10 @@ export class WebSessionClient {
     options: RequestOptions,
     expectedSessionId?: string,
   ): Promise<T> {
-    const matchesExpected = () => {
+    const matchesExpected = (current = this.readAccount()) => {
       if (options.expectedAccountId === undefined) return true;
-      const current = this.readAccount();
-      return current?.userId === options.expectedAccountId && current.sessionId === expectedSessionId;
+      return current?.userId === options.expectedAccountId && current.sessionId === expectedSessionId &&
+        this.accountUserId === current.userId && this.accountFamilyId === current.sessionId;
     };
     if (!matchesExpected()) throw new WorkspaceClosedError();
     const read = options.read === true;
@@ -2563,7 +2572,7 @@ export class WebSessionClient {
     }
 
     const account = this.readAccount();
-    if (options.expectedAccountId !== undefined && account?.userId !== options.expectedAccountId) throw new WorkspaceClosedError();
+    if (!matchesExpected(account)) throw new WorkspaceClosedError();
     try {
       const answer = await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
       if (!matchesExpected()) throw new WorkspaceClosedError();
@@ -2949,7 +2958,7 @@ export class WebSessionClient {
   }
 
   /**
-   * Another tab changed the account record. Its own rotation (same account) is
+   * Another tab changed the account record. Its token rotation within the family is
    * nothing to this tab. The record gone means that tab signed out — which
    * ended this tab's company session on the server too (TAS-592) — or found
    * the family dead: this one drops its company and signs out too, without a
@@ -2969,7 +2978,7 @@ export class WebSessionClient {
     }
     if (key !== null && key !== this.profile.accountKey) return;
     const account = this.readAccount();
-    if (account !== null && account.userId === this.accountUserId) return;
+    if (account !== null && account.userId === this.accountUserId && (this.profile.companies || account.sessionId === this.accountFamilyId)) return;
     if (account === null && this.accountUserId === null && this.owned === null) return;
     const hadAccount = this.accountUserId !== null;
     this.moveAccountEpoch();
@@ -3045,6 +3054,8 @@ export class WebSessionClient {
   }
 
   private notifyChange(): void {
+    const account = this.readAccount();
+    this.accountFamilyId = account?.userId === this.accountUserId ? account.sessionId : null;
     for (const listener of [...this.changeListeners]) listener();
   }
 

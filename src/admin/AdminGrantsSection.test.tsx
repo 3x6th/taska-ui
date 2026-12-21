@@ -13,8 +13,9 @@ const { api, state, listeners, defaults } = vi.hoisted(() => {
   const other = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b02";
   const listeners = new Set<() => void>();
   const grant = { id, actorUserId: actor, kind: "PAT", name: "Audit report", scope: { kind: "TENANT_SET", tenantIds: [company] }, level: "READ", manageGlobalAccounts: false, version: "1", expiresAt: "2099-01-01T10:00:00Z", revoked: false };
-  const state = { actor, company, other, role: "GLOBAL_ADMIN", grants: [grant] as AdminGrant[] };
+  const state = { actor, family: "original-family", company, other, role: "GLOBAL_ADMIN", grants: [grant] as AdminGrant[] };
   const defaults = {
+    me: async () => ({ id: state.actor, globalRole: state.role }),
     list: async () => ({ items: state.grants, nextCursor: null }),
     create: async (body: AdminGrantRequest) => {
       const created: AdminGrant = { ...grant, id: "922e9874-4124-4aeb-b4a9-7ab4d984d109", name: body.name, kind: body.kind, scope: { kind: body.scope.kind, tenantIds: body.scope.kind === "TENANT_SET" ? body.scope.tenantIds : [] }, level: body.level, manageGlobalAccounts: body.manageGlobalAccounts };
@@ -27,8 +28,9 @@ const { api, state, listeners, defaults } = vi.hoisted(() => {
   };
   const api = {
     currentAccountId: () => state.actor,
+    currentAccountSessionId: () => state.family,
     onWorkspaceChange: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    getCurrentUser: async () => ({ id: state.actor, globalRole: state.role }),
+    getCurrentUser: vi.fn(defaults.me),
     listAdminIntegrationGrants: vi.fn(defaults.list),
     createAdminIntegrationGrant: vi.fn(defaults.create),
     replaceAdminIntegrationGrant: vi.fn(defaults.replace),
@@ -58,8 +60,9 @@ async function review() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  state.actor = ACTOR; state.role = "GLOBAL_ADMIN";
+  state.actor = ACTOR; state.family = "original-family"; state.role = "GLOBAL_ADMIN";
   state.grants = [{ id: "922e9874-4124-4aeb-b4a9-7ab4d984d101", actorUserId: ACTOR, kind: "PAT", name: "Audit report", scope: { kind: "TENANT_SET", tenantIds: [state.company] }, level: "READ", manageGlobalAccounts: false, version: "1", expiresAt: "2099-01-01T10:00:00Z", revoked: false }];
+  api.getCurrentUser.mockReset().mockImplementation(defaults.me);
   api.listAdminIntegrationGrants.mockReset().mockImplementation(defaults.list);
   api.createAdminIntegrationGrant.mockReset().mockImplementation(defaults.create);
   api.replaceAdminIntegrationGrant.mockReset().mockImplementation(defaults.replace);
@@ -349,4 +352,87 @@ it("keeps the unknown-outcome explanation when a retry returns field violations 
   expect(screen.getByRole("alert")).toHaveTextContent("The request’s outcome is unknown.");
   expect(screen.queryByRole("button", { name: "Review permissions" })).not.toBeInTheDocument();
   expect(api.createAdminIntegrationGrant.mock.calls[1]).toEqual(api.createAdminIntegrationGrant.mock.calls[0]);
+});
+
+
+describe("integration grants session-family boundary", () => {
+  const replaceFamily = () => act(() => {
+    state.family = "replacement-family";
+    listeners.forEach(listener => listener());
+  });
+
+  it("discards an old confirmation and waits for a fresh role check in the replacement family", async () => {
+    await review();
+    let resolve!: (value: Awaited<ReturnType<typeof defaults.me>>) => void;
+    api.getCurrentUser.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    replaceFamily();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
+    await waitFor(() => expect(resolve).toBeDefined());
+    await act(async () => { resolve({ id: ACTOR, globalRole: "GLOBAL_ADMIN" }); });
+    expect(await screen.findByRole("button", { name: "Create grant" })).toBeEnabled();
+    expect(api.getCurrentUser).toHaveBeenCalledTimes(2);
+    expect(api.createAdminIntegrationGrant).not.toHaveBeenCalled();
+  });
+
+  it("removes a displayed PAT and rechecks the role even for the same account", async () => {
+    const { client } = await review();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    const marker = (await screen.findByLabelText("Integration token") as HTMLInputElement).value;
+    state.role = "USER";
+    replaceFamily();
+    expect(screen.queryByLabelText("Integration token")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText(/Only a global administrator/)).toBeVisible();
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data)).includes(marker)).toBe(false);
+    expect(api.getCurrentUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("never offers an original family's unknown command in the replacement family", async () => {
+    await review();
+    api.createAdminIntegrationGrant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    await screen.findByText(/Retry repeats exactly the original request/);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Resume original request" })).toBeVisible();
+    replaceFamily();
+    expect(await screen.findByRole("button", { name: "Create grant" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Resume original request" })).toBeNull();
+    expect(api.createAdminIntegrationGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards a late PAT from the old family without returning it to a new dialog or cache", async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof defaults.create>>) => void;
+    api.createAdminIntegrationGrant.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const { client } = await review();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    await waitFor(() => expect(resolve).toBeDefined());
+    replaceFamily();
+    await act(async () => { resolve({ grant: state.grants[0], secret: "not-a-real-credential-just-a-test-marker" }); });
+    expect(screen.queryByLabelText("Integration token")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(JSON.stringify(client.getQueryCache().getAll().map(query => query.state.data))).not.toContain("not-a-real-credential-just-a-test-marker");
+  });
+
+  it("keeps confirmation and an issued PAT through a same-family token notification", async () => {
+    await review();
+    act(() => listeners.forEach(listener => listener()));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    const input = await screen.findByLabelText("Integration token");
+    act(() => listeners.forEach(listener => listener()));
+    expect(input).toBeVisible();
+    expect(api.getCurrentUser).toHaveBeenCalledTimes(1);
+    expect(api.createAdminIntegrationGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a real retry when the fresh role check is unavailable", async () => {
+    api.getCurrentUser.mockRejectedValueOnce(Object.assign(new Error(), { status: 503, requestId: "role-check-request" }));
+    open();
+    expect(await screen.findByText(/Administrator access couldn’t be checked/)).toBeVisible();
+    expect(screen.getByText("role-check-request")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Create grant" })).toBeEnabled();
+  });
 });

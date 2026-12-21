@@ -1738,6 +1738,8 @@ export interface TaskaApi {
    * told by `onWorkspaceChange`. `null` in today's build.
    */
   currentAccountId(): string | null;
+  /** The locally held family, when the stored account still matches it. */
+  currentAccountSessionId(): string | null;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — of them only

@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import type { TenantPage } from "../api/tenants";
 import type { AdminGrant, AdminGrantCreated, AdminGrantRequest, GrantKind, GrantLevel } from "../api/adminGrants";
 import { adminGrantBody, canEditGrant, grantConflict, grantUnknown, grantVersion } from "../api/adminGrants";
-import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalViolations } from "../api/errors";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalViolations, WorkspaceClosedError } from "../api/errors";
 import { newIdempotencyKey } from "../api/tenantCreation";
 import { ErrorNote } from "../components/ErrorNote";
 import { Modal } from "../components/Modal";
@@ -42,20 +42,32 @@ const grantViolations = (cause: unknown) => refusalViolations(cause)
 
 export function AdminGrantsSection() {
   const api = useAdminApi();
-  const queryClient = useQueryClient();
   const subscribe = useCallback((listener: () => void) => api.onWorkspaceChange(listener), [api]);
-  const actor = useSyncExternalStore(subscribe, () => api.currentAccountId());
-  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => api.getCurrentUser(), retry: false });
-  useEffect(() => {
-    if (actor !== null && me.data?.id !== actor) void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
-  }, [actor, me.data?.id, queryClient]);
-  if (!actor || me.isPending) return <p className="admin-note" role="status">Checking administrator access…</p>;
-  if (me.isError || me.data.globalRole !== "GLOBAL_ADMIN") return <ErrorNote>Only a global administrator with completed email sign-in can manage integration grants.</ErrorNote>;
-  if (me.data.id !== actor) return <p className="admin-note" role="status">Checking administrator access…</p>;
-  return <GrantsCatalog actor={actor} key={actor} />;
+  const identity = useSyncExternalStore(subscribe,
+    () => `${api.currentAccountId() ?? ""}:${api.currentAccountSessionId() ?? ""}`);
+  const actor = api.currentAccountId();
+  const family = api.currentAccountSessionId();
+  const me = useQuery({
+    queryKey: [...ME_QUERY_KEY, "integration-grants", actor, family],
+    enabled: actor !== null && family !== null,
+    queryFn: async () => {
+      const person = await api.getCurrentUser();
+      if (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family || person.id !== actor)
+        throw new WorkspaceClosedError();
+      return person;
+    },
+    retry: false,
+  });
+  if (!actor || !family || me.isPending) return <p className="admin-note" role="status">Checking administrator access…</p>;
+  if (me.isError) return <div className="admin-grants"><ErrorNote live="alert" requestId={apiErrorFacts(me.error).requestId}>
+    Administrator access couldn’t be checked.
+    <button className="secondary-button compact-button" onClick={() => void me.refetch()} type="button">Try again</button>
+  </ErrorNote></div>;
+  if (me.data.globalRole !== "GLOBAL_ADMIN") return <ErrorNote>Only a global administrator with completed email sign-in can manage integration grants.</ErrorNote>;
+  return <GrantsCatalog actor={actor} family={family} key={identity} />;
 }
 
-function GrantsCatalog({ actor }: { actor: string }) {
+function GrantsCatalog({ actor, family }: { actor: string; family: string }) {
   const api = useAdminApi();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -68,7 +80,7 @@ function GrantsCatalog({ actor }: { actor: string }) {
   const [status, setStatus] = useState("");
   const [now, setNow] = useState(Date.now);
   const grants = useQuery({
-    queryKey: [...GRANTS_KEY, actor, cursor],
+    queryKey: [...GRANTS_KEY, actor, family, cursor],
     queryFn: async () => {
       const page = await api.listAdminIntegrationGrants({ limit: 50, ...(cursor ? { cursor } : {}) });
       if (page.items.some(grant => grant.actorUserId !== actor)) throw new Error("");
@@ -165,6 +177,7 @@ function GrantsCatalog({ actor }: { actor: string }) {
           action={dialog.action}
           grant={dialog.grant}
           actor={actor}
+          family={family}
           initialIntent={dialog.original}
           onClose={() => setDialog(null)}
           onChanged={changed}
@@ -190,6 +203,7 @@ type Action = "create" | "replace" | "revoke";
 interface Intent {
   action: Action;
   actor: string;
+  family: string;
   id: string | null;
   version: string | null;
   body: AdminGrantRequest | null;
@@ -199,6 +213,7 @@ interface DialogProps {
   action: Action;
   grant: AdminGrant | null;
   actor: string;
+  family: string;
   initialIntent?: Intent;
   onClose: () => void;
   onChanged: (text: string) => void;
@@ -208,7 +223,7 @@ interface DialogProps {
   onResolved: (key: string) => void;
 }
 
-function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, onDenied, onRefresh, onUnknown, onResolved }: DialogProps) {
+function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onChanged, onDenied, onRefresh, onUnknown, onResolved }: DialogProps) {
   const api = useAdminApi();
   const fieldId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -226,7 +241,7 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
   const [client, setClient] = useState("");
   const [intent, setIntent] = useState<Intent | null>(initialIntent ?? null);
   const [companyNames, setCompanyNames] = useState<Record<string, string>>(() => Object.fromEntries(
-    queryClient.getQueriesData<TenantPage>({ queryKey: ["admin", "grant-companies", actor] })
+    queryClient.getQueriesData<TenantPage>({ queryKey: ["admin", "grant-companies", actor, family] })
       .flatMap(([, page]) => page?.items.map(company => [company.id, company.name ?? company.id]) ?? []),
   ));
   const rememberCompanies = useCallback((rows: Array<{ id: string; name: string | null }>) => {
@@ -275,17 +290,17 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
       level, manageGlobalAccounts: accounts, expiresInDays: count, ...(kind === "OAUTH" ? { oauthClientId: client } : {}),
     });
     focusAfterCommit.current = "title";
-    setIntent({ action, actor, id: grant?.id ?? null, version: grant?.version ?? null, body, key: newIdempotencyKey() });
+    setIntent({ action, actor, family, id: grant?.id ?? null, version: grant?.version ?? null, body, key: newIdempotencyKey() });
     setError(null);
   };
   const send = async (command: Intent | null = intent) => {
-    if (!command || sending.current || blocked || api.currentAccountId() !== actor) return;
+    if (!command || command.actor !== actor || command.family !== family || sending.current || blocked || (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family)) return;
     const intent = command;
     sending.current = true; setPending(true); setError(null);
     try {
       if (intent.action === "create" && intent.body) {
         const result = await api.createAdminIntegrationGrant(intent.body, intent.key);
-        if (!mounted.current || api.currentAccountId() !== actor) return;
+        if (!mounted.current || (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family)) return;
         if (result.grant.actorUserId !== actor) throw new Error("");
         setUnknown(false); onResolved(intent.key);
         onChanged(`Integration grant created. Grant ID: ${result.grant.id}`);
@@ -296,19 +311,19 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
         else onClose();
       } else if (intent.action === "replace" && intent.id && intent.body && intent.version) {
         const result = await api.replaceAdminIntegrationGrant(intent.id, intent.body, intent.version, intent.key);
-        if (!mounted.current || api.currentAccountId() !== actor) return;
+        if (!mounted.current || (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family)) return;
         if (result.actorUserId !== actor || result.id !== intent.id) throw new Error("");
         setUnknown(false); onResolved(intent.key);
         onChanged(`Integration grant replaced. Grant ID: ${result.id}. Review the current permissions in the list.`);
         onClose();
       } else if (intent.id && intent.version) {
         await api.revokeAdminIntegrationGrant(intent.id, intent.version, intent.key);
-        if (!mounted.current || api.currentAccountId() !== actor) return;
+        if (!mounted.current || (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family)) return;
         setUnknown(false); onResolved(intent.key);
         onChanged(`Integration grant revoked. Grant ID: ${intent.id}`); onClose();
       }
     } catch (cause) {
-      if (!mounted.current || api.currentAccountId() !== actor) return;
+      if (!mounted.current || (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family)) return;
       if (isWorkspaceClosed(cause)) { onClose(); return; }
       if (apiErrorFacts(cause).status === 403 || apiErrorFacts(cause).status === 401) { onDenied(cause); return; }
       if (grantConflict(cause)) {
@@ -348,7 +363,7 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
             <label><input type="radio" name="grant-scope" checked={scope === "TENANT_SET"} onChange={() => { setScope("TENANT_SET"); setAccounts(false); }} />Selected companies</label>
             <label><input type="radio" name="grant-scope" checked={scope === "PLATFORM"} onChange={() => setScope("PLATFORM")} />Entire platform</label>
           </fieldset>
-          {scope === "TENANT_SET" ? <CompanyPicker actor={actor} selected={selected} onSelected={setSelected} onCompanies={rememberCompanies}
+          {scope === "TENANT_SET" ? <CompanyPicker actor={actor} family={family} selected={selected} onSelected={setSelected} onCompanies={rememberCompanies}
             invalid={fieldProps("scope.tenantIds")["aria-invalid"]} describedBy={fieldProps("scope.tenantIds")["aria-describedby"]} /> : null}
           <fieldset className="admin-grant-choice" {...fieldProps("level")}><legend>Access level</legend>
             <label><input type="radio" name="grant-level" checked={level === "READ"} onChange={() => { setLevel("READ"); setAccounts(false); }} />Read</label>
@@ -362,7 +377,7 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
             <p className="admin-grants-note">{action === "replace" ? "Enter the original exact client ID. Replacing this grant invalidates its OAuth connection; consent must be completed again." : "This issues administrative permission for this client. Browser consent and code exchange are separate steps."}</p>
           </> : null}
         </> : null}
-        {intent ? <GrantSummary intent={intent} existing={grant} companyNames={companyNames} /> : action === "revoke" && grant ? <GrantSummary intent={{ action, actor, body: null, id: grant.id, version: grant.version, key: "" }} existing={grant} companyNames={companyNames} /> : null}
+        {intent ? <GrantSummary intent={intent} existing={grant} companyNames={companyNames} /> : action === "revoke" && grant ? <GrantSummary intent={{ action, actor, family, body: null, id: grant.id, version: grant.version, key: "" }} existing={grant} companyNames={companyNames} /> : null}
         <div className="modal-actions">
           <button className="secondary-button" onClick={close} aria-disabled={pending || undefined}>Cancel</button>
           {intent ? <>
@@ -372,7 +387,7 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
             {!blocked ? <button className="primary-button" onClick={() => void send()} aria-disabled={pending || undefined}>{pending ? "Sending…" : unknown ? "Retry same request" : action === "create" ? "Create grant" : action === "replace" ? "Replace grant" : "Revoke grant"}</button> : null}
           </> : <button className="primary-button" ref={reviewRef} onClick={() => {
             if (action === "revoke" && grant) {
-              const command: Intent = { action, actor, id: grant.id, version: grant.version, body: null, key: newIdempotencyKey() };
+              const command: Intent = { action, actor, family, id: grant.id, version: grant.version, body: null, key: newIdempotencyKey() };
               focusAfterCommit.current = "title";
               setIntent(command); void send(command);
             } else confirm();
@@ -409,8 +424,8 @@ function GrantSummary({ intent, existing, companyNames }: { intent: Intent; exis
   </div>;
 }
 
-function CompanyPicker({ actor, selected, onSelected, onCompanies, invalid, describedBy }: {
-  actor: string; selected: string[]; onSelected: (ids: string[]) => void;
+function CompanyPicker({ actor, family, selected, onSelected, onCompanies, invalid, describedBy }: {
+  actor: string; family: string; selected: string[]; onSelected: (ids: string[]) => void;
   onCompanies: (rows: Array<{ id: string; name: string | null }>) => void;
   invalid?: boolean; describedBy?: string;
 }) {
@@ -418,7 +433,7 @@ function CompanyPicker({ actor, selected, onSelected, onCompanies, invalid, desc
   const [cursor, setCursor] = useState<string | undefined>();
   const [history, setHistory] = useState<Array<string | undefined>>([]);
   const companies = useQuery({
-    queryKey: ["admin", "grant-companies", actor, cursor],
+    queryKey: ["admin", "grant-companies", actor, family, cursor],
     queryFn: () => api.listAdministrativeTenants({ limit: 50, ...(cursor ? { cursor } : {}) }),
     retry: false, refetchOnWindowFocus: false,
   });

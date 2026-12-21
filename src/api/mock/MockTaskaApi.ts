@@ -10640,6 +10640,8 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   // TAS-508: the companies build's account session; today's build has none to name.
+  currentAccountSessionId(): string | null { return null; }
+
   currentAccountId(): string | null {
     return null;
   }
