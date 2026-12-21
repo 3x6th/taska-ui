@@ -1,6 +1,6 @@
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -626,6 +626,7 @@ export interface MockRefusalHook {
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -10524,7 +10525,8 @@ export class MockTenantServer {
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook",
+      entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

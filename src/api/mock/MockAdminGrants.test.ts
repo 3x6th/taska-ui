@@ -111,3 +111,17 @@ describe("administrative grants mock and account session", () => {
     await expect(api.createAdminIntegrationGrant(input, press)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
   });
 });
+
+it("returns a one-shot field-validation fixture before creating a grant or an idempotency receipt", async () => {
+  const { api, local } = await admin();
+  const before = await api.listAdminIntegrationGrants();
+  const violations = [{ field: "oauthClientId", code: "INVALID", message: "Review the OAuth client." }];
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ refuseNext: {
+    createAdminIntegrationGrant: { status: 400, code: "VALIDATION_FAILED", violations },
+  } }));
+  const body: AdminGrantRequest = { ...input, kind: "OAUTH", oauthClientId: "browser-client" };
+  const press = key();
+  await expect(api.createAdminIntegrationGrant(body, press)).rejects.toMatchObject({ status: 400, violations });
+  expect((await api.listAdminIntegrationGrants()).items).toEqual(before.items);
+  await expect(api.createAdminIntegrationGrant(body, press)).resolves.toMatchObject({ grant: { kind: "OAUTH", name: body.name } });
+});

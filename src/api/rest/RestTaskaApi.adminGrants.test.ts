@@ -100,3 +100,63 @@ describe("admin grants REST without administrative scope headers", () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+it.each([201, 403])("discards a late %s after the stored account changes, before its storage event", async (status) => {
+  const local = new MemoryStorage();
+  const sent = gateway(request => {
+    if (request.path !== "/admin/integration-grants" || request.method !== "POST") return;
+    const saved = JSON.parse(local.getItem(profile.accountKey)!);
+    local.setItem(profile.accountKey, JSON.stringify({ ...saved, userId: OTHER, sessionId: "replacement-family", accessToken: "replacement-access" }));
+    return status === 201 ? json(201, { grant, secret: "not-a-real-credential-just-a-test-marker" }) : json(403, { code: "SCOPE_DENIED" });
+  });
+  const { api } = await open(local);
+  await expect(api.createAdminIntegrationGrant(body, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(JSON.parse(local.getItem(profile.accountKey)!).userId).toBe(OTHER);
+  const requests = sent.filter(request => request.path === "/admin/integration-grants");
+  expect(requests).toHaveLength(1);
+  expect(requests[0].headers.Authorization).toBe("Bearer admin-access");
+});
+
+it("does not return an old grant response under a replacement family of the same administrator", async () => {
+  const local = new MemoryStorage();
+  gateway(request => {
+    if (request.path !== "/admin/integration-grants" || request.method !== "POST") return;
+    const saved = JSON.parse(local.getItem(profile.accountKey)!);
+    local.setItem(profile.accountKey, JSON.stringify({ ...saved, sessionId: "new-family-same-actor" }));
+    return json(201, { grant, secret: "not-a-real-credential-just-a-test-marker" });
+  });
+  const { api } = await open(local);
+  await expect(api.createAdminIntegrationGrant(body, key())).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(JSON.parse(local.getItem(profile.accountKey)!).sessionId).toBe("new-family-same-actor");
+});
+
+it("accepts a sibling's valid token rotation in the same actor and family", async () => {
+  const local = new MemoryStorage();
+  gateway(request => {
+    if (request.path !== "/admin/integration-grants" || request.method !== "POST") return;
+    const saved = JSON.parse(local.getItem(profile.accountKey)!);
+    local.setItem(profile.accountKey, JSON.stringify({ ...saved, accessToken: "rotated-access" }));
+    return json(201, { grant, secret: "not-a-real-credential-just-a-test-marker" });
+  });
+  const { api } = await open(local);
+  await expect(api.createAdminIntegrationGrant(body, key())).resolves.toMatchObject({ grant: { id: ID, actorUserId: USER } });
+});
+
+it("retries once after renewal in the original family without changing request body or key", async () => {
+  let posts = 0;
+  const sent = gateway(request => {
+    if (request.path === "/auth/web-sessions/refresh") return json(200, { ...session(USER, "renewed"), sessionId: "s-admin" });
+    if (request.path === "/admin/integration-grants" && request.method === "POST") {
+      posts += 1;
+      if (posts === 1) return json(401, { code: "AUTHENTICATION_REQUIRED" });
+    }
+  });
+  const { api } = await open();
+  const press = key();
+  await expect(api.createAdminIntegrationGrant(body, press)).resolves.toMatchObject({ grant: { id: ID } });
+  const requests = sent.filter(request => request.path === "/admin/integration-grants");
+  expect(requests).toHaveLength(2);
+  expect(requests.map(request => request.body)).toEqual([body, body]);
+  expect(requests.map(request => request.headers["Idempotency-Key"])).toEqual([press, press]);
+  expect(requests.map(request => request.headers.Authorization)).toEqual(["Bearer admin-access", "Bearer renewed-access"]);
+});

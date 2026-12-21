@@ -1,6 +1,7 @@
+import { toFieldViolations } from "../errors";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantRequest } from "../adminGrants";
 import { adminGrantBody, grantUuid, grantVersion } from "../adminGrants";
-import { MockProblemError, MOCK_ACCOUNTS_KEY, MOCK_TENANT_HOOKS_KEY, MOCK_TENANT_IDS } from "./MockTenantServer";
+import { MockProblemError, MOCK_ACCOUNTS_KEY, MOCK_TENANT_HOOKS_KEY, MOCK_TENANT_IDS, type MockTenantHooks } from "./MockTenantServer";
 import type { MockTaskaStore } from "./MockTaskaApi";
 
 export const MOCK_ADMIN_GRANTS_KEY = "taska.mockAdminGrants.v1";
@@ -58,6 +59,15 @@ export class MockAdminGrants {
     const actor = this.actor(store), state = this.state(actor), create = id === null;
     if (!grantUuid(key) || (!create && (!grantUuid(id) || !grantVersion(version)))) fail(400, "VALIDATION_FAILED");
     const body = input === null ? null : adminGrantBody(input);
+    const operation = create ? "createAdminIntegrationGrant" : body === null ? "revokeAdminIntegrationGrant" : "replaceAdminIntegrationGrant";
+    const hooks = JSON.parse(this.storage.getItem(MOCK_TENANT_HOOKS_KEY) ?? "{}") as MockTenantHooks;
+    const refusal = hooks.refuseNext?.[operation];
+    if (refusal && typeof refusal.status === "number" && typeof refusal.code === "string") {
+      delete hooks.refuseNext?.[operation];
+      this.storage.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(hooks));
+      throw new MockProblemError(refusal.status, refusal.code, refusal.title ?? refusal.code,
+        refusal.reasons ?? [], refusal.retryAfterSeconds ?? null, toFieldViolations(refusal.violations));
+    }
     if (body && (!body.name.trim() || body.name.length > 100 || !["PAT", "OAUTH"].includes(body.kind) ||
       !["READ", "MODIFY"].includes(body.level) || !Number.isInteger(body.expiresInDays) || body.expiresInDays < 1 || body.expiresInDays > 90 ||
       (body.scope.kind === "TENANT_SET" && (!body.scope.tenantIds.length || body.scope.tenantIds.length > 1000 || !body.scope.tenantIds.every(grantUuid) || new Set(body.scope.tenantIds).size !== body.scope.tenantIds.length)) ||
@@ -101,8 +111,6 @@ export class MockAdminGrants {
     state.receipts[receiptKey] = { body: request, grantId: grant.id, version: grant.version, at: this.now(), create };
     this.save(state);
     const result = { grant: wire(grant), secret: create && grant.kind === "PAT" ? mockSecret(grant) : null };
-    const operation = create ? "createAdminIntegrationGrant" : body === null ? "revokeAdminIntegrationGrant" : "replaceAdminIntegrationGrant";
-    const hooks = JSON.parse(this.storage.getItem(MOCK_TENANT_HOOKS_KEY) ?? "{}") as { loseAnswer?: string[] };
     if (hooks.loseAnswer?.includes(operation)) {
       hooks.loseAnswer = hooks.loseAnswer.filter(name => name !== operation);
       this.storage.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(hooks));

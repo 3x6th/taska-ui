@@ -151,3 +151,82 @@ test("narrow list actions remain above pagination and form fields keep usable to
   expect(field!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("review, Back and a version conflict preserve keyboard focus after each committed step", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Replace Operations OAuth" }).click();
+  const heading = dialog(page).getByRole("heading", { level: 2 });
+  await expect(heading).not.toBeFocused();
+  await dialog(page).getByLabel("OAuth client ID").fill("ops-console");
+  await dialog(page).getByRole("button", { name: "Review permissions" }).click();
+  await expect(heading).toBeFocused();
+  await dialog(page).getByRole("button", { name: "Back", exact: true }).click();
+  await expect(dialog(page).getByRole("button", { name: "Review permissions" })).toBeFocused();
+  await expect(dialog(page).getByLabel("OAuth client ID")).toHaveValue("ops-console");
+  await dialog(page).getByRole("button", { name: "Review permissions" }).click();
+  await expect(heading).toBeFocused();
+  await page.evaluate(key => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    state.grants.find((grant: { name: string }) => grant.name === "Operations OAuth").version = "2";
+    localStorage.setItem(key, JSON.stringify(state));
+  }, STORE);
+  await dialog(page).getByRole("button", { name: "Replace grant", exact: true }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("The grant version changed");
+  await expect(heading).toBeFocused();
+  await expect(dialog(page).getByRole("button", { name: "Replace grant", exact: true })).toHaveCount(0);
+});
+
+test("400 field violations return to the same OAuth form with exact words, request ID and accessible association", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: {
+    replaceAdminIntegrationGrant: { status: 400, code: "VALIDATION_FAILED", title: "Check grant details",
+      violations: [{ field: "oauthClientId", code: "INVALID", message: "Use the original OAuth client." }] },
+  } })));
+  await page.getByRole("button", { name: "Replace Operations OAuth" }).click();
+  await dialog(page).getByLabel("OAuth client ID").fill("ops-console");
+  await dialog(page).getByRole("button", { name: "Review permissions" }).click();
+  await dialog(page).getByRole("button", { name: "Replace grant", exact: true }).click();
+  const field = dialog(page).getByLabel("OAuth client ID");
+  await expect(field).toHaveValue("ops-console");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveAccessibleDescription("Use the original OAuth client.");
+  await expect(dialog(page).getByLabel("Name", { exact: true })).not.toHaveAttribute("aria-invalid");
+  await expect(dialog(page).locator(".error-note-detail")).toContainText(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
+  expect((await stored(page, "Operations OAuth"))?.scope.kind).toBe("PLATFORM");
+  await dialog(page).getByRole("button", { name: "Review permissions" }).click();
+  await dialog(page).getByRole("button", { name: "Replace grant", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test("grant confirmation and unknown-result recovery have disjoint 44px targets at 320 and 390", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: ["createAdminIntegrationGrant"] })));
+  await oauth(page, "Touch recovery OAuth");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const buttons = dialog(page).locator(".modal-actions > button");
+    for (const button of await buttons.all()) {
+      await button.scrollIntoViewIfNeeded();
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    const boxes = await buttons.evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return { x: box.x, right: box.right, y: box.y, bottom: box.bottom };
+    }));
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      expect(boxes[i].right <= boxes[j].x || boxes[j].right <= boxes[i].x || boxes[i].bottom <= boxes[j].y || boxes[j].bottom <= boxes[i].y).toBe(true);
+    }
+  }
+  await dialog(page).getByRole("button", { name: "Create grant", exact: true }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("outcome is unknown");
+  await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const label of ["Resume original request", "Discard retry"]) {
+      const button = page.getByRole("button", { name: label, exact: true });
+      await button.scrollIntoViewIfNeeded();
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+});

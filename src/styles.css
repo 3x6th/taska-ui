@@ -15481,3 +15481,12 @@ a.settings-account-trigger {
   .admin-grants-heading button::before { position: absolute; content: ""; inset: -8px 0; }
   .admin-grant-pagination { row-gap: 16px; }
 }
+
+/* TAS-511: real mobile targets leave neighbouring grant actions disjoint. */
+@media (max-width: 820px) {
+  .admin-grant-recovery > button,
+  .admin-grant-form .modal-actions > button,
+  .admin-grant-secret > button {
+    min-height: 44px;
+  }
+}

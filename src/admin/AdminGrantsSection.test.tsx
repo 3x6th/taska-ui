@@ -216,3 +216,137 @@ describe("Integration grants UI", () => {
     await waitFor(() => expect(api.revokeAdminIntegrationGrant).toHaveBeenCalledTimes(1));
   });
 });
+
+it("focuses changed content after commit, returns Back to Review, and never focuses the title on opening", async () => {
+  await createForm();
+  let dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("heading", { level: 2 })).not.toHaveFocus();
+  fireEvent.click(within(screen.getByRole("group", { name: "Companies" })).getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Review permissions" }));
+  expect(within(dialog).getByRole("heading", { level: 2 })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("button", { name: "Review permissions" })).toHaveFocus();
+  expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("A new grant");
+  fireEvent.click(screen.getByRole("button", { name: "Review permissions" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create grant" }));
+  await screen.findByLabelText("Integration token");
+  dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByRole("heading", { name: "Copy your integration token" })).toHaveFocus();
+  const done = within(dialog).getByRole("button", { name: "Done" });
+  done.focus();
+  fireEvent.copy(screen.getByLabelText("Integration token"));
+  expect(done).toHaveFocus();
+});
+
+it("moves focus to the dialog title when a version conflict removes the active action", async () => {
+  api.replaceAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), { status: 412, code: "VERSION_CONFLICT" }));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Replace Audit report" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review permissions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Replace grant" }));
+  await screen.findByText(/The grant version changed/);
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { level: 2 })).toHaveFocus();
+});
+
+it("connects a server OAuth violation to the exact field and preserves the form for correction", async () => {
+  state.grants[0].kind = "OAUTH";
+  api.replaceAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error("Validation failed"), {
+    status: 400, code: "VALIDATION_FAILED", requestId: "oauth-validation",
+    violations: [{ field: "oauthClientId", code: "INVALID", message: "Use the original OAuth client." }],
+  }));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Replace Audit report" }));
+  fireEvent.change(screen.getByLabelText("OAuth client ID"), { target: { value: "original-client" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review permissions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Replace grant" }));
+  const field = await screen.findByLabelText("OAuth client ID");
+  expect(field).toHaveValue("original-client");
+  expect(field).toHaveFocus();
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(document.getElementById(field.getAttribute("aria-describedby")!)).toHaveTextContent("Use the original OAuth client.");
+  expect(screen.getByLabelText("Name", { exact: true })).not.toHaveAttribute("aria-invalid");
+  expect(screen.getByText("oauth-validation")).toBeVisible();
+});
+
+it("orders multiple server violations by fields, keeps exact words safely escaped, and links the first matching line", async () => {
+  await review();
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error("Validation failed"), {
+    status: 400, violations: [
+      { field: "expiresInDays", code: "INVALID", message: "Choose another lifetime." },
+      { field: "name.extra", code: "INVALID", message: "An unknown field was rejected." },
+      { field: "name", code: "INVALID", message: "Keep <b>literal & text</b>." },
+      { field: "name", code: "INVALID", message: "Use another name." },
+    ],
+  }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+  await screen.findByLabelText("Name", { exact: true });
+  expect([...screen.getByRole("alert").querySelectorAll(".error-note-line")].map((line) => line.textContent)).toEqual([
+    "Name: Keep <b>literal & text</b>.", "Name: Use another name.",
+    "Expires in days: Choose another lifetime.", "An unknown field was rejected.",
+  ]);
+  const name = screen.getByLabelText("Name", { exact: true });
+  expect(document.getElementById(name.getAttribute("aria-describedby")!)).toHaveTextContent("Keep <b>literal & text</b>.");
+  expect(screen.getByRole("alert").querySelector("b")).toBeNull();
+  expect(screen.getByLabelText("Expires in days")).toHaveAttribute("aria-invalid", "true");
+});
+
+it.each(["clientId", "request.oauthClientId", "scope.tenantIds[0]"])("does not mark an unrelated control for the unknown field %s", async (field) => {
+  await review();
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), {
+    status: 400, violations: [{ field, code: "INVALID", message: "Check the submitted details." }],
+  }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+  expect(await screen.findByText("Check the submitted details.")).toBeVisible();
+  expect(screen.getByRole("dialog").querySelectorAll('[aria-invalid="true"]')).toHaveLength(0);
+});
+
+it("associates a company-list violation with the Companies group without losing the selection", async () => {
+  await review();
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), {
+    status: 400, violations: [{ field: "scope.tenantIds", code: "INVALID", message: "Review these companies." }],
+  }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+  const group = await screen.findByRole("group", { name: "Companies" });
+  expect(group).toHaveAttribute("aria-invalid", "true");
+  expect(document.getElementById(group.getAttribute("aria-describedby")!)).toHaveTextContent("Review these companies.");
+  expect(within(group).getByRole("checkbox")).toBeChecked();
+});
+
+it("displays a zero read version without offering writes forbidden by the server's positive If-Match", async () => {
+  state.grants[0].version = "0";
+  open();
+  expect(await screen.findByRole("heading", { name: "Audit report" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Replace Audit report" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Revoke Audit report" })).not.toBeInTheDocument();
+  expect(api.replaceAdminIntegrationGrant).not.toHaveBeenCalled();
+  expect(api.revokeAdminIntegrationGrant).not.toHaveBeenCalled();
+});
+
+it.each(["scope", "scope.kind", "level", "manageGlobalAccounts", "kind"])("associates the exact contract field %s with its matching control", async (field) => {
+  await review();
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), {
+    status: 400, violations: [{ field, code: "INVALID", message: "Review this permission." }],
+  }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+  await screen.findByText("Review this permission.");
+  const control = field === "scope" || field === "scope.kind" ? screen.getByRole("group", { name: "Access scope" })
+    : field === "level" ? screen.getByRole("group", { name: "Access level" })
+    : field === "kind" ? screen.getByLabelText("Type") : screen.getByRole("checkbox", { name: "Manage global accounts" });
+  expect(control).toHaveAttribute("aria-invalid", "true");
+  expect(document.getElementById(control.getAttribute("aria-describedby")!)).toHaveTextContent("Review this permission.");
+});
+
+it("keeps the unknown-outcome explanation when a retry returns field violations without an editable form", async () => {
+  await review();
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+  await screen.findByText(/Retry repeats exactly the original request/);
+  api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), {
+    status: 400, violations: [{ field: "oauthClientId", code: "INVALID", message: "Check the original client." }],
+  }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+  expect(await screen.findByText("Check the original client.")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("The request’s outcome is unknown.");
+  expect(screen.queryByRole("button", { name: "Review permissions" })).not.toBeInTheDocument();
+  expect(api.createAdminIntegrationGrant.mock.calls[1]).toEqual(api.createAdminIntegrationGrant.mock.calls[0]);
+});

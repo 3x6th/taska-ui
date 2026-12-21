@@ -29,6 +29,7 @@ export interface AdminGrantPage { items: AdminGrant[]; nextCursor: string | null
 export interface AdminGrantCreated { grant: AdminGrant; secret: string | null }
 export interface AdminCursorPage { cursor?: string; limit?: number }
 export const grantUuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+/** Writes require a positive If-Match (backend a5afe23b, AdminIntegrationGrantsController.mutation); reads may carry zero. */
 export const grantVersion = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value);
 const object = (value: unknown): Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new MalformedAnswerError();

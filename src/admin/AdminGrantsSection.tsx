@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { TenantPage } from "../api/tenants";
 import type { AdminGrant, AdminGrantCreated, AdminGrantRequest, GrantKind, GrantLevel } from "../api/adminGrants";
 import { adminGrantBody, canEditGrant, grantConflict, grantUnknown, grantVersion } from "../api/adminGrants";
-import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../api/errors";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalViolations } from "../api/errors";
 import { newIdempotencyKey } from "../api/tenantCreation";
 import { ErrorNote } from "../components/ErrorNote";
 import { Modal } from "../components/Modal";
@@ -18,6 +18,27 @@ const levelText = (level: string) => level === "READ" ? "Read" : level === "MODI
 const scopeText = (scope: AdminGrant["scope"]) => scope.kind === "PLATFORM"
   ? "Entire platform"
   : scope.kind === "TENANT_SET" ? `Selected companies (${scope.tenantIds.length})` : `Unknown scope (${scope.kind})`;
+
+const GRANT_FIELDS = [
+  { name: "name", label: "Name" },
+  { name: "kind", label: "Type" },
+  { name: "scope", label: "Access scope" },
+  { name: "scope.kind", label: "Access scope" },
+  { name: "scope.tenantIds", label: "Companies" },
+  { name: "level", label: "Access level" },
+  { name: "manageGlobalAccounts", label: "Manage global accounts" },
+  { name: "expiresInDays", label: "Expires in days" },
+  { name: "oauthClientId", label: "OAuth client ID" },
+] as const;
+
+/** Exact contract names only; unknown fields keep their words without marking a different control. */
+const grantViolations = (cause: unknown) => refusalViolations(cause)
+  .map((violation, index) => ({ ...violation, index,
+    fieldOrder: GRANT_FIELDS.findIndex((field) => field.name === violation.field),
+    label: GRANT_FIELDS.find((field) => field.name === violation.field)?.label,
+  }))
+  .sort((a, b) => (a.fieldOrder < 0 ? GRANT_FIELDS.length : a.fieldOrder) -
+    (b.fieldOrder < 0 ? GRANT_FIELDS.length : b.fieldOrder) || a.index - b.index);
 
 export function AdminGrantsSection() {
   const api = useAdminApi();
@@ -190,6 +211,10 @@ interface DialogProps {
 function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, onDenied, onRefresh, onUnknown, onResolved }: DialogProps) {
   const api = useAdminApi();
   const fieldId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const focusAfterCommit = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const [name, setName] = useState(grant?.name ?? "");
   const [kind, setKind] = useState<GrantKind>(grant?.kind === "OAUTH" ? "OAUTH" : "PAT");
@@ -212,6 +237,28 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<{ text: string; cause?: unknown } | null>(null);
   const [issued, setIssued] = useState<AdminGrantCreated | null>(null);
+  const lines = grantViolations(error?.cause);
+  const fieldProps = (field: string, ...relatedFields: string[]) => {
+    const first = lines.findIndex((line) => line.field === field || relatedFields.includes(line.field));
+    return {
+      "aria-invalid": first < 0 ? undefined : true,
+      "aria-describedby": first < 0 ? undefined : `${fieldId}-violation-${first}`,
+      "data-grant-field": field,
+    };
+  };
+  useLayoutEffect(() => {
+    const target = focusAfterCommit.current;
+    if (target === null) return;
+    focusAfterCommit.current = null;
+    if (target === "review") reviewRef.current?.focus();
+    else if (target === "title") titleRef.current?.focus();
+    else {
+      const field = [...(formRef.current?.querySelectorAll<HTMLElement>("[data-grant-field]") ?? [])]
+        .find((element) => element.dataset.grantField === target);
+      if (field && field.matches("input:enabled,select:enabled")) field.focus();
+      else titleRef.current?.focus();
+    }
+  }, [intent, issued, blocked, error]);
   const mounted = useRef(true), sending = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const close = () => { if (!pending) { if (unknown) onRefresh(); onClose(); } };
@@ -227,6 +274,7 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
       kind, name: name.trim(), scope: scope === "PLATFORM" ? { kind: "PLATFORM" } : { kind: "TENANT_SET", tenantIds: [...selected] },
       level, manageGlobalAccounts: accounts, expiresInDays: count, ...(kind === "OAUTH" ? { oauthClientId: client } : {}),
     });
+    focusAfterCommit.current = "title";
     setIntent({ action, actor, id: grant?.id ?? null, version: grant?.version ?? null, body, key: newIdempotencyKey() });
     setError(null);
   };
@@ -241,7 +289,10 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
         if (result.grant.actorUserId !== actor) throw new Error("");
         setUnknown(false); onResolved(intent.key);
         onChanged(`Integration grant created. Grant ID: ${result.grant.id}`);
-        if (result.grant.kind === "PAT") setIssued(result);
+        if (result.grant.kind === "PAT") {
+          focusAfterCommit.current = "title";
+          setIssued(result);
+        }
         else onClose();
       } else if (intent.action === "replace" && intent.id && intent.body && intent.version) {
         const result = await api.replaceAdminIntegrationGrant(intent.id, intent.body, intent.version, intent.key);
@@ -261,16 +312,20 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
       if (isWorkspaceClosed(cause)) { onClose(); return; }
       if (apiErrorFacts(cause).status === 403 || apiErrorFacts(cause).status === 401) { onDenied(cause); return; }
       if (grantConflict(cause)) {
+        focusAfterCommit.current = "title";
         setBlocked(true); onRefresh();
         setError({ text: "The grant version changed. Close this dialog, review the refreshed grant and confirm a new request.", cause });
       } else if (refusalCode(cause) === "IDEMPOTENCY_CONFLICT") {
+        focusAfterCommit.current = "title";
         setBlocked(true); onRefresh();
         setError({ text: "The original request can no longer be replayed. Check your grants; no new grant was automatically created.", cause });
       } else if (refusalCode(cause) === "TOKEN_REVOKED") {
+        focusAfterCommit.current = "title";
         setBlocked(true); onRefresh(); setError({ text: "This grant has already been revoked. Review the refreshed list.", cause });
       } else if (grantUnknown(cause) || unknown) {
         setUnknown(true); onUnknown(intent); setError({ text: "The request’s outcome is unknown. Retry repeats exactly the original request and key. Do not create another grant to guess the result.", cause });
       } else {
+        focusAfterCommit.current = grantViolations(cause).find((line) => line.fieldOrder >= 0)?.field ?? "title";
         setError({ text: "The grant request was not accepted. Review the details before confirming again.", cause });
         setIntent(null);
       }
@@ -278,31 +333,32 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
   };
   const title = issued ? "Copy your integration token" : action === "create" ? "Create integration grant" : action === "replace" ? "Replace integration grant" : "Revoke integration grant";
   return (
-    <Modal title={title} onClose={close} busy={pending}>
-      {issued ? <GrantSecret issued={issued} onClose={onClose} /> : <div className="form-stack admin-grant-form">
+    <Modal title={title} titleRef={titleRef} onClose={close} busy={pending}>
+      {issued ? <GrantSecret issued={issued} onClose={onClose} /> : <div className="form-stack admin-grant-form" ref={formRef}>
         {!intent && action !== "revoke" ? <>
-          <label className="field">Name<input value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" /></label>
+          <label className="field">Name<input {...fieldProps("name")} value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" /></label>
           <div className="field">
             <label htmlFor={`${fieldId}-kind`}>Type</label>
-            <select id={`${fieldId}-kind`} value={kind} disabled={action === "replace"} onChange={event => setKind(event.target.value as GrantKind)}>
+            <select {...fieldProps("kind")} id={`${fieldId}-kind`} value={kind} disabled={action === "replace"} onChange={event => setKind(event.target.value as GrantKind)}>
               <option value="PAT">PAT</option>
               <option value="OAUTH">OAuth</option>
             </select>
           </div>
-          <fieldset className="admin-grant-choice"><legend>Access scope</legend>
+          <fieldset className="admin-grant-choice" {...fieldProps("scope.kind", "scope")}><legend>Access scope</legend>
             <label><input type="radio" name="grant-scope" checked={scope === "TENANT_SET"} onChange={() => { setScope("TENANT_SET"); setAccounts(false); }} />Selected companies</label>
             <label><input type="radio" name="grant-scope" checked={scope === "PLATFORM"} onChange={() => setScope("PLATFORM")} />Entire platform</label>
           </fieldset>
-          {scope === "TENANT_SET" ? <CompanyPicker actor={actor} selected={selected} onSelected={setSelected} onCompanies={rememberCompanies} /> : null}
-          <fieldset className="admin-grant-choice"><legend>Access level</legend>
+          {scope === "TENANT_SET" ? <CompanyPicker actor={actor} selected={selected} onSelected={setSelected} onCompanies={rememberCompanies}
+            invalid={fieldProps("scope.tenantIds")["aria-invalid"]} describedBy={fieldProps("scope.tenantIds")["aria-describedby"]} /> : null}
+          <fieldset className="admin-grant-choice" {...fieldProps("level")}><legend>Access level</legend>
             <label><input type="radio" name="grant-level" checked={level === "READ"} onChange={() => { setLevel("READ"); setAccounts(false); }} />Read</label>
             <label><input type="radio" name="grant-level" checked={level === "MODIFY"} onChange={() => setLevel("MODIFY")} />Change</label>
           </fieldset>
-          <label className="admin-grant-checkbox"><input type="checkbox" checked={accounts} disabled={scope !== "PLATFORM" || level !== "MODIFY"} onChange={event => setAccounts(event.target.checked)} />Manage global accounts</label>
-          <label className="field">Expires in days<input type="number" min="1" max="90" value={days} onChange={event => setDays(event.target.value)} /></label>
+          <label className="admin-grant-checkbox"><input {...fieldProps("manageGlobalAccounts")} type="checkbox" checked={accounts} disabled={scope !== "PLATFORM" || level !== "MODIFY"} onChange={event => setAccounts(event.target.checked)} />Manage global accounts</label>
+          <label className="field">Expires in days<input {...fieldProps("expiresInDays")} type="number" min="1" max="90" value={days} onChange={event => setDays(event.target.value)} /></label>
           <p className="admin-grants-note">The lifetime starts again when this change is accepted.{kind === "PAT" && action === "replace" ? " Replacing a PAT keeps its existing token." : ""}</p>
           {kind === "OAUTH" ? <>
-            <label className="field">OAuth client ID<input value={client} onChange={event => setClient(event.target.value)} maxLength={300} autoComplete="off" /></label>
+            <label className="field">OAuth client ID<input {...fieldProps("oauthClientId")} value={client} onChange={event => setClient(event.target.value)} maxLength={300} autoComplete="off" /></label>
             <p className="admin-grants-note">{action === "replace" ? "Enter the original exact client ID. Replacing this grant invalidates its OAuth connection; consent must be completed again." : "This issues administrative permission for this client. Browser consent and code exchange are separate steps."}</p>
           </> : null}
         </> : null}
@@ -310,16 +366,29 @@ function GrantDialog({ action, grant, actor, initialIntent, onClose, onChanged, 
         <div className="modal-actions">
           <button className="secondary-button" onClick={close} aria-disabled={pending || undefined}>Cancel</button>
           {intent ? <>
-            {!unknown && !blocked ? <button className="secondary-button" onClick={() => { if (!pending) setIntent(null); }} aria-disabled={pending || undefined}>Back</button> : null}
+            {!unknown && !blocked ? <button className="secondary-button" onClick={() => {
+              if (!pending) { focusAfterCommit.current = "review"; setIntent(null); }
+            }} aria-disabled={pending || undefined}>Back</button> : null}
             {!blocked ? <button className="primary-button" onClick={() => void send()} aria-disabled={pending || undefined}>{pending ? "Sending…" : unknown ? "Retry same request" : action === "create" ? "Create grant" : action === "replace" ? "Replace grant" : "Revoke grant"}</button> : null}
-          </> : <button className="primary-button" onClick={() => {
+          </> : <button className="primary-button" ref={reviewRef} onClick={() => {
             if (action === "revoke" && grant) {
               const command: Intent = { action, actor, id: grant.id, version: grant.version, body: null, key: newIdempotencyKey() };
+              focusAfterCommit.current = "title";
               setIntent(command); void send(command);
             } else confirm();
           }} disabled={action !== "revoke" && (scope === "TENANT_SET" && selected.length === 0)}>{action === "revoke" ? "Revoke grant" : "Review permissions"}</button>}
         </div>
-        {error ? <ErrorNote live="alert" requestId={apiErrorFacts(error.cause).requestId}>{error.text}</ErrorNote> : null}
+        {error ? (
+          <ErrorNote live="alert" requestId={apiErrorFacts(error.cause).requestId}
+            serverWords={lines.length ? null : apiErrorFacts(error.cause).message}>
+            {lines.length && (unknown || blocked) ? <span className="error-note-line">{error.text}</span> : null}
+            {lines.length ? lines.map((line, index) => (
+              <span className="error-note-line" id={`${fieldId}-violation-${index}`} key={index}>
+                {lines.length > 1 && line.label ? `${line.label}: ` : ""}{line.message}
+              </span>
+            )) : error.text}
+          </ErrorNote>
+        ) : null}
       </div>}
     </Modal>
   );
@@ -340,7 +409,11 @@ function GrantSummary({ intent, existing, companyNames }: { intent: Intent; exis
   </div>;
 }
 
-function CompanyPicker({ actor, selected, onSelected, onCompanies }: { actor: string; selected: string[]; onSelected: (ids: string[]) => void; onCompanies: (rows: Array<{ id: string; name: string | null }>) => void }) {
+function CompanyPicker({ actor, selected, onSelected, onCompanies, invalid, describedBy }: {
+  actor: string; selected: string[]; onSelected: (ids: string[]) => void;
+  onCompanies: (rows: Array<{ id: string; name: string | null }>) => void;
+  invalid?: boolean; describedBy?: string;
+}) {
   const api = useAdminApi();
   const [cursor, setCursor] = useState<string | undefined>();
   const [history, setHistory] = useState<Array<string | undefined>>([]);
@@ -353,7 +426,8 @@ function CompanyPicker({ actor, selected, onSelected, onCompanies }: { actor: st
   return <div className="admin-grant-companies">
     <p className="admin-grants-note">{selected.length} selected. An empty selection never means the entire platform.</p>
     {companies.isPending ? <p role="status">Loading companies…</p> : companies.isError ? <ErrorNote requestId={apiErrorFacts(companies.error).requestId}>Companies couldn’t be read. <button className="admin-note-link" onClick={() => void companies.refetch()}>Try again</button></ErrorNote> : <>
-      <div className="admin-grant-company-list" role="group" aria-label="Companies">
+      <div className="admin-grant-company-list" role="group" aria-label="Companies"
+        aria-invalid={invalid} aria-describedby={describedBy} data-grant-field="scope.tenantIds">
         {companies.data.items.map(company => <label className="admin-grant-checkbox" key={company.id}><input type="checkbox" checked={selected.includes(company.id)} onChange={event => onSelected(event.target.checked ? [...selected, company.id] : selected.filter(id => id !== company.id))} />{company.name || company.id}</label>)}
       </div>
       {!companies.data.items.length ? <p className="admin-grants-note">No companies on this page.</p> : null}
@@ -379,7 +453,7 @@ function GrantSecret({ issued, onClose }: { issued: AdminGrantCreated; onClose: 
   const [copyState, copy] = useCopied(() => setTaken(true));
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { if (copyState === "failed") { field.current?.focus(); field.current?.select(); } }, [copyState]);
-  return <div className="form-stack token-secret">
+  return <div className="form-stack token-secret admin-grant-secret">
     <p className="admin-grant-ids">Grant ID: {issued.grant.id}</p>
     <p className="token-secret-warning">{issued.secret ? "Copy this token now. It is shown only once." : "The grant was created, but its token value could not be read. Revoke the grant before creating a replacement."}</p>
     {issued.secret ? <>
