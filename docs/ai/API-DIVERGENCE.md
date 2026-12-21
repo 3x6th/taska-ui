@@ -268,6 +268,11 @@ The entry as it stood:
   [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3786). The service's gRPC implementation in
   `PlatformFlags.java` handles boolean values and durations in seconds. A gRPC method does not
   provide a browser route.
+- **Versions for flags and plan drafts.** The blueprint allows reading a zero version. Both
+  `0003-platform-flags.sql` and `0001-catalog.sql` require positive versions. The update in
+  `PlatformFlags` rejects a zero precondition. Publication in `BillingCatalog` needs the current
+  draft version, starting at one. Show zero as read-only and require a positive server version
+  before offering a change. Recheck these preconditions when the REST surface is published.
 - **UI.** Exercise the target contract on local mocks. In REST mode explain that the service is
   unavailable and do not send a command. No fallback from a failed REST call. Unknown values
   cannot be changed. Switch to live reads and versioned updates only after gateway publication

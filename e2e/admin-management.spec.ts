@@ -56,6 +56,9 @@ test("boolean false and duration seconds are explicitly confirmed", async ({ pag
 test("draft creation and publication are separate commands without an invented effective date", async ({ page }) => {
   await open(page, "Plans");
   await page.getByRole("button", { name: "Create draft", exact: true }).click();
+  await page.getByRole("combobox", { name: "Plan kind", exact: true }).selectOption("PAID");
+  await page.getByLabel("Price in EUR minor units", { exact: true }).fill("12345");
+  await page.getByLabel("SEAT limit", { exact: true }).fill("7");
   await page.getByLabel("Plan code", { exact: true }).fill("PILOT");
   await page.getByLabel("Plan name", { exact: true }).fill('Pilot & "Co" <b>');
   await page.getByLabel("Capabilities (comma or newline separated)").fill("projects.basic");
@@ -66,6 +69,25 @@ test("draft creation and publication are separate commands without an invented e
   await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText("Published");
   await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText('Pilot & "Co" <b>');
   await expect(page.getByLabel(/effective date/i)).toHaveCount(0);
+  // Both applications share one origin after deployment. Use the actual product adapter
+  // on this admin origin, so this check does not copy backend snapshots between dev ports.
+  const product = await page.evaluate(async () => {
+    const entry = [...document.scripts].find(script => script.src.includes("/src/admin/main.tsx"))!;
+    const module = new URL("../api/mock/mockCompanies.ts", entry.src).href;
+    const { createCompaniesMockApi } = await import(module) as typeof import("../src/api/mock/mockCompanies");
+    const api = createCompaniesMockApi({ events: null, latencyMs: 0 });
+    await api.signIn({ email: "anna@example.com", password: "mock" });
+    const plan = (await api.listBillingPlans({ limit: 100 })).items.find(row => row.code === "PILOT")!;
+    const made = await api.createTenant({ name: "Published pilot company", planVersionId: plan.id! }, crypto.randomUUID());
+    await api.enterCompany(made.tenant.id);
+    const invoices = await api.listInvoices(made.tenant.id, {});
+    const quotas = await api.getTenantQuotas(made.tenant.id);
+    return { plan, tenant: made.tenant, invoice: invoices.items[0], seat: quotas.quotas.find(row => row.kind === "SEAT") };
+  });
+  expect(product.plan).toMatchObject({ state: "PUBLISHED", name: 'Pilot & "Co" <b>', price: { amountMinor: "12345" } });
+  expect(product.tenant).toMatchObject({ lifecycle: "AWAITING_PAYMENT" });
+  expect(product.invoice).toMatchObject({ total: { amountMinor: "12345", currency: "EUR" } });
+  expect(product.seat).toMatchObject({ limit: "7" });
 });
 
 async function lookupAccount(page: Page, id: string) {
@@ -194,3 +216,30 @@ for (const width of [320, 390]) {
     await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
   });
 }
+
+
+test("an administrative EXPORT change controls the product decision and command on the same origin", async ({ page }) => {
+  await open(page, "Flags");
+  await page.getByRole("button", { name: /^EXPORT / }).click();
+  await page.getByRole("button", { name: "Change flag", exact: true }).click();
+  await page.getByLabel("New boolean value").selectOption("false");
+  await confirm(page, "Change flag");
+  const product = await page.evaluate(async () => {
+    const entry = [...document.scripts].find(script => script.src.includes("/src/admin/main.tsx"))!;
+    const module = new URL("../api/mock/mockCompanies.ts", entry.src).href;
+    const { createCompaniesMockApi } = await import(module) as typeof import("../src/api/mock/mockCompanies");
+    const api = createCompaniesMockApi({ events: null, latencyMs: 0 });
+    await api.signIn({ email: "anna@example.com", password: "mock" });
+    const fixtures = new URL("./MockTenantServer.ts", module).href;
+    const { MOCK_TENANT_IDS } = await import(fixtures) as typeof import("../src/api/mock/MockTenantServer");
+    const tenantId = MOCK_TENANT_IDS.northwind;
+    await api.enterCompany(tenantId);
+    const capability = (await api.getTenantCapabilities(tenantId)).capabilities.find(row => row.action === "export.create");
+    let refusal: { status?: number; code?: string } | null = null;
+    try { await api.createTenantExport(tenantId, { includeAttachments: false }, crypto.randomUUID()); }
+    catch (error) { const e = error as { status?: number; code?: string }; refusal = { status: e.status, code: e.code }; }
+    return { capability, refusal };
+  });
+  expect(product.capability).toMatchObject({ allowed: false, denialCodes: ["CAPABILITY_DISABLED"], disabledFlags: ["EXPORT"] });
+  expect(product.refusal).toEqual({ status: 403, code: "CAPABILITY_DISABLED" });
+});
