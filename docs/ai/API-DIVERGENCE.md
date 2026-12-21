@@ -268,6 +268,13 @@ The entry as it stood:
   [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3786). The service's gRPC implementation in
   `PlatformFlags.java` handles boolean values and durations in seconds. A gRPC method does not
   provide a browser route.
+- **Invitation lifetime.** The seed in `0003-platform-flags.sql` is only the initial registry.
+  At `a5afe23b`, `tenant-service/src/main/resources/db/changelog/db.changelog-master.yaml:662`
+  includes `0021-tenant-invitations.sql`. Lines 60–62 register `INVITATION_TTL_SECONDS` as a
+  duration from 60 to 2592000 seconds, default 604800, with initial version one.
+  `tenant-service/src/main/java/ru/taska/tenant/TenantInvitations.java:467–481` reads the
+  effective value for new invitations. The mock models that behavior. This does not expose
+  flag management through the public gateway.
 - **Versions for flags and plan drafts.** The blueprint allows reading a zero version. Both
   `0003-platform-flags.sql` and `0001-catalog.sql` require positive versions. The update in
   `PlatformFlags` rejects a zero precondition. Publication in `BillingCatalog` needs the current

@@ -212,3 +212,99 @@ it.each(["SUCCEEDED", "FAILED", "MANUAL_REVIEW", "RUNNING"])("keeps the actual c
     expect(ended.mock.calls[0][1]).not.toContain("Completion is not confirmed");
   }
 });
+
+describe("management confirmation shortcuts", () => {
+  it.each(["ctrlKey", "metaKey"])("%s+Enter reviews, requires confirmation, ignores IME/repeats and sends once while busy", async modifier => {
+    setup(); await lookup();
+    fireEvent.click(screen.getByRole("button", { name: "Block account" }));
+    const reason = screen.getByLabelText("Reason");
+    field("Reason", "Verified keyboard review");
+    const press = (target: HTMLElement, extra = {}) => fireEvent.keyDown(target, { key: "Enter", [modifier]: true, ...extra });
+    press(reason, { isComposing: true });
+    press(reason, { keyCode: 229 });
+    press(reason, { repeat: true });
+    expect(screen.getByRole("button", { name: "Review action" })).toBeVisible();
+    press(reason);
+    const checkbox = screen.getByRole("checkbox");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    press(checkbox);
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
+    press(checkbox, { isComposing: true });
+    press(checkbox, { keyCode: 229 });
+    press(checkbox, { repeat: true });
+    expect(execute).not.toHaveBeenCalled();
+    let complete!: (result: ManagementResult) => void;
+    execute.mockImplementationOnce(() => new Promise<ManagementResult>(resolve => { complete = resolve; }));
+    press(checkbox);
+    press(checkbox);
+    press(checkbox, { repeat: true });
+    expect(execute).toHaveBeenCalledTimes(1);
+    const sent = execute.mock.calls[0][0] as ManagementCommand;
+    expect(sent.body).toEqual({ confirmed: true, reason: "Verified keyboard review", action: "BLOCK" });
+    await act(async () => complete(model.execute(sent)));
+    await screen.findByRole("heading", { name: "Server response" });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("a repeated key cannot retry an unknown request, while a new shortcut preserves the same command", async () => {
+    execute.mockImplementationOnce(async command => { model.execute(command); throw new TypeError("lost"); });
+    setup(); await lookup(); await review();
+    const checkbox = screen.getByRole("checkbox");
+    fireEvent.keyDown(checkbox, { key: "Enter", ctrlKey: true });
+    await screen.findByRole("button", { name: "Retry same request" });
+    fireEvent.keyDown(checkbox, { key: "Enter", ctrlKey: true, repeat: true });
+    fireEvent.keyDown(checkbox, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(execute).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(checkbox, { key: "Enter", ctrlKey: true });
+    await screen.findByRole("heading", { name: "Server response" });
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[1][0]).toEqual(execute.mock.calls[0][0]);
+  });
+
+  it.each(["ctrlKey", "metaKey"])("discard via %s+Enter requires acknowledgement and never sends another command", async modifier => {
+    execute.mockRejectedValueOnce(new TypeError("lost"));
+    setup(); await lookup(); fireEvent.click(await review());
+    await screen.findByRole("button", { name: "Retry same request" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard replay" }));
+    const checkbox = screen.getByRole("checkbox");
+    const press = (extra = {}) => fireEvent.keyDown(checkbox, { key: "Enter", [modifier]: true, ...extra });
+    press();
+    expect(screen.getByRole("dialog", { name: "Discard the original replay?" })).toBeVisible();
+    fireEvent.click(checkbox);
+    press({ isComposing: true }); press({ repeat: true });
+    expect(screen.getByRole("dialog", { name: "Discard the original replay?" })).toBeVisible();
+    const reads = vi.mocked(api.readAdminManagement).mock.calls.length;
+    press(); press();
+    await screen.findByRole("heading", { name: "Original replay discarded" });
+    expect(api.readAdminManagement).toHaveBeenCalledTimes(reads + 1);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the destructive recipe and numeric input modes with string values", async () => {
+    const ui = setup(); await lookup(ids.nina);
+    expect(screen.getByRole("button", { name: "Delete account" })).toHaveClass("management-delete-button");
+    await review("Delete account");
+    const deletion = within(screen.getByRole("dialog")).getByRole("button", { name: "Delete account" });
+    expect(deletion).toHaveClass("management-delete-button");
+    expect(deletion).not.toHaveClass("primary-button");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    ui.rerender("plans");
+    const create = await screen.findByRole("button", { name: "Create draft" });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    for (const label of ["Price in EUR minor units", "SEAT limit", "PROJECT limit", "STORAGE BYTES limit", "TASK LIFETIME limit"]) {
+      expect(screen.getByLabelText(label)).toHaveAttribute("inputmode", "numeric");
+      expect((screen.getByLabelText(label) as HTMLInputElement).type).toBe("text");
+    }
+    expect(screen.getByLabelText("Plan name")).not.toHaveAttribute("inputmode");
+    field("Price in EUR minor units", "9007199254740993");
+    expect(screen.getByLabelText("Price in EUR minor units")).toHaveValue("9007199254740993");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    ui.rerender("flags");
+    fireEvent.click(await screen.findByRole("button", { name: /WIRE_RECONCILIATION_TARGET_SECONDS/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Change flag" }));
+    expect(screen.getByLabelText("New duration in seconds")).toHaveAttribute("inputmode", "numeric");
+  });
+});

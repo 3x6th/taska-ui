@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { TaskaApi } from "../api/TaskaApi";
 import { apiErrorFacts, refusalCode, refusalViolations } from "../api/errors";
 import { MANAGEMENT_UUID, managementVersion, type ManagementCommand, type ManagementResource, type ManagementRow, type ManagementResult } from "../api/adminManagement";
@@ -17,6 +17,23 @@ const labels: Record<string, string> = {
   UPDATE_FLAG: "Change flag", CREATE_PLAN: "Create draft", PUBLISH_PLAN: "Publish version",
 };
 const quotaKinds = ["SEAT", "PROJECT", "STORAGE_BYTES", "TASK_LIFETIME"];
+/** §4.11, scoped to this dialog's focus, including its footer. */
+function useManagementConfirm(heading: RefObject<HTMLHeadingElement | null>, confirm: () => void) {
+  const action = useRef(confirm);
+  useEffect(() => { action.current = confirm; });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+      if (!heading.current?.closest('[role="dialog"]')?.contains(document.activeElement)) return;
+      event.preventDefault();
+      if (event.repeat || event.isComposing || event.keyCode === 229) return;
+      action.current();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [heading]);
+}
+
 const cleanupText = (state: string) => {
   if (state === "SUCCEEDED") return "The server reports cleanup completed (SUCCEEDED).";
   if (state === "FAILED") return "Cleanup failed (FAILED).";
@@ -166,11 +183,22 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
       ? `Deletion request accepted. Account access closed. Operation ${answer.operation.id}. ${cleanupText(answer.operation.state)}`
       : "Your administrative access ended after the confirmed account action.");
   };
+  const discardHeading = useRef<HTMLHeadingElement>(null);
+  const discarding = useRef(false);
+  const discardReplay = () => {
+    if (!discard || !acknowledged || discarding.current || !valid()) return;
+    discarding.current = true;
+    const key = pending?.key ?? "discard";
+    changePending(null); setDiscard(false); setResult(null); setDiscarded(true);
+    focusTicket.current = { key, context: contextRef.current };
+    void query.refetch().then(() => setFocusReady(key), () => setFocusReady(key));
+  };
+  useManagementConfirm(discardHeading, discardReplay);
   if (!actor) return <p className="admin-note">A full administrative web session is required.</p>;
   if (denied || accessDenied) return <div className="admin-management"><h2 tabIndex={-1} ref={refusedHeading}>Administrative access refused</h2><p>Platform data is hidden because the server refused administrative access.</p><Failure error={denied ?? query.error} /></div>;
   const unavailable = query.data?.unavailable;
   const canWrite = !pending && !needsRefresh && !unavailable && !query.isFetching && !query.error;
-  const action = (name: string, row?: ManagementRow) => <button className="secondary-button" disabled={!canWrite} key={name}
+  const action = (name: string, row?: ManagementRow) => <button className={`secondary-button${name === "DELETE_ACCOUNT" ? " management-delete-button" : ""}`} disabled={!canWrite} key={name}
     onClick={() => { focusTicket.current = null; setDialog({ action: name, row }); }} type="button">{labels[name]}</button>;
   return <section className="admin-management">
     <p>{resource === "accounts" ? "Look up an exact account UUID. Roles and state come from the server; no company membership is added."
@@ -193,7 +221,7 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
     {query.error ? <><Failure error={query.error} /><button className="secondary-button" onClick={() => void query.refetch()} type="button">Try again</button></> : null}
     {pending ? <div className="admin-note"><p>The previous {labels[pending.action] ?? pending.action} request has an unknown outcome. Its original account, target, body, version and key are held in this tab. Reloading loses this replay; check the server before any new action.</p>
       <button className="secondary-button" onClick={() => { focusTicket.current = null; setDialog({ action: pending.action, command: pending }); }} ref={resumeButton} type="button">Resume original request</button>
-      <button className="secondary-button" onClick={() => { focusTicket.current = null; setDiscard(true); setAcknowledged(false); }} type="button">Discard replay</button>
+      <button className="secondary-button" onClick={() => { focusTicket.current = null; discarding.current = false; setDiscard(true); setAcknowledged(false); }} type="button">Discard replay</button>
     </div> : null}
     {resource === "plans" && !unavailable ? action("CREATE_PLAN") : null}
     <ul className="management-list" aria-label={`${title(resource)} records`}>{rows.map(row => <li key={row.id}>
@@ -237,12 +265,9 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
           void query.refetch().then(answer => { if (!answer.error && valid()) setNeedsRefresh(false); });
         }
       }} isCurrent={valid} /> : null}
-    {discard ? <Modal className="management-dialog" title="Discard the original replay?" onClose={() => setDiscard(false)} footer={<>
+    {discard ? <Modal className="management-dialog" title="Discard the original replay?" titleRef={discardHeading} onClose={() => setDiscard(false)} footer={<>
       <button autoFocus className="secondary-button" onClick={() => setDiscard(false)} type="button">Cancel</button>
-      <button className="primary-button" disabled={!acknowledged} onClick={() => { const key = pending?.key ?? "discard";
-        changePending(null); setDiscard(false); setResult(null); setDiscarded(true);
-        focusTicket.current = { key, context: contextRef.current };
-        void query.refetch().then(() => setFocusReady(key), () => setFocusReady(key)); }} type="button">Discard replay</button>
+      <button className="primary-button" disabled={!acknowledged} onClick={discardReplay} type="button">Discard replay</button>
     </>}><label className="management-confirm"><input checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} type="checkbox" />I checked the server and understand the action may already have taken effect. Discarding does not undo it.</label></Modal> : null}
   </section>;
 }
@@ -301,7 +326,7 @@ function ManagementDialog(p: DialogProps) {
   const field = (key: string, label: string, required = true) => <div className="field" key={key}>
     <label htmlFor={`${id}-${key}`}>{label}</label>
     {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
-      : <input id={`${id}-${key}`} autoComplete="off" value={values[key] ?? ""} required={required} {...fieldProps(key)}
+      : <input id={`${id}-${key}`} autoComplete="off" inputMode={key === "integerValue" || key === "amountMinor" || quotaKinds.includes(key) ? "numeric" : undefined} value={values[key] ?? ""} required={required} {...fieldProps(key)}
         onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />}
     {errorLine(key)}
   </div>;
@@ -405,12 +430,16 @@ function ManagementDialog(p: DialogProps) {
       }
     } finally { sending.current = false; if (current()) setBusy(false); }
   }
+  useManagementConfirm(heading, () => {
+    if (sending.current || busy || blocked || !current()) return;
+    if (command) void send(); else prepare();
+  });
   return <Modal className="management-dialog" title={command ? `Confirm · ${labels[p.action]}` : labels[p.action]} titleRef={heading} busy={busy} focusableBody={command !== null}
     onClose={() => { if (!sending.current) p.onClose(); }} footer={<>
       {command ? <label className="management-confirm"><input checked={confirmed} onChange={event => setConfirmed(event.target.checked)} type="checkbox" />I checked the target, version and consequences and explicitly confirm.</label> : null}
       <button className="secondary-button" disabled={busy} onClick={p.onClose} ref={cancel} type="button">Cancel</button>
       {command ? <><button className="secondary-button" disabled={busy || unknown || blocked} onClick={() => { setCommand(null); setConfirmed(false); focus.current = "review"; }} type="button">Back</button>
-        <button className="primary-button" disabled={!confirmed || busy || blocked} onClick={() => void send()} type="button">{unknown ? "Retry same request" : labels[p.action]}</button></>
+        <button className={p.action === "DELETE_ACCOUNT" ? "secondary-button management-delete-button" : "primary-button"} disabled={!confirmed || busy || blocked} onClick={() => void send()} type="button">{unknown ? "Retry same request" : labels[p.action]}</button></>
         : <button className="primary-button" onClick={prepare} ref={review} type="button">Review action</button>}
     </>}><div className={command ? "management-form management-review" : "management-form"} data-unsaved-text={(unlimited || Object.keys(values).some(key => values[key] !== initialValues[key])) && !unknown ? "true" : undefined}>
     {command ? <>

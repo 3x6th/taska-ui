@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signInToAdmin } from "./adminApp";
+import { adminUrl, signInToAdmin } from "./adminApp";
 import { MOCK_ACCOUNT_IDS } from "../src/api/mock/MockTaskaApi";
 test.use({ screenshot: "off", trace: "off", video: "off" });
 async function open(page: Page, section: string) {
@@ -243,3 +243,111 @@ test("an administrative EXPORT change controls the product decision and command 
   expect(product.capability).toMatchObject({ allowed: false, denialCodes: ["CAPABILITY_DISABLED"], disabledFlags: ["EXPORT"] });
   expect(product.refusal).toEqual({ status: 403, code: "CAPABILITY_DISABLED" });
 });
+
+
+const managementCalls = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}").calls?.executeAdminManagement ?? 0);
+const managementAccent = (input: import("@playwright/test").Locator) => input.evaluate(element => {
+  const probe = document.createElement("span");
+  probe.style.color = "var(--accent)";
+  element.parentElement!.append(probe);
+  const expected = getComputedStyle(probe).color;
+  probe.remove();
+  return { actual: getComputedStyle(element).accentColor, expected };
+});
+for (const [modifier, width, theme] of [["Control", 320, "light"], ["Meta", 390, "dark"]] as const) {
+  test(`${modifier}+Enter respects confirmation, IME, repeat and busy at ${width} ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "Accounts");
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+    await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ count: ["executeAdminManagement"], delayMs: { executeAdminManagement: 1000 } })));
+    await page.getByRole("button", { name: "Block account", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Reason").fill("Verified keyboard review");
+    await page.keyboard.press(`${modifier}+Enter`);
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    const checkbox = dialog.getByRole("checkbox");
+    await checkbox.focus();
+    await page.keyboard.press(`${modifier}+Enter`);
+    expect(await managementCalls(page)).toBe(0);
+    await checkbox.check();
+    const accent = await managementAccent(checkbox);
+    expect(accent.actual).toBe(accent.expected);
+    const modifiers = modifier === "Control" ? { ctrlKey: true } : { metaKey: true };
+    await checkbox.dispatchEvent("keydown", { key: "Enter", ...modifiers, isComposing: true });
+    await checkbox.dispatchEvent("keydown", { key: "Enter", ...modifiers, keyCode: 229 });
+    await checkbox.dispatchEvent("keydown", { key: "Enter", ...modifiers, repeat: true });
+    expect(await managementCalls(page)).toBe(0);
+    await page.keyboard.down(modifier);
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.up(modifier);
+    await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
+    expect(await managementCalls(page)).toBe(1);
+    const typography = await page.getByRole("heading", { name: "Server response" }).evaluate(element => ({
+      size: getComputedStyle(element).fontSize, weight: getComputedStyle(element).fontWeight,
+      radius: getComputedStyle(element.closest(".management-card")!).borderRadius,
+    }));
+    expect(typography).toEqual({ size: "14px", weight: "650", radius: "13px" });
+    await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+    await page.getByRole("button", { name: "Delete account", exact: true }).click();
+    await dialog.getByLabel("Reason").fill("Verified offboarding");
+    await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+    await dialog.getByRole("checkbox").check();
+    const deletion = dialog.getByRole("button", { name: "Delete account", exact: true });
+    await expect(deletion).not.toHaveClass(/primary-button/);
+    await deletion.hover();
+    const destructive = await deletion.evaluate(element => {
+      const probe = document.createElement("span"); probe.style.color = "var(--danger)"; element.append(probe);
+      const expected = getComputedStyle(probe).color; probe.remove();
+      return { color: getComputedStyle(element).color, expected, height: element.getBoundingClientRect().height };
+    });
+    expect(destructive.color).toBe(destructive.expected);
+    expect(destructive.height).toBeGreaterThanOrEqual(44);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.goto(adminUrl("/plans"));
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    await page.getByRole("button", { name: "Create draft", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Plan kind", exact: true }).selectOption("PAID");
+    for (const label of ["Price in EUR minor units", "SEAT limit", "PROJECT limit", "STORAGE BYTES limit", "TASK LIFETIME limit"]) {
+      await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("inputmode", "numeric");
+    }
+    await dialog.getByLabel("Price in EUR minor units", { exact: true }).fill("9007199254740993");
+    await expect(dialog.getByLabel("Price in EUR minor units", { exact: true })).toHaveValue("9007199254740993");
+    const unlimitedAccent = await managementAccent(dialog.getByRole("checkbox", { name: "Unlimited task lifetime" }));
+    expect(unlimitedAccent.actual).toBe(unlimitedAccent.expected);
+    await testInfo.attach("management-control-styles.json", { body: JSON.stringify({ width, theme, accent, unlimitedAccent, typography, destructive }), contentType: "application/json" });
+  });
+
+  test(`${modifier}+Enter cannot bypass discard acknowledgement at ${width} ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "Accounts");
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+    await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ count: ["executeAdminManagement"], loseAnswer: ["executeAdminManagement"] })));
+    await page.getByRole("button", { name: "Block account", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Reason").fill("Verified keyboard review");
+    await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+    await dialog.getByRole("checkbox").check();
+    await page.keyboard.press(`${modifier}+Enter`);
+    await expect(dialog.getByRole("button", { name: "Retry same request", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Discard replay", exact: true }).click();
+    await page.keyboard.press(`${modifier}+Enter`);
+    await expect(page.getByRole("dialog", { name: "Discard the original replay?" })).toBeVisible();
+    const checkbox = dialog.getByRole("checkbox");
+    const accent = await managementAccent(checkbox);
+    expect(accent.actual).toBe(accent.expected);
+    await checkbox.check();
+    const modifiers = modifier === "Control" ? { ctrlKey: true } : { metaKey: true };
+    await checkbox.dispatchEvent("keydown", { key: "Enter", ...modifiers, isComposing: true });
+    await checkbox.dispatchEvent("keydown", { key: "Enter", ...modifiers, repeat: true });
+    await expect(page.getByRole("dialog", { name: "Discard the original replay?" })).toBeVisible();
+    await page.keyboard.press(`${modifier}+Enter`);
+    await expect(page.getByRole("heading", { name: "Original replay discarded" })).toBeFocused();
+    expect(await managementCalls(page)).toBe(1);
+  });
+}
