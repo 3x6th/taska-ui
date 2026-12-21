@@ -1071,7 +1071,7 @@ export function ProjectMembersModal({
                         {/* Another app since TAS-526, with its own sign-in:
                             a plain link and a page load, not the router's. */}
                         <a className="admin-note-link" href={taskaAdminHref("/users")}>
-                          {brand().name} Admin › Users
+                          {`${brand().name} Admin › Users`}
                         </a>
                         .
                       </>
