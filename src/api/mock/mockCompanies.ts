@@ -1,3 +1,5 @@
+import { MockAdminManagement } from "./MockAdminManagement";
+import type { ManagementQuery, ManagementCommand } from "../adminManagement";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
@@ -56,6 +58,8 @@ import { MockProblemError, MockTenantServer, type MockRouteKind } from "./MockTe
 type MockRoute = "session" | "withheld" | "public" | "sync" | MockRouteKind;
 
 export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = {
+  readAdminManagement: "withheld",
+  executeAdminManagement: "withheld",
   login: "withheld",
   acceptInvitation: "public",
   previewInvitation: "public",
@@ -107,6 +111,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
+  currentAccountSessionId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -315,6 +320,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
+  | "currentAccountSessionId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -414,7 +420,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
   const methodOf = (api: MockTaskaApi, name: keyof TaskaApi) => (api[name] as AnyMethod).bind(api);
 
   const sessionMethods: SessionMethods = {
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener) => web.onSessionExpired(listener),
     getTenancy: () => B2B_TENANCY,
@@ -433,6 +439,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -567,27 +574,39 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const methodOf = (name: keyof TaskaApi) => (data[name] as AnyMethod).bind(data);
   const withheld: readonly string[] = ACCOUNT_SESSION_WITHHELD_OPERATIONS;
   const platformScoped: readonly string[] = PLATFORM_SCOPED_OPERATIONS;
+  const requireConsoleAdmin = (operation: string) => {
+    if (!["getGlobalAccount", "changeGlobalAccount", "resetCredentialLockout", "updateUserDisplayName", "inviteUser", "retryOutboxEvent"].includes(operation)) return;
+    const actor = store.currentUser();
+    if (actor.globalRole !== "GLOBAL_ADMIN" || actor.status !== "ACTIVE") throw new MockProblemError(403, "SCOPE_DENIED", "Administrative access was refused");
+  };
   /** One console request as the account: `serve`'s session check, then `answer` on the console's store. */
-  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[]) =>
+  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId?: string) =>
     web.call("session", (bearer) =>
       server.serve(
         bearer,
         "account",
         operation,
         (account) => {
+          server.applyManagementAccounts(store);
           if (!store.restoreSession(account.currentUser().id)) throw new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+          requireConsoleAdmin(operation);
           return Promise.resolve(answer());
         },
         args,
       ),
+      { expectedAccountId },
     );
+  const management = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementRevokeAccess(id));
   const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
     const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
     const before = toGlobalAccount(await asAccount("getGlobalAccount", () => server.getGlobalAccount(store, userId), [userId]));
     if (before === null) throw new UnreadableGlobalAccountError();
     const answer = await asAccount(
       "changeGlobalAccount",
-      () => server.changeGlobalAccount(store, userId, body, globalAccountIfMatch(before.version), newIdempotencyKey()),
+      () => {
+        management.initialize();
+        return server.changeGlobalAccount(store, userId, body, globalAccountIfMatch(before.version), newIdempotencyKey());
+      },
       [userId, body],
     );
     const after = toGlobalAccount(answer);
@@ -597,10 +616,27 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   };
   // The account's own web session, answered by the session layer itself.
   const own: Partial<Record<keyof TaskaApi, unknown>> = {
+    readAdminManagement: (query: ManagementQuery) => asAccount("readAdminManagement", () => {
+      const refused = server.takeRefusal("readAdminManagement");
+      if (refused) throw refused;
+      return management.read(query);
+    }, [], query.actor),
+    executeAdminManagement: async (command: ManagementCommand) => {
+      const result = await asAccount("executeAdminManagement", () => {
+        const refused = server.takeRefusal("executeAdminManagement");
+        if (refused) throw refused;
+        return management.execute(command);
+      }, [], command.actor);
+      if (server.takeLostAnswer("executeAdminManagement")) throw new TypeError("Failed to fetch");
+      return result;
+    },
+    currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
+    onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     signIn: (input: LoginInput) => web.signIn(input),
     verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId: string) => web.resendAdminMfa(challengeId),
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
@@ -631,7 +667,9 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
             kind,
             name,
             (account) => {
+              server.applyManagementAccounts(store);
               if (!store.restoreSession(account.currentUser().id)) throw new MockProblemError(401, "AUTHENTICATION_REQUIRED", "Invalid session");
+              requireConsoleAdmin(name);
               return Promise.resolve(methodOf(name)(...args));
             },
             args,

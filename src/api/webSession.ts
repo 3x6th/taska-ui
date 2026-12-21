@@ -759,6 +759,7 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
  * routes content; the mock, its `tenant-read` routes both.
  */
 export interface RequestOptions {
+  expectedAccountId?: string;
   read?: boolean;
   content?: boolean;
 }
@@ -823,6 +824,7 @@ export class WebSessionClient {
   private owned: Owned | null = null;
   private view: Workspace | null = null;
   private accountUserId: string | null;
+  private accountFamilyId: string | null;
   private readonly restoring: Promise<void>;
   /** The tab record's company while `restore()` has not finished: the company the tab is already in. */
   private restoringTenantId: string | null = null;
@@ -915,6 +917,7 @@ export class WebSessionClient {
     this.signOutBoundMs = deps.signOutBoundMs ?? SIGN_OUT_BOUND_MS;
     this.documentTabId = this.newKey();
     this.accountUserId = this.readAccount()?.userId ?? null;
+    this.accountFamilyId = this.readAccount()?.sessionId ?? null;
     deps.events?.addEventListener("storage", this.onStorage);
     deps.events?.addEventListener("pagehide", this.onPageHide);
     deps.events?.addEventListener("pageshow", this.onPageShow);
@@ -1086,9 +1089,11 @@ export class WebSessionClient {
    * The queue keeps its order — what is asked next still waits for the switch,
    * which finds no account when it answers, as after another tab's sign-out.
    */
-  signOut(): Promise<SignOutResult> {
+  signOut(expectedAccountId?: string): Promise<SignOutResult> {
+    const account = this.readAccount();
+    if (expectedAccountId !== undefined && account?.userId !== expectedAccountId) return Promise.resolve(SIGNED_OUT);
     const bound = new AbortController();
-    const asked = { account: this.readAccount(), bound };
+    const asked = { account, bound };
     this.signOuts.add(asked);
     this.moveAccountEpoch();
     const timer = setTimeout(() => bound.abort(), this.signOutBoundMs);
@@ -1206,6 +1211,8 @@ export class WebSessionClient {
   currentAccountId(): string | null {
     return this.accountUserId;
   }
+
+  currentAccountSessionId(): string | null { return this.accountFamilyId; }
 
   /* -------------------------------------------------------------- companies */
 
@@ -2487,10 +2494,11 @@ export class WebSessionClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const epoch = this.epoch;
+    const expectedSessionId = options.expectedAccountId !== undefined ? this.accountFamilyId ?? undefined : undefined;
     await this.settled();
     if (epoch !== this.epoch) throw new WorkspaceClosedError();
     if (credential === "none") return this.answerFor(epoch, () => send(null, epoch.controller.signal));
-    return this.withCredential(epoch, send, false, options);
+    return this.withCredential(epoch, send, false, options, expectedSessionId);
   }
 
   private async withCredential<T>(
@@ -2498,7 +2506,14 @@ export class WebSessionClient {
     send: (bearer: string | null, signal: AbortSignal) => Promise<T>,
     isRetry: boolean,
     options: RequestOptions,
+    expectedSessionId?: string,
   ): Promise<T> {
+    const ensureOwner = (current = this.readAccount()) => {
+      if (options.expectedAccountId === undefined) return;
+      if (!current || current.userId !== options.expectedAccountId || current.sessionId !== expectedSessionId ||
+          this.accountUserId !== current.userId || this.accountFamilyId !== current.sessionId) throw new WorkspaceClosedError();
+    };
+    ensureOwner();
     const read = options.read === true;
     const owned = this.owned;
     if (owned) {
@@ -2516,7 +2531,7 @@ export class WebSessionClient {
         if (status === 401 && !isRetry) {
           const outcome = await this.renewCompany(owned, sent);
           if (epoch !== this.epoch) throw new WorkspaceClosedError();
-          if (outcome === "renewed") return this.withCredential(epoch, send, true, options);
+          if (outcome === "renewed") return this.withCredential(epoch, send, true, options, expectedSessionId);
           throw error;
         }
         const code = refusalCode(error);
@@ -2551,13 +2566,18 @@ export class WebSessionClient {
     }
 
     const account = this.readAccount();
+    ensureOwner(account);
     try {
-      return await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
+      const answer = await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
+      ensureOwner();
+      return answer;
     } catch (error) {
+      ensureOwner();
       if (isWorkspaceClosed(error) || account === null || apiErrorFacts(error).status !== 401) throw error;
       const outcome: RotateOutcome = isRetry ? (this.holds(account) ? "refused" : "replaced") : await this.rotateAccount(account);
+      ensureOwner();
       if (epoch !== this.epoch) throw new WorkspaceClosedError();
-      if (outcome === "rotated") return this.withCredential(epoch, send, true, options);
+      if (outcome === "rotated") return this.withCredential(epoch, send, true, options, expectedSessionId);
       if (outcome === "unreachable") throw error;
       if (outcome === "refused") this.expireAccount();
       throw new WorkspaceClosedError();
@@ -2953,7 +2973,7 @@ export class WebSessionClient {
     }
     if (key !== null && key !== this.profile.accountKey) return;
     const account = this.readAccount();
-    if (account !== null && account.userId === this.accountUserId) return;
+    if (account !== null && account.userId === this.accountUserId && (this.profile.companies || account.sessionId === this.accountFamilyId)) return;
     if (account === null && this.accountUserId === null && this.owned === null) return;
     const hadAccount = this.accountUserId !== null;
     this.moveAccountEpoch();
@@ -3029,6 +3049,7 @@ export class WebSessionClient {
   }
 
   private notifyChange(): void {
+    this.accountFamilyId = this.readAccount()?.sessionId ?? null;
     for (const listener of [...this.changeListeners]) listener();
   }
 

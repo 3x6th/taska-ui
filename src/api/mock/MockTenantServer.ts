@@ -1,6 +1,7 @@
+import { MANAGEMENT_MOCK_KEY } from "../adminManagement";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -621,6 +622,7 @@ export interface MockMailboxEntry {
 }
 
 export interface MockRefusalHook {
+  violations?: FieldViolation[];
   status: number;
   code: string;
   title?: string;
@@ -4144,6 +4146,41 @@ export class MockTenantServer {
     if (session.kind === "WEB_GLOBAL" && platformRoute) throw adminScopeDenied();
   }
 
+  applyManagementAccounts(store: MockTaskaStore): void {
+    try {
+      const management = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}");
+      for (const [id, row] of Object.entries(management.accounts ?? {})) {
+        store.applyManagementAccount(id, row as { role: string; state: string; version: string }, management.blockedFrom?.[id]);
+      }
+    } catch { /* An unreadable optional mock record never grants access. */ }
+  }
+
+  managementRevokeAccess(userId: string): void {
+    this.write(state => {
+      for (const session of state.sessions.filter(row => row.userId === userId && row.parentId === undefined)) this.revokeFamily(state, session);
+    });
+  }
+
+  managementPlans(): Record<string, unknown>[] {
+    return MOCK_PLANS.filter(plan => plan.state === "PUBLISHED").map(plan => structuredClone(plan) as unknown as Record<string, unknown>);
+  }
+
+  managementCompanies(): Record<string, unknown>[] {
+    return this.read(state => state.tenants.map(tenant => this.wireTenant(tenant) as Record<string, unknown>));
+  }
+
+  managementPlatformBlock(id: string, enabled: boolean): Record<string, unknown> {
+    return this.write(state => {
+      const tenant = state.tenants.find(row => row.id === id);
+      if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Company not found");
+      if (tenant.lifecycle === "DELETING") throw problem(409, "INVALID_STATE", "Company is being deleted");
+      if (tenant.restrictions.includes("PLATFORM_BLOCK") !== enabled) {
+        setRestriction(tenant, "PLATFORM_BLOCK", enabled);
+      }
+      return this.wireTenant(tenant) as Record<string, unknown>;
+    });
+  }
+
   /**
    * `GET /admin/accounts/{userId}` (TAS-592, §4.59 R12) over Taska Admin's
    * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
@@ -4152,6 +4189,10 @@ export class MockTenantServer {
   getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
     const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
     if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
+    try {
+      const row = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}").accounts?.[userId];
+      if (row?.state === "DELETED") return { ...account, state: "DELETED", version: row.version };
+    } catch { /* Optional management state does not create an account. */ }
     return account;
   }
 
@@ -4182,9 +4223,21 @@ export class MockTenantServer {
     const refused = this.takeRefusal("changeGlobalAccount");
     if (refused) throw refused;
     if (quoted[1] !== before.version) throw problem(412, "VERSION_CONFLICT", "VERSION_CONFLICT");
+    if (before.state === "DELETED") throw problem(409, "INVALID_STATE", "The account was deleted");
     const refusal = store.changeGlobalAccountState(userId, body.action);
     if (refusal !== null) throw problem(409, refusal, refusal);
-    return this.getGlobalAccount(store, userId);
+    const after = this.getGlobalAccount(store, userId);
+    this.managementRevokeAccess(userId);
+    const raw = this.storage.getItem(MANAGEMENT_MOCK_KEY);
+    if (raw) {
+      const management = JSON.parse(raw);
+      management.accounts[userId] = after;
+      management.blockedFrom ??= {};
+      if (body.action === "BLOCK") management.blockedFrom[userId] = before.state;
+      else delete management.blockedFrom[userId];
+      this.storage.setItem(MANAGEMENT_MOCK_KEY, JSON.stringify(management));
+    }
+    return after;
   }
 
   /**
@@ -9462,6 +9515,10 @@ export class MockTenantServer {
   }
 
   private alive(state: ServerState, session: StoredSession): boolean {
+    try {
+      const managed = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}").accounts?.[session.userId];
+      if (managed && ["DELETED", "BLOCKED"].includes(managed.state)) return false;
+    } catch { /* Optional mock state cannot create a session. */ }
     if (session.revokedAt !== undefined || session.expiresAt <= this.now()) return false;
     if (session.parentId === undefined) return true;
     const parent = state.sessions.find((item) => item.id === session.parentId);
@@ -9657,6 +9714,7 @@ export class MockTenantServer {
   private load(): ServerState {
     const state = this.stored();
     this.applyAccounts(state);
+    this.applyManagementAccounts(this.accountStore);
     // Time and the hooks are read on every load (no timers): what changed is written back.
     const moved = this.evaluate(state);
     if (this.advanceProjectDeletions(state) || moved) this.save(state);
@@ -10503,18 +10561,18 @@ export class MockTenantServer {
   }
 
   /** `refuseNext[operation]`, taken once: the refusal it describes, or `null`. */
-  private takeRefusal(operation: string): MockProblemError | null {
+  takeRefusal(operation: string): MockProblemError | null {
     const hooks = this.hooks();
     const entry = hooks.refuseNext?.[operation];
     if (!entry || typeof entry.status !== "number" || typeof entry.code !== "string") return null;
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */
-  private takeLostAnswer(operation: string): boolean {
+  takeLostAnswer(operation: string): boolean {
     const hooks = this.hooks();
     if (!Array.isArray(hooks.loseAnswer) || !hooks.loseAnswer.includes(operation)) return false;
     hooks.loseAnswer = hooks.loseAnswer.filter((item) => item !== operation);

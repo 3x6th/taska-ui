@@ -153,7 +153,7 @@ function slowLogout(api: TaskaApi) {
   let calls = 0;
   api.logout = () => {
     calls += 1;
-    return out.promise.then(logout);
+    return out.promise.then(() => logout());
   };
   return { calls: () => calls, release: () => out.resolve() };
 }
@@ -173,7 +173,7 @@ describe("Taska Admin's gate", () => {
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     // The address asked for is kept, to be rendered once signed in.
     expect(where()).toBe("/users");
-    expect(calls.filter((call) => call !== "hasSession")).toEqual([]);
+    expect(calls.filter((call) => call !== "hasSession")).toEqual(["currentAccountId", "currentAccountSessionId", "onWorkspaceChange"]);
   });
 
   it("lets a GLOBAL_ADMIN in, at the address they asked for", async () => {

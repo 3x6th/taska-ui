@@ -261,6 +261,31 @@ The entry as it stood:
   the fallback columns are also what a project that allows no issue type gets.
   Neither case offers a move.
 
+### TAS-530 · Business flags in Taska Admin (2026-12-21)
+
+- **Source check at backend `a5afe23b`.** The published gateway has the account and company
+  operations. It omits the list and update routes for platform flags in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3786). The service's gRPC implementation in
+  `PlatformFlags.java` handles boolean values and durations in seconds. A gRPC method does not
+  provide a browser route.
+- **UI.** Exercise the target contract on local mocks. In REST mode explain that the service is
+  unavailable and do not send a command. No fallback from a failed REST call. Unknown values
+  cannot be changed. Switch to live reads and versioned updates only after gateway publication
+  and a contract check against TAS-462.
+
+### TAS-530 · Plan draft and publication (2026-12-21)
+
+- **Source check at the same revision.** The two POSTs in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3062) are absent from gateway OpenAPI.
+  The service implements catalog changes in `BillingCatalog.java`. In `PlanTermsCalendar.java`
+  existing subscribers receive terms according to notification and their own subscription dates.
+  `publishedAt` does not provide a universal effective date.
+- **UI.** The REST catalog remains readable through `GET /billing/plans`. Draft and publish
+  against the target on mocks only. In REST, explain why writes are unavailable. Never synthesize
+  a single date or promise immediate application to current subscriptions. Revisit when TAS-313
+  and TAS-483 have public gateway operations and clarify any need for an effective-date input.
+  These are source and local UI checks. No platform flag or price has been changed on the stand.
+
 ### Closed by TAS-173: the UI's status keys are open too
 
 - **Endpoint:** `GET /api/v1/projects/{projectId}/context`, its

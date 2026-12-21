@@ -1,3 +1,4 @@
+import type { ManagementQuery, ManagementPage, ManagementCommand, ManagementResult } from "./adminManagement";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1335,6 +1336,8 @@ export interface WorkspaceRestrictedEvent {
 }
 
 export interface TaskaApi {
+  readAdminManagement(query: ManagementQuery): Promise<ManagementPage>;
+  executeAdminManagement(command: ManagementCommand): Promise<ManagementResult>;
   login(input: LoginInput): Promise<AuthTokens>;
   /**
    * `POST /auth/invitations/accept` — sets the invited account's password and
@@ -1474,7 +1477,7 @@ export interface TaskaApi {
    * with the account's bearer, which ends every company session under it —
    * and drops its records locally whatever the answer (TAS-592, §4.59 R1).
    */
-  logout(): Promise<SignOutResult>;
+  logout(expectedAccountId?: string): Promise<SignOutResult>;
   /**
    * The signed-in account as the server describes it. `globalRole` may be
    * absent — an older gateway, or the contract's UNSPECIFIED — and callers must
@@ -1732,6 +1735,7 @@ export interface TaskaApi {
    * told by `onWorkspaceChange`. `null` in today's build.
    */
   currentAccountId(): string | null;
+  currentAccountSessionId(): string | null;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — of them only

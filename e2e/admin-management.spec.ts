@@ -1,0 +1,196 @@
+import { expect, test, type Page } from "@playwright/test";
+import { signInToAdmin } from "./adminApp";
+import { MOCK_ACCOUNT_IDS } from "../src/api/mock/MockTaskaApi";
+test.use({ screenshot: "off", trace: "off", video: "off" });
+async function open(page: Page, section: string) {
+  await signInToAdmin(page, "mark@example.com", `/${section.toLowerCase()}`);
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(section) })).toBeVisible();
+}
+async function confirm(page: Page, action: string) {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: action, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+test("account block and unblock preserve the target and current version", async ({ page }) => {
+  await open(page, "Accounts");
+  await page.getByLabel("Account UUID", { exact: true }).fill(MOCK_ACCOUNT_IDS.sofia);
+  await page.getByRole("button", { name: "Look up account" }).click();
+  await page.getByRole("button", { name: "Block account", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Verified account review");
+  await confirm(page, "Block account");
+  await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText("Blocked");
+  await page.getByRole("button", { name: "Unblock account", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Review completed");
+  await confirm(page, "Unblock account");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Active");
+});
+test("platform unblock preserves the owner's pause", async ({ page }) => {
+  await open(page, "Companies");
+  await page.getByRole("button", { name: /Initech/ }).click();
+  await page.getByRole("button", { name: "Block company", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Verified platform restriction");
+  await confirm(page, "Block company");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Owner pause");
+  await page.getByRole("button", { name: "Remove platform block", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Restriction resolved");
+  await confirm(page, "Remove platform block");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Owner pause");
+  await expect(page.getByRole("region", { name: "Selected record" })).not.toContainText("Platform block");
+});
+test("boolean false and duration seconds are explicitly confirmed", async ({ page }) => {
+  await open(page, "Flags");
+  await page.getByRole("button", { name: /OWNER_PAUSE/ }).click();
+  await page.getByRole("button", { name: "Change flag", exact: true }).click();
+  await page.getByLabel("New boolean value").selectOption("false");
+  await confirm(page, "Change flag");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("false");
+  await page.getByRole("button", { name: /INVITATION_TTL_SECONDS/ }).click();
+  await page.getByRole("button", { name: "Change flag", exact: true }).click();
+  await page.getByLabel("New duration in seconds").fill("3600");
+  await confirm(page, "Change flag");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("3600");
+});
+test("draft creation and publication are separate commands without an invented effective date", async ({ page }) => {
+  await open(page, "Plans");
+  await page.getByRole("button", { name: "Create draft", exact: true }).click();
+  await page.getByLabel("Plan code", { exact: true }).fill("PILOT");
+  await page.getByLabel("Plan name", { exact: true }).fill('Pilot & "Co" <b>');
+  await page.getByLabel("Capabilities (comma or newline separated)").fill("projects.basic");
+  await confirm(page, "Create draft");
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Draft");
+  await page.getByRole("button", { name: "Publish version", exact: true }).click();
+  await confirm(page, "Publish version");
+  await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText("Published");
+  await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText('Pilot & "Co" <b>');
+  await expect(page.getByLabel(/effective date/i)).toHaveCount(0);
+});
+
+async function lookupAccount(page: Page, id: string) {
+  await page.getByLabel("Account UUID", { exact: true }).fill(id);
+  await page.getByRole("button", { name: "Look up account" }).click();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText(id);
+}
+test("deletion closes account access and reports cleanup receipt without polling or false completion", async ({ page }) => {
+  await open(page, "Accounts");
+  await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+  await page.getByRole("button", { name: "Delete account", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Verified offboarding");
+  await confirm(page, "Delete account");
+  const result = page.getByRole("region", { name: "Administrative action result" });
+  await expect(result).toContainText("Account access closed");
+  await expect(result).toContainText("Cleanup in progress (RUNNING)");
+  await expect(result).toContainText("Completion is not confirmed");
+  await expect(result.getByRole("heading", { name: "Server response" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Deleted");
+  await expect(page.getByRole("button", { name: "Delete account", exact: true })).toHaveCount(0);
+});
+test("unknown Escape preserves replay, restores focus and repeats the unchanged command once", async ({ page }) => {
+  await open(page, "Accounts");
+  await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: ["executeAdminManagement"] })));
+  await page.getByRole("button", { name: "Block account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reason").fill("Verified reason");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Block account", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Retry same request" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Back" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  const resume = page.getByRole("button", { name: "Resume original request" });
+  await expect(resume).toBeFocused();
+  await resume.click();
+  await expect(dialog.getByLabel("Reason")).toHaveCount(0);
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Retry same request" }).click();
+  await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
+  const receipts = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("taska.mockManagement.v1") ?? "{}").receipts ?? {}).length);
+  expect(receipts).toBe(1);
+});
+test("server field violations preserve values, focus and one accessible message", async ({ page }) => {
+  await open(page, "Accounts");
+  await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: {
+    status: 400, code: "VALIDATION_FAILED", violations: [{ field: "reason", code: "INVALID", message: "Use a verified explanation." }],
+  } } })));
+  await page.getByRole("button", { name: "Block account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reason").fill("Verified reason");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Block account", exact: true }).click();
+  const reason = dialog.getByLabel("Reason");
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveValue("Verified reason");
+  await expect(reason).toHaveAttribute("aria-invalid", "true");
+  await expect(reason).toHaveAccessibleDescription("Use a verified explanation.");
+  await expect(dialog.getByText("Use a verified explanation.", { exact: true })).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  await reason.fill("Corrected verified reason");
+  await confirm(page, "Block account");
+  await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
+});
+test("a definitive permission refusal removes the dialog and all old platform data", async ({ page }) => {
+  await open(page, "Accounts");
+  await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: { status: 403, code: "SCOPE_DENIED" } } })));
+  await page.getByRole("button", { name: "Block account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reason").fill("Verified reason");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Block account", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Administrative access refused" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Selected record" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Resume original request" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Copy request id / })).toBeVisible();
+});
+test("ordinary accounts cannot open any management route", async ({ page }) => {
+  await signInToAdmin(page, "anna@example.com", "/accounts");
+  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  for (const resource of ["companies", "flags", "plans"]) {
+    await page.goto(page.url().replace(/#.*$/, `#/${resource}`));
+    await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Administration" })).toHaveCount(0);
+  }
+});
+for (const width of [320, 390]) {
+  test(`confirmation and recovery stay reachable with keyboard and real 44px targets at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, "Accounts");
+    await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+    await page.getByRole("button", { name: "Delete account", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Reason").fill("Verified offboarding");
+    await dialog.getByRole("button", { name: "Review action" }).click();
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Back" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Review action" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    await dialog.getByRole("button", { name: "Review action" }).click();
+    const checkbox = dialog.getByRole("checkbox");
+    await checkbox.focus();
+    await expect(checkbox).toBeInViewport();
+    for (const button of await dialog.locator(".modal-footer button").all()) {
+      const target = await button.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const panel = element.closest('[role="dialog"]')!.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { height: box.height, inside: box.left >= panel.left && box.right <= panel.right,
+          hit: hit === element || (hit !== null && element.contains(hit)) };
+      });
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(target.inside).toBe(true);
+      expect(target.hit).toBe(true);
+    }
+    await checkbox.check();
+    await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
+  });
+}
