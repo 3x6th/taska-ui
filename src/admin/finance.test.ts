@@ -1,3 +1,4 @@
+import { wireSla } from "../api/mock/MockTenantServer";
 import { describe, expect, it } from "vitest";
 import { MockAdminFinance, FINANCE_IDS } from "../api/mock/MockAdminFinance";
 import { financeCommandPath, financeHeaders, financeInstant, financeReadPath, financeVersion, parseFinancePage, parseFinanceRow, parseFinanceResult, UnreadableFinanceError, type FinanceCommand } from "../api/adminFinance";
@@ -8,7 +9,7 @@ const command = (patch: Partial<FinanceCommand> = {}) => ({ action: "reconcile",
 describe("full admin financial facts", () => {
   it("keeps exact money, versions, payment IDs and server SLA metadata", () => {
     const r = fixture().refunds[0];
-    const wire = { ...r, amount: { ...r.amount, amountMinor: "9007199254740993" }, version: "9223372036854775807", slaSnapshot: { calendarDigest: "a".repeat(64), timezone: "Europe/Madrid" }, sendDueAt: "2027-01-03T08:03:00Z" };
+    const wire = { ...r, amount: { ...r.amount, amountMinor: "9007199254740993" }, version: "9223372036854775807", ...wireSla(Date.now()), awaitingEvidence: false };
     expect(parseFinanceRow("refunds", wire)).toEqual(wire);
     expect(parseFinancePage("refunds", { items: [wire], nextCursor: "opaque/+=" }).nextCursor).toBe("opaque/+=");
   });
@@ -56,6 +57,7 @@ describe("full admin financial facts", () => {
     expect(financeFailure(e, false)).toBe("conflict");
     expect(financeFailure(e, true)).toBe("unknown");
     expect(financeFailure(new TypeError(), false)).toBe("unknown");
+    expect(financeFailure(Object.assign(new Error(), { status: 408 }), false)).toBe("unknown");
     expect(financeFailure(Object.assign(new Error(), { status: 403 }), false)).toBe("denied");
   });
 });
@@ -73,4 +75,11 @@ describe("independent current server coverage", () => {
     expect(independentCoverage([period({ startsAt: "invalid" })], FINANCE_IDS.invoice, now)).toBe("unknown");
     expect(independentCoverage([period({ state: "FUTURE" })], FINANCE_IDS.invoice, now)).toBe("unknown");
   });
+});
+
+
+it.each(["evidenceCompletedAt", "businessCalendarId", "calendarVersion", "slaPolicyVersion", "decisionDueAt", "sendDueAt", "slaSnapshot", "feeBearer"])("rejects a WIRE approval without mandatory %s rather than reconstructing it", key => {
+  const value = { ...fixture().refunds[0], state: "APPROVED", awaitingEvidence: false, ...wireSla(Date.now()) } as Record<string, unknown>;
+  delete value[key];
+  expect(() => parseFinanceRow("refunds", value)).toThrow(UnreadableFinanceError);
 });

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { apiErrorFacts, refusalViolations } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { financeUuid } from "../api/adminFinance";
 import type {
@@ -63,12 +64,41 @@ export function FinanceCommandDialog(p: Props) {
   const sending = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const errorId = useId();
+  const violations = refusalViolations(error);
+  const fieldKey = (name: string) => name === "amount" || name === "amount.amountMinor" ? "amountMinor" : name;
+  const fieldViolations = (key: string) => violations.filter(v => fieldKey(v.field) === key);
+  const fieldProps = (key: string) => ({
+    "aria-invalid": fieldViolations(key).length ? true : undefined,
+    "aria-describedby": fieldViolations(key).length ? `${errorId}-${key}` : undefined,
+  });
+  // Only errors actually rendered beside a field are omitted from the summary.
+  const inlineErrorFields = new Set<string>();
+  const fieldError = (key: string) => {
+    const errors = fieldViolations(key);
+    errors.forEach(v => inlineErrorFields.add(v.field));
+    return errors.length ? <p className="field-error" id={`${errorId}-${key}`}>
+      {errors.map((v, i) => <span key={i}>{v.message}{i + 1 < errors.length ? " " : ""}</span>)}
+    </p> : null;
+  };
+  const focusAfterCommit = useRef<"cancel" | "review" | "invalid" | null>(p.initialIntent ? "cancel" : null);
   const current = () => mounted.current && p.isCurrent() && p.api.currentAccountId() === p.actor;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (review)
-      cancel.current?.focus();
-  }, [review]);
+  useLayoutEffect(() => {
+    const target = focusAfterCommit.current;
+    focusAfterCommit.current = null;
+    if (target === "cancel") cancel.current?.focus();
+    if (target === "review") reviewButton.current?.focus();
+    if (target === "invalid") {
+      const input = violations.map(v => document.getElementById(`finance-${fieldKey(v.field)}`))
+        .find((element): element is HTMLInputElement | HTMLSelectElement =>
+          (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) &&
+          !element.disabled && form.current?.contains(element) === true);
+      (input ?? title.current)?.focus();
+    }
+  }, [review, error, violations]);
   const set = (key: string, value: string) => {
     if (key === "invoiceId") {
       recordRound.current += 1;
@@ -101,20 +131,21 @@ export function FinanceCommandDialog(p: Props) {
         setCheckingInvoice(false);
     }
   }
-  const field = (key: string, optional = false) => <label
-    className="field"
-    htmlFor={`finance-${key}`}
-    key={key}>{commonLabels[key] ?? key}<input
+  const field = (key: string, optional = false) => <div className="field" key={key}>
+    <label htmlFor={`finance-${key}`}>{commonLabels[key] ?? key}</label>
+    <input
+      {...fieldProps(key)}
       autoComplete="off"
       id={`finance-${key}`}
       maxLength={key === "reason" ? 1000 : key === "evidenceReference" || key === "evidenceRef" ? 300 : 200}
       onChange={e => set(key, e.target.value)}
       required={!optional}
-      value={values[key] ?? ""} />
-  </label>;
+      value={values[key] ?? ""} />{fieldError(key)}
+  </div>;
   const select = (key: string, caption: string, options: string[]) => <div className="field">
     <label htmlFor={`finance-${key}`}>{caption}</label>
     <select
+      {...fieldProps(key)}
       id={`finance-${key}`}
       onChange={e => {
         set(key, e.target.value);
@@ -123,7 +154,7 @@ export function FinanceCommandDialog(p: Props) {
           set("reason", "");
         }
       }}
-      value={values[key] ?? options[0]}>{options.map(x => <option key={x} value={x}>{financeStateText(x)}</option>)}</select>
+      value={values[key] ?? options[0]}>{options.map(x => <option key={x} value={x}>{financeStateText(x)}</option>)}</select>{fieldError(key)}
   </div>;
   function makeCommand(): FinanceCommand {
     const value = (key: string) => values[key] ?? "";
@@ -178,8 +209,8 @@ export function FinanceCommandDialog(p: Props) {
       return;
     }
     if (p.action === "decision" && refund) {
-      if (refund.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" && !["PAYER_NOT_VERIFIED", "DUPLICATE_REQUEST", "INVALID_BANK_DETAILS", "LEGAL_HOLD"].some(x => values.reason.includes(x))) {
-        setProblem("Include the verified rejection code in the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.");
+      if (refund.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" && !["PAYER_NOT_VERIFIED", "DUPLICATE_REQUEST", "INVALID_BANK_DETAILS", "LEGAL_HOLD"].includes(values.reason)) {
+        setProblem("Use exactly one verified rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.");
         return;
       }
       if (refund.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt && values.decision !== "REJECT" && !values.evidenceReference) {
@@ -196,6 +227,8 @@ export function FinanceCommandDialog(p: Props) {
     const amount = p.action === "excess" && payment ? formatMoney(payment.unallocated)
       : ["record", "recordUnmatched"].includes(p.action) ? `${values.amountMinor} EUR minor units`
         : row && "amount" in row ? formatMoney(row.amount) : "No new money fact";
+    focusAfterCommit.current = "cancel";
+    setError(null);
     setReview({
       command: structuredClone(command), summary: `${financeActionLabels[p.action]} · ${checked || (row && p.selection?.kind !== "receipts" && p.selection?.kind !== "unmatched") ? p.companyName : "Company linkage unverified"} · ${amount}`, unknown: false,
       ...(checked ? { invoice: { id: checked.id, tenantId: checked.tenantId, number: checked.number, total: checked.total, dueAt: checked.dueAt } } : {}),
@@ -236,8 +269,18 @@ export function FinanceCommandDialog(p: Props) {
         p.onIntent(unresolved);
         p.onRefresh();
       }
+      else if (kind === "rejected" && apiErrorFacts(e).status === 400 && refusalViolations(e).length > 0) {
+        // A definite validation refusal is editable. An earlier unknown result
+        // never takes this branch: its original request remains immutable.
+        p.onIntent(null);
+        focusAfterCommit.current = "invalid";
+        setReview(null);
+        setConfirmed(false);
+        setStopped(false);
+      }
       else {
         p.onIntent(null);
+        focusAfterCommit.current = "cancel";
         setStopped(true);
         p.onRefresh();
         setProblem(kind === "conflict" ? "The version changed. Close this confirmation, reload the record and review a new decision." : "The server refused this command. No success is claimed. Close and check the record before starting a new action.");
@@ -252,6 +295,7 @@ export function FinanceCommandDialog(p: Props) {
   const needsEvidence = refund?.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt && values.decision !== "REJECT";
   return <Modal
     busy={busy}
+    className="finance-command-dialog"
     onClose={() => {
       if (!sending.current)
         p.onClose();
@@ -269,7 +313,11 @@ export function FinanceCommandDialog(p: Props) {
         <button
           className="secondary-button"
           disabled={busy || review.unknown || stopped}
-          onClick={() => { setReview(null); setConfirmed(false); }}
+          onClick={() => {
+            focusAfterCommit.current = "review";
+            setReview(null);
+            setConfirmed(false);
+          }}
           type="button">Back</button>
         <button
           className="primary-button"
@@ -279,9 +327,10 @@ export function FinanceCommandDialog(p: Props) {
       </> : <button
         className="primary-button"
         onClick={prepare}
+        ref={reviewButton}
         type="button">Review action</button>}
     </>}>
-    <div className={`finance-form${review ? " finance-review" : ""}`}>
+    <div className={`finance-form${review ? " finance-review" : ""}`} ref={form}>
       {review ? <>
         <p>{review.summary}</p>
         <dl className="finance-facts finance-review-ids">
@@ -329,7 +378,7 @@ export function FinanceCommandDialog(p: Props) {
         {p.action === "reconcile" ? <>
           <p>Verified invoice: {p.invoice?.number} · {p.invoice?.id}</p>{field("evidenceReference")}{field("evidenceId", true)}<p>Enter the original checked evidence, or its verified refinement UUID. The banking reference is not a substitute. DAY requires a verified EXACT refinement before classification.</p>
         </> : null}
-        {p.action === "decision" ? <>{select("decision", "Decision", ["APPROVE", "REJECT", ...(refund?.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt ? ["EVIDENCE_COMPLETE"] : [])])}{field("reason")}{needsEvidence ? field("evidenceReference") : null}{refund?.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" ? <p>Reason must include PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.</p> : null}</> : null}
+        {p.action === "decision" ? <>{select("decision", "Decision", ["APPROVE", "REJECT", ...(refund?.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt ? ["EVIDENCE_COMPLETE"] : [])])}{field("reason")}{needsEvidence ? field("evidenceReference") : null}{refund?.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" ? <p>Use exactly one rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.</p> : null}</> : null}
         {p.action === "submit" || p.action === "confirm" || p.action === "outcome" ? <>{field("externalReference")}{field("evidenceReference")}</> : null}
         {p.action === "confirm" ? <>{field("confirmedAt")}<p>Use the verified timestamp between submittedAt ({refund?.submittedAt ?? "not supplied"}) and now. A WIRE external reference must match the original submission.</p>
         </> : null}
@@ -337,7 +386,7 @@ export function FinanceCommandDialog(p: Props) {
         {p.action === "excess" ? <p>The entire eligible unallocated excess is requested. There is no amount input.</p> : null}
       </>}
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
-      {error ? <FinanceError error={error} /> : null}
+      {error ? <FinanceError error={error} omitViolationFields={[...inlineErrorFields]} /> : null}
     </div>
   </Modal>;
 }

@@ -38,7 +38,7 @@ export function financeFailure(error: unknown, afterUnknown: boolean): "unknown"
   const { status } = apiErrorFacts(error);
   if (status === 401 || status === 403)
     return "denied";
-  if (afterUnknown || status === null || status >= 500)
+  if (afterUnknown || status === null || status === 408 || status >= 500)
     return "unknown";
   if (refusalCode(error) === "VERSION_CONFLICT" || status === 412 || status === 428)
     return "conflict";

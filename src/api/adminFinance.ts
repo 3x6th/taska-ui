@@ -305,6 +305,19 @@ export function parseFinanceRow<K extends FinanceCollection>(kind: K, v: unknown
   if (["refunds", "disputes"].includes(kind) && !financeVersion(r.version))
     fail();
   if (kind === "refunds") {
+    const slaFields = ["evidenceCompletedAt", "businessCalendarId", "calendarVersion", "slaPolicyVersion", "decisionDueAt", "sendDueAt"];
+    const wire = r.sourceMethod === "WIRE";
+    const requiresSla = wire && (r.kind === "UNALLOCATED_RETURN" || !["REQUESTED", "REJECTED"].includes(String(r.state)) || slaFields.some(key => r[key] !== undefined) || r.slaSnapshot !== undefined);
+    if (requiresSla) {
+      if (slaFields.some(key => typeof r[key] !== "string" || !r[key]) || !r.slaSnapshot || typeof r.feeBearer !== "string" || !r.feeBearer || r.awaitingEvidence !== false)
+        fail();
+      if (!["evidenceCompletedAt", "decisionDueAt", "sendDueAt"].every(key => financeInstant(String(r[key]))) || r.decisionDueAt !== r.sendDueAt)
+        fail();
+      const snapshot = object(r.slaSnapshot);
+      if (typeof snapshot.businessDays !== "number" || !Number.isInteger(snapshot.businessDays) || typeof snapshot.excludeEvidenceDate !== "boolean" ||
+          ["feeBearer", "countingRule", "timezone", "calendarDigest", "dstGapRule", "dstOverlapRule"].some(key => typeof snapshot[key] !== "string" || !snapshot[key]))
+        fail();
+    }
     if (!Array.isArray(r.paymentIds) || !r.paymentIds.every(financeUuid) || typeof r.overdue !== "boolean" || typeof r.awaitingEvidence !== "boolean")
       fail();
   }

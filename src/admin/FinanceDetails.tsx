@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "../components/Modal";
-import { apiErrorFacts } from "../api/errors";
+import { apiErrorFacts, refusalViolations } from "../api/errors";
 import type { FinancePayment } from "../api/adminFinance";
 import { RequestId } from "../components/RequestId";
 import { formatMoney } from "../lib/plans";
@@ -26,13 +26,20 @@ export function FinanceFacts({ value }: {
     </div> : null}
   </dl>;
 }
-export function FinanceError({ error, onRetry }: {
+export function FinanceError({ error, onRetry, omitViolationFields = [] }: {
   error: unknown;
   onRetry?: () => void;
+  omitViolationFields?: readonly string[];
 }) {
   const facts = apiErrorFacts(error);
+  const violations = refusalViolations(error);
+  const summary = violations.filter(v => !omitViolationFields.includes(v.field));
   return <div className="admin-note finance-error" role="alert">
-    <p>{facts.status === 401 || facts.status === 403 ? "The server refused financial access. This action requires a fully signed-in platform administrator." : "This financial request could not be completed. Check the record before deciding again."}</p>
+    <p>{facts.status === 401 || facts.status === 403 ? "The server refused financial access. This action requires a fully signed-in platform administrator." : violations.length ? "The server reported validation errors." : "This financial request could not be completed. Check the record before deciding again."}</p>
+    {facts.message && !violations.length ? <p>{facts.message}</p> : null}
+    {summary.length ? <ul>{summary.map((v, i) =>
+      <li key={i}>{label(v.field)}: {v.message}</li>)}
+    </ul> : null}
     {facts.code ? <p>{facts.code}</p> : null}
     {facts.requestId ? <RequestId value={facts.requestId} /> : null}
     {onRetry ? <button
@@ -49,6 +56,7 @@ export function FinanceDiscardDialog({ onClose, onDiscard }: {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => { cancel.current?.focus(); }, []);
   return <Modal
+    className="finance-command-dialog"
     title="Discard the original replay?"
     onClose={onClose}
     footer={<>

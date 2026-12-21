@@ -15474,3 +15474,11 @@ a.settings-account-trigger {
   .finance-row { grid-template-columns: minmax(0, 1fr) auto; }
   .finance-row-time { grid-column: 1 / -1; }
 }
+
+@media (max-width: 820px) {
+  .finance-command-dialog .modal-footer { flex-wrap: wrap; flex-shrink: 0; }
+  .finance-command-dialog .modal-header > .icon-button { width: 44px; height: 44px; }
+  .finance-command-dialog .modal-footer button,
+  .finance-form button,
+  .finance-error button { min-height: 44px; }
+}

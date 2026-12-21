@@ -128,3 +128,50 @@ it("assignment preserves original receipt evidence and an already verified payer
   expect(f.execute(c)).toMatchObject({ id: ids.unmatched, invoiceId: ids.invoice, payerRef: "original-payer" });
   expect((f.execute(reconcile(ids.unmatched)) as FinanceReconciliation).outcome).toBe("PAID");
 });
+
+
+describe("excess return server SLA", () => {
+  it("freezes complete evidence and equal deadlines at reservation through decision, submission and confirmation", () => {
+    f.execute(reconcile(ids.excess));
+    const request: FinanceCommand = { action: "excess", actorId: actor, key: crypto.randomUUID(), body: { paymentFactId: ids.excess, reasonCode: "EXCESS", confirmed: true } };
+    const reserved = f.execute(request) as FinanceRefund;
+    expect(reserved).toMatchObject({ state: "REQUESTED", awaitingEvidence: false, feeBearer: "TASKA", amount: { amountMinor: "500" } });
+    expect(reserved.evidenceCompletedAt).toBe(reserved.requestedAt);
+    expect(reserved.decisionDueAt).toBe(reserved.sendDueAt);
+    expect(Date.parse(reserved.sendDueAt!)).toBeGreaterThan(Date.parse(reserved.requestedAt));
+    expect(reserved.businessCalendarId).toBe("WIRE_RETURN_ES_V1");
+    expect(reserved.slaSnapshot).toMatchObject({ businessDays: 5, timezone: "Europe/Madrid", excludeEvidenceDate: true });
+    const frozen = [reserved.evidenceCompletedAt, reserved.sendDueAt, reserved.decisionDueAt, reserved.slaSnapshot];
+    const command = (action: "decision" | "submit" | "confirm", body: object): FinanceCommand => ({ action, actorId: actor, key: crypto.randomUUID(), tenantId: ids.company, id: reserved.id, version: f.refunds.find(r => r.id === reserved.id)!.version, body: { ...body, confirmed: true } } as FinanceCommand);
+    expect(() => f.execute(command("decision", { decision: "EVIDENCE_COMPLETE", reason: "Verified" }))).toThrow();
+    expect(() => f.execute(command("decision", { decision: "APPROVE", reason: "Verified", evidenceReference: "not/allowed" }))).toThrow();
+    const approved = f.execute(command("decision", { decision: "APPROVE", reason: "Verified" })) as FinanceRefund;
+    expect(approved.state).toBe("APPROVED");
+    expect(approved.confirmedAt).toBeUndefined();
+    const submitted = f.execute(command("submit", { externalReference: "bank/return", evidenceReference: "bank/instruction" })) as FinanceRefund;
+    expect(submitted.state).toBe("SUBMITTING");
+    expect(() => f.execute(command("confirm", { externalReference: "other/return", evidenceReference: "bank/movement", confirmedAt: new Date().toISOString() }))).toThrow();
+    const confirmed = f.execute(command("confirm", { externalReference: "bank/return", evidenceReference: "bank/movement", confirmedAt: new Date().toISOString() })) as FinanceRefund;
+    expect(confirmed.state).toBe("CONFIRMED");
+    for (const result of [approved, submitted, confirmed]) {
+      expect([result.evidenceCompletedAt, result.sendDueAt, result.decisionDueAt, result.slaSnapshot]).toEqual(frozen);
+      expect(result.awaitingEvidence).toBe(false);
+    }
+    expect(f.execute(request)).toEqual(reserved);
+    expect(f.refunds.filter(r => r.paymentId === ids.excess)).toHaveLength(1);
+  });
+  it("does not reserve excess without the original verified evidence", () => {
+    f.execute(reconcile(ids.excess));
+    const payment = f.payments.find(p => p.id === ids.excess)!;
+    payment.payerRef = undefined;
+    expect(() => f.execute({ action: "excess", actorId: actor, key: crypto.randomUUID(), body: { paymentFactId: ids.excess, reasonCode: "EXCESS", confirmed: true } })).toThrow();
+    expect(f.refunds.filter(r => r.paymentId === ids.excess)).toHaveLength(0);
+  });
+  it("rejects a decorated rejection reason instead of treating it as a valid enum", () => {
+    f.execute(reconcile(ids.excess));
+    const reserved = f.execute({ action: "excess", actorId: actor, key: crypto.randomUUID(), body: { paymentFactId: ids.excess, reasonCode: "EXCESS", confirmed: true } }) as FinanceRefund;
+    const command: FinanceCommand = { action: "decision", actorId: actor, key: crypto.randomUUID(), id: reserved.id, tenantId: ids.company, version: reserved.version, body: { confirmed: true, decision: "REJECT", reason: "Maybe LEGAL_HOLD today" } };
+    expect(() => f.execute(command)).toThrow();
+    expect((f.execute({ ...command, body: { ...command.body, reason: "LEGAL_HOLD" } }) as FinanceRefund).state).toBe("REJECTED");
+  });
+});

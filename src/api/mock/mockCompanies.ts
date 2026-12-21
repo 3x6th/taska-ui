@@ -590,7 +590,11 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const finance = new MockAdminFinance(() => server.administrativeFinanceCompanies(), () => store.currentUser());
   const financeCall = async <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId = web.currentAccountId()) => {
     if (!expectedAccountId) throw new TenancyUnavailableError("adminFinance");
-    const result = await asAccount(operation, answer, args, expectedAccountId);
+    const result = await asAccount(operation, () => {
+      const refusal = server.takeRefusal(operation);
+      if (refusal) throw refusal;
+      return answer();
+    }, args, expectedAccountId);
     // Same failure hook as the existing mock backend: accepted command, lost HTTP answer.
     const raw = local.getItem("taska.mockTenantHooks");
     const hooks = raw ? JSON.parse(raw) as { loseAnswer?: Record<string, number> } : {};

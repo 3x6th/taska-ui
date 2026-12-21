@@ -1,6 +1,6 @@
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -621,6 +621,7 @@ export interface MockMailboxEntry {
 }
 
 export interface MockRefusalHook {
+  violations?: FieldViolation[];
   status: number;
   code: string;
   title?: string;
@@ -10509,14 +10510,14 @@ export class MockTenantServer {
   }
 
   /** `refuseNext[operation]`, taken once: the refusal it describes, or `null`. */
-  private takeRefusal(operation: string): MockProblemError | null {
+  takeRefusal(operation: string): MockProblemError | null {
     const hooks = this.hooks();
     const entry = hooks.refuseNext?.[operation];
     if (!entry || typeof entry.status !== "number" || typeof entry.code !== "string") return null;
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

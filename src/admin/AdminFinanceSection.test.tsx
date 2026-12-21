@@ -222,3 +222,74 @@ describe("Finance context regressions", () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe("financial validation and keyboard recovery", () => {
+  const invalid = (fieldName = "evidenceReference") => Object.assign(new Error("Validation failed"), {
+    status: 400, code: "VALIDATION_FAILED", requestId: "finance-validation-rid",
+    violations: [{ field: fieldName, code: "INVALID", message: "Use the verified original reference." },
+      { field: "futureField[<script>]", code: "INVALID", message: "Server text <b>stays plain</b>." }],
+  });
+  it("preserves editable values and exposes server field violations after a definite refusal", async () => {
+    execute.mockRejectedValueOnce(invalid());
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    fireEvent.click(await reviewAndConfirm());
+    const input = await screen.findByLabelText("Verified evidence reference");
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue("mock/evidence");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Use the verified original reference.");
+    expect(screen.getByText("finance-validation-rid")).toBeVisible();
+    expect(screen.getByText(/Server text <b>stays plain<\/b>./)).toBeVisible();
+    expect(document.querySelector("script")).toBeNull();
+    const original = execute.mock.calls[0][0];
+    field("Verified evidence reference", "mock/evidence");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reconcile receipt" }));
+    await screen.findByText(/Partial payment recorded/);
+    expect(execute.mock.calls[1][0].key).not.toBe(original.key);
+    expect(execute.mock.calls[1][0].body).toEqual(original.body);
+  });
+  it("keeps the original request and key after a first HTTP 408", async () => {
+    execute.mockRejectedValueOnce(Object.assign(new Error("Request timed out"), { status: 408 }));
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    fireEvent.click(await reviewAndConfirm());
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    fireEvent.click(retry);
+    await screen.findByText(/Partial payment recorded/);
+    expect(execute.mock.calls[0][0]).toEqual(execute.mock.calls[1][0]);
+  });
+  it("keeps an unknown request immutable when a retry returns field violations", async () => {
+    execute.mockRejectedValueOnce(new TypeError("lost")).mockRejectedValueOnce(invalid());
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    fireEvent.click(await reviewAndConfirm());
+    fireEvent.click(await screen.findByRole("button", { name: "Retry same request" }));
+    await screen.findByText("finance-validation-rid");
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.queryByLabelText("Verified evidence reference")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText(/response was lost/)).toBeVisible();
+    expect(screen.getByText(/Server text <b>stays plain<\/b>./)).toBeVisible();
+    expect(execute.mock.calls[0][0]).toEqual(execute.mock.calls[1][0]);
+  });
+  it("Back focuses the restored Review action button without stealing later focus", async () => {
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    await reviewAndConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    const review = screen.getByRole("button", { name: "Review action" });
+    expect(review).toHaveFocus();
+    const input = screen.getByLabelText("Verified evidence reference");
+    input.focus();
+    field("Verified evidence reference", "mock/other");
+    expect(input).toHaveFocus();
+  });
+});

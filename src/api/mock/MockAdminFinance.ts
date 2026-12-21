@@ -42,6 +42,8 @@ const money = (amount: string): Money => ({ amountMinor: amount, currency: "EUR"
 const denied = (code = "SCOPE_DENIED", status = 403): never => { throw new MockProblemError(status, code, "The financial action was refused."); };
 const fail = (): never => denied("VALIDATION_FAILED", 400);
 const nowIso = () => new Date().toISOString();
+// The administrative DTO names the policy; the shared mock calendar remains a fixture.
+const financeWireSla = (at: number) => ({ ...wireSla(at), businessCalendarId: "WIRE_RETURN_ES_V1" });
 export class MockAdminFinance {
   readonly payments: FinancePayment[] = [];
   readonly unmatched: FinanceUnmatched[] = [];
@@ -103,7 +105,7 @@ export class MockAdminFinance {
       requestedBy: "51700000-0000-4000-8000-000000000098", reason: "Billing error", reasonCode: "BILLING_ERROR",
       awaitingEvidence: true, overdue: false, feeBearer: "TASKA"
     });
-    this.refunds.push({ ...structuredClone(this.refunds[0]), id: "51700000-0000-4000-8000-000000000032", state: "UNKNOWN", version: "4", awaitingEvidence: false, ...wireSla(now - 7200000), submittedAt: new Date(now - 3600000).toISOString() }, { ...structuredClone(this.refunds[0]), id: "51700000-0000-4000-8000-000000000033", state: "FAILED", version: "3", sourceMethod: "PSP", feeBearer: undefined });
+    this.refunds.push({ ...structuredClone(this.refunds[0]), id: "51700000-0000-4000-8000-000000000032", state: "UNKNOWN", version: "4", awaitingEvidence: false, ...financeWireSla(now - 7200000), submittedAt: new Date(now - 3600000).toISOString() }, { ...structuredClone(this.refunds[0]), id: "51700000-0000-4000-8000-000000000033", state: "FAILED", version: "3", sourceMethod: "PSP", feeBearer: undefined });
     this.submissions.set("51700000-0000-4000-8000-000000000032", "mock/original-refund");
     const disputeInvoice = invoice(7, "RENEWAL", "PAID");
     disputeInvoice.paymentMethod = "PSP";
@@ -306,10 +308,13 @@ export class MockAdminFinance {
         denied("INVALID_STATE", 409);
       if (this.refunds.some(x => x.kind === "UNALLOCATED_RETURN" && x.paymentId === p.id))
         denied("INVALID_STATE", 409);
+      if (!financeReference(this.evidence.get(p.id) ?? "", 300) || !financeReference(p.payerRef ?? ""))
+        denied("EVIDENCE_MISMATCH", 422);
       const refund: FinanceRefund = {
         id: id(), tenantId: inv.tenantId, invoiceId: inv.id, paymentId: p.id, paymentIds: [p.id],
         kind: "UNALLOCATED_RETURN", state: "REQUESTED", amount: p.unallocated, sourceMethod: "WIRE", version: "1",
-        requestedAt: now, requestedBy: c.actorId, reason: "EXCESS", reasonCode: "EXCESS", awaitingEvidence: true, overdue: false, feeBearer: "TASKA"
+        requestedAt: now, requestedBy: c.actorId, reason: "EXCESS", reasonCode: "EXCESS", awaitingEvidence: false, overdue: false, feeBearer: "TASKA",
+        ...financeWireSla(Date.parse(now))
       };
       this.refunds.push(refund);
       return refund;
@@ -343,14 +348,14 @@ export class MockAdminFinance {
       if (r.kind === "UNALLOCATED_RETURN") {
         if (c.body.decision === "EVIDENCE_COMPLETE" || c.body.evidenceReference)
           fail();
-        if (c.body.decision === "REJECT" && !["PAYER_NOT_VERIFIED", "DUPLICATE_REQUEST", "INVALID_BANK_DETAILS", "LEGAL_HOLD"].some(x => c.body.reason.includes(x)))
+        if (c.body.decision === "REJECT" && !["PAYER_NOT_VERIFIED", "DUPLICATE_REQUEST", "INVALID_BANK_DETAILS", "LEGAL_HOLD"].includes(c.body.reason))
           fail();
       }
       else if (c.body.decision === "EVIDENCE_COMPLETE" || c.body.decision === "APPROVE") {
         if (r.sourceMethod === "WIRE" && !r.evidenceCompletedAt) {
           if (!c.body.evidenceReference)
             fail();
-          Object.assign(r, wireSla(Date.now()));
+          Object.assign(r, financeWireSla(Date.now()));
           r.awaitingEvidence = false;
         }
         else if (c.body.evidenceReference || c.body.decision === "EVIDENCE_COMPLETE")

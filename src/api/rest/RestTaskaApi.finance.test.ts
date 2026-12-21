@@ -3,6 +3,7 @@ import { MemoryStorage } from "../../test/memoryStorage";
 import { MockAdminFinance, FINANCE_IDS as ids } from "../mock/MockAdminFinance";
 import type { FinanceCommand } from "../adminFinance";
 import { RestTaskaApi } from "./RestTaskaApi";
+import { WorkspaceClosedError } from "../errors";
 import { createLocalLockManager } from "../webSession";
 const actor = "51700000-0000-4000-8000-000000000088";
 const profile = { accountKey: "taska.admin.webSession", refreshLock: "finance-test", companies: false };
@@ -76,4 +77,63 @@ describe("WEB_GLOBAL financial transport", () => {
       expect(fetch).toHaveBeenCalledTimes(before);
     }
   });
+});
+
+
+describe("late financial responses before storage delivery", () => {
+  it.each(["read", "command"] as const)("rejects both late success and denial for %s after replacement by B", async (kind) => {
+    for (const status of [200, 403]) {
+      const { api, local, fetch, finance } = await setup();
+      const previous = JSON.parse(local.getItem(profile.accountKey)!);
+      const replacement = JSON.stringify({ ...previous, userId: ids.company, sessionId: "b-family", accessToken: "b-access" });
+      fetch.mockImplementationOnce(async () => {
+        local.setItem(profile.accountKey, replacement);
+        return json(status === 403 ? { status, code: "SCOPE_DENIED", requestId: "late-a-denial" }
+          : kind === "read" ? { items: finance.payments }
+          : { payment: finance.payments[0], invoiceId: ids.invoice, outcome: "PARTIAL_WAITING" }, status);
+      });
+      const request = kind === "read" ? api.listAdminFinance({ collection: "receipts" })
+        : api.executeAdminFinance({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.partial, body: { confirmed: true, evidenceReference: "mock/evidence" } });
+      await expect(request).rejects.toBeInstanceOf(WorkspaceClosedError);
+      expect(local.getItem(profile.accountKey)).toBe(replacement);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+  });
+  it("rejects a late response from another family of the same administrator", async () => {
+    const { api, local, fetch, finance } = await setup();
+    const previous = JSON.parse(local.getItem(profile.accountKey)!);
+    const replacement = JSON.stringify({ ...previous, sessionId: "new-family", accessToken: "new-access" });
+    fetch.mockImplementationOnce(async () => {
+      local.setItem(profile.accountKey, replacement);
+      return json({ items: finance.payments });
+    });
+    await expect(api.listAdminFinance({ collection: "receipts" })).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(local.getItem(profile.accountKey)).toBe(replacement);
+  });
+  it("accepts sibling token rotation within the same family", async () => {
+    const { api, local, fetch, finance } = await setup();
+    const previous = JSON.parse(local.getItem(profile.accountKey)!);
+    fetch.mockImplementationOnce(async () => {
+      local.setItem(profile.accountKey, JSON.stringify({ ...previous, accessToken: "rotated-access", refreshToken: "rotated-refresh" }));
+      return json({ items: finance.payments });
+    });
+    const result = await api.listAdminFinance({ collection: "receipts" });
+    expect(result.items.map(row => row.id)).toEqual(finance.payments.map(row => row.id));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+it("does not expose the original 401 if another account replaces the family during an unreachable refresh", async () => {
+  const { api, local, fetch } = await setup();
+  const before = JSON.parse(local.getItem(profile.accountKey)!);
+  const replacement = JSON.stringify({ ...before, userId: ids.company, sessionId: "b-family", accessToken: "b-access" });
+  fetch.mockImplementationOnce(async () => json({ status: 401, code: "AUTHENTICATION_REQUIRED" }, 401));
+  fetch.mockImplementationOnce(async () => {
+    local.setItem(profile.accountKey, replacement);
+    throw new TypeError("Refresh response was lost");
+  });
+  await expect(api.executeAdminFinance({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.partial, body: { confirmed: true, evidenceReference: "mock/evidence" } })).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(local.getItem(profile.accountKey)).toBe(replacement);
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
