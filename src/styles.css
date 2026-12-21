@@ -15441,3 +15441,15 @@ a.settings-account-trigger {
     min-height: 44px;
   }
 }
+
+
+/* Platform-directory reads stay focusable and keep the in-flight recipe. */
+.platform-companies-card .secondary-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 1;
+}
+@media (max-width: 820px) {
+  .platform-companies-card .auth-retry {
+    min-height: 44px;
+  }
+}

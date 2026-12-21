@@ -1,5 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, LONG_NAME, PROJECT, companyPath, setHooks, signIn } from "./companiesFixtures";
+import { B2B, COMPANY, LONG_NAME, MOCK_SERVER_KEY, PROJECT, companyPath, setHooks, signIn } from "./companiesFixtures";
 
 async function signInAdmin(page: Page) {
   await signIn(page, "mark@example.com");
@@ -99,20 +100,19 @@ for (const theme of ["light", "dark"]) {
 
 test("catalog loads one page at a time and another account cannot inherit its rows or mode", async ({ page, context }) => {
   await signInAdmin(page);
-  await page.evaluate(() => {
-    const key = "taska.mockServer.v21";
-    const state = JSON.parse(localStorage.getItem(key)!);
-    const original = state.tenants[0];
-    for (let i = 0; i < 55; i++) state.tenants.push({ ...original,
-      id: `bf000000-0000-4000-8000-${String(i).padStart(12, "0")}`, name: `Directory fixture ${i}`,
-      createdAt: `2026-12-01T00:00:${String(i).padStart(2, "0")}Z` });
-    localStorage.setItem(key, JSON.stringify(state));
-  });
+  const expected = await manyCompanies(page);
   await openDirectory(page);
   const list = page.getByRole("list", { name: "Platform companies" });
   await expect(list.getByRole("link")).toHaveCount(50);
+  const removed = expected.slice(0, 50).find(id => id.startsWith("bf"))!;
+  await page.evaluate(({ key, id }) => {
+    const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; lifecycle: string }> };
+    state.tenants.find(tenant => tenant.id === id)!.lifecycle = "DELETED";
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, id: removed });
   await page.getByRole("button", { name: "Load more companies" }).click();
   await expect(list.getByRole("link")).toHaveCount(67);
+  expect(await list.getByRole("link").evaluateAll(nodes => nodes.map(node => new URL((node as HTMLAnchorElement).href).pathname.split("/")[2]))).toEqual(expected);
   expect(new Set(await list.getByRole("link").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")))).size).toBe(67);
   await expect(page.getByRole("button", { name: "Load more companies" })).toHaveCount(0);
   const other = await context.newPage();
@@ -141,3 +141,101 @@ test("OTP completion and immediate picker navigation keep the rendered route ali
   await expect(page.getByRole("heading", { name: "Choose a company", exact: true })).toBeVisible();
   await expect(page).toHaveURL(`${B2B}/companies`);
 });
+
+
+async function manyCompanies(page: Page): Promise<string[]> {
+  return page.evaluate(key => {
+    const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; name: string; createdAt: string; lifecycle: string }> };
+    const original = state.tenants[0];
+    for (let i = 0; i < 55; i++) state.tenants.push({ ...original,
+      id: `bf000000-0000-4000-8000-${String(i).padStart(12, "0")}`, name: `Directory fixture ${i}`,
+      createdAt: `2026-12-01T00:00:${String(i).padStart(2, "0")}Z` });
+    localStorage.setItem(key, JSON.stringify(state));
+    return state.tenants.filter(row => row.lifecycle !== "DELETED")
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id)).map(row => row.id);
+  }, MOCK_SERVER_KEY);
+}
+
+for (const { width, theme } of [{ width: 320, theme: "light" }, { width: 390, theme: "dark" }]) {
+  for (const action of ["profile retry", "access check", "directory retry", "more"]) {
+    test(`platform ${action} keeps keyboard focus and the pending recipe at ${width} ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 320 ? 740 : 844 });
+      const suspend = [{ tenantId: COMPANY.piedPiper, userId: "e65186a2-b807-42ae-a66f-711be116a93b" }];
+      await page.goto(`${B2B}/login`);
+      await setHooks(page, { suspend });
+      await signInAdmin(page);
+      await expect(page.getByRole("heading", { name: "You’re not in a company yet" })).toBeVisible();
+      if (theme === "dark") await page.getByRole("button", { name: "Switch to dark theme" }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      if (action === "more") await manyCompanies(page);
+      const operation = action === "profile retry" ? "getCurrentUser" : "listAdministrativeTenants";
+      if (action !== "more") await setHooks(page, { suspend,
+        ...(action === "profile retry" ? { delayMs: { getCurrentUser: 200 } } : {}),
+        refuseNext: { [operation]: {
+          status: action === "access check" ? 403 : 503, code: action === "access check" ? "SCOPE_DENIED" : "SERVICE_UNAVAILABLE",
+        } },
+      });
+      await page.getByRole("link", { name: "Platform companies", exact: true }).click();
+      // The shared profile query has one automatic retry; both attempts must fail to reach manual recovery.
+      if (action === "profile retry") await repeatProfileRefusal(page);
+      const label = action === "more" ? "Load more companies" : action === "access check" ? "Check again" : "Try again";
+      const button = page.locator(".platform-companies-card .secondary-button");
+      await expect(button).toHaveText(label);
+      await expect(button).not.toHaveAttribute("aria-disabled", "true");
+      const counted = action === "access check" ? ["getCurrentUser", "listAdministrativeTenants"] : [operation];
+      await setHooks(page, { suspend, count: counted,
+        delayMs: action === "access check" ? { getCurrentUser: 600, listAdministrativeTenants: 2400 }
+          : { [operation]: action === "profile retry" ? 2000 : 3000 },
+        refuseNext: { [operation]: { status: action === "access check" ? 403 : 503,
+          code: action === "access check" ? "SCOPE_DENIED" : "SERVICE_UNAVAILABLE" } },
+      });
+      const calls = () => page.evaluate(() => (JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}") as { calls?: Record<string, number> }).calls ?? {});
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(button).toHaveAttribute("aria-disabled", "true");
+      await expect(button).toBeFocused();
+      await expect(button).toHaveText(label);
+      await expect(button).toHaveCSS("cursor", "progress");
+      await expect(button).toHaveCSS("opacity", "1");
+      expect(await button.evaluate(element => (element as HTMLButtonElement).disabled)).toBe(false);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      await expect(button).not.toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(button).toBeFocused();
+      await expect.poll(async () => (await calls())[operation] ?? 0).toBe(1);
+      const metrics = await button.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { width: box.width, height: box.height, hit: hit === element || (hit !== null && element.contains(hit)),
+          overflow: document.documentElement.scrollWidth > innerWidth, cursor: getComputedStyle(element).cursor };
+      });
+      const file = test.info().outputPath("platform-pending-target.json");
+      await writeFile(file, JSON.stringify({ viewport: width, theme, action, ...metrics }));
+      await test.info().attach("platform-pending-target", { path: file, contentType: "application/json" });
+      expect(metrics.height).toBeGreaterThanOrEqual(44);
+      expect(metrics.width).toBeGreaterThanOrEqual(44);
+      expect(metrics.hit).toBe(true);
+      expect(metrics.overflow).toBe(false);
+      if (action === "profile retry") await repeatProfileRefusal(page);
+      await expect(button).not.toHaveAttribute("aria-disabled", "true");
+      await expect(button).toBeFocused();
+      await expect(button).toHaveText(action === "more" ? "Try again" : label);
+      expect((await calls())[operation]).toBe(action === "profile retry" ? 2 : 1);
+      if (action === "access check") expect((await calls()).getCurrentUser).toBe(1);
+    });
+  }
+}
+
+
+/** Rearm the one-shot fixture between the failed profile read and its normal automatic retry. */
+async function repeatProfileRefusal(page: Page) {
+  await page.waitForFunction(() => !(JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}") as {
+    refuseNext?: Record<string, unknown>;
+  }).refuseNext?.getCurrentUser);
+  await page.evaluate(() => {
+    const hooks = JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}");
+    hooks.refuseNext = { ...hooks.refuseNext, getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } };
+    localStorage.setItem("taska.mockTenantHooks", JSON.stringify(hooks));
+  });
+}

@@ -158,3 +158,63 @@ it("uses the standard company empty-state spacing when the platform catalog is e
   expect(await screen.findByText("No companies were returned.")).toHaveClass("auth-text", "companies-empty");
   expect(screen.queryByRole("list", { name: "Platform companies" })).not.toBeInTheDocument();
 });
+
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+const unavailable = () => Object.assign(new Error("unavailable"), { status: 503, requestId: "pending-read-request" });
+
+it.each(["profile retry", "access check", "directory retry", "more"])("keeps %s focus, label and one read while pending and after refusal", async action => {
+  if (action === "profile retry") api.getCurrentUser.mockRejectedValueOnce(unavailable());
+  else if (action !== "more") api.listAdministrativeTenants.mockRejectedValueOnce(action === "access check"
+    ? Object.assign(new Error("denied"), { status: 403 }) : unavailable());
+  render(<PlatformCompaniesScreen {...props} />, { wrapper: companiesHarness({ path: "/companies/platform" }).wrapper });
+  const name = action === "access check" ? "Check again" : action === "more" ? "Load more companies" : "Try again";
+  const button = await screen.findByRole("button", { name });
+  const blocked = pending<never>();
+  const method = action === "profile retry" || action === "access check" ? api.getCurrentUser : api.listAdministrativeTenants;
+  method.mockImplementationOnce(() => blocked.promise);
+  const before = method.mock.calls.length;
+  button.focus();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+  expect(button).toHaveFocus();
+  expect(button).toBeEnabled();
+  expect(button).toHaveTextContent(name);
+  expect(screen.getByRole("button", { name })).toBe(button);
+  expect(method).toHaveBeenCalledTimes(before + 1);
+  await act(async () => blocked.reject(unavailable()));
+  await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+  expect(button).toHaveFocus();
+  expect(button).toBeEnabled();
+  expect(button).toHaveTextContent(action === "more" ? "Try again" : name);
+  expect(method).toHaveBeenCalledTimes(before + 1);
+});
+
+it("keeps Check again focused through both the profile and catalog stage without another request", async () => {
+  api.listAdministrativeTenants.mockRejectedValueOnce(Object.assign(new Error("denied"), { status: 403 }));
+  render(<PlatformCompaniesScreen {...props} />, { wrapper: companiesHarness({ path: "/companies/platform" }).wrapper });
+  const button = await screen.findByRole("button", { name: "Check again" });
+  const profile = pending<Awaited<ReturnType<typeof api.getCurrentUser>>>();
+  const directory = pending<Awaited<ReturnType<typeof api.listAdministrativeTenants>>>();
+  api.getCurrentUser.mockImplementationOnce(() => profile.promise);
+  api.listAdministrativeTenants.mockImplementationOnce(() => directory.promise);
+  button.focus(); fireEvent.click(button);
+  await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "true"));
+  await act(async () => profile.resolve({ id: state.actor, globalRole: "GLOBAL_ADMIN", displayName: "Mark", email: "mark@example.com" }));
+  await waitFor(() => expect(api.listAdministrativeTenants).toHaveBeenCalledTimes(2));
+  expect(button).toHaveFocus();
+  expect(button).toHaveTextContent("Check again");
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(button);
+  expect(api.getCurrentUser).toHaveBeenCalledTimes(2);
+  expect(api.listAdministrativeTenants).toHaveBeenCalledTimes(2);
+  await act(async () => directory.reject(Object.assign(new Error("denied again"), { status: 403 })));
+  await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+  expect(button).toHaveFocus();
+});

@@ -121,3 +121,51 @@ it("the current role, rather than a stored administrative flag, controls reads, 
   await expect(transport.createTenantSession(global.accessToken, MOCK_TENANT_IDS.northwind, crypto.randomUUID())).rejects.toMatchObject({ status: 404 });
   await expect(transport.createTenantSession(global.accessToken, MOCK_TENANT_IDS.piedPiper, crypto.randomUUID())).resolves.toMatchObject({ administrative: false });
 });
+
+
+it.each(["earlier row", "boundary row"])("keeps all 17 remaining companies when the %s is deleted after the first 50", async removed => {
+  const { api, local } = await admin();
+  type RawTenant = { id: string; createdAt: string; lifecycle: string; name: string } & Record<string, unknown>;
+  const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!) as { tenants: RawTenant[] };
+  state.tenants = state.tenants.filter(tenant => tenant.lifecycle !== "DELETED");
+  const sample = state.tenants[0];
+  while (state.tenants.length < 67) {
+    const index = state.tenants.length;
+    state.tenants.push({ ...structuredClone(sample), id: `bf000000-0000-4000-8000-${String(index).padStart(12, "0")}`, name: `Directory ${index}` });
+  }
+  state.tenants.forEach((tenant, index) => {
+    tenant.createdAt = new Date(Date.UTC(2026, 0, 1, 0, Math.floor(index / 3))).toISOString();
+  });
+  const expected = [...state.tenants].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+  state.tenants.reverse();
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+  const first = await api.listAdministrativeTenants({ limit: 50 });
+  expect(first.items.map(row => row.id)).toEqual(expected.slice(0, 50).map(row => row.id));
+  const next = JSON.parse(local.getItem(MOCK_SERVER_KEY)!) as { tenants: RawTenant[] };
+  next.tenants.find(row => row.id === expected[removed === "earlier row" ? 3 : 49].id)!.lifecycle = "DELETED";
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(next));
+  const second = await api.listAdministrativeTenants({ limit: 50, cursor: first.nextCursor! });
+  expect(second.items.map(row => row.id)).toEqual(expected.slice(50).map(row => row.id));
+  expect(second.items).toHaveLength(17);
+  expect(second.nextCursor).toBeNull();
+  expect(new Set([...first.items, ...second.items].map(row => row.id)).size).toBe(67);
+  await expect(api.listTenants({ limit: 50, cursor: first.nextCursor! })).rejects.toMatchObject({ status: 400 });
+});
+
+it("uses one admitted profile refusal without consuming it for an unauthenticated account", async () => {
+  const { local, open } = browser();
+  const { api } = open();
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ refuseNext: { getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } } }));
+  await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 401 });
+  await api.signIn({ email: "anna@example.com", password: "x" });
+  await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 503 });
+  await expect(api.getCurrentUser()).resolves.toMatchObject({ id: MOCK_ACCOUNT_IDS.anna });
+});
+
+
+it("supports a one-shot catalog failure after platform admission", async () => {
+  const { api, local } = await admin();
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ refuseNext: { listAdministrativeTenants: { status: 503, code: "SERVICE_UNAVAILABLE" } } }));
+  await expect(api.listAdministrativeTenants()).rejects.toMatchObject({ status: 503 });
+  expect((await api.listAdministrativeTenants()).items.length).toBeGreaterThan(0);
+});

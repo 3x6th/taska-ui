@@ -4228,6 +4228,11 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
+    // Profile failures are admitted only after the account session was checked.
+    if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
+      const refusal = this.takeRefusal(operation);
+      if (refusal) throw refusal;
+    }
     // TAS-509: the account's tokens and connections are the server's, shared
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
@@ -4797,14 +4802,19 @@ export class MockTenantServer {
       if (session.kind !== "WEB_GLOBAL" || !this.isPlatformAdmin(state, session)) {
         throw problem(403, "SCOPE_DENIED", "Platform access is required");
       }
+      const refusal = this.takeRefusal("listAdministrativeTenants");
+      if (refusal) throw refusal;
       const limit = params.limit ?? 50;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "limit must be 1–100");
       const scope = `platform:${session.userId}:${session.id}:${limit}`;
-      const offset = params.cursor === undefined ? 0 : this.readCursor(params.cursor, scope);
-      const rows = state.tenants.filter((tenant) => tenant.lifecycle !== "DELETED")
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-      const items = rows.slice(offset, offset + limit).map((tenant) => this.wireTenant(tenant));
-      return offset + limit < rows.length ? { items, nextCursor: this.writeCursor(offset + limit, scope) } : { items };
+      const after = params.cursor === undefined ? null : this.readPlatformCursor(params.cursor, scope);
+      const compare = (a: Pick<StoredTenant, "createdAt" | "id">, b: Pick<StoredTenant, "createdAt" | "id">) =>
+        Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const rows = state.tenants.filter((tenant) => tenant.lifecycle !== "DELETED" && (!after || compare(tenant, after) > 0))
+        .sort(compare);
+      const items = rows.slice(0, limit).map((tenant) => this.wireTenant(tenant));
+      return rows.length > limit ? { items, nextCursor: btoa(JSON.stringify({ kind: "platform-tenants", scope,
+        createdAt: rows[limit - 1].createdAt, id: rows[limit - 1].id })) } : { items };
     });
   }
 
@@ -9572,6 +9582,16 @@ export class MockTenantServer {
     }
     if (this.now() - receipt.at > SECRET_RECEIPT_MS) throw problem(409, "INVALID_STATE", "The answer is no longer available");
     return receipt.answer;
+  }
+
+  private readPlatformCursor(cursor: string, scope: string): Pick<StoredTenant, "createdAt" | "id"> {
+    try {
+      const row = JSON.parse(atob(cursor)) as Record<string, unknown>;
+      if (row.kind === "platform-tenants" && row.scope === scope && typeof row.createdAt === "string" &&
+          Number.isFinite(Date.parse(row.createdAt)) && typeof row.id === "string" && UUID_PATTERN.test(row.id))
+        return { createdAt: row.createdAt, id: row.id };
+    } catch { /* Invalid opaque cursors use the same contract refusal. */ }
+    throw problem(400, "VALIDATION_FAILED", "cursor is not valid");
   }
 
   private writeCursor(offset: number, userId: string): string {

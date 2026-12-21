@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import type { TenantPage } from "../api/tenants";
@@ -23,6 +23,10 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const me = useQuery({ queryKey: ["me"], queryFn: () => taskaApi.getCurrentUser(), staleTime: 0 }, client ?? undefined);
   const account = usePlatformAccount(me.data);
+  const [lastProfileError, setLastProfileError] = useState<Error | null>(null);
+  if (me.error && me.error !== lastProfileError) setLastProfileError(me.error);
+  else if (me.isSuccess && !me.isFetching && lastProfileError) setLastProfileError(null);
+  const profileError = me.error ?? lastProfileError;
   const directory = useInfiniteQuery({
     queryKey: [...PLATFORM_TENANTS_KEY, account.actor, account.session],
     initialPageParam: undefined as string | undefined,
@@ -39,11 +43,29 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
       }
     },
     getNextPageParam: (page) => page.nextCursor ?? undefined,
-    enabled: account.allowed && !me.isError,
+    enabled: account.allowed && profileError === null,
     retry: false,
     staleTime: 0,
   }, client ?? undefined);
-  const facts = apiErrorFacts(directory.error ?? me.error);
+  const [lastDirectoryError, setLastDirectoryError] = useState<Error | null>(null);
+  if (directory.error && directory.error !== lastDirectoryError) setLastDirectoryError(directory.error);
+  else if (directory.isSuccess && !directory.isFetching && lastDirectoryError) setLastDirectoryError(null);
+  const directoryError = directory.error ?? lastDirectoryError;
+  const [reading, setReading] = useState(false);
+  const sending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const current = () => mounted.current && taskaApi.currentAccountId() === account.actor &&
+    taskaApi.currentAccountSessionId() === account.session;
+  const busy = reading || me.isFetching || directory.isFetching;
+  const read = async (work: () => Promise<unknown>) => {
+    if (sending.current || busy || !current()) return;
+    sending.current = true;
+    setReading(true);
+    try { await work(); }
+    finally { sending.current = false; if (mounted.current) setReading(false); }
+  };
+  const facts = apiErrorFacts(profileError ?? directoryError);
   const accessRefusal = directory.data?.pages.find((page) => page.refusal)?.refusal;
   const denied = facts.status === 401 || facts.status === 403 || accessRefusal !== undefined;
   const requestId = accessRefusal?.requestId ?? facts.requestId;
@@ -58,25 +80,26 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
       <div className="companies-card platform-companies-card">
         <h1 className="auth-title" ref={heading} tabIndex={-1}>Platform companies</h1>
         <p className="companies-subtitle">Open a company with platform access. This does not add you as a member.</p>
-        {me.isPending ? (
+        {me.isPending && !profileError ? (
           <p className="companies-loading" role="status">Checking platform access</p>
-        ) : me.isError && !denied ? (
+        ) : profileError && !denied ? (
           <div className="companies-failure">
             <ErrorNote requestId={facts.requestId}>Your platform access could not be checked.</ErrorNote>
-            <button className="secondary-button auth-retry" disabled={me.isFetching}
-              onClick={() => { void me.refetch(); }} type="button">Try again</button>
+            <button className="secondary-button auth-retry" aria-disabled={busy || undefined}
+              onClick={() => { void read(() => me.refetch({ cancelRefetch: false })); }} type="button">Try again</button>
           </div>
         ) : !account.allowed || denied ? (
           <div className="companies-failure">
             <ErrorNote requestId={requestId}>Platform access is not available for this session. Sign in again if your access has changed.</ErrorNote>
             {account.allowed ? (
-              <button className="secondary-button auth-retry" disabled={me.isFetching || directory.isFetching}
-                onClick={async () => {
-                  const checked = await me.refetch();
-                  if (checked.isSuccess && checked.data.globalRole === "GLOBAL_ADMIN" && taskaApi.accountMfaVerified()) {
-                    await directory.refetch();
+              <button className="secondary-button auth-retry" aria-disabled={busy || undefined}
+                onClick={() => { void read(async () => {
+                  const checked = await me.refetch({ cancelRefetch: false });
+                  if (current() && checked.isSuccess && checked.data.id === account.actor &&
+                      checked.data.globalRole === "GLOBAL_ADMIN" && taskaApi.accountMfaVerified()) {
+                    await directory.refetch({ cancelRefetch: false });
                   }
-                }} type="button">Check again</button>
+                }); }} type="button">Check again</button>
             ) : null}
           </div>
         ) : (
@@ -99,22 +122,20 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
                   );
                 })}
               </ul>
-            ) : directory.isPending ? (
+            ) : directory.isPending && !directoryError ? (
               <p className="companies-loading" role="status">Loading platform companies</p>
-            ) : !directory.isError ? <p className="auth-text companies-empty">No companies were returned.</p> : null}
-            {directory.isError ? (
-              <div className="companies-failure">
-                <ErrorNote live="alert" requestId={facts.requestId}>Platform companies could not be loaded.</ErrorNote>
-                <button className="secondary-button auth-retry" disabled={directory.isFetching}
-                  onClick={() => { void (directory.isFetchNextPageError ? directory.fetchNextPage() : directory.refetch()); }} type="button">
-                  Try again
+            ) : !directoryError ? <p className="auth-text companies-empty">No companies were returned.</p> : null}
+            {directoryError || directory.hasNextPage ? (
+              <div className={directoryError ? "companies-failure" : undefined}>
+                {directoryError ? <ErrorNote live="alert" requestId={facts.requestId}>Platform companies could not be loaded.</ErrorNote> : null}
+                <button className={`secondary-button ${directoryError ? "auth-retry" : "platform-companies-more"}`}
+                  aria-disabled={busy || undefined}
+                  onClick={() => { void read(() => directoryError
+                    ? directory.isFetchNextPageError ? directory.fetchNextPage({ cancelRefetch: false }) : directory.refetch({ cancelRefetch: false })
+                    : directory.fetchNextPage({ cancelRefetch: false })); }} type="button">
+                  {directoryError ? "Try again" : "Load more companies"}
                 </button>
               </div>
-            ) : directory.hasNextPage ? (
-              <button className="secondary-button platform-companies-more" disabled={directory.isFetching}
-                onClick={() => { void directory.fetchNextPage(); }} type="button">
-                {directory.isFetchingNextPage ? "Loading…" : "Load more companies"}
-              </button>
             ) : null}
           </>
         )}
