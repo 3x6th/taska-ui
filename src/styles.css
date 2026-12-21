@@ -15490,3 +15490,12 @@ a.settings-account-trigger {
     min-height: 44px;
   }
 }
+
+
+/* The failed family-role check has its own compact retry, outside the grant form. */
+@media (max-width: 820px) {
+  .admin-grant-role-retry {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

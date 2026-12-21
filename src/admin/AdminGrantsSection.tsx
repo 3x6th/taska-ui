@@ -61,7 +61,7 @@ export function AdminGrantsSection() {
   if (!actor || !family || me.isPending) return <p className="admin-note" role="status">Checking administrator access…</p>;
   if (me.isError) return <div className="admin-grants"><ErrorNote live="alert" requestId={apiErrorFacts(me.error).requestId}>
     Administrator access couldn’t be checked.
-    <button className="secondary-button compact-button" onClick={() => void me.refetch()} type="button">Try again</button>
+    <button className="secondary-button compact-button admin-grant-role-retry" onClick={() => void me.refetch()} type="button">Try again</button>
   </ErrorNote></div>;
   if (me.data.globalRole !== "GLOBAL_ADMIN") return <ErrorNote>Only a global administrator with completed email sign-in can manage integration grants.</ErrorNote>;
   return <GrantsCatalog actor={actor} family={family} key={identity} />;

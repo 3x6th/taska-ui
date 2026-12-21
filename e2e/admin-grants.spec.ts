@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { adminUrl, enterAdminCode, enterAdminPassword, signInToAdmin } from "./adminApp";
 
@@ -281,6 +282,51 @@ for (const unknown of [false, true]) {
       (JSON.parse(localStorage.getItem(key)!) as { grants: Array<{ name: string }> }).grants.filter(grant => grant.name === name).length,
     { key: STORE, name });
     expect(count).toBe(unknown ? 1 : 0);
+    await sibling.close();
+  });
+}
+
+
+for (const theme of ["light", "dark"]) {
+  test(`role-recheck retry has a complete 44px target at 320 and 390 in ${theme}`, async ({ page, context }) => {
+    await open(page);
+    if (theme === "dark") await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    const sibling = await context.newPage();
+    await sibling.goto(adminUrl("/integration-grants"));
+    await expect(grants(sibling)).toBeVisible();
+    await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({
+      refuseNext: { getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } },
+    })));
+    await newAdminFamily(sibling);
+    const failure = page.getByRole("alert");
+    await expect(failure).toContainText("Administrator access couldn’t be checked");
+    await expect(page.getByRole("button", { name: "Create grant", exact: true })).toHaveCount(0);
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    const metrics = [];
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: width === 320 ? 740 : 844 });
+      await retry.scrollIntoViewIfNeeded();
+      metrics.push(await retry.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return { viewport: innerWidth, theme: document.documentElement.dataset.theme, width: box.width, height: box.height,
+          hit: hit === element || (hit !== null && element.contains(hit)), overflow: document.documentElement.scrollWidth > innerWidth };
+      }));
+    }
+    const metricsFile = test.info().outputPath("role-retry-targets.json");
+    await writeFile(metricsFile, JSON.stringify(metrics));
+    await test.info().attach("role-retry-targets", { path: metricsFile, contentType: "application/json" });
+    for (const metric of metrics) {
+      expect(metric.width).toBeGreaterThanOrEqual(44);
+      expect(metric.height).toBeGreaterThanOrEqual(44);
+      expect(metric.hit).toBe(true);
+      expect(metric.overflow).toBe(false);
+    }
+    await retry.focus();
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("button", { name: "Create grant", exact: true })).toBeEnabled();
+    await expect(failure).toHaveCount(0);
     await sibling.close();
   });
 }

@@ -4240,6 +4240,11 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
+    // The administrative role recheck can fail after session admission, just as a real profile read can.
+    if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
+      const refusal = this.takeRefusal(operation);
+      if (refusal) throw refusal;
+    }
     // TAS-509: the account's tokens and connections are the server's, shared
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
