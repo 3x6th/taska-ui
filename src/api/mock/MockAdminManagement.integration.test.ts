@@ -13,7 +13,7 @@ import { createAccountSessionMockApi, createCompaniesMockApi } from "./mockCompa
 const key = () => crypto.randomUUID();
 const NW = MOCK_TENANT_IDS.northwind;
 const profile = { accountKey: "taska.admin.webSession", refreshLock: "management-integration", companies: false };
-async function setup() {
+async function setup(email = "anna@example.com") {
   const local = new MemoryStorage();
   const admin = createAccountSessionMockApi({ profile, local, session: new MemoryStorage(), events: null, locks: createLocalLockManager(), latencyMs: 0 });
   const start = await admin.signIn({ email: "mark@example.com", password: "mock" });
@@ -23,18 +23,18 @@ async function setup() {
   const actor = admin.currentAccountId()!;
   const open = () => createCompaniesMockApi({ local, session: new MemoryStorage(), events: null, locks: createLocalLockManager(), latencyMs: 0 });
   const product = open();
-  await product.signIn({ email: "anna@example.com", password: "mock" });
+  await product.signIn({ email, password: "mock" });
   const plans = () => readAllPlans(params => product.listBillingPlans({ ...params, limit: 1 }));
-  const draft = (price = "12345", seats = "7") => admin.executeAdminManagement({
-    resource: "plans", action: "CREATE_PLAN", actor, target: "PILOT", key: key(), review: [],
+  const draft = (price = "12345", seats = "7", code = "PILOT", kind: "FREE" | "PAID" = "PAID") => admin.executeAdminManagement({
+    resource: "plans", action: "CREATE_PLAN", actor, target: code, key: key(), review: [],
     body: {
-      code: "PILOT", name: "Pilot", kind: "PAID", period: "CALENDAR_MONTH",
+      code, name: "Pilot", kind, period: kind === "FREE" ? "NONE" : "CALENDAR_MONTH",
       price: { amountMinor: price, currency: "EUR", exponent: 2 },
       limits: [
         { kind: "SEAT", unlimited: false, limit: seats },
         { kind: "PROJECT", unlimited: false, limit: "3" },
         { kind: "STORAGE_BYTES", unlimited: false, limit: "10000000" },
-        { kind: "TASK_LIFETIME", unlimited: true },
+        kind === "FREE" ? { kind: "TASK_LIFETIME", unlimited: false, limit: "50" } : { kind: "TASK_LIFETIME", unlimited: true },
       ],
       capabilities: ["projects.basic"],
     },
@@ -82,6 +82,93 @@ describe("management writes share the product mock backend", () => {
     await reloaded.enterCompany(newer.tenant.id);
     expect((await reloaded.getTenantQuotas(newer.tenant.id)).quotas.find(row => row.kind === "SEAT")).toMatchObject({ limit: "11" });
     expect((await plans()).find(plan => plan.id === MOCK_PLAN_IDS.teamRetired)?.state).toBe("RETIRED");
+  });
+
+  it("selects a newly published FREE snapshot from PAID, including replay, terms and seat limits", async () => {
+    const { product, local, draft, publish } = await setup("tom@example.com");
+    const free = (await draft("0", "11", "PILOT_FREE", "FREE")).row!;
+    await publish(free.id, free.version);
+    const tenantId = MOCK_TENANT_IDS.umbrella;
+    await product.enterCompany(tenantId);
+    const before = await product.getSubscription(tenantId);
+    const request = key();
+    const input = { planVersionId: free.id, currency: "EUR", paymentMethod: "PSP" } as const;
+    const answer = await product.changeSubscriptionPlan(tenantId, input, before.version!, request);
+    expect(answer).toMatchObject({
+      effect: "IMMEDIATE", invoiceId: null,
+      subscription: { planVersionId: free.id, currentTerms: { id: free.id, kind: "FREE" }, paidThrough: null },
+    });
+    expect((await product.getSubscription(tenantId)).currentTerms?.id).toBe(free.id);
+    expect((await product.getTenantQuotas(tenantId)).quotas.find(row => row.kind === "SEAT")).toMatchObject({ limit: "11" });
+    expect((await product.getEntitlement(tenantId)).planVersionId).toBe(free.id);
+    const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+    expect(stored.freeLedger[product.currentAccountId()!]).toBe(tenantId);
+    expect(await product.changeSubscriptionPlan(tenantId, input, before.version!, request)).toEqual(answer);
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).freeLedger).toEqual(stored.freeLedger);
+  });
+
+  it("changes FREE to another published FREE while the same target stays a no-op", async () => {
+    const { product, local, draft, publish } = await setup("tom@example.com");
+    const first = (await draft("0", "11", "PILOT_FREE", "FREE")).row!;
+    const next = (await draft("0", "13", "OTHER_FREE", "FREE")).row!;
+    await publish(first.id, first.version);
+    await publish(next.id, next.version);
+    const tenantId = MOCK_TENANT_IDS.umbrella;
+    await product.enterCompany(tenantId);
+    const paid = await product.getSubscription(tenantId);
+    await product.changeSubscriptionPlan(tenantId, { planVersionId: first.id, currency: "EUR", paymentMethod: "PSP" }, paid.version!, key());
+    const before = await product.getSubscription(tenantId);
+    const ledger = JSON.parse(local.getItem(MOCK_SERVER_KEY)!).freeLedger;
+    const request = key();
+    const input = { planVersionId: next.id, currency: "EUR", paymentMethod: "PSP" } as const;
+    const answer = await product.changeSubscriptionPlan(tenantId, input, before.version!, request);
+    expect(answer).toMatchObject({
+      effect: "IMMEDIATE", invoiceId: null,
+      subscription: { planVersionId: next.id, currentTerms: { id: next.id, kind: "FREE" } },
+    });
+    expect((await product.getTenantQuotas(tenantId)).quotas.find(row => row.kind === "SEAT")).toMatchObject({ limit: "13" });
+    expect(await product.changeSubscriptionPlan(tenantId, input, before.version!, request)).toEqual(answer);
+    const entitlement = await product.getEntitlement(tenantId);
+    const current = await product.getSubscription(tenantId);
+    const noOp = await product.changeSubscriptionPlan(tenantId, input, current.version!, key());
+    expect(noOp.subscription?.version).toBe(current.version);
+    expect(await product.getEntitlement(tenantId)).toMatchObject({ planVersionId: next.id, version: entitlement.version, limits: entitlement.limits });
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).freeLedger).toEqual(ledger);
+  });
+
+  it("selecting the same FREE cancels an unpaid change and moves the version only once", async () => {
+    const { product, local, draft, publish } = await setup("tom@example.com");
+    const free = (await draft("0", "11", "PILOT_FREE", "FREE")).row!;
+    await publish(free.id, free.version);
+    const tenantId = MOCK_TENANT_IDS.umbrella;
+    await product.enterCompany(tenantId);
+    const paid = await product.getSubscription(tenantId);
+    const input = { planVersionId: free.id, currency: "EUR", paymentMethod: "PSP" } as const;
+    await product.changeSubscriptionPlan(tenantId, input, paid.version!, key());
+    const before = await product.getSubscription(tenantId);
+    const pending = await product.changeSubscriptionPlan(tenantId, { ...input, planVersionId: MOCK_PLAN_IDS.business }, before.version!, key());
+    expect(pending.effect).toBe("AFTER_PAYMENT");
+    const current = await product.getSubscription(tenantId);
+    const request = key();
+    const answer = await product.changeSubscriptionPlan(tenantId, input, current.version!, request);
+    expect(answer.subscription).toMatchObject({ planVersionId: free.id, version: String(BigInt(current.version!) + 1n) });
+    const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+    expect(stored.tenants.find((row: { id: string }) => row.id === tenantId).subscription).not.toHaveProperty("activeChange");
+    expect(stored.invoices.find((row: { id: string }) => row.id === pending.invoiceId).state).toBe("VOID");
+    expect(await product.changeSubscriptionPlan(tenantId, input, current.version!, request)).toEqual(answer);
+  });
+
+  it("applies the exact FREE snapshot through the existing plan hook without spending an allowance", async () => {
+    const { product, local, hooks, draft, publish } = await setup("tom@example.com");
+    const free = (await draft("0", "11", "PILOT_FREE", "FREE")).row!;
+    await publish(free.id, free.version);
+    const tenantId = MOCK_TENANT_IDS.umbrella;
+    await product.enterCompany(tenantId);
+    const ledger = JSON.parse(local.getItem(MOCK_SERVER_KEY)!).freeLedger;
+    hooks({ applyPlan: { [tenantId]: free.id } });
+    expect(await product.getSubscription(tenantId)).toMatchObject({ planVersionId: free.id, currentTerms: { id: free.id } });
+    expect((await product.getTenantQuotas(tenantId)).quotas.find(row => row.kind === "SEAT")).toMatchObject({ limit: "11" });
+    expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).freeLedger).toEqual(ledger);
   });
 
   it("uses numeric published versions and never selects a newer draft", async () => {

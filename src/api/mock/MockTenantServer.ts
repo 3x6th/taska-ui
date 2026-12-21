@@ -7302,9 +7302,12 @@ export class MockTenantServer {
       const operationId = uuid();
       let invoiceId: string | undefined;
       let effectiveAt: string | undefined;
-      if (target.kind === "FREE" && this.isFreePlan(sub.planVersionId)) {
-        // Already on FREE: a no-op, the ledger untouched (SPC 164-173).
-        tenant.subscription = { ...sub, version: nextVersion(sub.version) };
+      if (target.kind === "FREE" && target.id === sub.planVersionId) {
+        // The same FREE version is a no-op; another FREE version is a real selection (SPC 164-173).
+        if (sub.activeChange !== undefined) {
+          this.supersede(state, tenant, false);
+          tenant.subscription = { ...tenant.subscription, version: nextVersion(sub.version) };
+        }
         effectiveAt = new Date(now).toISOString();
       } else if (target.kind === "FREE") {
         const used = state.freeLedger[session.userId];
@@ -7315,7 +7318,7 @@ export class MockTenantServer {
           receipt.refuse(refusal);
           throw problem(refusal.status, refusal.code, refusal.title);
         }
-        this.toFree(state, tenant, session.userId);
+        this.toFree(state, tenant, session.userId, target.id);
         effectiveAt = new Date(now).toISOString();
       } else if (effect === "IMMEDIATE") {
         // The plan it is on: an unpaid scheduled change is dropped (SPC 221-247); a paid one is kept —
@@ -7504,17 +7507,17 @@ export class MockTenantServer {
    * breached — `OVER_QUOTA`, never a refusal. With an actor, its FREE
    * allowance is spent on this company.
    */
-  private toFree(state: ServerState, tenant: StoredTenant, actorId: string | null): void {
+  private toFree(state: ServerState, tenant: StoredTenant, actorId: string | null, planVersionId: string): void {
     this.supersede(state, tenant, true);
     const sub = tenant.subscription;
     tenant.subscription = {
-      planVersionId: MOCK_PLAN_IDS.free,
+      planVersionId,
       version: nextVersion(sub.version),
       renewalCancelled: sub.renewalCancelled,
       autopayState: sub.autopayState === "CONSENTED" ? "DISABLED" : sub.autopayState,
       ...(sub.mandateVersion === undefined ? {} : { mandateVersion: sub.mandateVersion }),
     };
-    this.switchPlan(state, tenant, MOCK_PLAN_IDS.free);
+    this.switchPlan(state, tenant, planVersionId);
     setRestriction(tenant, "PAYMENT_EXPIRED", false);
     if (actorId !== null) state.freeLedger[actorId] = tenant.id;
     this.reconcileBreaches(state, tenant);
@@ -9508,7 +9511,7 @@ export class MockTenantServer {
   private applyPlan(state: ServerState, tenant: StoredTenant, planVersionId: string): void {
     tenant.appliedPlan = planVersionId;
     if (this.isFreePlan(planVersionId)) {
-      this.toFree(state, tenant, null);
+      this.toFree(state, tenant, null, planVersionId);
       return;
     }
     this.supersede(state, tenant, false);

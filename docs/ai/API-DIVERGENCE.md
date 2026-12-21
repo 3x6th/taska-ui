@@ -290,6 +290,13 @@ The entry as it stood:
   a single date or promise immediate application to current subscriptions. Revisit when TAS-313
   and TAS-483 have public gateway operations and clarify any need for an effective-date input.
   These are source and local UI checks. No platform flag or price has been changed on the stand.
+- **Choosing a published FREE plan.** Publishing a different plan code creates a new choice.
+  For an explicit switch, `SubscriptionPlanChanges.choose` uses the selected version id.
+  A different version of the same code still requires notice. Without a pending change, choosing
+  the current FREE version leaves the subscription version unchanged. The bound actor can reuse
+  FREE in the same company (`FreeEligibilityLedger.java`). The client remembers this binding
+  in memory only after an immediate switch. A refusal alone cannot identify the bound company.
+  The server remains authoritative for every selection.
 
 ### Closed by TAS-173: the UI's status keys are open too
 
@@ -2947,8 +2954,8 @@ Everything below is the entry as it stood, in the past tense.
   client keys on the reason or the code `PAYMENT_PENDING`, never on the status, so either answer with the reason shows
   the card; the mock's 403 `CAPABILITY_DISABLED` changes when paid creation comes back (outside the MVP). Still open.
 - **What the UI assumes where the blueprint is silent — each removable:**
-  - FREE eligibility is unknown until createTenant answers 409 `FREE_ELIGIBILITY_USED`; the free plan is always
-    offered, and the refusal is remembered in memory until sign-out (the right never comes back). The story's
+  - For a new company, offer FREE until a 409 `FREE_ELIGIBILITY_USED` or a confirmed immediate
+    switch to FREE in another company. Remember this in memory until sign-out (TAS-530). The story's
     «получить eligibility FREE от backend» cannot be met against this contract. Removal: ask A10 (TAS-472/313).
   - createTenant goes with the account session (WEB_GLOBAL), from inside a company too; getTenant,
     getTenantOperation and cancelTenantCreation with the company session minted right after. Removal: asks A9,
@@ -3614,8 +3621,9 @@ Everything below is the entry as it stood, in the past tense.
   forfeits it), and a later NEXT_PERIOD is scheduled after the paid period (`boundary()` takes the max GRANTED end). Also invented: the AFTER_PAYMENT invoice is due 7 days after the command; cancel
   needs a current paid period and resume accepts an ended one (else 409 `INVALID_STATE`), and both move the version
   even when nothing changes (A72); a withdrawal is IMMEDIATE, drops the schedule and VOIDs the older PLAN_CHANGE invoice
-  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED; FREE → FREE
-  is a no-op that skips the ledger, and FREE is allowed again for the company the ledger already names; a refused FREE
+  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED.
+  Only the same FREE id without a pending change is a no-op. A different FREE plan uses the selected
+  version and the same tenant binding (TAS-530). A refused FREE
   change is stored in the receipt (receipts keyed `{tenant}:{actor}:{key}`, hash over operation, `If-Match` and body);
   `setAutopayConsent` is refused `READ_ONLY` under OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE and
   PENDING_FIRST_PAYMENT, 403 `CAPABILITY_DISABLED` behind `autopayConsentEnabled: false`, 400 `VALIDATION_FAILED` for
