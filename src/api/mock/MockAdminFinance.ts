@@ -21,6 +21,7 @@ import {
   type FinanceReconciliation,
   type FinanceResult,
   type FinanceRows,
+  type RecordReceipt,
   type FinanceUnmatched,
 } from "../adminFinance";
 import type { Money } from "../tenants";
@@ -43,6 +44,14 @@ const money = (amount: string): Money => ({ amountMinor: amount, currency: "EUR"
 const denied = (code = "SCOPE_DENIED", status = 403): never => { throw new MockProblemError(status, code, "The financial action was refused."); };
 const fail = (): never => denied("VALIDATION_FAILED", 400);
 const nowIso = () => new Date().toISOString();
+const wireFingerprint = (body: RecordReceipt, unmatched: boolean) => JSON.stringify({
+  bankReference: body.bankReference, providerAccountId: body.providerAccountId,
+  amount: [body.amount.amountMinor, body.amount.currency, body.amount.exponent],
+  payerRef: body.payerRef ?? "", invoiceId: unmatched ? null : body.invoiceId ?? null,
+  evidenceReference: body.evidenceReference, evidenceDigest: unmatched ? body.evidenceDigest : null,
+  occurredPrecision: body.occurredPrecision, occurredAt: body.occurredAt ?? null,
+  occurredNotBefore: body.occurredNotBefore ?? null, occurredBefore: body.occurredBefore ?? null,
+});
 // The administrative DTO names the policy; the shared mock calendar remains a fixture.
 const financeWireSla = (at: number) => ({ ...wireSla(at), businessCalendarId: "WIRE_RETURN_ES_V1" });
 export class MockAdminFinance {
@@ -58,6 +67,10 @@ export class MockAdminFinance {
   private receipts = new Map<string, {
     fingerprint: string;
     result: FinanceResult;
+  }>();
+  // The immutable registration stays separate from its changing financial projection.
+  private wireSources = new Map<string, {
+    fingerprint: string; paymentId: string; unmatched?: FinanceUnmatched;
   }>();
   private evidence = new Map<string, string>();
   private refinements = new Map<string, {
@@ -197,22 +210,39 @@ export class MockAdminFinance {
   private change(c: FinanceCommand): FinanceResult {
     const now = nowIso();
     if (c.action === "record" || c.action === "recordUnmatched") {
-      const b = c.body;
+      const b = structuredClone(c.body);
+      if (!financeReference(b.bankReference, 200) || !financeReference(b.providerAccountId, 200) ||
+          (b.payerRef !== undefined && !financeReference(b.payerRef, 200))) fail();
       if (!financeReference(b.evidenceReference, 300) || BigInt(b.amount.amountMinor) <= 0n || b.amount.currency !== "EUR" || b.amount.exponent !== 2)
         fail();
       if (b.occurredPrecision === "EXACT" ? !financeInstant(b.occurredAt ?? "") : b.occurredPrecision !== "DAY" || !financeInstant(b.occurredNotBefore ?? "") || !financeInstant(b.occurredBefore ?? "") || Date.parse(b.occurredBefore ?? "") <= Date.parse(b.occurredNotBefore ?? "") || Date.parse(b.occurredBefore ?? "") - Date.parse(b.occurredNotBefore ?? "") > 26 * 3600000)
         fail();
+      const occurred = b.occurredPrecision === "EXACT" ? b.occurredAt : b.occurredNotBefore;
+      if (Date.parse(occurred!) > Date.parse(now)) fail();
+      if (c.action === "record" && !b.payerRef) fail();
+      if (c.action === "recordUnmatched" && !/^[a-f0-9]{64}$/.test(b.evidenceDigest ?? "")) fail();
+      const sourceKey = JSON.stringify([b.providerAccountId, b.bankReference]);
+      const fingerprint = wireFingerprint(b, c.action === "recordUnmatched");
+      const source = this.wireSources.get(sourceKey);
+      if (source) {
+        if (source.fingerprint !== fingerprint) denied("FINANCIAL_FACT_CONFLICT", 409);
+        const payment = this.payments.find(row => row.id === source.paymentId) ?? denied("RESOURCE_NOT_FOUND", 404);
+        if (c.action === "recordUnmatched" && source.unmatched) {
+          const invoice = this.invoices.find(row => row.id === payment.invoiceId);
+          return { ...source.unmatched, state: invoice ? "ASSIGNED" : "UNMATCHED",
+            ...(payment.payerRef ? { payerRef: payment.payerRef } : {}),
+            ...(invoice ? { assignedTenantId: invoice.tenantId, paymentFactId: payment.id } : {}) };
+        }
+        return payment;
+      }
       if (c.action === "recordUnmatched") {
-        if (!/^[a-f0-9]{64}$/.test(b.evidenceDigest ?? ""))
-          fail();
         const row: FinanceUnmatched = { ...b, id: id(), state: "UNMATCHED", observedAt: now, evidenceDigest: b.evidenceDigest!, amount: b.amount };
         this.unmatched.push(row);
         this.payments.push({ ...row, source: "WIRE", sourceReference: row.bankReference, state: "MANUAL_REVIEW", unallocated: row.amount, matchedUnallocated: money("0") });
         this.evidence.set(row.id, row.evidenceReference);
+        this.wireSources.set(sourceKey, { fingerprint, paymentId: row.id, unmatched: row });
         return row;
       }
-      if (!b.payerRef)
-        fail();
       if (b.invoiceId && !this.invoices.some(x => x.id === b.invoiceId))
         denied("RESOURCE_NOT_FOUND", 404);
       const row: FinancePayment = {
@@ -222,6 +252,7 @@ export class MockAdminFinance {
       };
       this.payments.push(row);
       this.evidence.set(row.id, b.evidenceReference);
+      this.wireSources.set(sourceKey, { fingerprint, paymentId: row.id });
       return row;
     }
     if (c.action === "assign") {
@@ -233,7 +264,8 @@ export class MockAdminFinance {
         denied("EVIDENCE_MISMATCH", 422);
       const payment: FinancePayment = {
         ...row, id: row.id, source: "WIRE", sourceReference: row.bankReference,
-        invoiceId: inv.id, payerRef: c.body.payerRef, state: "MANUAL_REVIEW", unallocated: row.amount, matchedUnallocated: money("0")
+        invoiceId: inv.id, payerRef: c.body.payerRef,
+        state: row.occurredPrecision === "EXACT" ? "OBSERVED" : "MANUAL_REVIEW", unallocated: row.amount, matchedUnallocated: money("0")
       };
       const original = this.payments.find(p => p.id === payment.id);
       if (original)
@@ -247,6 +279,8 @@ export class MockAdminFinance {
     if (c.action === "refine") {
       const row = this.payments.find(x => x.id === c.id) ?? denied("RESOURCE_NOT_FOUND", 404);
       const b = c.body;
+      if (financeInstant(b.occurredAt) && Date.parse(b.occurredAt) > Date.parse(now))
+        denied("SETTLEMENT_CASE_CONFLICT", 400);
       if (row.occurredPrecision !== "DAY" || !financeInstant(b.occurredAt) || Date.parse(b.occurredAt) < Date.parse(row.occurredNotBefore ?? "") || Date.parse(b.occurredAt) >= Date.parse(row.occurredBefore ?? "") || b.payerRef !== row.payerRef || !/^[a-f0-9]{64}$/.test(b.digest))
         denied("EVIDENCE_MISMATCH", 422);
       const evidenceId = id();
@@ -364,7 +398,7 @@ export class MockAdminFinance {
     const previous = this.returnIds.get(p.id);
     if (previous) return { payment: p, invoiceId: invoice.id, ...previous };
     const proof = c.body.evidenceId ? this.refinements.get(c.body.evidenceId) : undefined;
-    if (proof ? proof.payment !== p.id || proof.evidence !== c.body.evidenceReference
+    if (c.body.evidenceId ? !proof || proof.payment !== p.id || proof.evidence !== c.body.evidenceReference
       : this.evidence.get(p.id) !== c.body.evidenceReference) denied("SETTLEMENT_CASE_CONFLICT", 400);
     const review = (): FinanceReconciliation => ({ payment: p, invoiceId: invoice.id, outcome: "MANUAL_REVIEW" });
     if (p.occurredPrecision === "DAY" && !proof) return review();

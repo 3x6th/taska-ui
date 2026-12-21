@@ -9,7 +9,8 @@ async function finance(page: Page) {
 }
 const record = (page: Page) => page.getByRole("region", { name: "Financial record", exact: true });
 async function receipt(page: Page, name: string) {
-  await page.getByRole("button", { name: new RegExp(name) }).click();
+  const row = page.getByRole("button", { name: new RegExp(name) });
+  if (await row.getAttribute("aria-expanded") !== "true") await row.click();
   await record(page).getByRole("button", { name: "Verify invoice" }).click();
   await expect(record(page).getByRole("heading", { name: /Verified invoice/ })).toBeVisible();
 }
@@ -310,7 +311,8 @@ for (const width of [320, 390]) {
   });
 }
 
-async function recordForInvoice(page: Page, invoiceId: string, bank: string, amount: string, precision = "EXACT") {
+async function recordForInvoice(page: Page, invoiceId: string, bank: string, amount: string,
+  precision = "EXACT", occurredAt = new Date().toISOString()) {
   await page.getByRole("button", { name: "Record receipt", exact: true }).click();
   const dialog = page.getByRole("dialog");
   for (const [label, value] of Object.entries({
@@ -319,7 +321,7 @@ async function recordForInvoice(page: Page, invoiceId: string, bank: string, amo
     "Invoice UUID": invoiceId,
   })) await dialog.getByLabel(label, { exact: true }).fill(value);
   await dialog.getByLabel("Time precision", { exact: true }).selectOption(precision);
-  if (precision === "EXACT") await dialog.getByLabel("Verified exact time (ISO with timezone)").fill(new Date().toISOString());
+  if (precision === "EXACT") await dialog.getByLabel("Verified exact time (ISO with timezone)").fill(occurredAt);
   else {
     await dialog.getByLabel("Interval start (inclusive, ISO with timezone)").fill(new Date(Date.now() - 3600000).toISOString());
     await dialog.getByLabel("Interval end (exclusive, ISO with timezone)").fill(new Date(Date.now() + 3600000).toISOString());
@@ -336,7 +338,7 @@ async function recordForInvoice(page: Page, invoiceId: string, bank: string, amo
 test("a first late incomplete INITIAL reserves money without confirmation, replacement or coverage", async ({ page }) => {
   await finance(page);
   const invoice = "51700000-0000-4000-8000-000000000005";
-  await recordForInvoice(page, invoice, "Late incomplete creation", "1200");
+  await recordForInvoice(page, invoice, "late-incomplete-creation", "1200");
   await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
   const result = page.getByRole("region", { name: "Financial action result" });
   await expect(result).toContainText("Manual review is required");
@@ -350,7 +352,7 @@ test("a first late incomplete INITIAL reserves money without confirmation, repla
 test("a full late renewal with excess retains its server period and priority on a new command", async ({ page }) => {
   await finance(page);
   const invoice = "51700000-0000-4000-8000-000000000004";
-  await recordForInvoice(page, invoice, "Late full renewal 25", "2500");
+  await recordForInvoice(page, invoice, "late-full-renewal-25", "2500");
   await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
   const result = page.getByRole("region", { name: "Financial action result" });
   await expect(result).toContainText("new renewal period from manual confirmation");
@@ -366,7 +368,7 @@ test("a new wire receipt for an already paid invoice stays in review without ano
   await finance(page);
   await receipt(page, "First payment 25 of 20");
   await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
-  await recordForInvoice(page, "51700000-0000-4000-8000-000000000002", "Another receipt on paid invoice", "2000");
+  await recordForInvoice(page, "51700000-0000-4000-8000-000000000002", "another-receipt-on-paid-invoice", "2000");
   await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
   const result = page.getByRole("region", { name: "Financial action result" });
   await expect(result).toContainText("Manual review is required");
@@ -378,7 +380,7 @@ test("a new wire receipt for an already paid invoice stays in review without ano
 
 test("verified DAY refinement exposes the eligible excess return without changing the original time precision", async ({ page }) => {
   await finance(page);
-  await recordForInvoice(page, ids.invoice, "Refined day excess", "2500", "DAY");
+  await recordForInvoice(page, ids.invoice, "refined-day-excess", "2500", "DAY");
   const start = await record(page).locator("dt").filter({ hasText: /^Occurred Not Before$/ }).locator("..").locator("dd").innerText();
   await confirm(page, "Refine statement time", { "Verified evidence reference": "mock/exact", "Evidence digest (SHA-256)": "b".repeat(64), "Verified exact time (ISO with timezone)": start });
   const result = page.getByRole("region", { name: "Financial action result" });
@@ -390,4 +392,24 @@ test("verified DAY refinement exposes the eligible excess return without changin
   await confirm(page, "Request excess return", {});
   await expect(result).toContainText("Unallocated return");
   await expect(result).toContainText("€5");
+});
+
+
+test("registering the same bank fact with a new command never turns two copies of 12 into full payment", async ({ page }) => {
+  await finance(page);
+  const occurredAt = new Date().toISOString();
+  const bank = "same-bank-fact-12";
+  await recordForInvoice(page, ids.invoice, bank, "1200", "EXACT", occurredAt);
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  const result = page.getByRole("region", { name: "Financial action result" });
+  await expect(result).toContainText("Partial payment recorded");
+  await recordForInvoice(page, ids.invoice, bank, "1200", "EXACT", occurredAt);
+  await expect(page.getByRole("list", { name: "Wire receipts records" }).getByRole("button", { name: new RegExp(bank) })).toHaveCount(1);
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(result).toContainText("Partial payment recorded");
+  const checked = record(page).getByRole("heading", { name: /Verified invoice/ }).locator("..");
+  await expect(checked).toContainText("€12");
+  await expect(checked).toContainText("€8");
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByRole("listitem")).toHaveCount(1);
 });

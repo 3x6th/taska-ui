@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FINANCE_IDS as ids, MockAdminFinance } from "./MockAdminFinance";
-import type { FinanceCommand, FinancePayment, FinanceReconciliation, FinanceRefund } from "../adminFinance";
+import type { FinanceCommand, FinancePayment, FinanceReconciliation, FinanceRefund, FinanceUnmatched, RecordReceipt } from "../adminFinance";
 const actor = "51700000-0000-4000-8000-000000000088";
 let role = "GLOBAL_ADMIN";
 let lifecycle = "ACTIVE";
@@ -14,6 +14,8 @@ beforeEach(() => {
   restrictions = [];
   f = new MockAdminFinance(() => [{ id: ids.company, name: "Northwind", lifecycle, restrictions }], () => ({ id: actor, globalRole: role }));
 });
+afterEach(() => vi.useRealTimers());
+
 describe("financial mock state machines", () => {
   it("12 + 8 closes 20 once; replay returns the same receipt without a second period", () => {
     const a = reconcile(ids.partial);
@@ -464,27 +466,7 @@ describe("creation facts, replacements and verified time", () => {
     expect(covered.outcome).toBe("PAID");
     expect(f.periods.find(row => row.id === covered.periodId)?.invoiceId).toBe(replacement.id);
   });
-  it.each(["exact", "refinement"])("future %s time fails before any confirmation, allocation or period", precision => {
-    const invoice = f.invoices[3];
-    const future = new Date(Date.now() + 3600000).toISOString();
-    let payment: string;
-    let proof: string | undefined;
-    if (precision === "exact") payment = recorded(invoice.id, "2000", future);
-    else {
-      const p = f.payments.find(row => row.id === ids.day)!;
-      p.invoiceId = invoice.id;
-      p.occurredNotBefore = new Date(Date.now() - 3600000).toISOString();
-      p.occurredBefore = new Date(Date.now() + 2 * 3600000).toISOString();
-      const result = f.execute({ action: "refine", actorId: actor, key: crypto.randomUUID(), id: p.id,
-        body: { confirmed: true, occurredPrecision: "EXACT", occurredAt: future, payerRef: p.payerRef!, evidenceRef: "mock/evidence", digest: "b".repeat(64) } });
-      proof = "evidenceId" in result ? result.evidenceId : undefined;
-      payment = p.id;
-    }
-    const before = ledgerSnapshot();
-    expect(() => f.execute(reconcile(payment, proof ? { evidenceId: proof } : {})))
-      .toThrow(expect.objectContaining({ status: 400, code: "SETTLEMENT_CASE_CONFLICT" }));
-    expect(ledgerSnapshot()).toEqual(before);
-  });
+
 });
 
 it("DAY and unlinked observations remain manual review until an actual wire confirmation", () => {
@@ -496,4 +478,145 @@ it("DAY and unlinked observations remain manual review until an actual wire conf
   } }) as FinancePayment;
   expect(row.state).toBe("MANUAL_REVIEW");
   expect(row.confirmedAt).toBeUndefined();
+});
+
+
+// Refinements have no list endpoint; include admission records to catch writes before a refusal.
+const admissionSnapshot = () => structuredClone({
+  ledger: ledgerSnapshot(), unmatched: f.unmatched,
+  refinements: Reflect.get(f, "refinements"), sources: Reflect.get(f, "wireSources"), commands: Reflect.get(f, "receipts"),
+});
+type Registration = Extract<FinanceCommand, { action: "record" | "recordUnmatched" }>;
+function registration(action: Registration["action"]): Registration {
+  return { action, actorId: actor, key: crypto.randomUUID(), body: {
+    bankReference: "statement-unique-entry", providerAccountId: "mock-bank", payerRef: "mock-payer",
+    evidenceReference: "mock/evidence", amount: { amountMinor: "1200", currency: "EUR", exponent: 2 },
+    occurredPrecision: "EXACT", occurredAt: new Date().toISOString(),
+    ...(action === "record" ? { invoiceId: ids.invoice } : { evidenceDigest: "a".repeat(64) }),
+  } };
+}
+
+describe("WIRE fact admission and resource replay", () => {
+  it.each(["record", "recordUnmatched"].flatMap(action => ["EXACT", "DAY"].map(precision => ({ action, precision }))))(
+    "refuses future $precision at $action before any fact, receipt or source binding", ({ action, precision }) => {
+      const command = registration(action as Registration["action"]);
+      if (precision === "EXACT") command.body.occurredAt = new Date(Date.now() + 3600000).toISOString();
+      else {
+        delete command.body.occurredAt;
+        command.body.occurredPrecision = "DAY";
+        command.body.occurredNotBefore = new Date(Date.now() + 3600000).toISOString();
+        command.body.occurredBefore = new Date(Date.now() + 7200000).toISOString();
+      }
+      const before = admissionSnapshot();
+      expect(() => f.execute(command)).toThrow(expect.objectContaining({ status: 400, code: "VALIDATION_FAILED" }));
+      expect(admissionSnapshot()).toEqual(before);
+      // A refused registration has not consumed this key or source pair.
+      if (precision === "EXACT") command.body.occurredAt = new Date().toISOString();
+      else command.body.occurredNotBefore = new Date(Date.now() - 3600000).toISOString();
+      const accepted = f.execute(command);
+      expect(accepted).toHaveProperty("id");
+      expect(f.payments).toHaveLength(before.ledger.payments.length + 1);
+    },
+  );
+
+  it("refuses a future refinement before storing evidence or a command receipt", () => {
+    const payment = f.payments.find(row => row.id === ids.day)!;
+    const command: FinanceCommand = { action: "refine", actorId: actor, key: crypto.randomUUID(), id: payment.id,
+      body: { confirmed: true, occurredPrecision: "EXACT", occurredAt: new Date(Date.now() + 1800000).toISOString(),
+        payerRef: payment.payerRef!, evidenceRef: "mock/evidence", digest: "b".repeat(64) } };
+    const before = admissionSnapshot();
+    expect(() => f.execute(command)).toThrow(expect.objectContaining({ status: 400, code: "SETTLEMENT_CASE_CONFLICT" }));
+    expect(admissionSnapshot()).toEqual(before);
+    command.body.occurredAt = payment.occurredNotBefore!;
+    expect(f.execute(command)).toHaveProperty("evidenceId");
+  });
+
+  it.each(["missing", "foreign"])("does not fall back to original evidence for a %s refinement ID", kind => {
+    let evidenceId: string = crypto.randomUUID();
+    if (kind === "foreign") {
+      const day = f.payments.find(row => row.id === ids.day)!;
+      const result = f.execute({ action: "refine", actorId: actor, key: crypto.randomUUID(), id: day.id,
+        body: { confirmed: true, occurredPrecision: "EXACT", occurredAt: day.occurredNotBefore!,
+          payerRef: day.payerRef!, evidenceRef: "mock/evidence", digest: "b".repeat(64) } });
+      if (!("evidenceId" in result)) throw new Error("Expected the refinement receipt");
+      evidenceId = result.evidenceId;
+    }
+    const before = admissionSnapshot();
+    expect(() => f.execute(reconcile(ids.partial, { evidenceId })))
+      .toThrow(expect.objectContaining({ status: 400, code: "SETTLEMENT_CASE_CONFLICT" }));
+    expect(admissionSnapshot()).toEqual(before);
+  });
+
+  it("returns the current fact for one source pair and cannot use two copies of 12 to close 20", () => {
+    const command = registration("record");
+    const count = f.payments.length;
+    const first = f.execute(command) as FinancePayment;
+    expect((f.execute(reconcile(first.id)) as FinanceReconciliation).outcome).toBe("PARTIAL_WAITING");
+    const before = ledgerSnapshot();
+    const reordered = Object.fromEntries(Object.entries(command.body).reverse()) as RecordReceipt;
+    const repeated = f.execute({ ...command, key: crypto.randomUUID(), body: reordered }) as FinancePayment;
+    expect(repeated).toMatchObject({ id: first.id, state: "CONFIRMED", matchedUnallocated: { amountMinor: "1200" } });
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(f.payments).toHaveLength(count + 1);
+    expect((f.execute(reconcile(repeated.id)) as FinanceReconciliation).outcome).toBe("PARTIAL_WAITING");
+    expect(f.invoices[0].remaining.amountMinor).toBe("800");
+    expect(f.periods.filter(row => row.invoiceId === ids.invoice)).toHaveLength(0);
+    expect((f.execute(reconcile(ids.topup)) as FinanceReconciliation).outcome).toBe("PAID");
+    expect(f.periods.filter(row => row.invoiceId === ids.invoice)).toHaveLength(1);
+    expect(f.invoices[0].allocated.amountMinor).toBe("2000");
+    expect(f.execute({ ...command, key: crypto.randomUUID() })).toMatchObject({ id: first.id, unallocated: { amountMinor: "0" } });
+  });
+
+  it("replays a source registration after assignment without resurrecting its unmatched queue row", () => {
+    const command = registration("recordUnmatched");
+    const count = f.payments.length;
+    const first = f.execute(command) as FinanceUnmatched;
+    expect(f.execute({ ...command, key: crypto.randomUUID() })).toMatchObject({ id: first.id, state: "UNMATCHED" });
+    const assigned = f.execute({ action: "assign", actorId: actor, key: crypto.randomUUID(), id: first.id,
+      body: { confirmed: true, invoiceId: ids.invoice, payerRef: "mock-payer", evidenceReference: "assignment/proof", evidenceDigest: "b".repeat(64) } });
+    expect(assigned).toMatchObject({ id: first.id, invoiceId: ids.invoice, state: "OBSERVED" });
+    const before = ledgerSnapshot();
+    expect(f.execute({ ...command, key: crypto.randomUUID() })).toMatchObject({
+      id: first.id, state: "ASSIGNED", assignedTenantId: ids.company, paymentFactId: first.id,
+    });
+    expect(ledgerSnapshot()).toEqual(before);
+    expect(f.unmatched.some(row => row.id === first.id)).toBe(false);
+    expect(f.payments).toHaveLength(count + 1);
+  });
+
+  it.each(["record", "recordUnmatched"].flatMap(action =>
+    ["amount", "payerRef", "evidenceReference", "occurredAt", action === "record" ? "invoiceId" : "evidenceDigest"]
+      .map(field => ({ action, field })),
+  ))("refuses changed $field on the registered $action source before mutation", ({ action, field }) => {
+    const command = registration(action as Registration["action"]);
+    f.execute(command);
+    const patches: Record<string, Partial<RecordReceipt>> = {
+      amount: { amount: { amountMinor: "1201", currency: "EUR", exponent: 2 } },
+      payerRef: { payerRef: "different-payer" }, evidenceReference: { evidenceReference: "different/proof" },
+      occurredAt: { occurredAt: new Date(Date.now() - 3600000).toISOString() },
+      invoiceId: { invoiceId: f.invoices[1].id }, evidenceDigest: { evidenceDigest: "b".repeat(64) },
+    };
+    const before = admissionSnapshot();
+    expect(() => f.execute({ ...command, key: crypto.randomUUID(), body: { ...command.body, ...patches[field] } }))
+      .toThrow(expect.objectContaining({ status: 409, code: "FINANCIAL_FACT_CONFLICT" }));
+    expect(admissionSnapshot()).toEqual(before);
+  });
+});
+
+it("anchors D247 to manual confirmation and clamps January 31 to February 28 without moving on replay", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2027-01-31T12:34:56.789Z"));
+  f = new MockAdminFinance(() => [{ id: ids.company, name: "Northwind", lifecycle, restrictions }], () => ({ id: actor, globalRole: role }));
+  const invoice = f.invoices[3];
+  const payment = recorded(invoice.id, "2500");
+  const first = f.execute(reconcile(payment)) as FinanceReconciliation;
+  const period = f.periods.find(row => row.id === first.periodId)!;
+  expect(first.outcome).toBe("LATE_RENEWAL_NEW_PERIOD");
+  expect(period).toMatchObject({ startsAt: "2027-01-31T12:34:56.789Z", confirmedAt: "2027-01-31T12:34:56.789Z",
+    endsAt: "2027-02-28T12:34:56.789Z", anchorDay: 31 });
+  expect(first.payment.confirmedAt).toBe(period.startsAt);
+  const before = ledgerSnapshot();
+  vi.advanceTimersByTime(86400000);
+  expect(f.execute(reconcile(payment))).toEqual(first);
+  expect(ledgerSnapshot()).toEqual(before);
 });
