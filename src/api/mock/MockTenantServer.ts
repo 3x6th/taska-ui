@@ -1670,7 +1670,7 @@ interface ServerState {
    */
   billingReceipts: Record<string, { hash: string; answer?: unknown; refusal?: { status: number; code: string; title: string } }>;
   /** TAS-531: every project's permanent deletion, in the order accepted. */
-  tenantChallenges: Record<string, { tenantId: string; userId: string; code: string; expiresAt: number; sentAt: number; used: boolean; attempts: number; rejectedKeys: string[] }>;
+  tenantChallenges: Record<string, { tenantId: string; userId: string; targetVersion: string; code: string; expiresAt: number; sentAt: number; used: boolean; consumedKey?: string; attempts: number; rejectedKeys: string[] }>;
   projectDeletions: StoredProjectDeletion[];
 }
 
@@ -7116,20 +7116,20 @@ export class MockTenantServer {
   private deletionOwner(state: ServerState, bearer: string | null, tenantId: string, operation: string) {
     const context = this.authorizeControl(state, bearer, tenantId, operation);
     const capability = this.tenantDeleteCapability(state, context.tenant, context.session.userId);
-    if (!capability.allowed) throw problem(capability.denialCodes.includes("OWNER_REQUIRED") ? 403 : 409, capability.denialCodes[0], "Company deletion is not allowed", capability.restrictions);
+    if (!capability.allowed) throw problem(capability.denialCodes.some(code => code === "OWNER_REQUIRED" || code === "READ_ONLY") ? 403 : 409, capability.denialCodes[0], "Company deletion is not allowed", capability.restrictions);
     return context;
   }
 
   private async createTenantDeletionChallenge(bearer: string | null, tenantId: string, channel: DeletionChannelName, key: string): Promise<unknown> {
     await this.delay("createTenantDeletionChallenge");
     const answer = this.write(state => {
-      const { session } = this.deletionOwner(state, bearer, tenantId, "createTenantDeletionChallenge");
+      const { session, tenant } = this.deletionOwner(state, bearer, tenantId, "createTenantDeletionChallenge");
       this.requireKey(key);
       if (channel !== "EMAIL" && channel !== "TELEGRAM") throw accountViolation("channel");
       const selected = this.deletionChannels(session.userId).find(c => c.channel === channel);
       if (!selected || !this.deletionChannelReady(channel)) throw accountRefusal(409, "INVALID_STATE");
       const receiptKey = `${session.userId}:tenantChallenge:${key}`;
-      const hash = `${tenantId}:${channel}`;
+      const hash = `${tenantId}:${channel}:${tenant.version}`;
       const receipt = state.receipts[receiptKey];
       if (receipt) { if (receipt.hash !== hash) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT"); return receipt.answer; }
       const sentAt = this.lifecycleNow();
@@ -7137,7 +7137,7 @@ export class MockTenantServer {
         throw accountRefusal(429, "RATE_LIMITED", 60);
       }
       const challengeId = uuid(), code = confirmationCode(), expiresAt = sentAt + CHALLENGE_TTL_MS;
-      state.tenantChallenges[challengeId] = { tenantId, userId: session.userId, code: digest(code), expiresAt, sentAt, used: false, attempts: 0, rejectedKeys: [] };
+      state.tenantChallenges[challengeId] = { tenantId, userId: session.userId, targetVersion: tenant.version, code: digest(code), expiresAt, sentAt, used: false, attempts: 0, rejectedKeys: [] };
       this.deliver({ to: selected.to, kind: "TENANT_DELETION_CODE", code, challengeId, ...(channel === "TELEGRAM" ? { channel } : {}) });
       const reply = { challengeId, purpose: "DELETE_TENANT", expiresAt: new Date(expiresAt).toISOString(), delivery: channel, maskedDestination: selected.maskedDestination ?? "Linked Telegram" };
       state.receipts[receiptKey] = { operation: "createTenantDeletionChallenge", hash, at: this.now(), answer: reply };
@@ -7150,31 +7150,49 @@ export class MockTenantServer {
   private async deleteTenant(bearer: string | null, tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<unknown> {
     await this.delay("deleteTenant");
     const answer = this.write(state => {
-      const session = this.sessionOf(state, bearer ?? "");
+      // TenantDeletions.owner/inspect precede auth consume and every replay.
+      const { session, tenant } = this.authorizeControl(state, bearer, tenantId, "deleteTenant");
+      const member = state.memberships.find(m => m.tenantId === tenantId && m.userId === session.userId);
+      if (tenant.ownerId !== session.userId || member?.role !== "TENANT_ADMIN") throw accountRefusal(403, "OWNER_REQUIRED");
       this.requireKey(key);
       if (body.confirmed !== true) throw accountViolation("confirmed");
       if (!/^[0-9]{8}$/.test(body.code)) throw accountViolation("code", "FORMAT");
+      if (body.confirmedName !== tenant.name) throw accountViolation("confirmedName", "MISMATCH");
       const receiptKey = `${session.userId}:deleteTenant:${key}`;
       const hash = digest(JSON.stringify([tenantId, version, body]));
       const receipt = state.receipts[receiptKey];
-      if (receipt) { if (receipt.hash !== hash) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT"); return receipt.answer; }
-      const { tenant } = this.deletionOwner(state, bearer, tenantId, "deleteTenant");
-      if (!/^[1-9][0-9]{0,18}$/.test(version) || version !== tenant.version) throw accountRefusal(412, "VERSION_CONFLICT");
-      if (body.confirmedName !== tenant.name) throw accountViolation("confirmedName", "MISMATCH");
+      const replay = tenant.lifecycle === "DELETING";
+      if (replay && (!receipt || receipt.hash !== hash)) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT");
+      if (!replay) {
+        const capability = this.tenantDeleteCapability(state, tenant, session.userId);
+        if (!capability.allowed) throw accountRefusal(capability.denialCodes.includes("READ_ONLY") ? 403 : 409, capability.denialCodes[0]);
+        if (!/^[1-9][0-9]{0,18}$/.test(version) || version !== tenant.version) throw accountRefusal(412, "VERSION_CONFLICT");
+      }
       const challenge = state.tenantChallenges[body.challengeId];
-      if (!challenge || challenge.userId !== session.userId || challenge.tenantId !== tenantId || challenge.used) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      if (!challenge || challenge.userId !== session.userId || challenge.tenantId !== tenantId || challenge.targetVersion !== version) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
       if (challenge.expiresAt <= this.lifecycleNow() || challenge.attempts >= CHALLENGE_ATTEMPTS) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      if (challenge.used) {
+        if (replay && challenge.consumedKey === key && challenge.code === digest(body.code)) {
+          const operationId = (receipt!.answer as { id?: unknown }).id;
+          const existing = state.operations.find(op => op.id === operationId && op.tenantId === tenantId && op.actorId === session.userId && op.type === "DELETE_TENANT");
+          if (!existing) throw accountRefusal(409, "IDEMPOTENCY_CONFLICT");
+          return this.wireOperation(existing, false);
+        }
+        throw accountRefusal(422, "CONFIRMATION_EXPIRED");
+      }
+      if (replay) throw accountRefusal(422, "CONFIRMATION_EXPIRED");
       if (challenge.code !== digest(body.code) || challenge.rejectedKeys.includes(key)) {
         if (!challenge.rejectedKeys.includes(key)) { challenge.attempts += 1; challenge.rejectedKeys.push(key); }
         throw accountRefusal(422, "CONFIRMATION_EXPIRED");
       }
       challenge.used = true;
+      challenge.consumedKey = key;
       tenant.lifecycle = "DELETING";
       tenant.version = nextVersion(tenant.version);
-      // Immediate access closure; the account and every other company remain intact.
-      for (const member of state.memberships) if (member.tenantId === tenantId) { member.state = "REMOVED"; member.version += 1; }
+      // DELETING closes ordinary content. Active membership remains available
+      // for an authorized same-command replay until the operation completes.
       const at = new Date(this.lifecycleNow()).toISOString();
-      const op: StoredOperation = { id: uuid(), tenantId, actorId: session.userId, type: "DELETE_TENANT", state: "RUNNING", createdAt: at, updatedAt: at };
+      const op: StoredOperation = { id: uuid(), tenantId, actorId: session.userId, type: "DELETE_TENANT", state: "PENDING", createdAt: at, updatedAt: at };
       state.operations.push(op);
       const reply = this.wireOperation(op, false);
       state.receipts[receiptKey] = { operation: "deleteTenant", hash, at: this.now(), answer: reply };
@@ -7752,6 +7770,7 @@ export class MockTenantServer {
     if (session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
     const tenant = state.tenants.find((item) => item.id === tenantId);
     if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+    if (tenant.lifecycle === "DELETING") throw problem(409, "INVALID_STATE", "The tenant is being deleted");
     const read = policy === "DIRECTORY" || policy === "SEATS" || policy === "ADMIN_READ";
     if (read ? tenant.lifecycle === "PROVISIONING" : tenant.lifecycle !== "ACTIVE") {
       throw problem(409, "INVALID_STATE", "The tenant is not active");
@@ -9237,6 +9256,9 @@ export class MockTenantServer {
     if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
       throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
     }
+    if (tenant.lifecycle === "DELETING" && kind !== "account") {
+      throw new MockProblemError(403, "PERMISSION_DENIED", "INVALID_STATE", [], null, [], { code: "INVALID_STATE" });
+    }
     // A company still being set up has no content to serve (the blueprint is
     // silent; this mock's answer, ask A14).
     if ((kind === "tenant-read" || kind === "tenant-write") && tenant.lifecycle === "PROVISIONING") {
@@ -9866,7 +9888,10 @@ export class MockTenantServer {
           operation.state = this.hooks().tenantDeletion?.outcome ?? "SUCCEEDED";
           operation.updatedAt = new Date(now).toISOString();
           const company = state.tenants.find(t => t.id === operation.tenantId);
-          if (company && operation.state === "SUCCEEDED") company.lifecycle = "DELETED";
+          if (company && operation.state === "SUCCEEDED") {
+            company.lifecycle = "DELETED";
+            for (const member of state.memberships) if (member.tenantId === company.id) { member.state = "REMOVED"; member.version += 1; }
+          }
           changed = true;
         }
         continue;

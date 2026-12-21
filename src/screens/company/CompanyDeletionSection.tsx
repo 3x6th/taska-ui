@@ -1,6 +1,6 @@
 import { normalizeCode } from "../../lib/codeText";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { taskaApi } from "../../api/client";
 import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors";
 import { isUnknownAnswer } from "../../api/accountDeletion";
@@ -53,6 +53,14 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const focusAfterCommit = useRef<"cancel" | "name" | null>(null);
+  useLayoutEffect(() => {
+    const target = focusAfterCommit.current;
+    if (target === null) return;
+    focusAfterCommit.current = null;
+    if (target === "cancel") cancelRef.current?.focus();
+    else nameRef.current?.focus();
+  }, [challenge]);
   const ids = useId();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -71,14 +79,16 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
 
   function reset() {
     if (pending || intent) return;
+    focusAfterCommit.current = "name";
     setChallenge(null); setFrozen(null); setCode(""); setAck(false); setName(""); setNote(null);
     challengePress.current = null;
-    requestAnimationFrame(() => nameRef.current?.focus());
   }
 
   async function fresh() {
     const [company, authority] = await Promise.all([tenant.refetch(), caps.refetch()]);
-    if (company.isError || authority.isError || !company.data || !authority.data || !userId ||
+    if (company.isError) throw company.error;
+    if (authority.isError) throw authority.error;
+    if (!company.data || !authority.data || !userId ||
       taskaApi.currentAccountId() !== userId || !mayDeleteTenant(company.data, authority.data, userId)) {
       throw new Error("authority");
     }
@@ -97,9 +107,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       challengePress.current = press;
       const answer = await taskaApi.createTenantDeletionChallenge(companyId, channel, press.key);
       if (!mounted.current) return;
+      focusAfterCommit.current = "cancel";
       setChallenge(answer); setFrozen({ name: company.name, version: company.version! }); setCode("");
       challengePress.current = null;
-      requestAnimationFrame(() => cancelRef.current?.focus());
     } catch (error) {
       if (!isUnknownAnswer(error)) challengePress.current = null;
       if (mounted.current) setNote({ text: "A deletion code couldn’t be confirmed. The server must verify that the chosen channel is available. Try again.", error });
@@ -175,8 +185,8 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   if (!intent && (me.isError || tenant.isError || caps.isError)) {
     return (
       <div className="deletion-body">
-        <ErrorNote>Company deletion couldn’t be checked.</ErrorNote>
-        <button className="secondary-button compact-button" onClick={() => {
+        <ErrorNote requestId={apiErrorFacts(me.error ?? tenant.error ?? caps.error).requestId}>Company deletion couldn’t be checked.</ErrorNote>
+        <button className="secondary-button compact-button company-deletion-action" onClick={() => {
           void me.refetch();
           void tenant.refetch();
           void caps.refetch();
@@ -191,7 +201,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     return (
       <div className="deletion-body">
         <p className="deletion-lead">A deletion request is already saved for this company.</p>
-        <a className="text-link" href={address?.href(companyDeletionRoute(companyId))}>Check deletion status</a>
+        <a className="company-deletion-recovery-link" href={address?.href(companyDeletionRoute(companyId))}>Check deletion status</a>
       </div>
     );
   }
@@ -248,7 +258,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
             No recipient address can be entered here.
           </p>
           <button
-            className="secondary-button compact-button"
+            className="secondary-button compact-button company-deletion-action"
             disabled={!canConfirm}
             aria-disabled={pending || undefined}
             onClick={() => void sendCode()}
@@ -280,7 +290,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
           </div>
           <div className="settings-account-actions">
             <button
-              className="secondary-button compact-button"
+              className="secondary-button compact-button company-deletion-action"
               ref={cancelRef}
               onClick={reset}
               disabled={!!intent}

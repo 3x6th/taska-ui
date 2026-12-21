@@ -113,7 +113,7 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
       ) : null}
       {op?.failureCode ? <p className="account-deleted-reference">{op.failureCode}</p> : null}
       <button
-        className="secondary-button compact-button"
+        className="secondary-button compact-button company-deletion-action"
         disabled={operation.isFetching}
         onClick={() => {
           started.current = Date.now();
@@ -132,9 +132,9 @@ export function CompanyDeletionLinks() {
   const ids = userId ? deletionCompanies(localStorage, userId).filter(id => readDeletion(localStorage, userId, id) !== null) : [];
   return ids.length ? (
     <nav className="company-deletion-recovery" aria-label="Saved company deletion requests">
-      {ids.map((id, index) => (
-        <Link className="text-link" key={id} to={companyDeletionRoute(id)}>
-          Check company deletion{ids.length > 1 ? ` ${index + 1}` : ""}
+      {ids.map(id => (
+        <Link aria-label={`Check company deletion for company ${id}`} className="company-deletion-recovery-link" key={id} to={companyDeletionRoute(id)}>
+          Check company deletion · <span className="company-deletion-recovery-id">{id.slice(0, 8)}…{id.slice(-4)}</span>
         </Link>
       ))}
     </nav>

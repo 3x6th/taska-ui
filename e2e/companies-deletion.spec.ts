@@ -13,6 +13,10 @@ async function openForm(page: Page, hooks: Record<string, unknown> = {}) {
 async function sendCode(page: Page) {
   await page.getByLabel("Company name", { exact: true }).fill("Northwind");
   await page.getByRole("checkbox").check();
+  if ((page.viewportSize()?.width ?? 1920) <= 820) {
+    const target = await page.getByRole("button", { name: "Send code", exact: true }).boundingBox();
+    expect(target?.height).toBeGreaterThanOrEqual(44);
+  }
   await page.getByRole("button", { name: "Send code", exact: true }).click();
   await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
@@ -43,12 +47,44 @@ test("owner deletes A with typed name and code; reload tracks the saved operatio
   expect(JSON.stringify(stored)).not.toContain(code);
   expect(JSON.stringify(stored)).not.toContain("Northwind");
   await page.reload();
+  await expect(page.locator(".auth-card-wrap")).toHaveClass(/is-app-entrance/);
+  if ((page.viewportSize()?.width ?? 1920) <= 820) {
+    expect((await page.getByRole("button", { name: "Check again", exact: true }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
   await expect(page.getByRole("status")).toContainText("Company deletion is in progress");
   expect(await count(page)).toBe(1);
   await page.getByRole("link", { name: "Back to companies", exact: true }).click();
-  await expect(page.getByRole("link", { name: /^Northwind/ })).toHaveCount(0);
+  const deletingCompany = page.getByRole("link", { name: /^Northwind/ });
+  await expect(deletingCompany).toBeVisible();
+  await expect(deletingCompany).toHaveClass(/is-closed/);
+  await expect(deletingCompany).toContainText("Being deleted");
   await expect(page.getByText("Signed in as anna@example.com")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Check company deletion", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: `Check company deletion for company ${COMPANY.northwind}`, exact: true })).toBeVisible();
+  const recovery = page.getByRole("link", { name: `Check company deletion for company ${COMPANY.northwind}`, exact: true });
+  if ((page.viewportSize()?.width ?? 1920) <= 820) expect((await recovery.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const color = await recovery.evaluate(link => getComputedStyle(link).color);
+  const tokenColor = async (token: string) => recovery.evaluate((link, variable) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${variable})`;
+    link.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, token);
+  expect(color).toBe(await tokenColor("--fg-2"));
+  await recovery.hover();
+  await expect(recovery).toHaveCSS("color", await tokenColor("--fg"));
+  await page.keyboard.press("Tab");
+  await recovery.focus();
+  await expect(recovery).toBeFocused();
+  await expect(recovery).toHaveCSS("color", await tokenColor("--fg"));
+  await deletingCompany.click();
+  await expect(page.getByRole("heading", { level: 1, name: "Northwind is being deleted", exact: true })).toBeVisible();
+  await expect(page.getByText("Its projects can no longer be opened.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toHaveCount(0);
+  expect(await count(page)).toBe(1);
+  await page.getByRole("link", { name: "Choose a company", exact: true }).click();
+  await expect(page.getByText("Signed in as anna@example.com")).toBeVisible();
   await page.goto(companyPath(COMPANY.globex));
   await expect(page.getByRole("heading", { level: 1, name: "Projects", exact: true })).toBeVisible();
   await page.goto(`${B2B}/projects`);

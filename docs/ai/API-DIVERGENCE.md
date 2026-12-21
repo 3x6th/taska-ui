@@ -2288,6 +2288,14 @@ Everything below is the entry as it stood, in the past tense.
   also looks up a deletion by tenant, operation and original actor with a global web session. The response
   type is `DELETE_TENANT`. A 202 is acceptance. Poll the returned ID after the company closes. Without an
   ID the API offers no lookup by idempotency key. A lost response, 403 or 404 cannot prove completion.
+- **Acceptance limits for TAS-506.** Check a second, already open tab during `DELETING` on an
+  isolated backend fixture before rollout. The normal project path and the member directory must close.
+  A mock run cannot establish when pre-existing credentials stop working for personal tokens or payment
+  operations. The source has distinct checks for `pat.create` (`GLOBAL_SELF` in
+  `grpc-common-lib/src/main/resources/capability/actions.json`) and `HostedCheckouts` in billing.
+  Also check an owner after another member's changes. At this revision `TenantCapabilities` looks up
+  the owner's membership version and supplies the company's membership version to the evaluator.
+  If they differ, a capability refusal remains a refusal. Neither case was exercised on the stand.
 - **Compensation: none.** Do not recreate the operation on reload or use a different company's session.
 
 ### TAS-592: the gateway at develop `38459ba2` — sign-out through the gateway, the TAS-565/566/567/573 answers, and the paid operations deliberately not built

@@ -1,5 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route, Routes } from "react-router-dom";
+import { AuthShellFrame } from "../components/AuthShell";
 import { companiesHarness } from "../test/companiesHarness";
 import { CompanyDeletionLinks, CompanyDeletionScreen } from "./CompanyDeletionScreen";
 import { deletionRecordKey, readDeletion, rememberAcceptedDeletion, rememberDeletion, type TenantDeletionRecord } from "../lib/tenantDeletion";
@@ -60,12 +62,12 @@ describe("account-bound company deletion recovery", () => {
     rememberDeletion(localStorage, { ...record, operationId: ID });
     const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
     render(<><CompanyDeletionLinks /><CompanyDeletionScreen theme="light" toggleTheme={() => {}} /></>, { wrapper: harness.wrapper });
-    await screen.findByRole("link", { name: "Check company deletion" });
+    await screen.findByRole("link", { name: `Check company deletion for company ${A}` });
     await screen.findByText(/Company deletion is in progress/);
     const before = api.getTenantDeletionOperation.mock.calls.length;
     act(() => { state.user = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b02"; listeners.forEach(listener => listener()); });
     await screen.findByText(/No deletion request is saved for this company and account/);
-    expect(screen.queryByRole("link", { name: "Check company deletion" })).toBeNull();
+    expect(screen.queryByRole("link", { name: `Check company deletion for company ${A}` })).toBeNull();
     expect(api.getTenantDeletionOperation).toHaveBeenCalledTimes(before);
   });
   it("polls at 1, 2, 4 seconds after the initial read", async () => {
@@ -95,4 +97,28 @@ describe("account-bound company deletion recovery", () => {
     expect(screen.queryByRole("button", { name: /Retry same request|Delete company/ })).toBeNull();
     expect(localStorage.getItem(deletionRecordKey(USER, A))).toContain('"operationId":null');
   });
+});
+
+it("direct opening and remount of deletion status use the app entrance", () => {
+  const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
+  const frame = () => <Routes><Route element={<AuthShellFrame theme="light" toggleTheme={() => {}} />}><Route path="/companies/deletion" element={<CompanyDeletionScreen theme="light" toggleTheme={() => {}} />} /></Route></Routes>;
+  const first = render(frame(), { wrapper: harness.wrapper });
+  expect(document.querySelector(".auth-card-wrap")).toHaveClass("is-app-entrance");
+  first.unmount();
+  render(frame(), { wrapper: harness.wrapper });
+  expect(document.querySelector(".auth-card-wrap")).toHaveClass("is-app-entrance");
+});
+
+it("recovery labels identify each company without an extra API read", () => {
+  const other = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b02";
+  rememberDeletion(localStorage, record);
+  rememberDeletion(localStorage, { ...record, tenantId: other });
+  const harness = companiesHarness();
+  render(<CompanyDeletionLinks />, { wrapper: harness.wrapper });
+  for (const id of [A, other]) {
+    const link = screen.getByRole("link", { name: `Check company deletion for company ${id}` });
+    expect(link).toHaveAttribute("href", `/companies/deletion?company=${id}`);
+    expect(link).toHaveTextContent(id.slice(-4));
+  }
+  expect(api.getTenantDeletionOperation).not.toHaveBeenCalled();
 });

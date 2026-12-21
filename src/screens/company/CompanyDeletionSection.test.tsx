@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { companiesHarness } from "../../test/companiesHarness";
 import { createLocalLockManager } from "../../api/webSession";
@@ -48,6 +48,15 @@ async function codeStep() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  api.getCurrentUser.mockReset().mockImplementation(async () => ({ id: state.user }));
+  api.getTenant.mockReset().mockImplementation(async () => ({ ...state.company }));
+  api.getTenantCapabilities.mockReset().mockImplementation(async () => ({
+    tenantId: A,
+    actorUserId: state.actor,
+    expiresAt: new Date(Date.now() + state.expiresMs).toISOString(),
+    capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }],
+    wireReconciliationTargetSeconds: null,
+  }));
   localStorage.clear();
   Object.assign(state.company, { name: "Northwind", ownerId: state.user, lifecycle: "ACTIVE", version: "2", restrictions: [] });
   state.workspace = { tenantId: A, tenantSessionId: "source-a", tenantName: "Northwind" };
@@ -176,4 +185,34 @@ describe("Company deletion form", () => {
     await waitFor(() => expect(scope.go).toHaveBeenCalled());
     expect(api.deleteTenant).not.toHaveBeenCalled();
   });
+});
+
+
+it.each(["getCurrentUser", "getTenant", "getTenantCapabilities"] as const)("keeps requestId from an initial %s failure", async method => {
+  api[method].mockRejectedValue(Object.assign(new Error("unavailable"), { status: 503, requestId: `read-${method}` }));
+  open();
+  expect(await screen.findByText(`read-${method}`, {}, { timeout: 5000 })).toBeVisible();
+  expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+});
+it("keeps requestId from the authority refresh before requesting a code", async () => {
+  open(); await confirmName();
+  api.getTenantCapabilities.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { status: 503, requestId: "fresh-capability-read" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  expect(await screen.findByText("fresh-capability-read")).toBeVisible();
+  expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+});
+
+
+it("focuses each committed step once and leaves later query renders alone", async () => {
+  const scope = await codeStep();
+  const input = screen.getByLabelText("Code");
+  input.focus();
+  await act(async () => { await scope.client.invalidateQueries(); });
+  expect(input).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.getByLabelText("Company name")).toHaveFocus());
+  const ack = screen.getByRole("checkbox");
+  ack.focus();
+  await act(async () => { await scope.client.invalidateQueries(); });
+  expect(ack).toHaveFocus();
 });

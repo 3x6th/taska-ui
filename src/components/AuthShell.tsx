@@ -4,6 +4,7 @@ import { Outlet, useLocation } from "react-router-dom";
 import type { Theme } from "../hooks/useTheme";
 import { ACCOUNT_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
 import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "../lib/accountDeletion";
+import { COMPANY_DELETION_ROUTE } from "../lib/tenantDeletion";
 import { CONNECT_ROUTE } from "../lib/connectRequest";
 import { FORGOT_PASSWORD_ROUTE, RESET_PASSWORD_ROUTE } from "../lib/recoveryLink";
 import { TaskaLogo } from "./TaskaLogo";
@@ -96,6 +97,7 @@ function AuthShellBox({
  */
 const APP_ENTRANCE_ROUTES: readonly string[] = [
   COMPANIES_ROUTE,
+  COMPANY_DELETION_ROUTE,
   CREATE_COMPANY_ROUTE,
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,
