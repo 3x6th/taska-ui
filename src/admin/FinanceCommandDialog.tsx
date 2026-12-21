@@ -27,7 +27,7 @@ interface Props {
   companyName: string;
   initialIntent: FinanceIntent | null;
   onIntent: (intent: FinanceIntent | null) => void;
-  onAccepted: (answer: FinanceResult) => void;
+  onAccepted: (answer: FinanceResult, command: FinanceCommand) => void;
   isCurrent: () => boolean;
   onClose: () => void;
   onDenied: (error?: unknown) => void;
@@ -250,7 +250,7 @@ export function FinanceCommandDialog(p: Props) {
     try {
       const answer = await p.api.executeAdminFinance(review.command);
       if (current())
-        p.onAccepted(answer);
+        p.onAccepted(answer, review.command);
     }
     catch (e) {
       if (!current())
@@ -338,6 +338,10 @@ export function FinanceCommandDialog(p: Props) {
             <dt>Account UUID</dt>
             <dd>{review.command.actorId}</dd>
           </div>
+          {review.command.tenantId ? <div>
+            <dt>Company UUID</dt>
+            <dd>{review.command.tenantId}</dd>
+          </div> : null}
           <div>
             <dt>Operation UUID</dt>
             <dd>{review.command.key}</dd>

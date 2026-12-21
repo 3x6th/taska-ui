@@ -2,7 +2,7 @@ import { wireSla } from "../api/mock/MockTenantServer";
 import { describe, expect, it } from "vitest";
 import { MockAdminFinance, FINANCE_IDS } from "../api/mock/MockAdminFinance";
 import { financeCommandPath, financeHeaders, financeInstant, financeReadPath, financeVersion, parseFinancePage, parseFinanceRow, parseFinanceResult, UnreadableFinanceError, type FinanceCommand } from "../api/adminFinance";
-import { financeCommandProblem, financeFailure, receiptActions, refundActions, independentCoverage } from "./finance";
+import { financeCommandProblem, financeFailure, receiptActions, refundActions } from "./finance";
 const actor = "51700000-0000-4000-8000-000000000088";
 const fixture = () => new MockAdminFinance(() => [{ id: FINANCE_IDS.company, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] }], () => ({ id: actor, globalRole: "GLOBAL_ADMIN" }));
 const command = (patch: Partial<FinanceCommand> = {}) => ({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: FINANCE_IDS.partial, body: { confirmed: true, evidenceReference: "mock/evidence", expectedInvoiceId: FINANCE_IDS.invoice }, ...patch }) as FinanceCommand;
@@ -61,23 +61,6 @@ describe("full admin financial facts", () => {
     expect(financeFailure(Object.assign(new Error(), { status: 403 }), false)).toBe("denied");
   });
 });
-describe("independent current server coverage", () => {
-  const period = (patch = {}) => ({ ...fixture().periods[0], invoiceId: FINANCE_IDS.invoice, state: "REVOKED", startsAt: "2026-12-01T00:00:00Z", endsAt: "2026-12-30T00:00:00Z", ...patch });
-  const now = Date.parse("2026-12-15T00:00:00Z");
-  it("accepts independent coverage active now without covering the whole revoked interval", () => {
-    expect(independentCoverage([period(), period({ invoiceId: actor, state: "GRANTED", startsAt: "2026-12-10T00:00:00Z", endsAt: "2026-12-31T00:00:00Z" })], FINANCE_IDS.invoice, now)).toBe("present");
-  });
-  it.each(["2026-12-15T00:00:00Z", "2026-12-14T00:00:00Z"])("does not count independent coverage ending at/before now %s", endsAt => {
-    expect(independentCoverage([period(), period({ invoiceId: actor, state: "GRANTED", endsAt })], FINANCE_IDS.invoice, now)).toBe("absent");
-  });
-  it("refuses an inference from missing, invalid or incomplete facts", () => {
-    expect(independentCoverage([], FINANCE_IDS.invoice, now)).toBe("unknown");
-    expect(independentCoverage([period({ startsAt: "invalid" })], FINANCE_IDS.invoice, now)).toBe("unknown");
-    expect(independentCoverage([period({ state: "FUTURE" })], FINANCE_IDS.invoice, now)).toBe("unknown");
-  });
-});
-
-
 it.each(["evidenceCompletedAt", "businessCalendarId", "calendarVersion", "slaPolicyVersion", "decisionDueAt", "sendDueAt", "slaSnapshot", "feeBearer"])("rejects a WIRE approval without mandatory %s rather than reconstructing it", key => {
   const value = { ...fixture().refunds[0], state: "APPROVED", awaitingEvidence: false, ...wireSla(Date.now()) } as Record<string, unknown>;
   delete value[key];

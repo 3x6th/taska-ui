@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 import { apiErrorFacts } from "../api/errors";
 import type {
@@ -8,7 +8,6 @@ import type {
   FinanceDispute,
   FinanceInvoice,
   FinancePayment,
-  FinancePeriod,
   FinanceRefund,
   FinanceResult,
   FinanceRows,
@@ -26,7 +25,7 @@ import {
   financeOutcomes,
   receiptActions,
   refundActions,
-  independentCoverage,
+  partialLossNotice,
   financeStateText,
 } from "./finance";
 type View = Exclude<FinanceCollection, "companies">;
@@ -52,20 +51,30 @@ const globalView = (view: View) => view === "receipts" || view === "unmatched";
 export function AdminFinanceSection() {
   const api = useAdminApi();
   const client = useQueryClient();
-  const actor = useSyncExternalStore(l => api.onWorkspaceChange(l), () => api.currentAccountId());
+  const identity = useSyncExternalStore(l => api.onWorkspaceChange(l),
+    () => `${api.currentAccountId() ?? ""}:${api.currentAccountSessionId() ?? ""}`);
+  const actor = api.currentAccountId();
+  const family = api.currentAccountSessionId();
+  const previousFamily = useRef(family);
+  useEffect(() => {
+    if (previousFamily.current !== family) void client.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    previousFamily.current = family;
+  }, [client, family]);
   // Remount immediately on identity change: cached rows and evidence from A never render under B.
   return <FinanceWorkspace
     actor={actor}
     api={api}
-    key={actor ?? "none"}
+    family={family}
+    key={identity}
     onDenied={() => {
       client.removeQueries({ queryKey: ["admin-finance"] });
       void client.invalidateQueries({ queryKey: ME_QUERY_KEY });
     }} />;
 }
-function FinanceWorkspace({ api, actor, onDenied }: {
+function FinanceWorkspace({ api, actor, family, onDenied }: {
   api: ReturnType<typeof useAdminApi>;
   actor: string | null;
+  family: string | null;
   onDenied: () => void;
 }) {
   const client = useQueryClient();
@@ -78,10 +87,10 @@ function FinanceWorkspace({ api, actor, onDenied }: {
   const selectedId = params.get("row");
   const [denied, setDenied] = useState(false);
   const [deniedError, setDeniedError] = useState<unknown>(null);
-  const [intent, updateIntent] = useState<FinanceIntent | null>(() => financeIntent(api, actor));
+  const [intent, updateIntent] = useState<FinanceIntent | null>(() => financeIntent(api, actor, family));
   const setIntent = (next: FinanceIntent | null) => {
-    rememberFinanceIntent(api, actor, next, next === null ? intent?.command.key : undefined);
-    updateIntent(financeIntent(api, actor));
+    rememberFinanceIntent(api, actor, next, next === null ? intent?.command.key : undefined, family);
+    updateIntent(financeIntent(api, actor, family));
   };
   const [discard, setDiscard] = useState(false);
   const [dialog, setDialog] = useState<{
@@ -89,16 +98,20 @@ function FinanceWorkspace({ api, actor, onDenied }: {
     selection?: FinanceSelection;
   } | null>(null);
   const [result, setResult] = useState<FinanceResult | null>(null);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const actionButtons = useRef<Partial<Record<FinanceCommand["action"], HTMLButtonElement | null>>>({});
+  const focusTicket = useRef<{ key: string; context: string; recordId?: string } | null>(null);
+  const [focusReady, setFocusReady] = useState<string | null>(null);
   const alive = useRef(true);
   const access = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const valid = () => alive.current && access.current && actor !== null && api.currentAccountId() === actor;
-  const companies = useQuery({ queryKey: ["admin-finance", actor, "companies", companyCursor], queryFn: () => api.listAdminFinance({ collection: "companies", cursor: companyCursor, limit: 50 }), enabled: actor !== null && !denied, retry: false });
-  const rows = useQuery({ queryKey: ["admin-finance", actor, view, tenantId, cursor, limit], queryFn: () => api.listAdminFinance({ collection: view, ...(globalView(view) ? {} : { tenantId }), cursor, limit }), enabled: actor !== null && !denied && (globalView(view) || tenantId !== ""), retry: false });
+  const valid = useCallback(() => alive.current && access.current && actor !== null && api.currentAccountId() === actor, [actor, api]);
+  const companies = useQuery({ queryKey: ["admin-finance", actor, family, "companies", companyCursor], queryFn: () => api.listAdminFinance({ collection: "companies", cursor: companyCursor, limit: 50 }), enabled: actor !== null && !denied, retry: false });
+  const rows = useQuery({ queryKey: ["admin-finance", actor, family, view, tenantId, cursor, limit], queryFn: () => api.listAdminFinance({ collection: view, ...(globalView(view) ? {} : { tenantId }), cursor, limit }), enabled: actor !== null && !denied && (globalView(view) || tenantId !== ""), retry: false });
   const company = companies.data?.items.find(x => x.id === tenantId);
   const selected = rows.data?.items.find(x => x.id === selectedId);
   const selectedInvoiceId = selected && "invoiceId" in selected ? selected.invoiceId ?? "" : "";
-  const context = `${view}:${tenantId}:${selectedId ?? ""}`;
+  const context = `${view}:${tenantId}:${selectedId ?? ""}:${cursor ?? ""}:${limit}`;
   const contextRef = useRef(context);
   useLayoutEffect(() => { contextRef.current = context; }, [context]);
   const [invoice, setInvoice] = useState<FinanceInvoice | null>(null);
@@ -108,6 +121,7 @@ function FinanceWorkspace({ api, actor, onDenied }: {
   const [checking, setChecking] = useState(false);
   const checkRound = useRef(0);
   const change = (patch: Record<string, string | undefined>) => {
+    focusTicket.current = null;
     setParams(previous => {
       const next = new URLSearchParams(previous);
       for (const [k, v] of Object.entries(patch)) {
@@ -201,21 +215,39 @@ function FinanceWorkspace({ api, actor, onDenied }: {
     }
   }
   const openAction = (action: FinanceCommand["action"]) => {
+    focusTicket.current = null;
     if (!intent && !denied)
       setDialog({ action, ...(selected && !["record", "recordUnmatched"].includes(action) ? { selection: { kind: view, row: selected } } : {}) });
   };
-  const accept = async (value: FinanceResult) => {
+  const accept = async (value: FinanceResult, command: FinanceCommand) => {
     if (!valid())
       return;
+    const scope = context;
+    focusTicket.current = { key: command.key, context: scope, recordId: command.id };
     setResult(value);
     setIntent(null);
     setDialog(null);
     await refresh();
+    if (valid() && contextRef.current === scope) setFocusReady(command.key);
   };
   const titleOf = (row: FinanceRows[View]) => "sourceReference" in row ? row.sourceReference : "bankReference" in row ? row.bankReference : "number" in row ? row.number : row.id;
   const reconcileDisabled = !invoice || !selected || !("invoiceId" in selected) || selected.invoiceId !== invoice.id;
   const excess = selected && view === "receipts" && "invoiceId" in selected && selected.invoiceId === invoice?.id && invoice?.tenantId === tenantId && invoice?.purpose === "INITIAL" && invoice.state === "PAID" && invoice.paymentMethod === "WIRE" && (selected as FinancePayment).state === "CONFIRMED" && BigInt((selected as FinancePayment).unallocated.amountMinor) > 0n && Date.parse((selected as FinancePayment).occurredAt ?? "") <= Date.parse(invoice.dueAt);
-  const actions = selected ? view === "receipts" ? receiptActions(selected as FinancePayment) : view === "unmatched" && selected.state === "UNMATCHED" ? ["assign" as const] : view === "refunds" ? refundActions(selected as FinanceRefund, actor) : view === "disputes" ? disputeActions(selected as FinanceDispute) : [] : [];
+  const actions = selected ? view === "receipts" ? receiptActions(selected as FinancePayment)
+    : view === "unmatched" && selected.state === "UNMATCHED" ? ["assign" as const]
+    : view === "refunds" ? refundActions(selected as FinanceRefund, actor)
+    : view === "disputes" ? disputeActions(selected as FinanceDispute) : [] : [];
+  useLayoutEffect(() => {
+    const ticket = focusTicket.current;
+    if (!ticket || ticket.key !== focusReady || ticket.context !== context || !valid() || denied || readDenied ||
+        rows.isFetching || dialog || !result) return;
+    focusTicket.current = null;
+    const next = !rows.error && view === "refunds" && selected?.id === ticket.recordId
+      ? refundActions(selected as FinanceRefund, actor).find(action => action === "submit" || action === "confirm") : undefined;
+    const button = next ? actionButtons.current[next] : null;
+    if (button?.isConnected && !button.disabled) button.focus();
+    else resultHeading.current?.focus();
+  }, [focusReady, context, denied, readDenied, rows.isFetching, rows.error, rows.dataUpdatedAt, selected, actor, view, dialog, result, valid]);
   return <div className="admin-finance">
     <p className="finance-intro">Verified bank receipts, financial decisions and money movements. Actions require explicit confirmation; no additional sign-in code is needed.</p>
     <nav aria-label="Finance queues" className="finance-tabs">{views.map(v => <button
@@ -299,7 +331,7 @@ function FinanceWorkspace({ api, actor, onDenied }: {
       </>}
       {selected && !rows.error ? <section aria-label="Financial record" className="finance-card">
         <h2>{titleOf(selected)}</h2>
-        <FinanceFacts value={selected} />
+        <FinanceFacts value={selected} unmatched={view === "unmatched"} />
         {view === "receipts" || view === "unmatched" ? <>
           <p>{invoice && "invoiceId" in selected && selected.invoiceId === invoice.id ? `Company linkage verified: ${company?.name ?? tenantId} · ${invoice.number}.` : "Company linkage is unknown until the selected company’s invoice is verified."} Assignment is not payment confirmation. Bank references do not replace evidence.</p>
           <div className="finance-context">
@@ -324,16 +356,13 @@ function FinanceWorkspace({ api, actor, onDenied }: {
         </> : null}
         {view === "refunds" ? <RefundNotice refund={selected as FinanceRefund} actor={actor} /> : null}
         {view === "disputes" ? <>
-          <p>A loss requires an already verified PSP money fact for this payment. No new refund is created. Independent coverage is verified from server periods after a partial loss.</p>{(selected as FinanceDispute).finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <FinanceCoverage
-            actor={actor}
-            api={api}
-            onDenied={refuse}
-            dispute={selected as FinanceDispute}
-            key={`${actor}:${tenantId}:${selected.id}`} /> : null}</> : null}
+          <p>A loss requires an already verified PSP money fact for this payment. No new refund is created.</p>
+          {(selected as FinanceDispute).finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <p role="status">{partialLossNotice}</p> : null}</> : null}
         <div className="finance-toolbar">{actions.map(action => <button
           className="secondary-button"
           disabled={intent !== null || ((action === "reconcile" || action === "assign") && reconcileDisabled && !(action === "assign" && invoice !== null))}
           key={action}
+          ref={element => { actionButtons.current[action] = element; }}
           onClick={() => openAction(action)}
           type="button">{financeActionLabels[action]}</button>)}{excess ? <button
             className="secondary-button"
@@ -343,18 +372,13 @@ function FinanceWorkspace({ api, actor, onDenied }: {
         <p className="finance-muted">Available server facts only. A complete financial ledger and full command audit are not supplied by these endpoints.</p>
       </section> : null}
       {result ? <section aria-label="Financial action result" className="finance-card">
-        <h2>Server response</h2>
+        <h2 tabIndex={-1} ref={resultHeading}>Server response</h2>
         <p>This is the server receipt for this operation. A replay may return its original result; refreshed records show the current state.</p>{"outcome" in result ? <>
           <p role="status">{financeOutcomes[result.outcome] ?? result.outcome}</p>
           <FinanceFacts value={result} />
           <FinanceFacts value={result.payment} />{result.refundId ? <p>Return reserved · {result.refundId}. A reserve is not a payout. Late-return records may not be available in the normal refunds list; do not create another return.</p> : null}</> : <>
           <p role="status">Server response received. {"state" in result ? financeStateText(result.state) : "Verified evidence recorded."}</p>
-          <FinanceFacts value={result} />{"state" in result && ["SUBMITTING", "UNKNOWN", "FAILED"].includes(result.state) ? <p>This response does not confirm that money was returned. Check the original movement; do not submit a second return.</p> : null}{"state" in result && result.state === "CONFIRMED" ? <p>The server confirms this financial fact. A receipt confirmation alone does not establish paid coverage.</p> : null}</>}{"finalOutcome" in result && result.finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <FinanceCoverage
-            actor={actor}
-            api={api}
-            onDenied={refuse}
-            dispute={result as FinanceDispute}
-            key={`${actor}:${tenantId}:${result.id}`} /> : null}</section> : null}
+          <FinanceFacts value={result} />{"state" in result && ["SUBMITTING", "UNKNOWN", "FAILED"].includes(result.state) ? <p>This response does not confirm that money was returned. Check the original movement; do not submit a second return.</p> : null}{"state" in result && result.state === "CONFIRMED" ? <p>The server confirms this financial fact. A receipt confirmation alone does not establish paid coverage.</p> : null}</>}{"finalOutcome" in result && result.finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <p role="status">{partialLossNotice}</p> : null}</section> : null}
     </>}
     {discard && intent && !denied ? <FinanceDiscardDialog onClose={() => setDiscard(false)} onDiscard={() => { setIntent(null); setDiscard(false); void refresh(); }} /> : null}
     {dialog && actor && !denied ? <FinanceCommandDialog
@@ -399,44 +423,4 @@ function RefundNotice({ refund: r, actor }: {
     {r.kind === "SUBSCRIPTION_FULL" && r.requestedBy === actor ? <p>The requester cannot decide, submit or confirm their own full refund.</p> : null}
     {r.state === "UNKNOWN" ? <p>Verify the original external refund. A new submission is not allowed.</p> : null}
   </div>;
-}
-function FinanceCoverage({ api, actor, dispute, onDenied }: {
-  api: ReturnType<typeof useAdminApi>;
-  actor: string | null;
-  dispute: FinanceDispute;
-  onDenied: (error?: unknown) => void;
-}) {
-  const query = useQuery({
-    queryKey: ["admin-finance", actor, "independent-coverage", dispute.tenantId, dispute.id, dispute.version],
-    retry: false,
-    queryFn: async () => {
-      const periods: FinancePeriod[] = [];
-      const seen = new Set<string>();
-      let cursor: string | undefined;
-      for (let page = 0; page < 50; page += 1) {
-        if (api.currentAccountId() !== actor)
-          throw new Error("Account changed");
-        const answer = await api.listAdminFinance({ collection: "periods", tenantId: dispute.tenantId, limit: 100, cursor });
-        if (api.currentAccountId() !== actor)
-          throw new Error("Account changed");
-        periods.push(...answer.items);
-        if (!answer.nextCursor)
-          return independentCoverage(periods, dispute.invoiceId, Date.now());
-        if (seen.has(answer.nextCursor))
-          throw new Error("Incomplete period history");
-        seen.add(answer.nextCursor);
-        cursor = answer.nextCursor;
-      }
-      throw new Error("Incomplete period history");
-    },
-  });
-  useEffect(() => {
-    if ([401, 403].includes(apiErrorFacts(query.error).status ?? 0))
-      onDenied(query.error);
-  }, [query.error, onDenied]);
-  return <>{query.error ? <FinanceError error={query.error} /> : null}<p role="status">{query.isPending ? "Checking server periods…" : query.error || query.data === "unknown"
-    ? "Current coverage could not be verified. Do not infer the need for another payment from affectsCurrentCoverage alone."
-    : query.data === "present" ? "Independent granted coverage is active now according to the server periods. The revoked period has no proportional remainder."
-      : "A new full payment is needed. The complete server periods show no independent granted coverage active now. There is no proportional remainder and no second refund."}</p>
-  </>;
 }

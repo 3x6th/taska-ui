@@ -128,6 +128,12 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
   `excess_return_details`. That view in `0021-excess-return.sql` is limited to applied initial
   overpayments. A returned reference cannot guarantee a row in either read, a completed transfer
   or a date for the bank to credit the account. Keep the reference and the server's outcome visible.
+- **Independent paid coverage (D251).** After a partial loss, the outcome records the revocation
+  of the linked period. In `PaymentDisputes`, `affectsCurrentCoverage` applies only to an open dispute.
+  It cannot answer whether another paid period is active after a final decision. The separate check
+  in `RefundPrincipal` is internal. The UI can state the condition for a new full payment. To state
+  a company's actual need for a new payment, the server must return that result with the outcome
+  or an authorized summary. Do not scan payment periods or compare them to the browser clock.
 - **Limits.** No inferred links, proportional coverage, locally computed SLA or made-up fees. Use the
   server's dates, amounts and fee bearer when present. Showing a decision does not certify its audit
   entry. End-to-end audit and settlement still require backend acceptance.

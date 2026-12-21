@@ -18,6 +18,7 @@ import {
   type FinancePeriod,
   type FinanceQuery,
   type FinanceRefund,
+  type FinanceReconciliation,
   type FinanceResult,
   type FinanceRows,
   type FinanceUnmatched,
@@ -61,7 +62,7 @@ export class MockAdminFinance {
     evidence: string;
     occurredAt: string;
   }>();
-  private returnIds = new Map<string, string>();
+  private returnIds = new Map<string, Pick<FinanceReconciliation, "refundId" | "outcome" | "replacementInvoiceId">>();
   private submissions = new Map<string, string>();
   constructor(private companies: () => FinanceCompany[], private actor: () => {
     id: string;
@@ -147,6 +148,11 @@ export class MockAdminFinance {
       if (!financeUuid(q.tenantId))
         fail();
       rows = rows.filter(x => x.tenantId === q.tenantId && (!q.invoiceId || x.invoiceId === q.invoiceId));
+    }
+    if (q.collection === "refunds" || q.collection === "disputes") {
+      const time = q.collection === "refunds" ? "requestedAt" : "openedAt";
+      rows = [...rows].sort((a, b) => Date.parse(String(b[time])) - Date.parse(String(a[time])) ||
+        String(b.id).localeCompare(String(a.id)));
     }
     const bound = `${this.actor().id}:${q.collection}:${q.tenantId ?? ""}:${q.invoiceId ?? ""}:`;
     const start = q.cursor ? q.cursor.startsWith(bound) ? Number(q.cursor.slice(bound.length)) : fail() : 0;
@@ -245,8 +251,9 @@ export class MockAdminFinance {
         denied("VERSION_CONFLICT", 412);
       if (e ? e.payment !== p.id || e.evidence !== c.body.evidenceReference : this.evidence.get(p.id) !== c.body.evidenceReference)
         denied("EVIDENCE_MISMATCH", 422);
-      if (this.returnIds.has(p.id))
-        return { payment: p, outcome: "MANUAL_REVIEW", invoiceId: inv.id, refundId: this.returnIds.get(p.id) };
+      const previous = this.returnIds.get(p.id);
+      if (previous)
+        return { payment: p, invoiceId: inv.id, ...previous };
       if (p.occurredPrecision === "DAY" && !e)
         return { payment: p, outcome: "MANUAL_REVIEW", invoiceId: inv.id };
       const occurredAt = e?.occurredAt ?? p.occurredAt ?? now;
@@ -256,7 +263,6 @@ export class MockAdminFinance {
       const matched = this.payments.filter(x => x.invoiceId === inv.id && x.state === "CONFIRMED" && BigInt(x.matchedUnallocated.amountMinor) > 0n);
       if (inv.state === "VOID" || expiredPartial || (late && (inv.purpose === "INITIAL" || BigInt(p.amount.amountMinor) < total || matched.length > 0))) {
         const refundId = id();
-        this.returnIds.set(p.id, refundId);
         p.state = "CONFIRMED";
         p.confirmedAt = now;
         p.confirmedBy = c.actorId;
@@ -267,15 +273,22 @@ export class MockAdminFinance {
           this.invoices.push(replacement);
           replacementInvoiceId = replacement.id;
         }
-        return { payment: p, invoiceId: inv.id, outcome, refundId, ...(replacementInvoiceId ? { replacementInvoiceId } : {}) };
+        const reserved = { outcome, refundId, ...(replacementInvoiceId ? { replacementInvoiceId } : {}) };
+        this.returnIds.set(p.id, reserved);
+        return { payment: p, invoiceId: inv.id, ...reserved };
       }
       if (inv.state === "PAID")
         return { payment: p, invoiceId: inv.id, outcome: BigInt(p.unallocated.amountMinor) > 0n ? "EXCESS_REFUND_REQUIRED" : "PAID" };
+      // The backend transaction rejects all contributors if any matched money is reserved for return.
+      // Check before changing this receipt or invoice so a refusal cannot create a confirmation or coverage.
+      if (matched.some(payment => this.returnIds.has(payment.id)))
+        denied("SETTLEMENT_CASE_CONFLICT", 400);
       p.state = "CONFIRMED";
       p.confirmedAt = now;
       p.confirmedBy = c.actorId;
       p.matchedUnallocated = { ...p.amount };
-      const available = this.payments.filter(x => x.invoiceId === inv.id && x.state === "CONFIRMED");
+      const available = this.payments.filter(x => x.invoiceId === inv.id && x.state === "CONFIRMED" &&
+        !this.returnIds.has(x.id) && BigInt(x.matchedUnallocated.amountMinor) > 0n);
       const sum = available.reduce((n, x) => n + BigInt(x.matchedUnallocated.amountMinor), 0n);
       if (sum < total) {
         inv.state = "PARTIALLY_PAID";
@@ -331,7 +344,8 @@ export class MockAdminFinance {
       if (c.body.outcome === "LOST_PARTIAL_COVERAGE_REVOKED" && d.state !== "NEEDS_REVIEW")
         denied("INVALID_STATE", 409);
       d.state = loss ? "LOST" : c.body.outcome === "WON" ? "WON" : "WITHDRAWN";
-      Object.assign(d, { finalOutcome: c.body.outcome, resolvedAt: now, version: String(BigInt(d.version) + 1n), ...(loss ? { confirmedMoneyFactId: c.body.confirmedMoneyFactId } : {}) });
+      Object.assign(d, { finalOutcome: c.body.outcome, resolvedAt: now, affectsCurrentCoverage: false,
+        version: String(BigInt(d.version) + 1n), ...(loss ? { confirmedMoneyFactId: c.body.confirmedMoneyFactId } : {}) });
       if (loss)
         for (const p of this.periods.filter(x => x.invoiceId === d.invoiceId))
           p.state = "REVOKED";

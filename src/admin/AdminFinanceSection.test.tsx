@@ -4,11 +4,12 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
 import { FINANCE_IDS as ids, MockAdminFinance } from "../api/mock/MockAdminFinance";
-import type { FinanceCommand, FinanceQuery } from "../api/adminFinance";
+import type { FinanceCommand, FinanceQuery, FinanceCollection, FinancePage, FinanceRows } from "../api/adminFinance";
 import { AdminFinanceSection } from "./AdminFinanceSection";
 import { AdminHostContext } from "./adminHost";
 const actor = "51700000-0000-4000-8000-000000000088";
 let who: string;
+let family: string;
 let listeners: Set<() => void>;
 let finance: MockAdminFinance;
 let api: TaskaApi;
@@ -37,11 +38,12 @@ async function reviewAndConfirm(action = "Reconcile receipt") {
 }
 beforeEach(() => {
   who = actor;
+  family = "original-family";
   listeners = new Set();
   finance = new MockAdminFinance(() => [{ id: ids.company, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] }], () => ({ id: who, globalRole: "GLOBAL_ADMIN" }));
   execute = vi.fn(async (c: FinanceCommand) => finance.execute(c));
   invoice = vi.fn(async (tenantId: string, invoiceId: string) => finance.invoice(tenantId, invoiceId));
-  api = { currentAccountId: () => who, onWorkspaceChange: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); }, listAdminFinance: vi.fn(async (q: FinanceQuery) => finance.list(q)), getAdminFinanceInvoice: invoice, executeAdminFinance: execute } as unknown as TaskaApi;
+  api = { currentAccountId: () => who, currentAccountSessionId: () => family, onWorkspaceChange: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); }, listAdminFinance: vi.fn(async (q: FinanceQuery) => finance.list(q)), getAdminFinanceInvoice: invoice, executeAdminFinance: execute } as unknown as TaskaApi;
 });
 describe("Finance UI", () => {
   it("loads one active queue, verifies linkage and claims only the server outcome", async () => {
@@ -195,14 +197,17 @@ describe("Finance context regressions", () => {
     expect(execute.mock.calls[0][0]).not.toHaveProperty("id");
     expect(execute.mock.calls[0][0].body).not.toHaveProperty("invoiceId");
   });
-  it("opening an already resolved partial loss checks active independent coverage", async () => {
+  it("opening and refreshing a resolved partial loss never computes or reads independent coverage", async () => {
     finance.disputes[0].state = "LOST";
     finance.disputes[0].finalOutcome = "LOST_PARTIAL_COVERAGE_REVOKED";
     finance.periods[0].state = "REVOKED";
     finance.periods.push({ ...finance.periods[0], id: crypto.randomUUID(), invoiceId: ids.invoice, state: "GRANTED", startsAt: new Date(Date.now() - 60000).toISOString(), endsAt: new Date(Date.now() + 86400000).toISOString() });
     setup(`/finance?company=${ids.company}&view=disputes&row=${ids.dispute}`);
-    expect(await screen.findByText(/Independent granted coverage is active now/)).toBeVisible();
-    expect(screen.queryByText(/A new full payment is needed/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/The server has not confirmed whether this company has independent coverage/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh records" }));
+    await waitFor(() => expect(api.listAdminFinance).toHaveBeenCalledTimes(4));
+    expect(api.listAdminFinance).not.toHaveBeenCalledWith(expect.objectContaining({ collection: "periods" }));
+    expect(screen.queryByText(/A new full payment is needed\./)).not.toBeInTheDocument();
   });
   it("discarding an unknown replay requires explicit acknowledgement", async () => {
     execute.mockImplementationOnce(async (c) => { finance.execute(c); throw new TypeError("lost"); });
@@ -292,4 +297,147 @@ describe("financial validation and keyboard recovery", () => {
     field("Verified evidence reference", "mock/other");
     expect(input).toHaveFocus();
   });
+});
+
+describe("focus after financial refresh", () => {
+  async function approve() {
+    await open("Decide refund");
+    field("Reason", "Verified");
+    field("Verified evidence reference", "mock/bank");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(ids.company);
+    expect(within(screen.getByRole("dialog")).getByText("Company UUID")).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide refund" }));
+  }
+  it("waits for the updated row commit, focuses the next action once, and ends at the receipt", async () => {
+    setup(`/finance?company=${ids.company}&view=refunds&row=${ids.refund}`);
+    await screen.findByRole("region", { name: "Financial record" });
+    let release!: () => void;
+    let held = false;
+    function read<K extends FinanceCollection>(q: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+      if (held && q.collection === "refunds") return new Promise(resolve => { release = () => resolve(finance.list(q)); });
+      return Promise.resolve(finance.list(q));
+    }
+    vi.mocked(api.listAdminFinance).mockImplementation(read);
+    execute.mockImplementationOnce(async command => { const result = finance.execute(command); held = true; return result; });
+    await approve();
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Server response" })).not.toHaveFocus();
+    await act(async () => { held = false; release(); });
+    const submit = await screen.findByRole("button", { name: "Record refund submission" });
+    await waitFor(() => expect(submit).toHaveFocus());
+    const refresh = screen.getByRole("button", { name: "Refresh records" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(api.listAdminFinance).toHaveBeenCalledTimes(6));
+    expect(refresh).toHaveFocus();
+    await open("Record refund submission");
+    field("Verified external reference", "bank/send");
+    field("Verified evidence reference", "bank/instruction");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Record refund submission" }));
+    const confirm = await screen.findByRole("button", { name: "Confirm refund movement" });
+    await waitFor(() => expect(confirm).toHaveFocus());
+    await open("Confirm refund movement");
+    field("Verified external reference", "bank/send");
+    field("Verified evidence reference", "bank/movement");
+    field("Confirmed money movement time (ISO with timezone)", new Date().toISOString());
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm refund movement" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Server response" })).toHaveFocus());
+  });
+  it("does not steal focus after the operator switches queues while an accepted read is pending", async () => {
+    setup(`/finance?company=${ids.company}&view=refunds&row=${ids.refund}`);
+    await screen.findByRole("region", { name: "Financial record" });
+    let release!: () => void;
+    let held = false;
+    function read<K extends FinanceCollection>(q: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+      if (held && q.collection === "refunds") return new Promise(resolve => { release = () => resolve(finance.list(q)); });
+      return Promise.resolve(finance.list(q));
+    }
+    vi.mocked(api.listAdminFinance).mockImplementation(read);
+    execute.mockImplementationOnce(async command => { const result = finance.execute(command); held = true; return result; });
+    await approve();
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    const queue = screen.getByRole("button", { name: "Disputes" });
+    queue.focus();
+    fireEvent.click(queue);
+    await act(async () => { held = false; release(); });
+    expect(queue).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "Financial action result" })).not.toBeInTheDocument();
+  });
+});
+
+it("shows already received unmatched evidence and assignment facts without per-row reads", async () => {
+  finance.unmatched[0].assignedTenantId = ids.company;
+  setup(`/finance?company=${ids.company}&view=unmatched&row=${ids.unmatched}`);
+  const facts = await screen.findByRole("region", { name: "Financial record" });
+  expect(facts).toHaveTextContent("Evidence Reference");
+  expect(facts).toHaveTextContent("mock/evidence");
+  expect(facts).toHaveTextContent("a".repeat(64));
+  expect(facts).toHaveTextContent("Assigned Tenant Id");
+  expect(facts).toHaveTextContent(ids.company);
+  expect(api.listAdminFinance).toHaveBeenCalledTimes(2);
+  expect(invoice).not.toHaveBeenCalled();
+});
+
+it.each(["missing", "read-error"])("focuses the receipt after approval when the refreshed row is %s", async mode => {
+  setup(`/finance?company=${ids.company}&view=refunds&row=${ids.refund}`);
+  await screen.findByRole("region", { name: "Financial record" });
+  execute.mockImplementationOnce(async command => {
+    const result = finance.execute(command);
+    if (mode === "missing") finance.refunds.splice(finance.refunds.findIndex(row => row.id === ids.refund), 1);
+    else vi.mocked(api.listAdminFinance).mockRejectedValue(Object.assign(new Error("Read unavailable"), { status: 503 }));
+    return result;
+  });
+  await open("Decide refund");
+  field("Reason", "Verified");
+  field("Verified evidence reference", "mock/bank");
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide refund" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Server response" })).toHaveFocus());
+  expect(screen.queryByRole("button", { name: "Record refund submission" })).not.toBeInTheDocument();
+});
+
+it.each(["confirm", "unknown"])("replaces the same actor's %s form and cached financial data on a new family event", async phase => {
+  if (phase === "unknown") execute.mockRejectedValueOnce(new TypeError("lost"));
+  setup();
+  await open("Partial 12 of 20");
+  await verify();
+  const confirm = await reviewAndConfirm();
+  if (phase === "unknown") {
+    fireEvent.click(confirm);
+    await screen.findByRole("button", { name: "Retry same request" });
+  }
+  const before = execute.mock.calls.length;
+  const releases: (() => void)[] = [];
+  function read<K extends FinanceCollection>(q: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+    return new Promise(resolve => { releases.push(() => resolve(finance.list(q))); });
+  }
+  vi.mocked(api.listAdminFinance).mockImplementation(read);
+  act(() => { family = "replacement-family"; listeners.forEach(listener => listener()); });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Financial record" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
+  expect(execute).toHaveBeenCalledTimes(before);
+  await act(async () => releases.forEach(release => release()));
+});
+
+it("does not reset confirmation when an event only rotates tokens in the same family", async () => {
+  setup();
+  await open("Partial 12 of 20");
+  await verify();
+  await reviewAndConfirm();
+  const dialog = screen.getByRole("dialog");
+  const calls = vi.mocked(api.listAdminFinance).mock.calls.length;
+  act(() => listeners.forEach(listener => listener()));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(within(dialog).getByRole("checkbox")).toBeChecked();
+  expect(api.listAdminFinance).toHaveBeenCalledTimes(calls);
+  expect(execute).not.toHaveBeenCalled();
 });

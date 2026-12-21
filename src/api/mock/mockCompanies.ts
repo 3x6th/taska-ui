@@ -109,6 +109,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
+  currentAccountSessionId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -320,6 +321,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
+  | "currentAccountSessionId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -438,6 +440,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -632,6 +635,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     getAdminFinanceInvoice: (tenantId: string, invoiceId: string) => financeCall("getAdminFinanceInvoice", () => finance.invoice(tenantId, invoiceId), [tenantId, invoiceId]),
     executeAdminFinance: (command: FinanceCommand) => financeCall("executeAdminFinance", () => finance.execute(command), [], command.actorId),
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),

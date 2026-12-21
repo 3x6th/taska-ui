@@ -8,7 +8,7 @@ import { createLocalLockManager } from "../webSession";
 const actor = "51700000-0000-4000-8000-000000000088";
 const profile = { accountKey: "taska.admin.webSession", refreshLock: "finance-test", companies: false };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
-async function setup() {
+async function setup(events: EventTarget | null = null) {
   const local = new MemoryStorage();
   const finance = new MockAdminFinance(() => [], () => ({ id: actor, globalRole: "GLOBAL_ADMIN" }));
   const sent: {
@@ -28,7 +28,7 @@ async function setup() {
     return json({ items: path.includes("wire-receipts") ? finance.payments : [], nextCursor: "opaque/+=" });
   });
   vi.stubGlobal("fetch", fetch);
-  const api = new RestTaskaApi("/api/v1", { tenancy: false, webSession: profile, local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null });
+  const api = new RestTaskaApi("/api/v1", { tenancy: false, webSession: profile, local, session: new MemoryStorage(), locks: createLocalLockManager(), events });
   await api.signIn({ email: "mark@example.com", password: "test" });
   return { api, local, sent, finance, fetch };
 }
@@ -136,4 +136,34 @@ it("does not expose the original 401 if another account replaces the family duri
   await expect(api.executeAdminFinance({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.partial, body: { confirmed: true, evidenceReference: "mock/evidence" } })).rejects.toBeInstanceOf(WorkspaceClosedError);
   expect(local.getItem(profile.accountKey)).toBe(replacement);
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("rejects A1's confirmed command before POST if the same actor signed into A2 without storage delivery", async () => {
+  const { api, local, fetch } = await setup();
+  const replacement = JSON.stringify({ ...JSON.parse(local.getItem(profile.accountKey)!), sessionId: "new-family", accessToken: "new-access" });
+  local.setItem(profile.accountKey, replacement);
+  await expect(api.executeAdminFinance({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.partial,
+    body: { confirmed: true, evidenceReference: "mock/evidence" } })).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(local.getItem(profile.accountKey)).toBe(replacement);
+});
+
+it("uses a rotated token for the same original family before POST", async () => {
+  const { api, local, sent } = await setup();
+  local.setItem(profile.accountKey, JSON.stringify({ ...JSON.parse(local.getItem(profile.accountKey)!), accessToken: "rotated-access" }));
+  await expect(api.executeAdminFinance({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.partial,
+    body: { confirmed: true, evidenceReference: "mock/evidence" } })).resolves.toHaveProperty("outcome", "PARTIAL_WAITING");
+  expect(sent[1].init.headers).toMatchObject({ Authorization: "Bearer rotated-access" });
+});
+
+it("observes a same-actor family storage event and allows fresh reads from the replacement family", async () => {
+  const events = new EventTarget();
+  const { api, local, sent } = await setup(events);
+  const replacement = JSON.stringify({ ...JSON.parse(local.getItem(profile.accountKey)!), sessionId: "replacement-family", accessToken: "replacement-access" });
+  local.setItem(profile.accountKey, replacement);
+  events.dispatchEvent(new StorageEvent("storage", { key: profile.accountKey }));
+  expect(api.currentAccountSessionId()).toBe("replacement-family");
+  await api.listAdminFinance({ collection: "receipts" });
+  expect(sent[1].init.headers).toMatchObject({ Authorization: "Bearer replacement-access" });
+  expect(local.getItem(profile.accountKey)).toBe(replacement);
 });

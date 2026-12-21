@@ -13,6 +13,24 @@ async function receipt(page: Page, name: string) {
   await record(page).getByRole("button", { name: "Verify invoice" }).click();
   await expect(record(page).getByRole("heading", { name: /Verified invoice/ })).toBeVisible();
 }
+async function nextActionFocus(page: Page, name: string) {
+  const action = record(page).getByRole("button", { name, exact: true });
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("list", { name: "Refunds records" }).getByRole("button").last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(action).toBeFocused();
+}
+async function resultFocus(page: Page, queue: string) {
+  await expect(page.getByRole("heading", { name: "Server response", exact: true })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  const last = page.getByRole("list", { name: `${queue} records` }).getByRole("button").last();
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(last).not.toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(last).toBeFocused();
+}
 async function assertFooterTargets(page: Page) {
   const dialog = page.getByRole("dialog");
   for (const button of await dialog.locator(".modal-footer button").all()) {
@@ -76,12 +94,13 @@ test("excess reserves the whole 5 separately from the paid period", async ({ pag
   await expect(record(page).locator("dt").filter({ hasText: /^Decision Due At$/ }).locator("..").locator("dd")).toHaveText(frozenDue);
   await confirm(page, "Decide refund", { Reason: "Verified excess" });
   await expect(deadline).toHaveText(frozenDue);
-  await expect(record(page).getByRole("button", { name: "Record refund submission" })).toBeVisible();
+  await nextActionFocus(page, "Record refund submission");
   await confirm(page, "Record refund submission", { "Verified external reference": "bank/excess", "Verified evidence reference": "bank/instruction" });
   await expect(deadline).toHaveText(frozenDue);
-  await expect(record(page).getByRole("button", { name: "Confirm refund movement" })).toBeVisible();
+  await nextActionFocus(page, "Confirm refund movement");
   await confirm(page, "Confirm refund movement", { "Verified external reference": "bank/excess", "Verified evidence reference": "bank/movement", "Confirmed money movement time (ISO with timezone)": new Date().toISOString() });
   await expect(record(page)).toContainText("Confirmed");
+  await resultFocus(page, "Refunds");
   await expect(deadline).toHaveText(frozenDue);
   await expect(record(page).locator("dt").filter({ hasText: /^Evidence Completed At$/ }).locator("..").locator("dd")).toHaveText(evidence);
   await page.getByRole("button", { name: "Periods", exact: true }).click();
@@ -117,15 +136,15 @@ test("refund approval, submission and confirmed movement are separate", async ({
   await page.getByRole("button", { name: "Refunds", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(ids.refund) }).click();
   await confirm(page, "Decide refund", { Reason: "Verified bank details", "Verified evidence reference": "mock/bank-details" });
-  await expect(record(page).getByRole("button", { name: "Record refund submission" })).toBeVisible();
+  await nextActionFocus(page, "Record refund submission");
   await confirm(page, "Record refund submission", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement" });
   await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("does not confirm");
-  await expect(record(page).getByRole("button", { name: "Confirm refund movement" })).toBeVisible();
+  await nextActionFocus(page, "Confirm refund movement");
   await confirm(page, "Confirm refund movement", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement", "Confirmed money movement time (ISO with timezone)": new Date().toISOString() });
   await expect(record(page)).toContainText("Confirmed");
   await expect(record(page)).toContainText("Taska bears the outgoing bank fee");
 });
-test("partial dispute loss checks current independent coverage and never creates another refund", async ({ page }) => {
+test("partial dispute loss states server facts without inferring independent coverage or another refund", async ({ page }) => {
   await finance(page);
   await page.getByRole("button", { name: "Disputes", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(ids.dispute) }).click();
@@ -138,8 +157,10 @@ test("partial dispute loss checks current independent coverage and never creates
   await dialog.getByRole("button", { name: "Review action" }).click();
   await dialog.getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Record dispute outcome", exact: true }).click();
-  await expect(record(page)).toContainText("A new full payment is needed");
-  await expect(record(page)).toContainText("no second refund");
+  await expect(record(page)).toContainText("A new full payment is needed only if no independent paid coverage is active.");
+  await expect(record(page)).toContainText("The server has not confirmed whether this company has independent coverage.");
+  await expect(record(page)).toContainText("no additional refund was created");
+  await resultFocus(page, "Disputes");
 });
 test("owner cannot open Finance; unknown receipt linkage does not authorize actions", async ({ page }) => {
   await signInToAdmin(page, "anna@example.com", "/finance");
@@ -180,9 +201,9 @@ test("server field violations preserve refund inputs and support explicit correc
   await page.getByRole("button", { name: "Refunds", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(ids.refund) }).click();
   await confirm(page, "Decide refund", { Reason: "Verified bank details", "Verified evidence reference": "mock/bank-details" });
-  await expect(record(page).getByRole("button", { name: "Record refund submission" })).toBeVisible();
+  await nextActionFocus(page, "Record refund submission");
   await confirm(page, "Record refund submission", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement" });
-  await expect(record(page).getByRole("button", { name: "Confirm refund movement" })).toBeVisible();
+  await nextActionFocus(page, "Confirm refund movement");
   await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminFinance: {
     status: 400, code: "VALIDATION_FAILED", violations: [{ field: "confirmedAt", code: "INVALID", message: "Use the verified bank movement time." }],
   } } })));
@@ -257,9 +278,9 @@ for (const width of [320, 390]) {
     await page.getByRole("button", { name: "Refunds", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(refundId) }).click();
     await confirm(page, "Decide refund", { Reason: "Verified excess" });
-    await expect(record(page).getByRole("button", { name: "Record refund submission" })).toBeVisible();
+    await nextActionFocus(page, "Record refund submission");
     await confirm(page, "Record refund submission", { "Verified external reference": "bank/excess", "Verified evidence reference": "bank/instruction" });
-    await expect(record(page).getByRole("button", { name: "Confirm refund movement" })).toBeVisible();
+    await nextActionFocus(page, "Confirm refund movement");
     await confirm(page, "Confirm refund movement", { "Verified external reference": "bank/excess", "Verified evidence reference": "bank/movement", "Confirmed money movement time (ISO with timezone)": new Date().toISOString() });
     await expect(record(page)).toContainText("Confirmed");
   });

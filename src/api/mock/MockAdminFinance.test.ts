@@ -175,3 +175,82 @@ describe("excess return server SLA", () => {
     expect((f.execute({ ...command, body: { ...command.body, reason: "LEGAL_HOLD" } }) as FinanceRefund).state).toBe("REJECTED");
   });
 });
+
+it("rejects a timely top-up after the matched partial is reserved, without changing financial facts", () => {
+  f.execute(reconcile(ids.partial));
+  const due = new Date(Date.now() - 60000).toISOString();
+  f.invoices[0].dueAt = due;
+  f.payments.find(p => p.id === ids.topup)!.occurredAt = new Date(Date.parse(due) - 1000).toISOString();
+  const reserved = f.execute(reconcile(ids.partial)) as FinanceReconciliation;
+  const before = structuredClone({ payments: f.payments, invoice: f.invoices[0], periods: f.periods, refunds: f.refunds });
+  expect(() => f.execute(reconcile(ids.topup))).toThrow(expect.objectContaining({ status: 400, code: "SETTLEMENT_CASE_CONFLICT" }));
+  expect({ payments: f.payments, invoice: f.invoices[0], periods: f.periods, refunds: f.refunds }).toEqual(before);
+  expect(f.payments.find(p => p.id === ids.topup)!.confirmedAt).toBeUndefined();
+  expect((f.execute(reconcile(ids.partial)) as FinanceReconciliation).refundId).toBe(reserved.refundId);
+});
+
+it("never allocates an unmatched reserved contribution when another full timely payment settles", () => {
+  const due = new Date(Date.now() - 60000).toISOString();
+  f.invoices[0].dueAt = due;
+  const reserved = f.execute(reconcile(ids.partial)) as FinanceReconciliation;
+  const full = f.payments.find(p => p.id === ids.topup)!;
+  full.amount.amountMinor = "2000";
+  full.unallocated.amountMinor = "2000";
+  full.occurredAt = new Date(Date.parse(due) - 1000).toISOString();
+  const outcome = f.execute(reconcile(full.id)) as FinanceReconciliation;
+  expect(outcome.outcome).toBe("PAID");
+  const prior = f.payments.find(p => p.id === ids.partial)!;
+  expect(prior.unallocated.amountMinor).toBe("1200");
+  expect(prior.matchedUnallocated.amountMinor).toBe("0");
+  expect(full.unallocated.amountMinor).toBe("0");
+  expect(f.invoices[0].allocated.amountMinor).toBe("2000");
+  const repeated = f.execute(reconcile(ids.partial)) as FinanceReconciliation;
+  expect(repeated).toMatchObject({ outcome: reserved.outcome, refundId: reserved.refundId, replacementInvoiceId: reserved.replacementInvoiceId });
+});
+
+it.each(["Late initial", "Closed creation"])("new-key review preserves %s reservation outcome and replacement", bank => {
+  const payment = f.payments.find(p => p.sourceReference === bank)!;
+  const first = f.execute(reconcile(payment.id)) as FinanceReconciliation;
+  const invoices = f.invoices.length;
+  expect(f.execute(reconcile(payment.id))).toEqual(first);
+  expect(f.invoices).toHaveLength(invoices);
+});
+
+it.each(["WON", "WITHDRAWN_CONFIRMED", "LOST_FULL_REFUND", "LOST_PARTIAL_COVERAGE_REVOKED"])("resolved %s has no current-coverage flag in result or listing", outcome => {
+  const dispute = f.disputes[0];
+  const loss = outcome.startsWith("LOST");
+  const result = f.execute({ action: "outcome", actorId: actor, key: crypto.randomUUID(), id: dispute.id, tenantId: ids.company, version: dispute.version,
+    body: { confirmed: true, outcome, externalReference: "psp/dispute", evidenceReference: "psp/event", ...(loss ? { confirmedMoneyFactId: ids.moneyFact } : {}) } } as FinanceCommand);
+  expect(result).toHaveProperty("affectsCurrentCoverage", false);
+  expect(f.list({ collection: "disputes", tenantId: ids.company }).items[0].affectsCurrentCoverage).toBe(false);
+});
+
+it.each(["refunds", "disputes"] as const)("paginates the whole %s journal by descending timestamp and UUID without mutating storage", collection => {
+  const values = f[collection];
+  const timestamp = collection === "refunds" ? "requestedAt" : "openedAt";
+  const original = structuredClone(values[0]);
+  values.splice(0, values.length);
+  for (const [index, time] of [[1, "2026-01-02T00:00:00Z"], [3, "2026-01-01T00:00:00Z"], [2, "2026-01-02T00:00:00Z"]] as const) {
+    values.push({ ...original, id: `51700000-0000-4000-8000-${String(index).padStart(12, "0")}`, [timestamp]: time } as never);
+  }
+  const insertion = values.map(row => row.id);
+  const read: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = f.list({ collection, tenantId: ids.company, limit: 1, cursor });
+    read.push(...page.items.map(row => row.id));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  expect(read).toEqual([insertion[2], insertion[0], insertion[1]]);
+  expect(new Set(read).size).toBe(values.length);
+  expect(values.map(row => row.id)).toEqual(insertion);
+});
+
+it("still settles timely contributions reviewed after the deadline if no money was reserved", () => {
+  f.execute(reconcile(ids.partial));
+  const due = new Date(Date.now() - 60000).toISOString();
+  f.invoices[0].dueAt = due;
+  f.payments.find(p => p.id === ids.topup)!.occurredAt = new Date(Date.parse(due) - 1000).toISOString();
+  expect((f.execute(reconcile(ids.topup)) as FinanceReconciliation).outcome).toBe("PAID");
+  expect(f.periods.filter(period => period.invoiceId === ids.invoice)).toHaveLength(1);
+});

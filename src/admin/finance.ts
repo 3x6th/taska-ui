@@ -44,13 +44,6 @@ export function financeFailure(error: unknown, afterUnknown: boolean): "unknown"
     return "conflict";
   return "rejected";
 }
-/** Only a complete server period history can establish the current independent coverage. */
-export function independentCoverage(periods: import("../api/adminFinance").FinancePeriod[], invoiceId: string, now: number): "present" | "absent" | "unknown" {
-  if (periods.some(p => !Number.isFinite(Date.parse(p.startsAt)) || !Number.isFinite(Date.parse(p.endsAt)) || Date.parse(p.startsAt) >= Date.parse(p.endsAt)))
-    return "unknown";
-  if (!periods.some(p => p.invoiceId === invoiceId && p.state === "REVOKED"))
-    return "unknown";
-  return periods.some(p => p.invoiceId !== invoiceId && p.state === "GRANTED" && Date.parse(p.startsAt) <= now && now < Date.parse(p.endsAt)) ? "present" : "absent";
-}
+export const partialLossNotice = "The linked period was revoked in full. No proportional coverage remains and no additional refund was created. A new full payment is needed only if no independent paid coverage is active. The server has not confirmed whether this company has independent coverage.";
 const financialStates = ["OBSERVED", "CONFIRMED", "REJECTED", "MANUAL_REVIEW", "UNMATCHED", "ASSIGNED", "RETURN_PENDING", "RETURNED", "POLICY_HOLD", "REQUESTED", "APPROVED", "SUBMITTING", "UNKNOWN", "FAILED", "OPEN", "NEEDS_REVIEW", "WON", "LOST", "WITHDRAWN", "PAID", "PARTIALLY_PAID", "EXPIRED", "VOID", "GRANTED", "REVOKED", "SUPERSEDED", "INITIAL", "RENEWAL", "PLAN_CHANGE", "SUBSCRIPTION_FULL", "UNALLOCATED_RETURN", "EXACT", "DAY", "APPROVE", "REJECT", "EVIDENCE_COMPLETE"];
 export const financeStateText = (value: string): string => financialStates.includes(value) ? value.toLowerCase().replaceAll("_", " ").replace(/^./, c => c.toUpperCase()) : value;

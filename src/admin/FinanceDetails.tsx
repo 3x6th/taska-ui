@@ -7,12 +7,13 @@ import { formatMoney } from "../lib/plans";
 import { financeStateText } from "./finance";
 const FACTS = ["id", "tenantId", "invoiceId", "paymentId", "paymentFactId", "periodId", "refundId", "replacementInvoiceId", "source", "sourceMethod", "providerAccountId", "payerRef", "state", "kind", "purpose", "version", "number", "issuedAt", "dueAt", "periodStartsAt", "periodEndsAt", "reason", "reasonCode", "occurredPrecision", "occurredAt", "occurredNotBefore", "occurredBefore", "observedAt", "reconciliationTargetAt", "confirmedBy", "confirmedAt", "requestedBy", "requestedAt", "decidedAt", "submittedAt", "resolvedAt", "openedAt", "evidenceCompletedAt", "decisionDueAt", "sendDueAt", "startsAt", "endsAt", "finalOutcome", "confirmedMoneyFactId", "evidenceId", "sourceFactId", "verifiedBy", "verifiedAt"];
 const label = (v: string) => v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
-export function FinanceFacts({ value }: {
+export function FinanceFacts({ value, unmatched = false }: {
   value: object;
+  unmatched?: boolean;
 }) {
   const row = value as Record<string, unknown>;
   return <dl className="finance-facts">
-    {FACTS.filter(k => row[k] !== undefined && row[k] !== null).map(k => <div key={k}>
+    {[...FACTS, ...(unmatched ? ["evidenceReference", "evidenceDigest", "assignedTenantId"] : [])].filter(k => row[k] !== undefined && row[k] !== null).map(k => <div key={k}>
       <dt>{label(k)}</dt>
       <dd>{["state", "kind", "purpose", "occurredPrecision", "finalOutcome"].includes(k) ? financeStateText(String(row[k])) : String(row[k])}</dd>
     </div>)}
