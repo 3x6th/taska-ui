@@ -42,7 +42,7 @@ test("AC1: Nina creates a free company and lands in its Projects — no projects
   await setHooks(page, { provisioning: { stepMs: 0 } });
   await page.getByRole("link", { name: "Create a company" }).click();
   await expect(page).toHaveURL(`${B2B}/companies/new`);
-  await expect(page).toHaveTitle("Create a company — Taska");
+  await expect(page).toHaveTitle("Create a company — Ladzu");
   // One card, its contents changed in place.
   await expect(page.locator(".auth-card")).toHaveCount(1);
   await expect(nameField(page)).toBeFocused();
@@ -71,7 +71,7 @@ test("AC1: Nina creates a free company and lands in its Projects — no projects
   await expect(page.getByText("No projects yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "New project" })).toBeFocused();
   await expect(page.locator(".projects-page > [role=status]")).toHaveText("Acme is ready.");
-  await expect(page).toHaveTitle("Acme — Taska");
+  await expect(page).toHaveTitle("Acme — Ladzu");
   if (!isMobile) await expect(page.locator(".company-switcher-name")).toHaveText("Acme");
   // Nothing of the attempt is left to replay.
   expect(await tabRecord(page)).toBeNull();
@@ -126,7 +126,7 @@ test("AC2: a paid creation spends no FREE and lands on «Awaiting first payment�
   await expect(page).toHaveURL(COMPANY_ADDRESS);
   const heading = setupHeading(page);
   await expect(heading).toHaveText("Stark LabsAwaiting first payment");
-  await expect(page).toHaveTitle("Stark Labs — Taska");
+  await expect(page).toHaveTitle("Stark Labs — Ladzu");
   await expect(page.getByText(/^Its projects and invitations open once the first payment is confirmed\. If it isn’t paid by /)).toBeVisible();
   await expect(page.locator(".company-setup time")).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
   // TAS-513: the first invoice the server issued with it, and Pay — the card's one accent.
@@ -161,7 +161,7 @@ test("AC3: a lost answer and a reload return the same company — never a second
   await teamPlan(page).check();
   await page.getByRole("button", { name: "Create company" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "Taska couldn’t confirm the company was created. Try again — it won’t create a second one.",
+    "Ladzu couldn’t confirm the company was created. Try again — it won’t create a second one.",
   );
   // The attempt stays open: its values are locked and its key kept.
   await expect(nameField(page)).toHaveAttribute("readonly", "");
@@ -254,7 +254,7 @@ test("AC4: Massive Dynamic, closed, reopens on a late confirmation only when the
   await expect(page).toHaveURL(companyPath(COMPANY.massive));
   await expect(setupHeading(page)).toHaveText("Massive DynamicClosed");
   await expect(
-    page.getByText(/^Its first payment wasn’t confirmed by .+, so it closed without opening\. If it was paid in time, it reopens once Taska confirms the payment\.$/),
+    page.getByText(/^Its first payment wasn’t confirmed by .+, so it closed without opening\. If it was paid in time, it reopens once Ladzu confirms the payment\.$/),
   ).toBeVisible();
   await expect(page.getByText(/can no longer be opened/)).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Create a company" })).toBeVisible();
@@ -280,7 +280,7 @@ test("being set up moves on by itself — no spinner — and opens the company w
   await page.getByRole("button", { name: "Create company" }).click();
   await expect(page).toHaveURL(COMPANY_ADDRESS);
   await expect(setupHeading(page)).toHaveText("Slow CoBeing set up");
-  await expect(page.getByRole("status").filter({ hasText: "Taska is setting it up. This page opens it when it’s ready." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Ladzu is setting it up. This page opens it when it’s ready." })).toBeVisible();
   await expect(page.locator(".spinner, [role=progressbar], progress")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("No projects yet.")).toBeVisible();
@@ -323,7 +323,7 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   await expect(page).toHaveURL(`${B2B}/account`);
   await expect(page.getByRole("heading", { level: 2, name: "Email" })).toBeFocused();
   // How, under the address — the form open too; a reload is another arrival and says nothing.
-  const how = page.getByText("To confirm this address, choose Change email and enter it again. Taska sends a code to it.");
+  const how = page.getByText("To confirm this address, choose Change email and enter it again. Ladzu sends a code to it.");
   await expect(how).toBeVisible();
   await page.reload();
   await expect(page.locator(".account-email .settings-account-email")).toHaveText("tom@example.com");

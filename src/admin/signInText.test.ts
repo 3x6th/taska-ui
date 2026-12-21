@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/rest/RestTaskaApi";
 import { signInRefusal, signInRefusalText } from "./signInText";
 
-describe("Taska Admin's sign-in refusals", () => {
+describe("Ladzu Admin's sign-in refusals", () => {
   it("reads a lock's deadline from the refusal, from either implementation", () => {
     const until = "2099-01-01T10:00:00Z";
     const fromRest = new ApiError(`Account is locked until ${until}. Try again later.`, "PERMISSION_DENIED", 403, "req", undefined, { lockedUntil: until });
@@ -36,11 +36,11 @@ describe("Taska Admin's sign-in refusals", () => {
     const later = (details: Record<string, string> | null) => new ApiError("MFA_RETRY_LATER", "MFA_RETRY_LATER", 429, "req", undefined, details);
     expect(signInRefusal(later({ code: "MFA_RETRY_LATER", retryAfterSeconds: "30" }))).toEqual({
       kind: "code",
-      text: "Taska can’t send another sign-in code yet. Try again in 30 seconds.",
+      text: "Ladzu can’t send another sign-in code yet. Try again in 30 seconds.",
     });
     expect(signInRefusal(later(null))).toEqual({
       kind: "code",
-      text: "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again.",
+      text: "Ladzu can’t send another sign-in code yet. Wait a few minutes, then sign in again.",
     });
     const until = "2099-01-01T10:00:00Z";
     const locked = new ApiError("Locked", "ACCOUNT_LOCKED", 403, "req", undefined, { code: "ACCOUNT_LOCKED", lockedUntil: until });

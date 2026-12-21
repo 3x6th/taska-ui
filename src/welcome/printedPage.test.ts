@@ -69,7 +69,7 @@ describe("the name on the printed page", () => {
     expect(meta(html, "description")!.startsWith(`${name} is an issue tracker`)).toBe(true);
     expect(meta(html, "og:site_name")).toBe(name);
     for (const title of ["og:title", "twitter:title"]) expect(meta(html, title)).toBe(html.title);
-    expect(meta(html, "og:image:alt")!.startsWith(`${name}:`)).toBe(true);
+    expect(meta(html, "og:image:alt")).toBe(`${name}: issue tracker preview`);
 
     expect([...html.querySelectorAll(".logo-text")].map((logo) => logo.textContent)).toEqual([name, name]);
     expect(html.querySelector('a[href="#top"]')!.getAttribute("aria-label")).toBe(`${name}, top of the page`);

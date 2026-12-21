@@ -109,7 +109,7 @@ describe("the reset request", () => {
     }
     expect(views[0]).toBe(views[1]);
     expect(state.calls.map((call) => call.email)).toEqual(["anna@example.com", "nobody@nowhere.test"]);
-    expect(views[0]).toContain("If {email} belongs to a Taska account, we’ve sent a link there.");
+    expect(views[0]).toContain("If {email} belongs to a Ladzu account, we’ve sent a link there.");
   });
 
   it("the wait: the answer's seconds count down; none named is the minute; zero is none", async () => {
@@ -172,13 +172,13 @@ describe("the reset request", () => {
 });
 
 describe("the way back", () => {
-  it("says «Back to Taska» with a session held — `/login` goes on into the app — and «Back to sign in» without (N3)", async () => {
+  it("says «Back to Ladzu» with a session held — `/login` goes on into the app — and «Back to sign in» without (N3)", async () => {
     state.session = true;
     const first = open();
-    expect(screen.getByRole("link", { name: "Back to Taska" })).toHaveAttribute("href", "/login");
+    expect(screen.getByRole("link", { name: "Back to Ladzu" })).toHaveAttribute("href", "/login");
     await send("anna@example.com");
     await screen.findByRole("heading", { name: "Check your email" });
-    expect(screen.getByRole("link", { name: "Back to Taska" })).toHaveAttribute("href", "/login");
+    expect(screen.getByRole("link", { name: "Back to Ladzu" })).toHaveAttribute("href", "/login");
     first.unmount();
     state.session = false;
     open();
@@ -225,7 +225,7 @@ describe("«Check your email»", () => {
       expect(state.calls[1]).toEqual({ email: "anna@example.com", key: expect.not.stringMatching(state.calls[0].key) });
       await screen.findByText(/we’ve sent another link there/, { selector: ".auth-text" });
       expect(screen.getByRole("status")).toHaveTextContent(
-        "If anna@example.com belongs to a Taska account, we’ve sent another link there. Open it to choose a new password.",
+        "If anna@example.com belongs to a Ladzu account, we’ve sent another link there. Open it to choose a new password.",
       );
     } finally {
       vi.useRealTimers();

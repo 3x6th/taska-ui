@@ -49,7 +49,7 @@ test("the owner's Billing: Automatic payments → Disputes → Invoices → Refu
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Automatic payments", "Disputes 2", "Invoices 2", "Refunds 1"]);
   // Off until a new consent, which this version cannot take — and no «Turn on».
   await expect(page.getByRole("region", { name: "Automatic payments" })).toContainText(
-    "You pay Soylent Corp’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Taska can’t do yet.",
+    "You pay Soylent Corp’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Ladzu can’t do yet.",
   );
   await expect(page.getByRole("button", { name: /Turn on/ })).toHaveCount(0);
 
@@ -72,7 +72,7 @@ test("the owner's Billing: Automatic payments → Disputes → Invoices → Refu
   await expect(declined).not.toContainText(/Approved|Sent|Refunded/);
   await expect(declined.locator(".company-refund-consequence")).toHaveCount(0);
   await expect(
-    page.getByText("Refunds go back to the account the money came from. The dates below are Taska’s — when the money shows in that account depends on the banks."),
+    page.getByText("Refunds go back to the account the money came from. The dates below are Ladzu’s — when the money shows in that account depends on the banks."),
   ).toBeVisible();
   // No refund can be asked for here (A83).
   await expect(page.getByRole("button", { name: /refund/i })).toHaveCount(0);
@@ -147,7 +147,7 @@ test("a full refund of a bank-transfer payment, step by step: approval and sendi
   const id = "9a3c2e77-6f4d-4e3a-9b5c-0000000009e1";
   const refund = { subscriptionRefund: { [id]: { tenantId: CY, invoiceId: INVOICE.cyberdyneInitial, reasonCode: "SERVICE_FAILURE" } } };
   const ends = "If the refund goes through, the period this payment paid for ends and automatic payments turn off.";
-  const fee = "Taska pays the bank fee — it isn’t taken out of the refund.";
+  const fee = "Ladzu pays the bank fee — it isn’t taken out of the refund.";
   await inCompany(page, "Cyberdyne Systems", CY, "tom@example.com");
   await setHooks(page, refund);
   await page.goto(companyPath(CY, "/company/billing"));
@@ -167,14 +167,14 @@ test("a full refund of a bank-transfer payment, step by step: approval and sendi
     await expect(marker).toHaveText(word);
   };
   await step({}, "requested");
-  await expect(meta).toContainText(new RegExp(`^Bank transfer · Requested ${DATE} · Taska aims to send it by ${DATE}`));
+  await expect(meta).toContainText(new RegExp(`^Bank transfer · Requested ${DATE} · Ladzu aims to send it by ${DATE}`));
   await step({ refundState: { [id]: "APPROVED" } }, "approved");
-  await expect(meta).toContainText(new RegExp(`^Bank transfer · Requested ${DATE} · Approved ${DATE} · Taska aims to send it by ${DATE}`));
+  await expect(meta).toContainText(new RegExp(`^Bank transfer · Requested ${DATE} · Approved ${DATE} · Ladzu aims to send it by ${DATE}`));
   await step({ refundState: { [id]: "SUBMITTING" } }, "sending");
   await expect(meta).toContainText(new RegExp(`· Approved ${DATE} · Being sent`));
   await expect(meta).not.toContainText(/\bSent\b/);
   await step({ refundState: { [id]: "UNKNOWN" } }, "checking");
-  await expect(meta).toContainText(new RegExp(`· Approved ${DATE} · Taska is checking whether it went through`));
+  await expect(meta).toContainText(new RegExp(`· Approved ${DATE} · Ladzu is checking whether it went through`));
   await expect(meta).not.toContainText(/\bSent\b/);
   await expect(row.locator(".company-refund-consequence")).toHaveText(`${ends} ${fee}`);
   await expect(row).not.toContainText(/arriv|receiv|credit/i);

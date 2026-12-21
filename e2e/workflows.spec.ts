@@ -18,7 +18,7 @@ async function openBoardAs(page: Page, email: string) {
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
   await page.locator("form button[type=submit]").click();
   await expect(page).toHaveURL(/\/projects$/);
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await expect(page.locator("button.issue-card").first()).toBeVisible();
 }

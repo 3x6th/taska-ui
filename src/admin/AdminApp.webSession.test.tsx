@@ -70,7 +70,7 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-describe("Taska Admin on a web session (§5.8 R8)", () => {
+describe("Ladzu Admin on a web session (§5.8 R8)", () => {
   it("asks Mark for the emailed code on the same card, and opens the console only after it", async () => {
     const api = mockApi();
     renderApp(api);
@@ -78,7 +78,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
 
     expect(await screen.findByRole("heading", { name: "Enter your sign-in code" })).toBeInTheDocument();
     expect(screen.getByLabelText("Code")).toHaveFocus();
-    expect(screen.queryByRole("heading", { name: "Sign in to Taska Admin" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     expect(api.hasSession()).toBe(false);
 
@@ -116,7 +116,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
   it("gives an account without GLOBAL_ADMIN no code, and its refusal card", async () => {
     renderApp(mockApi());
     await password("anna@example.com");
-    expect(await screen.findByRole("heading", { name: "This account can’t open Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeInTheDocument();
     expect(latestCode()).toBe("");
   });
 
@@ -125,7 +125,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     await password("mark@example.com");
     // Start over itself keeps whatever Password holds (§4.58): an empty field here is the arrival's doing.
     fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
-    expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("mark@example.com");
     expect(screen.getByLabelText("Password")).toHaveValue("");
     await waitFor(() => expect(screen.getByLabelText("Password")).toHaveFocus());
@@ -159,7 +159,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     await password("mark@example.com");
     await code();
     expect(await screen.findByText("Your session expired. Sign in to continue.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     await waitFor(() => expect(api.hasSession()).toBe(false));
     observer.disconnect();
     expect(gate).toEqual([]);
@@ -171,7 +171,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     const uncoded = Object.assign(new Error("mfa required"), { status: 403, code: "MFA_REQUIRED", requestId: "rid-1", details: null });
     renderApp(withProfile(base, () => Promise.reject(uncoded)));
     expect(await screen.findByText("Your session expired. Sign in to continue.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Couldn’t check this account" })).toBeNull();
     await waitFor(() => expect(base.hasSession()).toBe(false));
   });
@@ -184,7 +184,7 @@ describe("Taska Admin on a web session (§5.8 R8)", () => {
     await code();
     await screen.findByRole("heading", { level: 1, name: /Users$/ });
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(local.getItem(ADMIN_WEB_SESSION.accountKey)).toBeNull();
     expect(local.getItem(WEB_SESSION_KEY)).toBe("product-account");
   });

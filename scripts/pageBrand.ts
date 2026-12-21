@@ -6,8 +6,7 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /**
  * Writes the product's name (src/lib/brand.ts) over `%TASKA_PRODUCT_NAME%` in
  * an app's HTML, where no script of the page's can: its title and what a link
- * preview says. The landing's page is the one that has it (TAS-611); the
- * product's config carries this too because its dev server serves that page.
+ * preview says. Shared by the product, console and landing (TAS-613).
  */
 export function pageBrand({ name }: Brand): Plugin {
   // For text and for a double-quoted attribute alike.

@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { NotFoundMascot } from "../components/NotFoundMascot";
@@ -57,7 +58,7 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
     <header className="topbar">
       {/* The logo and the app's name are one link home — the first section.
           Named in full, because below 400 the wordmark goes (§4.20). */}
-      <Link aria-label="Taska Admin" className="topbar-home admin-topbar-home" to="/">
+      <Link aria-label={`${brand().name} Admin`} className="topbar-home admin-topbar-home" to="/">
         <TaskaLogo compact />
         <span className="admin-topbar-name">Admin</span>
       </Link>
@@ -66,7 +67,7 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
         {/* A plain link, not the router's: the product is another app, and
             going there is a page load. */}
         <a className="admin-topbar-product" href={productUrl}>
-          Taska
+          {brand().name}
         </a>
         <ThemeToggle onToggle={toggleTheme} theme={theme} />
         <span className="admin-topbar-account" title={user.email}>
@@ -129,7 +130,7 @@ export function AdminNotFound() {
         <h1 className="notfound-title" tabIndex={-1}>
           Page not found
         </h1>
-        <p className="notfound-text">Taska Admin has no page at this address.</p>
+        <p className="notfound-text">{brand().name} Admin has no page at this address.</p>
         <Link className="primary-button notfound-action" to="/data">
           Go to Data
         </Link>

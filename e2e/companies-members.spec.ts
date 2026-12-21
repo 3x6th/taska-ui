@@ -234,7 +234,7 @@ test("a leave whose answer was lost says so, and pressing again finds the leave 
   await page.getByRole("button", { name: "Leave company" }).click();
   await page.locator(".company-leave-confirm").getByRole("button", { name: "Leave company" }).click();
   await expect(page.locator(".company-leave .error-note-sentence")).toHaveText(
-    "Taska couldn’t confirm that you left Globex. Press Leave company again to check.",
+    "Ladzu couldn’t confirm that you left Globex. Press Leave company again to check.",
   );
   await expect(page).toHaveURL(membersPath(COMPANY.globex));
   await page.getByRole("button", { name: "Leave company" }).click();
@@ -258,7 +258,7 @@ test("after a leave whose answer was lost, the next page's read finds it applied
   await setHooks(page, { loseAnswer: ["leaveTenant"] });
   await page.getByRole("button", { name: "Leave company" }).click();
   await page.locator(".company-leave-confirm").getByRole("button", { name: "Leave company" }).click();
-  await expect(page.locator(".company-leave .error-note-sentence")).toContainText("Taska couldn’t confirm that you left Globex.");
+  await expect(page.locator(".company-leave .error-note-sentence")).toContainText("Ladzu couldn’t confirm that you left Globex.");
   // Not pressed again: the reader goes on to Projects, whose reads meet the server's «no longer a member».
   await page.getByRole("link", { name: "Back to projects" }).click();
   await expect(page).toHaveURL(`${B2B}/companies`);

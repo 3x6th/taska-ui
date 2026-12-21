@@ -156,7 +156,7 @@ describe("Create a company", () => {
     fireEvent.change(screen.getByLabelText("Company name"), { target: { value: "Acme" } });
     fireEvent.click(screen.getByRole("button", { name: "Create company" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska couldn’t confirm the company was created. Try again — it won’t create a second one.",
+      "Ladzu couldn’t confirm the company was created. Try again — it won’t create a second one.",
     );
     expect(screen.getByLabelText("Company name")).toHaveAttribute("readonly");
     fireEvent.click(screen.getByRole("radio", { name: "Team €20 a month" }));

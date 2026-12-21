@@ -38,7 +38,7 @@ async function openNotifications(page: Page) {
   // Addressed by class, not by role and name: since TAS-148 an ADMIN's card
   // carries an "Edit <name>" button of its own, and a loose match on the
   // project's name finds both.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
 
   await openBell(page);
@@ -106,7 +106,7 @@ test("a member notification opens the board of the project it names", async ({ p
   await signIn(page);
   await openBell(page);
 
-  const added = page.locator(".notification-item", { hasText: "You were added to Taska Platform" });
+  const added = page.locator(".notification-item", { hasText: "You were added to Ladzu Platform" });
   await expect(added).not.toHaveClass(/is-inert/);
   await expect(added).not.toContainText("Nothing to open");
   await added.click();
@@ -143,7 +143,7 @@ test("the bell's name carries the unread count, and mark all read clears it", as
   // Each unread row says so in its name, first, and a read row does not.
   const assigned = page.locator(".notification-item", { hasText: "TAS-107 was assigned to you" });
   await expect(assigned).toHaveAccessibleName(/^Unread: Issue assigned /);
-  const added = page.locator(".notification-item", { hasText: "You were added to Taska Platform" });
+  const added = page.locator(".notification-item", { hasText: "You were added to Ladzu Platform" });
   await expect(added).toHaveAccessibleName(/^You were added to a project /);
 
   await page.getByRole("button", { name: "Mark all read" }).click();
@@ -210,7 +210,7 @@ test("a notification opens its issue from /settings, which is not even a project
 // whatever screen the bell was opened from.
 test("a notification the product just made opens from /projects too", async ({ page }) => {
   await signIn(page);
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
 
   await page.getByRole("button", { name: "New" }).click();
@@ -389,7 +389,7 @@ test("an inbox that could not be read says so inside the panel, on both bars", a
 
   for (const bar of ["shared", "board"]) {
     if (bar === "board") {
-      await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+      await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
       await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
     }
     await openBell(page);

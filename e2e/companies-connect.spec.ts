@@ -60,9 +60,9 @@ test("choose, refused on a free plan, choose another, Continue to the consent pa
 
   // The query left the address before anything else read it.
   await expect(page).toHaveURL(`${B2B}/connect`);
-  await expect(page).toHaveTitle("Connect an app — Taska");
+  await expect(page).toHaveTitle("Connect an app — Ladzu");
   await expect(page.getByRole("heading", { level: 1, name: "Choose a company" })).toBeVisible();
-  await expect(page.locator(".connect-lead")).toContainText("The app at claude.ai is asking for read and write access to Taska.");
+  await expect(page.locator(".connect-lead")).toContainText("The app at claude.ai is asking for read and write access to Ladzu.");
   await expect(step(page).getByRole("radio")).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Continue" })).toHaveAttribute("aria-disabled", "true");
   await expectNoStateHeld(page, said);
@@ -105,7 +105,7 @@ test("another account's request: its sentence, nothing locked, and Continue once
   await row(page, "Initech").check();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+    "You’re signed in to Ladzu as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
   );
   await expect(row(page, "Initech")).toBeEnabled();
   await expect(row(page, "Globex")).toBeEnabled();

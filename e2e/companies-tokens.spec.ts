@@ -106,7 +106,7 @@ test("an answer that never came: the fields lock, Create token again replays the
   await setHooks(page, { loseAnswer: ["createTenantPersonalToken"] });
   const dialog = await createToken(page, "Replayed runner");
   await expect(
-    dialog.getByText("Taska couldn’t confirm the token was created. Press Create token again — it won’t create a second one."),
+    dialog.getByText("Ladzu couldn’t confirm the token was created. Press Create token again — it won’t create a second one."),
   ).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly", "");
   await dialog.getByRole("button", { name: "Create token" }).click();
@@ -126,7 +126,7 @@ test("Disconnect on an app connected in two companies ends the pressed company's
   await expect(list.getByRole("listitem").filter({ hasText: "Claude" })).toHaveCount(2);
   // The B2B server has the authorization server's origin (TAS-544): the steps, the company chosen on the way.
   const guide = page.getByRole("region", { name: "Connect an AI app" });
-  await expect(guide.getByText("Choose Connect, sign in to Taska, choose a company and allow access.")).toBeVisible();
+  await expect(guide.getByText("Choose Connect, sign in to Ladzu, choose a company and allow access.")).toBeVisible();
   await list.getByRole("button", { name: "Disconnect Claude from Northwind" }).click();
   await expect(
     page.getByText("Disconnect Claude from Northwind? Its access there stops at once, and it will need your permission to connect again."),
@@ -173,7 +173,7 @@ test("/account from the picker: every token and app outside every company, revok
   await signedIn(page);
   await page.getByRole("link", { name: "Account", exact: true }).click();
   await expect(page).toHaveURL(`${B2B}/account`);
-  await expect(page).toHaveTitle("Account — Taska");
+  await expect(page).toHaveTitle("Account — Ladzu");
   // The same card, its contents changed in place.
   await expect(page.locator(".auth-card")).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeFocused();

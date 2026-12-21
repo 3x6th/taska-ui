@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { apiErrorFacts, isB2bErrorCode, refusalCode, refusalReasons, refusalRetryAfter } from "../../api/errors";
 import { isKnownRestrictionCode } from "../../api/tenants";
 import { FINANCIAL_RESTRICTIONS, reasonedRefusal } from "../../lib/companyRestrictions";
@@ -62,9 +63,9 @@ export function stateLines(restrictions: readonly string[], owner: boolean): Sta
       case "PLATFORM_BLOCK":
         return {
           code,
-          fact: "Blocked by Taska.",
+          fact: `Blocked by ${brand().name}.`,
           explanation: owner
-            ? "No one can change anything in it, and only Taska can lift the block."
+            ? `No one can change anything in it, and only ${brand().name} can lift the block.`
             : "No one can change anything in it while it’s blocked.",
         };
       case "OWNER_PAUSE":
@@ -166,16 +167,16 @@ const tooMany = (error: unknown): RefusalWords => ({ text: `Too many attempts. T
 export function renameRefusalWords(error: unknown, company: string | null): RefusalWords {
   const code = refusalCode(error);
   const reasons = refusalReasons(error);
-  if (isLostAnswer(error)) return { text: "Taska couldn’t confirm the new name. Save again — it won’t be applied twice.", words: apiErrorFacts(error).message };
+  if (isLostAnswer(error)) return { text: `${brand().name} couldn’t confirm the new name. Save again — it won’t be applied twice.`, words: apiErrorFacts(error).message };
   if (isStale(error)) {
     return { text: `${companyStart(company)} changed while you were editing, so it was not renamed. Check it and save again.`, words: null };
   }
   if (isRateLimited(error)) return tooMany(error);
   switch (code) {
     case "VALIDATION_FAILED":
-      return { text: "Taska didn’t accept this name.", words: null };
+      return { text: `${brand().name} didn’t accept this name.`, words: null };
     case "READ_ONLY":
-      if (reasons.includes("PLATFORM_BLOCK")) return { text: `Taska has blocked ${companyInside(company)}, so it can’t be renamed.`, words: null };
+      if (reasons.includes("PLATFORM_BLOCK")) return { text: `${brand().name} has blocked ${companyInside(company)}, so it can’t be renamed.`, words: null };
       if (reasons.includes("OWNER_PAUSE")) return { text: `${companyStart(company)} is paused. Resume it to rename it.`, words: null };
       return { text: reasonedRefusal(error, company, "it can’t be renamed.") ?? `${companyStart(company)} can’t be renamed right now.`, words: null };
     case "CAPABILITY_DISABLED":
@@ -203,8 +204,8 @@ export function zoneRefusalWords(action: ZoneAction, error: unknown, company: st
   if (isLostAnswer(error)) {
     return {
       text: pause
-        ? `Taska couldn’t confirm that ${companyInside(company)} was paused. Press Pause company again to check.`
-        : `Taska couldn’t confirm that ${companyInside(company)} was resumed. Press Resume company again to check.`,
+        ? `${brand().name} couldn’t confirm that ${companyInside(company)} was paused. Press Pause company again to check.`
+        : `${brand().name} couldn’t confirm that ${companyInside(company)} was resumed. Press Resume company again to check.`,
       words: apiErrorFacts(error).message,
     };
   }
@@ -221,8 +222,8 @@ export function zoneRefusalWords(action: ZoneAction, error: unknown, company: st
     if (reasons.includes("PLATFORM_BLOCK")) {
       return {
         text: pause
-          ? `Taska has blocked ${companyInside(company)}, so it was not paused.`
-          : `Taska has blocked ${companyInside(company)}, so it can’t be resumed until Taska lifts the block.`,
+          ? `${brand().name} has blocked ${companyInside(company)}, so it was not paused.`
+          : `${brand().name} has blocked ${companyInside(company)}, so it can’t be resumed until ${brand().name} lifts the block.`,
         words: null,
       };
     }
@@ -271,8 +272,8 @@ export function transferRefusalWords(outcome: TransferOutcome, name: string, com
   const { error } = outcome;
   if (outcome.unconfirmed) {
     return outcome.stillMine === null
-      ? { text: `Taska couldn’t confirm the transfer. Reload this page to see who owns ${companyInside(company)}.`, words: apiErrorFacts(error).message }
-      : { text: `Taska couldn’t confirm the transfer, and ${companyInside(company)} is still yours. Try again.`, words: apiErrorFacts(error).message };
+      ? { text: `${brand().name} couldn’t confirm the transfer. Reload this page to see who owns ${companyInside(company)}.`, words: apiErrorFacts(error).message }
+      : { text: `${brand().name} couldn’t confirm the transfer, and ${companyInside(company)} is still yours. Try again.`, words: apiErrorFacts(error).message };
   }
   const code = refusalCode(error);
   const reasons = refusalReasons(error);
@@ -282,7 +283,7 @@ export function transferRefusalWords(outcome: TransferOutcome, name: string, com
   if (isRateLimited(error)) return tooMany(error);
   switch (code) {
     case "READ_ONLY":
-      if (reasons.includes("PLATFORM_BLOCK")) return { text: `Taska has blocked ${companyInside(company)}, so it was not transferred.`, words: null };
+      if (reasons.includes("PLATFORM_BLOCK")) return { text: `${brand().name} has blocked ${companyInside(company)}, so it was not transferred.`, words: null };
       return { text: reasonedRefusal(error, company, "it was not transferred.") ?? `${companyStart(company)} can’t be transferred right now.`, words: null };
     case "CAPABILITY_DISABLED":
       return { text: "Transferring companies isn’t available right now.", words: null };

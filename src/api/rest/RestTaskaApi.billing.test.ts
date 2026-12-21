@@ -312,7 +312,7 @@ describe("the document, the refunds and the durations on the wire (TAS-514)", ()
   it("the whole invoice: its snapshots and a WIRE invoice's bank details, as sent", async () => {
     gateway();
     const { api } = await inNorthwind();
-    const bank = { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-1" };
+    const bank = { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-1" };
     answers[`GET /tenants/${NORTHWIND}/billing/invoices/${INVOICE}`] = () =>
       json(200, invoice({ paymentMethod: "WIRE", wireInstructions: bank, buyer: { kind: "BUSINESS", name: "Northwind", email: "b@x.example", address: { country: "ES", postalCode: "1", city: "M", line1: "L" } } }));
     const detail = await api.getInvoice(NORTHWIND, INVOICE);

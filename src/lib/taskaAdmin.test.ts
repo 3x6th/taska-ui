@@ -6,7 +6,7 @@ afterEach(() => {
 });
 
 describe("the console's old address in the product (TAS-526)", () => {
-  it("reads the Taska Admin route an old /admin address stood for", () => {
+  it("reads the Ladzu Admin route an old /admin address stood for", () => {
     expect(legacyAdminRoute("/admin")).toBe("/");
     expect(legacyAdminRoute("/admin/")).toBe("/");
     expect(legacyAdminRoute("/admin/users")).toBe("/users");
@@ -19,7 +19,7 @@ describe("the console's old address in the product (TAS-526)", () => {
     for (const path of ["/", "/adminx", "/projects", "/settings/admin", "/c/n/admin"]) expect(legacyAdminRoute(path)).toBeNull();
   });
 
-  it("addresses Taska Admin as the build is configured: beside the product by default, on its own origin when one is set", () => {
+  it("addresses Ladzu Admin as the build is configured: beside the product by default, on its own origin when one is set", () => {
     vi.stubEnv("VITE_BASE_PATH", "/");
     vi.stubEnv("VITE_ADMIN_BASE_PATH", "");
     vi.stubEnv("VITE_TASKA_ADMIN_ORIGIN", "");

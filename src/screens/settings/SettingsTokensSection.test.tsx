@@ -340,7 +340,7 @@ describe("creating a token", () => {
     const shown = await screen.findByRole("dialog", { name: "Token created" });
     const title = within(shown).getByRole("heading", { name: "Token created" });
     await waitFor(() => expect(title).toHaveFocus());
-    expect(within(shown).getByText("Copy this token now. Taska shows it only once.")).toBeVisible();
+    expect(within(shown).getByText("Copy this token now. Ladzu shows it only once.")).toBeVisible();
     expect(within(shown).getByLabelText("Cursor on laptop")).toHaveValue(SECRET);
     expect(within(shown).getByLabelText("Cursor on laptop")).toHaveAttribute("readonly");
     expect(shown.querySelector(".mcp-snippet-code")).toHaveTextContent(`Bearer ${SECRET}`);
@@ -467,7 +467,7 @@ describe("creating a token", () => {
     draw();
     const shown = await createAndShow();
     expect(
-      shown.getByText("Taska created “Unnamed token” but did not send its value. Revoke it and create another."),
+      shown.getByText("Ladzu created “Unnamed token” but did not send its value. Revoke it and create another."),
     ).toBeVisible();
     expect(shown.queryByRole("textbox")).toBeNull();
   });

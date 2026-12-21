@@ -76,7 +76,7 @@ test("Create account sends the request, says «Check your email», and Resend op
   const title = page.getByRole("heading", { name: "Check your email" });
   await expect(title).toBeFocused();
   await expect(
-    page.getByText("If rosa@example.com can be used for a new Taska account, we’ve sent a link there. Open it to choose your password."),
+    page.getByText("If rosa@example.com can be used for a new Ladzu account, we’ve sent a link there. Open it to choose your password."),
   ).toBeVisible();
   // No provider buttons here, and the tabs stay two.
   await expect(page.getByRole("link")).toHaveCount(0);
@@ -96,7 +96,7 @@ test("Create account sends the request, says «Check your email», and Resend op
 
   await resend.click();
   await expect(page.locator(".signup-sent [role='status']")).toHaveText(
-    "If rosa@example.com can be used for a new Taska account, we’ve sent another link there. Open it to choose your password.",
+    "If rosa@example.com can be used for a new Ladzu account, we’ve sent another link there. Open it to choose your password.",
   );
   await expect(page.getByText(/we’ve sent another link there/).first()).toBeVisible();
   await expect(resend).toHaveAttribute("aria-disabled", "true");
@@ -126,7 +126,7 @@ test("a sign-up refused because sign-up was switched off meanwhile says so and t
   await expect(page.getByRole("tab", { name: "Sign in" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab")).toHaveText(["Sign in", "Accept invite"]);
   const notice = page.locator(".auth-refusal");
-  await expect(notice).toHaveText("Taska isn’t open for new accounts right now. Ask a Taska admin to invite you.");
+  await expect(notice).toHaveText("Ladzu isn’t open for new accounts right now. Ask a Ladzu admin to invite you.");
   await expect(notice).toBeFocused();
   await expect(notice).toHaveAttribute("tabindex", "-1");
   await expect(page.getByRole("alert")).toHaveCount(0);

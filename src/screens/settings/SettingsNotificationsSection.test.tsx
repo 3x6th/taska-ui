@@ -79,7 +79,7 @@ const drawInCompany = () => {
   render(<SettingsNotificationsSection userId="anna" />, { wrapper: harness.wrapper });
   return harness;
 };
-const inTaska = () => screen.getByRole("switch", { name: "In Taska" });
+const inTaska = () => screen.getByRole("switch", { name: "In Ladzu" });
 
 const UNAVAILABLE_NOTE =
   "The connected bot cannot deliver notifications right now. You can disconnect Telegram and connect again when it is available.";
@@ -120,7 +120,7 @@ describe("personal notification choices", () => {
     await act(async () => reject(Object.assign(new Error("Refused"), { requestId: "request-123" })));
     await waitFor(() => expect(email()).toHaveAttribute("aria-checked", "true"));
     const text = screen.getByText(
-      "Taska could not confirm the notification change. Check the current choices.",
+      "Ladzu could not confirm the notification change. Check the current choices.",
     );
     expect(text).toHaveAttribute("aria-live", "polite");
     const id = screen.getByRole("button", { name: "Copy request id request-123" });
@@ -159,7 +159,7 @@ describe("personal notification choices", () => {
     await waitFor(() => expect(telegram()).not.toHaveAttribute("aria-disabled"));
     expect(email()).toHaveAttribute("aria-checked", "false");
     expect(telegram()).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText(/Notifications in Taska are always kept/)).toBeVisible();
+    expect(screen.getByText(/Notifications in Ladzu are always kept/)).toBeVisible();
   });
 
   it("disables only Telegram when the integration is unavailable", async () => {
@@ -204,7 +204,7 @@ describe("personal notification choices", () => {
     expect(screen.getByText("Anna · @anna_tg")).toBeVisible();
     expect(screen.queryByText("Telegram notifications are not available right now.")).toBeNull();
     expect(screen.getAllByText(UNAVAILABLE_NOTE)).toHaveLength(1);
-    expect(screen.queryByText(/Taska uses a different bot now/)).toBeNull();
+    expect(screen.queryByText(/Ladzu uses a different bot now/)).toBeNull();
     expect(telegram()).toHaveAccessibleDescription(`Anna · @anna_tg ${UNAVAILABLE_NOTE}`);
     expect(telegram()).not.toHaveAttribute("aria-disabled");
     expect(telegram()).not.toHaveAttribute("data-unavailable");
@@ -271,7 +271,7 @@ describe("personal notification choices", () => {
       api.disconnectTelegram.mockImplementation(async () => (row = { ...initial(), telegramAvailable }));
       draw();
       await load();
-      expect(screen.getByText("Taska cannot read the state of this Telegram connection.")).toBeVisible();
+      expect(screen.getByText("Ladzu cannot read the state of this Telegram connection.")).toBeVisible();
       expect(screen.getAllByText(UNKNOWN_NOTE)).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "Connect Telegram" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Get a new link" })).toBeNull();
@@ -404,13 +404,13 @@ describe("personal notification choices", () => {
     await load();
     fireEvent.click(screen.getByRole("button", { name: "Confirm Telegram account" }));
     expect(
-      await screen.findByText("Taska could not confirm the Telegram connection. Check the current connection."),
+      await screen.findByText("Ladzu could not confirm the Telegram connection. Check the current connection."),
     ).toBeVisible();
     expect(await screen.findByRole("button", { name: "Connect Telegram" })).toBeVisible();
     expect(telegram()).toHaveAttribute("aria-checked", "false");
     // A failure answers the action, not a status: the different read keeps it.
     expect(
-      screen.getByText("Taska could not confirm the Telegram connection. Check the current connection."),
+      screen.getByText("Ladzu could not confirm the Telegram connection. Check the current connection."),
     ).toBeVisible();
   });
 
@@ -424,7 +424,7 @@ describe("personal notification choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Telegram" }));
     expect(
       await screen.findByText(
-        "Taska could not confirm the Telegram disconnection. Check the current connection.",
+        "Ladzu could not confirm the Telegram disconnection. Check the current connection.",
       ),
     ).toBeVisible();
     expect(telegram()).toHaveAttribute("aria-checked", "true");
@@ -467,7 +467,7 @@ describe("personal notification choices", () => {
     await load();
     fireEvent.click(telegram());
     expect(
-      await screen.findByText("Taska could not confirm the notification change. Check the current choices."),
+      await screen.findByText("Ladzu could not confirm the notification change. Check the current choices."),
     ).toBeVisible();
     await waitFor(() => expect(telegram()).not.toHaveAttribute("aria-disabled"));
     expect(telegram()).toHaveAttribute("aria-checked", "true");
@@ -557,7 +557,7 @@ describe("personal notification choices", () => {
     ).toBeVisible();
     expect(email()).toHaveAttribute("aria-checked", "true");
     expect(
-      screen.getByText("Taska could not confirm the notification change. Check the current choices."),
+      screen.getByText("Ladzu could not confirm the notification change. Check the current choices."),
     ).toBeVisible();
   });
 
@@ -617,7 +617,7 @@ it("turns safe Telegram delivery codes into readable text without exposing unkno
 });
 
 describe("the companies build's choices (Notifications «Сборка компаний», TAS-556)", () => {
-  it("draws «In Taska» first, for the tab's company, and its PATCH carries that field alone — optimistic, rolled back on a refusal", async () => {
+  it("draws «In Ladzu» first, for the tab's company, and its PATCH carries that field alone — optimistic, rolled back on a refusal", async () => {
     let reject: (reason: Error) => void = () => {};
     api.updateNotificationPreferences.mockReturnValueOnce(
       new Promise((_, fail) => {
@@ -625,13 +625,13 @@ describe("the companies build's choices (Notifications «Сборка компа
       }),
     );
     drawInCompany();
-    await screen.findByRole("switch", { name: "In Taska" });
+    await screen.findByRole("switch", { name: "In Ladzu" });
     expect(screen.getAllByRole("switch").map((item) => item.getAttribute("aria-labelledby"))).toEqual([
       "notification-in-app-title",
       "notification-email-title",
       "notification-telegram-title",
     ]);
-    await waitFor(() => expect(inTaska()).toHaveAccessibleDescription("Notifications in your Taska inbox for Northwind."));
+    await waitFor(() => expect(inTaska()).toHaveAccessibleDescription("Notifications in your Ladzu inbox for Northwind."));
     expect(inTaska()).toHaveAttribute("aria-checked", "true");
     fireEvent.click(inTaska());
     await waitFor(() => expect(inTaska()).toHaveAttribute("aria-checked", "false"));
@@ -640,14 +640,14 @@ describe("the companies build's choices (Notifications «Сборка компа
     await waitFor(() => expect(inTaska()).toHaveAttribute("aria-checked", "true"));
   });
 
-  it("a channel Taska has turned off: its sentence for a description, the switch steadily unavailable, nothing sent", async () => {
+  it("a channel Ladzu has turned off: its sentence for a description, the switch steadily unavailable, nothing sent", async () => {
     row = { ...initial(), inAppAvailable: false, emailAvailable: false, telegramNotificationsAvailable: false };
     drawInCompany();
-    await screen.findByRole("switch", { name: "In Taska" });
-    for (const name of ["In Taska", "Email", "Telegram"]) {
+    await screen.findByRole("switch", { name: "In Ladzu" });
+    for (const name of ["In Ladzu", "Email", "Telegram"]) {
       const control = screen.getByRole("switch", { name });
       expect(control, name).toHaveAccessibleDescription(
-        "Taska has turned these notifications off for now. Your choice is kept for when they’re back.",
+        "Ladzu has turned these notifications off for now. Your choice is kept for when they’re back.",
       );
       expect(control, name).toHaveAttribute("aria-disabled", "true");
       expect(control, name).toHaveAttribute("data-unavailable", "true");
@@ -675,17 +675,17 @@ describe("the companies build's choices (Notifications «Сборка компа
   it("true or absent availability keeps each row as it was", async () => {
     row = { ...initial(), inAppAvailable: true, emailAvailable: null };
     drawInCompany();
-    await screen.findByRole("switch", { name: "In Taska" });
+    await screen.findByRole("switch", { name: "In Ladzu" });
     expect(inTaska()).not.toHaveAttribute("data-unavailable");
     expect(email()).toHaveAccessibleDescription("anna@example.com");
     expect(email()).not.toHaveAttribute("aria-disabled");
   });
 
-  it("today's build draws no «In Taska», and reads no availability", async () => {
+  it("today's build draws no «In Ladzu», and reads no availability", async () => {
     row = { ...initial(), emailAvailable: false };
     draw();
     await load();
-    expect(screen.queryByRole("switch", { name: "In Taska" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "In Ladzu" })).toBeNull();
     expect(email()).toHaveAccessibleDescription("anna@example.com");
     expect(email()).not.toHaveAttribute("data-unavailable");
   });

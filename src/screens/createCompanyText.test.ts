@@ -34,7 +34,7 @@ describe("a refused creation", () => {
       expect(creationRefusal(make(400, "VALIDATION_FAILED"))).toMatchObject({
         kind: "name-or-plan",
         closesAttempt: true,
-        text: "Taska didn’t accept this name or plan. Check the name, or choose the plan again.",
+        text: "Ladzu didn’t accept this name or plan. Check the name, or choose the plan again.",
       });
       expect(creationRefusal(make(404, "TENANT_NOT_FOUND"))).toMatchObject({ kind: "gone", text: "That company no longer exists." });
       for (const [status, code] of [
@@ -61,14 +61,14 @@ describe("a refused creation", () => {
       expect(creationRefusal(rest(503, code))).toMatchObject({
         kind: "unavailable",
         closesAttempt: false,
-        text: "Taska can’t create a company right now. Try again later.",
+        text: "Ladzu can’t create a company right now. Try again later.",
         serverWords: null,
       });
     }
     expect(creationRefusal(rest(500, "INTERNAL", "boom"))).toMatchObject({
       kind: "unknown",
       closesAttempt: false,
-      text: "Taska couldn’t confirm the company was created. Try again — it won’t create a second one.",
+      text: "Ladzu couldn’t confirm the company was created. Try again — it won’t create a second one.",
       serverWords: "boom",
     });
     expect(creationRefusal(rest(408, "TIMEOUT")).kind).toBe("unknown");

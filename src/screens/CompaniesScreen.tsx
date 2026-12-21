@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -119,7 +120,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
         ) : empty ? (
           <>
             <p className="auth-text companies-empty">
-              Work in Taska happens inside a company. Create one, or ask a company admin to invite you.
+              Work in {brand().name} happens inside a company. Create one, or ask a company admin to invite you.
             </p>
             {createPrimary}
           </>

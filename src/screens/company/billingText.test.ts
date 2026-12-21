@@ -121,7 +121,7 @@ describe("the payment's state (B7)", () => {
   it("before the checkout answers, and while it is open, «Confirming»; its copy changes at 30 s and «Check again» at 5 min", () => {
     expect(watched({ invoice: null, checkout: null })).toMatchObject({ kind: "confirming", action: null });
     expect(watched({ checkout: checkout("PENDING") }).explanation).toBe(
-      "Taska is checking it with the payment provider. This page updates on its own — don’t pay again.",
+      "Ladzu is checking it with the payment provider. This page updates on its own — don’t pay again.",
     );
     expect(watched({ checkout: checkout("PENDING"), stage: "slow" })).toMatchObject({
       explanation: "This is taking a while. You can leave this page — the invoice will show the result. Don’t pay again.",
@@ -130,7 +130,7 @@ describe("the payment's state (B7)", () => {
     expect(watched({ checkout: checkout("SUCCEEDED"), stage: "slow" }).action).toBeNull();
     // Five minutes on an open checkout: its page and «Check again» after it; on a SUCCEEDED one, «Check again» only (N9).
     expect(watched({ checkout: checkout("PENDING"), stage: "stopped" })).toMatchObject({
-      explanation: "Taska hasn’t heard back yet. Check again in a few minutes. Don’t pay again.",
+      explanation: "Ladzu hasn’t heard back yet. Check again in a few minutes. Don’t pay again.",
       action: "return",
       alsoCheck: true,
     });
@@ -189,11 +189,11 @@ describe("the refusals of Pay (B8, decision 8)", () => {
   });
 
   it("the read-only, owner, rate, lost-answer and other rows; INVALID_STATE is answered by a re-read, not a sentence", () => {
-    expect(payRefusalWords(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"]), "Hooli")?.text).toBe("Taska has blocked Hooli, so this invoice can’t be paid right now.");
+    expect(payRefusalWords(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"]), "Hooli")?.text).toBe("Ladzu has blocked Hooli, so this invoice can’t be paid right now.");
     expect(payRefusalWords(refusal(403, "OWNER_REQUIRED"), "Umbrella")?.text).toBe("Only the owner of Umbrella can pay its invoices.");
     expect(payRefusalWords(Object.assign(refusal(429, "RATE_LIMITED"), { retryAfterSeconds: 30 }), "Umbrella")?.text).toBe("Too many attempts. Try again in 30 seconds.");
     expect(payRefusalWords(refusal(null, "TRANSPORT"), "Umbrella")).toEqual({
-      text: "Taska couldn’t open the payment page. Press Pay again — it won’t create a second payment.",
+      text: "Ladzu couldn’t open the payment page. Press Pay again — it won’t create a second payment.",
       words: "the server's words",
     });
     expect(payRefusalWords(refusal(409, "INVALID_STATE"), "Umbrella")).toBeNull();

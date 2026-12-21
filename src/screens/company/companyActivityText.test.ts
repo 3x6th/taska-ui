@@ -64,7 +64,7 @@ describe("the sentence table (§4.41)", () => {
         target: TOM,
         details: { previousOwner: { userId: "u-anna", displayName: "Anna Ivanova", email: "anna@example.com" } },
       }),
-    ).toBe("A Taska administrator transferred ownership from Anna Ivanova to Tom Becker.");
+    ).toBe("A Ladzu administrator transferred ownership from Anna Ivanova to Tom Becker.");
     expect(say({ kind: "OWNERSHIP_TRANSFERRED", target: TOM, details: { previousOwner: { userId: "u-x", email: "x@example.com" } } })).toBe(
       "Anna Ivanova transferred ownership from x@example.com to Tom Becker.",
     );
@@ -131,7 +131,7 @@ describe("the sentence table (§4.41)", () => {
     expect(say({ kind: "SEAT_MOVED", target: { type: "PROJECT", id: "p" } })).toBe("Other action by Anna Ivanova.");
     expect(say({ kind: undefined })).toBe("Other action by Anna Ivanova.");
     expect(say({ kind: "SEAT_MOVED", actor: null })).toBe("Other action by someone.");
-    expect(say({ kind: "SEAT_MOVED", actor: { userId: "u-mark", platformAdmin: true } })).toBe("Other action by a Taska administrator.");
+    expect(say({ kind: "SEAT_MOVED", actor: { userId: "u-mark", platformAdmin: true } })).toBe("Other action by a Ladzu administrator.");
     // The code goes in the meta line — a known kind and a missing one have none.
     expect(unknownKindCode(record({ kind: "TENANT_EXPORTED" }))).toBe("TENANT_EXPORTED");
     expect(unknownKindCode(record({ kind: "TENANT_PAUSED" }))).toBeNull();
@@ -151,13 +151,13 @@ describe("the sentence table (§4.41)", () => {
 });
 
 describe("the author and the platform mark (§4.41 «Автор и цель»)", () => {
-  it("name → address → «A Taska administrator» for one → «Someone»", () => {
+  it("name → address → «A Ladzu administrator» for one → «Someone»", () => {
     expect(actorName({ ...ANNA })).toBe("Anna Ivanova");
     expect(actorName({ userId: "u", displayName: null, email: "anna@example.com", platformAdmin: false })).toBe("anna@example.com");
-    expect(actorName({ userId: "u", displayName: null, email: null, platformAdmin: true })).toBe("A Taska administrator");
+    expect(actorName({ userId: "u", displayName: null, email: null, platformAdmin: true })).toBe("A Ladzu administrator");
     expect(actorName({ userId: "u", displayName: null, email: null, platformAdmin: false })).toBe("Someone");
     expect(actorName(null)).toBe("Someone");
-    expect(say({ kind: "TENANT_BLOCKED", actor: { userId: "u-mark", platformAdmin: true } })).toBe("A Taska administrator blocked the company.");
+    expect(say({ kind: "TENANT_BLOCKED", actor: { userId: "u-mark", platformAdmin: true } })).toBe("A Ladzu administrator blocked the company.");
     expect(say({ kind: "MEMBER_LEFT", actor: { userId: "u-gone", platformAdmin: false } })).toBe("Someone left the company.");
   });
 

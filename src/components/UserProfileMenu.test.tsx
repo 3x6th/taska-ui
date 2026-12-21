@@ -285,7 +285,7 @@ describe("UserProfileMenu", () => {
   // The console left the product for Taska Admin (TAS-526): an app with its
   // own address and sign-in, which the menu does not lead to — not for a global
   // admin either. Absent from the markup, not hidden and not disabled.
-  it("gives a global admin no administration entry: the console is Taska Admin's", () => {
+  it("gives a global admin no administration entry: the console is Ladzu Admin's", () => {
     renderMenu({ user: { ...anna, globalRole: "GLOBAL_ADMIN" }, loading: false, onLogout: vi.fn() });
 
     fireEvent.click(screen.getByRole("button", { name: "Open profile for Anna Ivanova" }));

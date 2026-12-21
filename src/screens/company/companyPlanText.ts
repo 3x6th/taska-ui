@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { decimal, type QuotaSnapshot, type QuotaUsage } from "../../api/tenantMembers";
 import type { Entitlement, PlanVersion } from "../../api/tenants";
 import { group } from "../../lib/digits";
@@ -27,7 +28,7 @@ export const CATALOGUE_READ_FAILED = "Plan details could not be loaded.";
 export const SUBSCRIPTION_READ_FAILED = "Payment details could not be loaded.";
 export const USAGE_READ_FAILED = "Usage could not be loaded.";
 export const PLAN_REFRESH_FAILED = "The plan could not be refreshed. The last loaded details are shown.";
-export const NOT_IN_CATALOGUE = "This plan isn’t in Taska’s plan list.";
+export const NOT_IN_CATALOGUE = `This plan isn’t in ${brand().name}’s plan list.`;
 
 /** §4.40's lead — the non-owner's says where the money is. */
 export function planLeadText(company: string | null, owner: boolean): string {

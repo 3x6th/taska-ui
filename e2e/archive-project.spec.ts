@@ -118,7 +118,7 @@ test("an ADMIN archives a project from its card: the card leaves, focus moves on
 
   // The consequence, said before anything is sent — and Cancel is where focus
   // lands, so a stray Enter does not archive.
-  await expect(dialog.getByText("WEB will be archived for everyone. Taska cannot restore it.")).toBeVisible();
+  await expect(dialog.getByText("WEB will be archived for everyone. Ladzu cannot restore it.")).toBeVisible();
   const confirmCancel = dialog.locator(".project-archive-confirm").getByRole("button", { name: "Cancel" });
   await expect(confirmCancel).toBeFocused();
 
@@ -200,8 +200,8 @@ test("a link to an archived project opens a read-only board with its issues", as
 
 test("an archived project offers no write to a MEMBER or a VIEWER either", async ({ page }) => {
   await signIn(page);
-  const taskaBoard = await boardPathOf(page, "Taska Platform");
-  await archiveFromCard(page, "Taska Platform", "TAS");
+  const taskaBoard = await boardPathOf(page, "Ladzu Platform");
+  await archiveFromCard(page, "Ladzu Platform", "TAS");
 
   for (const [from, email] of [
     ["Anna Ivanova", "mark@example.com"],
@@ -209,7 +209,7 @@ test("an archived project offers no write to a MEMBER or a VIEWER either", async
   ] as const) {
     await switchAccount(page, from, email);
     // Gone from their Projects too.
-    await expect(projectCard(page, "Taska Platform")).toHaveCount(0);
+    await expect(projectCard(page, "Ladzu Platform")).toHaveCount(0);
 
     await openInApp(page, taskaBoard);
     await expect(page.locator(".board-archive-line")).toBeVisible();
@@ -235,7 +235,7 @@ test("a write refused because the project was archived meanwhile says so, keeps 
   page,
 }) => {
   await signIn(page);
-  await projectCard(page, "Taska Platform").click();
+  await projectCard(page, "Ladzu Platform").click();
   await page.locator(".issue-card", { hasText: "TAS-102" }).click();
   const panel = page.getByRole("dialog", { name: "TAS-102 issue" });
 
@@ -265,17 +265,17 @@ for (const [role, email] of [
   ["MEMBER", "mark@example.com"],
   ["VIEWER", "tom@example.com"],
 ] as const) {
-  test(`a ${role} is offered no Archive control on Taska Platform`, async ({ page }) => {
+  test(`a ${role} is offered no Archive control on Ladzu Platform`, async ({ page }) => {
     await signIn(page, email);
 
     // Absent from the markup rather than hidden — and the server refuses the
     // DELETE either way (DESIGN.md §5.7).
-    await expect(page.getByRole("button", { name: "Edit Taska Platform" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Edit Ladzu Platform" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Archive/ })).toHaveCount(0);
 
-    await projectCard(page, "Taska Platform").click();
+    await projectCard(page, "Ladzu Platform").click();
     await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
-    await expect(page.locator(".board-project-name")).toHaveText("Taska Platform");
+    await expect(page.locator(".board-project-name")).toHaveText("Ladzu Platform");
     await expect(page.getByRole("button", { name: "Edit project" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Archive/ })).toHaveCount(0);
   });
@@ -292,7 +292,7 @@ test.describe("a dialog open when the project is archived elsewhere", () => {
   });
 
   async function openTaskaBoard(page: Page) {
-    await projectCard(page, "Taska Platform").click();
+    await projectCard(page, "Ladzu Platform").click();
     await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
     await expect(page.locator(".issue-card").first()).toBeVisible();
   }

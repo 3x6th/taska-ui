@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import type { BillingAddress, BuyerSnapshot, FxQuoteFacts, Invoice, InvoiceLine, Refund, SellerSnapshot } from "../../api/billing";
 import { apiErrorFacts, isB2bErrorCode, refusalCode, refusalRetryAfter } from "../../api/errors";
 import type { Money } from "../../api/tenants";
@@ -63,7 +64,7 @@ export function wireState(invoice: Invoice, options: { now?: Date; sentence3?: s
     return {
       kind,
       fact: "All of the bank transfer has arrived.",
-      explanation: "Taska hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.",
+      explanation: `${brand().name} hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.`,
       action: null,
     };
   }
@@ -89,7 +90,7 @@ export function wireState(invoice: Invoice, options: { now?: Date; sentence3?: s
     return {
       kind,
       fact: "Waiting for the bank transfer.",
-      explanation: "If you’ve already sent it, there’s nothing more to do — this invoice shows it once Taska has matched it.",
+      explanation: `If you’ve already sent it, there’s nothing more to do — this invoice shows it once ${brand().name} has matched it.`,
       action: null,
     };
   }
@@ -98,7 +99,7 @@ export function wireState(invoice: Invoice, options: { now?: Date; sentence3?: s
       kind,
       fact: "Its due date has passed.",
       explanation: [
-        due !== null ? `If the rest arrived by ${due}, it still counts once Taska matches it.` : "If the rest arrived in time, it still counts once Taska matches it.",
+        due !== null ? `If the rest arrived by ${due}, it still counts once ${brand().name} matches it.` : `If the rest arrived in time, it still counts once ${brand().name} matches it.`,
         receivedText !== null ? `If it didn’t, the ${receivedText} that arrived is refunded.` : null,
       ]
         .filter((part): part is string => part !== null)
@@ -110,7 +111,7 @@ export function wireState(invoice: Invoice, options: { now?: Date; sentence3?: s
     kind,
     fact: "Its due date has passed.",
     explanation: [
-      due !== null ? `If the money arrived by ${due}, it still counts once Taska matches it.` : "If the money arrived in time, it still counts once Taska matches it.",
+      due !== null ? `If the money arrived by ${due}, it still counts once ${brand().name} matches it.` : `If the money arrived in time, it still counts once ${brand().name} matches it.`,
       options.sentence3 ?? null,
     ]
       .filter((part): part is string => part !== null && part !== "")
@@ -144,7 +145,7 @@ export const amountRestNote = (total: Money, received: Money) =>
 
 /** The Reference row's second line (B4); « Use this, not the invoice number.» only when the two differ. */
 export const referenceNote = (reference: string, number: string | null) =>
-  `Enter it exactly as shown in the transfer’s reference field — it’s how Taska knows the money is for this invoice.${
+  `Enter it exactly as shown in the transfer’s reference field — it’s how ${brand().name} knows the money is for this invoice.${
     number !== null && reference !== number ? " Use this, not the invoice number." : ""
   }`;
 
@@ -185,9 +186,9 @@ export function formatDuration(seconds: number): string {
 export function reconciliationSentences(targetSeconds: number | null): [string, string] {
   const first =
     targetSeconds !== null
-      ? `Taska matches bank transfers to invoices by hand, and aims to do it within ${formatDuration(targetSeconds)} of the money arriving. Until then this invoice shows as unpaid — don’t send it again.`
-      : "Taska matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.";
-  return [first, "For the due date, what counts is when the money arrives, not when Taska matches it."];
+      ? `${brand().name} matches bank transfers to invoices by hand, and aims to do it within ${formatDuration(targetSeconds)} of the money arriving. Until then this invoice shows as unpaid — don’t send it again.`
+      : `${brand().name} matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.`;
+  return [first, `For the due date, what counts is when the money arrives, not when ${brand().name} matches it.`];
 }
 
 /**
@@ -216,14 +217,14 @@ export function purposeSentence(input: {
   if (invoice.state === "PARTIALLY_PAID" || receivedOf(invoice) !== null) return null;
   if (invoice.purpose === "RENEWAL") {
     if (input.restrictions.includes("PLATFORM_BLOCK")) return null;
-    return `${after}, it still renews ${companyInside(company)}, but the new month starts when Taska matches it.`;
+    return `${after}, it still renews ${companyInside(company)}, but the new month starts when ${brand().name} matches it.`;
   }
   if (invoice.purpose === "INITIAL" && input.lifecycle === "AWAITING_PAYMENT") {
     // Instants, not strings (fix round decision 3): «…Z» and «….000Z» are the same moment.
     const dueMs = invoice.dueAt !== null ? Date.parse(invoice.dueAt) : Number.NaN;
     const deadlineMs = input.creationDeadline !== null ? Date.parse(input.creationDeadline) : Number.NaN;
     if (input.creationDeadline !== null && !Number.isNaN(dueMs) && !Number.isNaN(deadlineMs) && deadlineMs > dueMs) {
-      return `${after}, it’s refunded and Taska issues a new invoice. ${companyStart(company)} still closes if it isn’t paid by ${dueText(input.creationDeadline, now)}.`;
+      return `${after}, it’s refunded and ${brand().name} issues a new invoice. ${companyStart(company)} still closes if it isn’t paid by ${dueText(input.creationDeadline, now)}.`;
     }
     return `${after}, it’s refunded.`;
   }
@@ -316,12 +317,12 @@ export function downloadRefusalWords(error: unknown, company: string | null): { 
   const code = refusalCode(error);
   const { status, message } = apiErrorFacts(error);
   if (code === "OWNER_REQUIRED") return { text: `Only the owner of ${companyInside(company)} can download its invoices.`, words: null };
-  if (status === 404 || code === "RESOURCE_NOT_FOUND") return { text: "Taska has no PDF for this invoice yet.", words: null };
+  if (status === 404 || code === "RESOURCE_NOT_FOUND") return { text: `${brand().name} has no PDF for this invoice yet.`, words: null };
   if (code === "POLICY_NOT_CONFIGURED") return { text: `Invoice PDFs aren’t available for ${companyInside(company)} yet.`, words: null };
-  if (code === "DEPENDENCY_UNAVAILABLE") return { text: "Taska couldn’t get the PDF right now. Try again later.", words: null };
+  if (code === "DEPENDENCY_UNAVAILABLE") return { text: `${brand().name} couldn’t get the PDF right now. Try again later.`, words: null };
   if (status === 429 || code === "RATE_LIMITED") return { text: `Too many attempts. Try again in ${formatWait(refusalRetryAfter(error))}.`, words: null };
   // No answer, a 408 or a 5xx — and a 2xx that was no PDF (`UnreadableAnswerError`, no status): the same press again.
-  if (status === null || status === 408 || status >= 500) return { text: "Taska couldn’t download the PDF. Try again.", words: message || null };
+  if (status === null || status === 408 || status >= 500) return { text: `${brand().name} couldn’t download the PDF. Try again.`, words: message || null };
   return { text: "The PDF wasn’t downloaded.", words: isB2bErrorCode(code) ? null : message || null };
 }
 
@@ -333,7 +334,7 @@ export const REFUNDS_TITLE = "Refunds";
  * banks' — said once here, tied to the group, never with a number (A95), and
  * so no row needs its own «arrived» or «received» (guard Q6).
  */
-export const REFUNDS_LEAD = "Refunds go back to the account the money came from. The dates below are Taska’s — when the money shows in that account depends on the banks.";
+export const REFUNDS_LEAD = `Refunds go back to the account the money came from. The dates below are ${brand().name}’s — when the money shows in that account depends on the banks.`;
 export const REFUNDS_READ_FAILED = "Refunds could not be loaded.";
 
 /** A refund's reason (B11, line 1); a code this build does not know, as it came. */
@@ -426,10 +427,10 @@ export function refundChain(refund: Refund, now: Date = new Date()): ChainStep[]
   if (SENT_STATES.has(state) && refund.submittedAt !== null) steps.push(datedStep("Sent", refund.submittedAt, now));
   if (state === "CONFIRMED") steps.push(refund.confirmedAt !== null ? datedStep("Refunded", refund.confirmedAt, now) : plainStep("Refunded"));
   if ((state === "REQUESTED" || state === "APPROVED") && refund.sourceMethod === "WIRE" && refund.sendDueAt !== null) {
-    steps.push(datedStep("Taska aims to send it by", refund.sendDueAt, now));
+    steps.push(datedStep(`${brand().name} aims to send it by`, refund.sendDueAt, now));
   }
   if (state === "SUBMITTING") steps.push(plainStep("Being sent"));
-  if (state === "UNKNOWN") steps.push(plainStep("Taska is checking whether it went through"));
+  if (state === "UNKNOWN") steps.push(plainStep(`${brand().name} is checking whether it went through`));
   if (state === "FAILED") steps.push(plainStep("It didn’t go through"));
   return steps;
 }
@@ -455,7 +456,7 @@ export function refundConsequenceText(refund: Refund): string | null {
   }
   if (refund.sourceMethod === "WIRE" && refund.feeBearer === "TASKA" && LIVE_STATES.has(state)) {
     // Never «sent back»: on a row still on the way it would read as approved, or as already sent (art-director B-1).
-    sentences.push("Taska pays the bank fee — it isn’t taken out of the refund.");
+    sentences.push(`${brand().name} pays the bank fee — it isn’t taken out of the refund.`);
   }
   return sentences.length > 0 ? sentences.join(" ") : null;
 }
@@ -497,7 +498,7 @@ export function wireMatchedState(company: string | null, stalled: boolean): Paym
     fact: "Your bank transfer has been matched.",
     explanation: stalled
       ? `${companyStart(company)} hasn’t opened yet. Check again in a few minutes — don’t send the transfer again.`
-      : `Taska is opening ${companyInside(company)}. This page opens it when it’s ready — don’t send the transfer again.`,
+      : `${brand().name} is opening ${companyInside(company)}. This page opens it when it’s ready — don’t send the transfer again.`,
     action: stalled ? "check" : null,
   };
 }

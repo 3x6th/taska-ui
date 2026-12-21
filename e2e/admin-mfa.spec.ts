@@ -86,7 +86,7 @@ test("Start over goes back to the password with the address kept; a reload forge
   await expect(page.getByRole("heading", { name: "Enter your sign-in code" })).toBeVisible();
 
   await page.getByRole("button", { name: "Start over" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveValue("mark@example.com");
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Password", { exact: true })).toBeFocused();
@@ -94,7 +94,7 @@ test("Start over goes back to the password with the address kept; a reload forge
   await enterAdminPassword(page);
   await expect(page.getByRole("heading", { name: "Enter your sign-in code" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 
   // The same password again returns the live challenge: the same code, and no second mail.
@@ -123,7 +123,7 @@ test("an account without GLOBAL_ADMIN gets no code and the refusal card", async 
   await page.goto(ADMIN);
   await enterAdminPassword(page, "anna@example.com");
 
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Enter your sign-in code" })).toHaveCount(0);
   expect(await adminCodes(page)).toBe(0);
 });
