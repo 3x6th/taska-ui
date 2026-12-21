@@ -1,3 +1,4 @@
+import { sharedMockServerStorage } from "../../test/sharedMockServerStorage";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { TenancyUnavailableError, apiErrorFacts, refusalReasons } from "../errors";
@@ -44,7 +45,7 @@ function storage() {
 }
 
 async function inCompany(email: string, local: MemoryStorage, tenantId: string = NW) {
-  const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
+  const api = createCompaniesMockApi({ local: sharedMockServerStorage(local), session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
   await api.signIn({ email, password: "x" });
   await api.enterCompany(tenantId);
   return api;

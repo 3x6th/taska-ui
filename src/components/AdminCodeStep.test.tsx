@@ -274,7 +274,7 @@ describe("Send a new code", () => {
     expect(await screen.findByText("No more codes can be sent for this sign-in. Start over to get a new one.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: RESEND })).not.toBeInTheDocument();
     expect(screen.queryByText(/You can send a new code in/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Code")).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText("Code")).toHaveFocus());
     document.body.innerHTML = "";
     setup({ challenge: { resendsRemaining: 0 } });
     expect(screen.getByText("No more codes can be sent for this sign-in. Start over to get a new one.")).toBeInTheDocument();

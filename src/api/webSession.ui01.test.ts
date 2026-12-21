@@ -35,6 +35,7 @@ const accountRecord = (tag = "g0", userId = USER) => ({
   v: 1,
   userId,
   sessionId: "account-session",
+  mfaVerified: false,
   accessToken: `${tag}-access`,
   refreshToken: `${tag}-refresh-0123456789abcdef0123456789`,
 });
@@ -398,5 +399,106 @@ describe("an answer that is not a whole session opens nothing and stores nothing
     expect(record(tab, TAB_KEY)).toMatchObject({ tenantSessionId: "ts-2", accessToken: "t2-access", refreshToken: "t2-refresh-0123456789abcdef0123456789" });
     expect(client.currentWorkspace()?.tenantSessionId).toBe("ts-2");
     expect(expired).not.toHaveBeenCalled();
+  });
+});
+
+describe("legacy account assurance and sibling rotation (TAS-521)", () => {
+  const legacyRecord = () => {
+    const { mfaVerified: _mfaVerified, ...legacy } = accountRecord();
+    return legacy;
+  };
+
+  it.each([true, false])("migrates a stored record without MFA before sending, preserving server proof %s", async (mfaVerified) => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(legacyRecord()));
+    const { client, routes, expired } = openTab(local);
+    routes.refreshWebSession.mockResolvedValue({ ...accessSession("account-session", "g1"), mfaVerified });
+    const sent = vi.fn(async (bearer: string | null) => bearer);
+    expect(client.accountMfaVerified()).toBe(false);
+    expect(client.currentWorkspace()).toBeNull();
+
+    await expect(client.call("session", sent)).resolves.toBe("g1-access");
+
+    expect(routes.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(record(local)).toEqual({ ...accountRecord("g1"), mfaVerified });
+    expect(client.accountMfaVerified()).toBe(mfaVerified);
+    expect(client.currentWorkspace()).toBeNull();
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it("a legacy refresh with no assurance field migrates conservatively without granting platform access", async () => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(legacyRecord()));
+    const { client, routes, expired } = openTab(local);
+    const { mfaVerified: _mfaVerified, ...oldAnswer } = accessSession("account-session", "g1");
+    routes.refreshWebSession.mockResolvedValue(oldAnswer);
+
+    await expect(client.call("session", async bearer => bearer)).resolves.toBe("g1-access");
+
+    expect(record(local)).toEqual(accountRecord("g1"));
+    expect(client.accountMfaVerified()).toBe(false);
+    expect(client.currentWorkspace()).toBeNull();
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["empty response", {}],
+    ["missing token", { ...accessSession("account-session", "g1"), accessToken: "" }],
+    ["invalid assurance", { ...accessSession("account-session", "g1"), mfaVerified: "true" }],
+  ])("rejects %s during legacy migration before any data request", async (_name, answer) => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(legacyRecord()));
+    const { client, routes, expired } = openTab(local);
+    routes.refreshWebSession.mockResolvedValue(answer);
+    const sent = vi.fn(async () => "must not send");
+
+    await expect(client.call("session", sent)).rejects.toBeInstanceOf(WorkspaceClosedError);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(client.accountMfaVerified()).toBe(false);
+    expect(client.currentWorkspace()).toBeNull();
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused legacy refresh expires once without sending or publishing privileges", async () => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(legacyRecord()));
+    const { client, routes, expired } = openTab(local);
+    routes.refreshWebSession.mockRejectedValue(denied());
+    const sent = vi.fn(async () => "must not send");
+
+    await expect(client.call("session", sent)).rejects.toBeInstanceOf(WorkspaceClosedError);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(routes.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(client.accountMfaVerified()).toBe(false);
+    expect(client.currentWorkspace()).toBeNull();
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses an actual sibling rotation after a delayed 401 without a storage event or another refresh", async () => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(accountRecord()));
+    const first = openTab(local);
+    const sibling = openTab(local);
+    const held = gate();
+    const sent: Array<string | null> = [];
+    const request = first.client.call("session", heldThenRefused(held, sent, bearer => bearer === "g0-access"));
+    await vi.waitFor(() => expect(sent).toEqual(["g0-access"]));
+
+    await expect(sibling.client.call("session", refusedOn("g0-access"))).resolves.toBe("g1-access");
+    expect(sibling.routes.refreshWebSession).toHaveBeenCalledTimes(1);
+    expect(record(local)).toEqual(accountRecord("g1"));
+    held.open();
+
+    await expect(request).resolves.toBe("g1-access");
+    expect(sent).toEqual(["g0-access", "g1-access"]);
+    expect(first.routes.refreshWebSession).not.toHaveBeenCalled();
+    expect(first.expired).not.toHaveBeenCalled();
+    expect(sibling.expired).not.toHaveBeenCalled();
+    expect(record(local)).toEqual(accountRecord("g1"));
   });
 });

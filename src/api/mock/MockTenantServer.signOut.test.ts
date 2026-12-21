@@ -108,8 +108,8 @@ describe("signing out in the companies mock leaves no credential that works (TAS
   it("in a company, with a sibling tab in another: the account's, both tabs' and every refresh token are refused", async () => {
     const { local, open } = browser();
     const a = open();
-    const b = open();
     await a.api.signIn({ email: "anna@example.com", password: "x" });
+    const b = open();
     await a.api.enterCompany(MOCK_TENANT_IDS.northwind);
     await b.api.enterCompany(MOCK_TENANT_IDS.globex);
     const account = record(local, WEB_SESSION_KEY);
