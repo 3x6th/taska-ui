@@ -6,7 +6,7 @@ import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors"
 import { isUnknownAnswer } from "../../api/accountDeletion";
 import { MalformedAnswerError } from "../../api/accountCredentials";
 import type { DeletionChannelName } from "../../api/accountDeletion";
-import { mayDeleteTenant, type TenantDeletionChallenge } from "../../api/tenantDeletion";
+import { TenantDeletionContextChangedError, mayDeleteTenant, type TenantDeletionChallenge } from "../../api/tenantDeletion";
 import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
@@ -43,6 +43,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const [frozen, setFrozen] = useState<{ name: string; version: string } | null>(null);
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
+  const [sessionChanged, setSessionChanged] = useState(false);
+  const reloadRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { if (sessionChanged) reloadRef.current?.focus(); }, [sessionChanged]);
   const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
   const [intent, setIntent] = useState<TenantDeletionRecord | null>(null);
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
@@ -76,6 +79,13 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const allowed = !!userId && !tenant.isError && !caps.isError && !!current && !!caps.data && mayDeleteTenant(current, caps.data, userId, now);
   const saved = userId ? readDeletion(localStorage, userId, companyId) : null;
   const canConfirm = (allowed || !!intent) && name === (frozen?.name ?? current?.name) && ack;
+
+  function lockChangedSession() {
+    setSessionChanged(true);
+    setChallenge(null); setFrozen(null); setCode(""); setName(""); setAck(false);
+    setIntent(null); setUnknownCode(null); setNote(null);
+    challengePress.current = null;
+  }
 
   function reset() {
     if (pending || intent) return;
@@ -111,6 +121,10 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       setChallenge(answer); setFrozen({ name: company.name, version: company.version! }); setCode("");
       challengePress.current = null;
     } catch (error) {
+      if (error instanceof TenantDeletionContextChangedError) {
+        if (mounted.current) lockChangedSession();
+        return;
+      }
       if (!isUnknownAnswer(error)) challengePress.current = null;
       if (mounted.current) setNote({ text: "A deletion code couldn’t be confirmed. The server must verify that the chosen channel is available. Try again.", error });
     } finally { sending.current = false; if (mounted.current) setPending(false); }
@@ -163,6 +177,13 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
         }
       });
     } catch (error) {
+      if (error instanceof TenantDeletionContextChangedError) {
+        if (!error.requestSent && !intent && press) {
+          try { forgetDeletion(localStorage, press); } catch { /* The original request was never sent. */ }
+        }
+        if (mounted.current) lockChangedSession();
+        return;
+      }
       const unknown = intent !== null || (sent && (isUnknownAnswer(error) || isWorkspaceClosed(error) || error instanceof MalformedAnswerError));
       if (press && !unknown) {
         try { forgetDeletion(localStorage, press); } catch { /* No command was accepted. */ }
@@ -178,6 +199,12 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       }
     } finally { sending.current = false; if (mounted.current) setPending(false); }
   }
+
+  if (sessionChanged) return <div className="deletion-body">
+    <ErrorNote live="alert">Your sign-in or company changed. Reload this company before requesting or confirming deletion. Saved requests are kept.</ErrorNote>
+    <button className="secondary-button compact-button company-deletion-action" ref={reloadRef}
+      onClick={() => window.location.reload()} type="button">Reload company</button>
+  </div>;
 
   if (!intent && (me.isPending || tenant.isPending || caps.isPending)) {
     return <p className="deletion-lead" role="status">Checking company deletion…</p>;

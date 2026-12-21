@@ -3,6 +3,7 @@ import { MemoryStorage } from "../../test/memoryStorage";
 import { readDeletion, rememberDeletion } from "../../lib/tenantDeletion";
 import { MalformedAnswerError } from "../accountCredentials";
 import { TenancyUnavailableError, WorkspaceClosedError } from "../errors";
+import { TenantDeletionContextChangedError } from "../tenantDeletion";
 import { createLocalLockManager, WEB_SESSION_KEY } from "../webSession";
 import { RestTaskaApi } from "./RestTaskaApi";
 
@@ -208,6 +209,127 @@ describe("company deletion REST and session boundaries", () => {
     expect(readDeletion(local, USER, A)).toBeNull();
     expect(readDeletion(local, B, A)?.key).toBe(KEY);
     expect(api.currentAccountId()).toBe(B);
+  });
+
+  it.each(["challenge", "delete"].flatMap(action => [USER, B].flatMap(userId =>
+    [false, true].map(event => ({ action, userId, event })),
+  )))("does not send $action after $userId replaces the family, Storage delivered=$event", async ({ action, userId, event }) => {
+    const sent = gateway();
+    const events = new EventTarget();
+    const { api, local } = await open(new MemoryStorage(), events);
+    const next = { ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), userId, sessionId: "replacement-family", accessToken: "replacement-access" };
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(next));
+    if (event) events.dispatchEvent(new StorageEvent("storage", { key: WEB_SESSION_KEY }));
+    const attempt = action === "challenge" ? api.createTenantDeletionChallenge(A, "EMAIL", ID) : api.deleteTenant(A, body, "2", KEY);
+    await expect(attempt).rejects.toMatchObject({ name: "TenantDeletionContextChangedError", requestSent: false });
+    expect(sent.filter(row => row.path.includes("/deletion"))).toHaveLength(0);
+    expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+  });
+
+  it.each([USER, B])("keeps late 202 only in the original receipt when stored family belongs to %s before its event", async userId => {
+    const answer = pending<Response>();
+    const sent = gateway(request => request.path.endsWith("/deletion") ? answer.promise : undefined);
+    const { api, local } = await open();
+    remember(local);
+    const workspace = api.currentWorkspace();
+    const command = api.deleteTenant(A, body, "2", KEY);
+    const refused = expect(command).rejects.toMatchObject({ name: "TenantDeletionContextChangedError", requestSent: true });
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), userId, sessionId: "replacement-family" }));
+    answer.resolve(json(202, operation));
+    await refused;
+    expect(readDeletion(local, USER, A)?.operationId).toBe(ID);
+    if (userId !== USER) expect(readDeletion(local, userId, A)).toBeNull();
+    expect(api.currentWorkspace()).toBe(workspace);
+    expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+    expect(sent.filter(row => row.method === "DELETE")).toHaveLength(0);
+  });
+
+  it("does not return a late code delivery from a replaced family", async () => {
+    const answer = pending<Response>();
+    const sent = gateway(request => request.path.endsWith("/deletion-challenges") ? answer.promise : undefined);
+    const { api, local } = await open();
+    const command = api.createTenantDeletionChallenge(A, "EMAIL", ID);
+    const refused = expect(command).rejects.toMatchObject({ name: "TenantDeletionContextChangedError", requestSent: true });
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion-challenges"))).toBe(true));
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), sessionId: "replacement-family" }));
+    answer.resolve(json(201, { challengeId: ID, purpose: "DELETE_TENANT", delivery: "EMAIL", maskedDestination: "a***@example.com", expiresAt: "2099-01-01T10:00:00Z" }));
+    await refused;
+    expect(api.currentWorkspace()?.tenantId).toBe(A);
+  });
+
+  it.each(["first refusal", "prior unknown", "network loss"])("keeps the correct original receipt after family replacement: %s", async mode => {
+    const answer = pending<Response>();
+    const sent = gateway(request => request.path.endsWith("/deletion") ? answer.promise.then(value => {
+      if (mode === "network loss") throw new TypeError("Failed to fetch");
+      return value;
+    }) : undefined);
+    const { api, local } = await open();
+    remember(local);
+    const command = api.deleteTenant(A, body, "2", KEY, { afterUnknown: mode === "prior unknown" });
+    const refused = expect(command).rejects.toBeInstanceOf(TenantDeletionContextChangedError);
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), sessionId: "replacement-family" }));
+    answer.resolve(json(422, { code: "CONFIRMATION_EXPIRED" }));
+    await refused;
+    if (mode === "first refusal") expect(readDeletion(local, USER, A)).toBeNull();
+    else expect(readDeletion(local, USER, A)?.operationId).toBeNull();
+  });
+
+  it("retains detached acceptance when the original global record disappears without a replacement", async () => {
+    const answer = pending<Response>();
+    const sent = gateway(request => request.path.endsWith("/deletion") ? answer.promise : undefined);
+    const { api, local } = await open();
+    remember(local);
+    const command = api.deleteTenant(A, body, "2", KEY);
+    await vi.waitFor(() => expect(sent.some(row => row.path.endsWith("/deletion"))).toBe(true));
+    local.removeItem(WEB_SESSION_KEY);
+    answer.resolve(json(202, operation));
+    await expect(command).resolves.toMatchObject(operation);
+    expect(readDeletion(local, USER, A)?.operationId).toBe(ID);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(api.currentWorkspace()).toBeNull();
+  });
+
+  it("accepts sibling token rotation within the original family without replacing the company bearer", async () => {
+    const sent = gateway();
+    const { api, local } = await open();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), accessToken: "rotated-global-access" }));
+    await api.createTenantDeletionChallenge(A, "EMAIL", ID);
+    remember(local);
+    await expect(api.deleteTenant(A, body, "2", KEY)).resolves.toMatchObject(operation);
+    expect(sent.filter(row => row.path.includes("/deletion")).every(row => row.headers.Authorization === "Bearer t1-access")).toBe(true);
+    expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).accessToken).toBe("rotated-global-access");
+  });
+
+  it.each(["same family", "replacement", "unreachable replacement"])("checks the original family around tenant renewal: %s", async mode => {
+    const local = new MemoryStorage();
+    let posts = 0;
+    const sent = gateway(request => {
+      if (request.path.endsWith("/deletion") && ++posts === 1) return json(401, { code: "AUTHENTICATION_REQUIRED" });
+      if (request.path === "/auth/web-sessions/refresh") {
+        if (mode !== "same family") local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...JSON.parse(local.getItem(WEB_SESSION_KEY)!), sessionId: "replacement-family" }));
+        if (mode === "unreachable replacement") throw new TypeError("Failed to fetch");
+        return json(200, { userId: USER, sessionId: "s-t1", tenantId: A, accessToken: "renewed-tenant-access",
+          refreshToken: "renewed-tenant-refresh-0123456789abcdef0123456789", tokenType: "Bearer", expiresIn: 900 });
+      }
+    });
+    const { api } = await open(local);
+    remember(local);
+    const command = api.deleteTenant(A, body, "2", KEY);
+    if (mode === "same family") {
+      await expect(command).resolves.toMatchObject(operation);
+      const writes = sent.filter(row => row.path.endsWith("/deletion"));
+      expect(writes).toHaveLength(2);
+      expect(writes.map(row => row.body)).toEqual([body, body]);
+      expect(writes.map(row => row.headers["Idempotency-Key"])).toEqual([KEY, KEY]);
+      expect(writes[1].headers.Authorization).toBe("Bearer renewed-tenant-access");
+    } else {
+      await expect(command).rejects.toMatchObject({ name: "TenantDeletionContextChangedError", requestSent: true });
+      expect(posts).toBe(1);
+      expect(readDeletion(local, USER, A)?.operationId).toBeNull();
+      expect(JSON.parse(local.getItem(WEB_SESSION_KEY)!).sessionId).toBe("replacement-family");
+    }
   });
 
   it("quota after 202 retains known proof without sending another request", async () => {

@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { companiesHarness } from "../../test/companiesHarness";
 import { createLocalLockManager } from "../../api/webSession";
-import { readDeletion, rememberDeletion } from "../../lib/tenantDeletion";
+import { readDeletion, rememberDeletion, rememberAcceptedDeletion } from "../../lib/tenantDeletion";
+import { TenantDeletionContextChangedError } from "../../api/tenantDeletion";
 import { CompanyDeletionSection } from "./CompanyDeletionSection";
 
 const { api, state } = vi.hoisted(() => {
@@ -215,4 +216,55 @@ it("focuses each committed step once and leaves later query renders alone", asyn
   ack.focus();
   await act(async () => { await scope.client.invalidateQueries(); });
   expect(ack).toHaveFocus();
+});
+
+
+it("clears a never-sent intent and focuses Reload after the SDK detects a replaced session", async () => {
+  const scope = await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(new TenantDeletionContextChangedError(false));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  const reload = await screen.findByRole("button", { name: "Reload company" });
+  expect(reload).toHaveFocus();
+  expect(screen.getByRole("alert")).toHaveTextContent("Your sign-in or company changed");
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(screen.queryByLabelText("Company name")).toBeNull();
+  expect(screen.queryByText(/outcome is unknown/)).toBeNull();
+  expect(scope.go).not.toHaveBeenCalled();
+});
+
+it("keeps an earlier unknown receipt when its retry is held back before send", async () => {
+  await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  const retry = await screen.findByRole("button", { name: "Retry same request" });
+  const original = readDeletion(localStorage, state.user, A);
+  api.deleteTenant.mockRejectedValueOnce(new TenantDeletionContextChangedError(false));
+  fireEvent.click(retry);
+  await screen.findByRole("button", { name: "Reload company" });
+  expect(readDeletion(localStorage, state.user, A)).toEqual(original);
+});
+
+it("retains a proven accepted receipt while removing the stale form without navigation", async () => {
+  const scope = await codeStep();
+  api.deleteTenant.mockImplementationOnce(async () => {
+    const record = readDeletion(localStorage, state.user, A)!;
+    rememberAcceptedDeletion(localStorage, { ...record, operationId: state.challengeId });
+    throw new TenantDeletionContextChangedError(true);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  await screen.findByRole("button", { name: "Reload company" });
+  expect(readDeletion(localStorage, state.user, A)?.operationId).toBe(state.challengeId);
+  expect(scope.go).not.toHaveBeenCalled();
+  expect(screen.queryByText(/outcome is unknown/)).toBeNull();
+});
+
+it("does not expose a late challenge to the stale form", async () => {
+  open(); await confirmName();
+  api.createTenantDeletionChallenge.mockRejectedValueOnce(new TenantDeletionContextChangedError(true));
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  await screen.findByRole("button", { name: "Reload company" });
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(api.deleteTenant).not.toHaveBeenCalled();
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
 });

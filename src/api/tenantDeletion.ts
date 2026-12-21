@@ -1,7 +1,16 @@
+import { WorkspaceClosedError } from "./errors";
 import { MalformedAnswerError } from "./accountCredentials";
 import { capabilityOf, type CompanyDurations } from "./billing";
 import type { DeletionChannelName } from "./accountDeletion";
 import { toTenantOperation, type Tenant, type TenantOperation } from "./tenants";
+
+/** A stale confirmation is local context loss, not an unknown first submission. */
+export class TenantDeletionContextChangedError extends WorkspaceClosedError {
+  constructor(readonly requestSent: boolean) {
+    super();
+    this.name = "TenantDeletionContextChangedError";
+  }
+}
 
 /** Company deletion has its own purpose and stricter delivery contract. */
 export interface TenantDeletionChallenge {

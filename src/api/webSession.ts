@@ -1,5 +1,5 @@
 import { forgetDeletion, readDeletion, rememberAcceptedDeletion } from "../lib/tenantDeletion";
-import { tenantDeletionChallenge, tenantDeletionOperation } from "./tenantDeletion";
+import { TenantDeletionContextChangedError, tenantDeletionChallenge, tenantDeletionOperation } from "./tenantDeletion";
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
@@ -829,6 +829,7 @@ export class WebSessionClient {
   private owned: Owned | null = null;
   private view: Workspace | null = null;
   private accountUserId: string | null;
+  private accountFamilyId: string | null;
   private readonly restoring: Promise<void>;
   /** The tab record's company while `restore()` has not finished: the company the tab is already in. */
   private restoringTenantId: string | null = null;
@@ -920,7 +921,9 @@ export class WebSessionClient {
     this.ownershipWaitMs = deps.ownershipWaitMs ?? OWNERSHIP_WAIT_MS;
     this.signOutBoundMs = deps.signOutBoundMs ?? SIGN_OUT_BOUND_MS;
     this.documentTabId = this.newKey();
-    this.accountUserId = this.readAccount()?.userId ?? null;
+    const initialAccount = this.readAccount();
+    this.accountUserId = initialAccount?.userId ?? null;
+    this.accountFamilyId = initialAccount?.sessionId ?? null;
     deps.events?.addEventListener("storage", this.onStorage);
     deps.events?.addEventListener("pagehide", this.onPageHide);
     deps.events?.addEventListener("pageshow", this.onPageShow);
@@ -1059,6 +1062,7 @@ export class WebSessionClient {
       refreshToken: session.refreshToken,
     });
     this.accountUserId = session.userId;
+    this.accountFamilyId = session.sessionId;
     this.notifyChange();
   }
 
@@ -1181,6 +1185,7 @@ export class WebSessionClient {
       if (this.profile.companies) clearLastCompany(this.local);
     }
     this.accountUserId = newer?.userId ?? null;
+    this.accountFamilyId = newer?.sessionId ?? null;
     this.notifyChange();
   }
 
@@ -1419,20 +1424,43 @@ export class WebSessionClient {
 
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
   async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
-    return tenantDeletionChallenge(await this.inCompany(tenantId, bearer => this.transport.createTenantDeletionChallenge(bearer, tenantId, channel, key)), channel);
+    const account = this.deletionAccount();
+    let sent = false;
+    try {
+      const answer = await this.inCompany(tenantId, async bearer => {
+        this.ensureDeletionAccount(account, sent);
+        sent = true;
+        try {
+          return await this.transport.createTenantDeletionChallenge(bearer, tenantId, channel, key);
+        } catch (error) {
+          this.ensureDeletionAccount(account, sent);
+          throw error;
+        }
+      });
+      this.ensureDeletionAccount(account, sent);
+      return tenantDeletionChallenge(answer, channel);
+    } catch (error) {
+      if ((!sent && isWorkspaceClosed(error)) || !this.holdsDeletionAccount(account))
+        throw new TenantDeletionContextChangedError(sent);
+      throw error;
+    }
   }
 
   async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options: DeleteTenantOptions = {}): Promise<TenantOperation> {
     const request: DeleteTenantBody = { challengeId: body.challengeId, code: body.code, confirmed: true, confirmedName: body.confirmedName };
-    const userId = this.currentAccountId();
+    const account = this.deletionAccount();
+    const userId = account.userId;
     const accountEpoch = this.accountEpoch;
     const companyEpoch = this.epoch;
     const source = this.owned;
+    let requestSent = false;
     let accepted: TenantOperation | null = null;
     try {
       return await this.inCompany(tenantId, async bearer => {
+        this.ensureDeletionAccount(account, requestSent);
         let wire: unknown;
         try {
+          requestSent = true;
           wire = await this.transport.deleteTenant(bearer, tenantId, request, version, key);
         } catch (error) {
           // Record a definite first refusal before answerFor cuts off A's
@@ -1448,6 +1476,7 @@ export class WebSessionClient {
               try { forgetDeletion(this.local, record); } catch { /* Keep the conservative record when storage refuses. */ }
             }
           }
+          this.ensureDeletionAccount(account, requestSent);
           throw error;
         }
         const op = tenantDeletionOperation(wire, tenantId);
@@ -1458,7 +1487,9 @@ export class WebSessionClient {
           const record = readDeletion(this.local, userId, tenantId);
           if (record?.key === key) rememberAcceptedDeletion(this.local, { ...record, operationId: op.id });
         }
-        if (accountEpoch !== this.accountEpoch) throw new WorkspaceClosedError();
+        // Preserve the receipt above, but never let A's result act in a newer family.
+        if (accountEpoch !== this.accountEpoch || !this.holdsDeletionAccount(account, true))
+          throw new TenantDeletionContextChangedError(requestSent);
         if (source !== null && this.owned === source && this.epoch === companyEpoch) {
           this.moveEpoch();
           this.liftRestriction();
@@ -1470,9 +1501,29 @@ export class WebSessionClient {
         return op;
       });
     } catch (error) {
-      if (accepted !== null && accountEpoch === this.accountEpoch) return accepted;
+      if (accepted !== null && accountEpoch === this.accountEpoch && this.holdsDeletionAccount(account, true)) return accepted;
+      if ((!requestSent && isWorkspaceClosed(error)) || !this.holdsDeletionAccount(account, accepted !== null))
+        throw new TenantDeletionContextChangedError(requestSent);
       throw error;
     }
+  }
+
+  /** Pin only the destructive company flow; ordinary company requests keep their existing lifecycle. */
+  private deletionAccount(): AccountRecord {
+    const account = this.readAccount();
+    if (account === null || account.userId !== this.accountUserId || account.sessionId !== this.accountFamilyId)
+      throw new TenantDeletionContextChangedError(false);
+    return account;
+  }
+
+  private holdsDeletionAccount(account: AccountRecord, allowDetached = false): boolean {
+    const current = this.readAccount();
+    return current === null ? allowDetached : current.userId === account.userId && current.sessionId === account.sessionId &&
+      this.accountUserId === account.userId && this.accountFamilyId === account.sessionId;
+  }
+
+  private ensureDeletionAccount(account: AccountRecord, requestSent: boolean): void {
+    if (!this.holdsDeletionAccount(account)) throw new TenantDeletionContextChangedError(requestSent);
   }
 
   async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
@@ -2995,6 +3046,7 @@ export class WebSessionClient {
     }
     this.removeItem(this.local, this.profile.accountKey);
     this.accountUserId = null;
+    this.accountFamilyId = null;
     this.notifyChange();
     // A sign-out under way is the reader's own leaving, not an expiry (TAS-592).
     if (had && this.signOuts.size === 0) this.expired.emit();
@@ -3032,6 +3084,7 @@ export class WebSessionClient {
       forgetAllTenantExportRecords(this.local);
     }
     this.accountUserId = account?.userId ?? null;
+    this.accountFamilyId = account?.sessionId ?? null;
     this.notifyChange();
     if (account === null && hadAccount && this.signOuts.size === 0) this.expired.emit();
   };

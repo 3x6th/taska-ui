@@ -2,6 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { ANNA, B2B, COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, setHooks } from "./companiesFixtures";
 
 // Only the hermetic companies mock; codes are read solely from its test inbox.
+// Keep one-time codes out of visual recordings.
+test.use({ screenshot: "off", trace: "off", video: "off" });
 const statusPath = `${B2B}/companies/deletion?company=${COMPANY.northwind}`;
 const deletionKey = `taska.tenantDeletion.v1:${ANNA}:${COMPANY.northwind}`;
 async function openForm(page: Page, hooks: Record<string, unknown> = {}) {
@@ -163,4 +165,48 @@ test("the code form keeps standard phone insets and keyboard targets at 320 and 
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByLabel("Code", { exact: true })).toBeFocused();
   await expect(page.getByLabel("Code", { exact: true })).toBeInViewport();
+});
+
+test.describe("company deletion family boundary", () => {
+  for (const stage of ["code request", "final confirmation"]) {
+    test(`a same-account sign-in before Storage delivery holds back the old ${stage}`, async ({ page }) => {
+      await openForm(page, { count: ["deleteTenant", "createTenantDeletionChallenge"] });
+      if (stage === "final confirmation") {
+        const code = await sendCode(page);
+        await page.getByLabel("Code", { exact: true }).fill(code);
+      } else {
+        await page.getByLabel("Company name", { exact: true }).fill("Northwind");
+        await page.getByRole("checkbox").check();
+      }
+      // A genuine new family in this window writes no Storage event to the old SDK.
+      const family = await page.evaluate(async () => {
+        const clientModule = "/src/api/mock/mockCompanies.ts";
+        const storageModule = "/src/test/memoryStorage.ts";
+        const { createCompaniesMockApi } = await import(clientModule) as typeof import("../src/api/mock/mockCompanies");
+        const { MemoryStorage } = await import(storageModule) as typeof import("../src/test/memoryStorage");
+        const before = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
+        const api = createCompaniesMockApi({ session: new MemoryStorage(), events: null, latencyMs: 0 });
+        await api.signIn({ email: "anna@example.com", password: "mock-accepts-anything" });
+        const after = JSON.parse(localStorage.getItem("taska.webSession")!) as { userId: string; sessionId: string };
+        if (after.userId !== before.userId || after.sessionId === before.sessionId)
+          throw new Error("Expected a new family of the original account");
+        return after.sessionId;
+      });
+      await page.getByRole("button", { name: stage === "code request" ? "Send code" : "Delete company", exact: true }).click();
+      const reload = page.getByRole("button", { name: "Reload company", exact: true });
+      await expect(reload).toBeFocused();
+      await expect(page.getByRole("alert")).toContainText("Your sign-in or company changed");
+      await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
+      expect(await count(page)).toBe(0);
+      const state = await page.evaluate(({ key, savedKey, company }) => {
+        const server = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; lifecycle: string }>; operations: Array<{ type?: string }> };
+        return { lifecycle: server.tenants.find(row => row.id === company)?.lifecycle,
+          deletions: server.operations.filter(row => row.type === "DELETE_TENANT").length,
+          saved: localStorage.getItem(savedKey), family: JSON.parse(localStorage.getItem("taska.webSession")!).sessionId as string };
+      }, { key: MOCK_SERVER_KEY, savedKey: deletionKey, company: COMPANY.northwind });
+      expect(state).toEqual({ lifecycle: "ACTIVE", deletions: 0, saved: null, family });
+      await expect(page).not.toHaveURL(statusPath);
+      if ((page.viewportSize()?.width ?? 1920) <= 820) expect((await reload.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    });
+  }
 });
