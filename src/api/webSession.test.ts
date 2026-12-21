@@ -607,7 +607,9 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
     const transport = fakeTransport();
     transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
     const { client, local } = await inNorthwind({ transport });
+    const version = client.accountContextVersion();
     const out = client.signOut();
+    expect(client.accountContextVersion()).toBe(version);
     await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
     expect(local.getItem(WEB_SESSION_KEY)).not.toBeNull();
     // Asked while it is out: refused unsent once the sign-out is done.
@@ -617,6 +619,24 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
     await expect(out).resolves.toEqual({ unconfirmed: null });
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(sent).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(client.accountContextVersion()).toBeGreaterThan(version);
+  });
+
+  it("does not send an explicit sign-out under a replacement family before storage delivery", async () => {
+    const { client, local, transport } = await inNorthwind();
+    const replacement = JSON.stringify({ ...accountRecord(), sessionId: "replacement-family", accessToken: "replacement-access" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    await expect(client.signOut(USER)).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  });
+
+  it("an explicit sign-out uses the rotated token of the same original family", async () => {
+    const { client, local, transport } = await inNorthwind();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(accountRecord("g1")));
+    await expect(client.signOut(USER)).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession.mock.calls.map(call => call[0])).toEqual(["g1-access"]);
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
   });
 

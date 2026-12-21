@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, HashRouter } from "react-router-dom";
-import { AccountClientProvider, AccountSessionBoundary, CompanyRouter } from "./components/CompanyRouter";
+import { AccountClientProvider, CompanyRouter } from "./components/CompanyRouter";
 import { ROUTER_MODE } from "./lib/appLinks";
 import { captureCompanyInviteLink } from "./lib/companyInviteLink";
 import { captureConnectRequest } from "./lib/connectRequest";
@@ -75,9 +75,7 @@ createRoot(document.getElementById("root")!).render(
       {tenantsEnabled ? (
         <AccountClientProvider client={queryClient}>
           <CompanyRouter>
-            <AccountSessionBoundary>
-              <App />
-            </AccountSessionBoundary>
+            <App />
           </CompanyRouter>
         </AccountClientProvider>
       ) : (

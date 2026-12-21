@@ -1904,6 +1904,7 @@ h1 {
    picker's foot (§4.33) and the closed company (§4.35): the cursor, no fade,
    and focus kept (§4.1, §4.59 R1). */
 .user-profile-logout[aria-disabled="true"],
+.account-logout-pending[aria-disabled="true"],
 .companies-footer-actions .auth-ghost[aria-disabled="true"],
 .company-closed-logout[aria-disabled="true"] {
   cursor: progress;

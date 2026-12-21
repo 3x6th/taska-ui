@@ -1,12 +1,12 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { holdSignOutOutcome } from "../lib/signOutNotice";
 import { Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { taskaApi } from "../api/client";
-import { AuthShellFrame } from "../components/AuthShell";
+import { AuthShell, AuthShellFrame } from "../components/AuthShell";
 import { CompanyGate, ResolveCompanyAddress } from "../components/CompanyGate";
-import { LeaveCompanyPrefix } from "../components/CompanyRouter";
+import { AccountSessionBoundary, LeaveCompanyPrefix } from "../components/CompanyRouter";
 import { useAppPath, useCompanyAddress } from "../lib/companyAddress";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { RedirectSignedIn } from "../components/RedirectSignedIn";
@@ -108,12 +108,16 @@ export function App() {
   const companies = useCompanyAddress();
   const appPath = useAppPath();
   const logout = useMutation({
-    mutationFn: () => taskaApi.logout(),
-    onSuccess: (result) => {
+    mutationFn: async (request: { client: QueryClient; actor: string | null; family: string | null }) => {
+      if ((request.actor !== null && taskaApi.currentAccountId() !== request.actor) ||
+          (request.family !== null && taskaApi.currentAccountSessionId() !== request.family)) return { unconfirmed: null };
+      return request.actor === null ? taskaApi.logout() : taskaApi.logout(request.actor);
+    },
+    onSuccess: (result, request) => {
       // The server could not confirm the session ended (TAS-592, §4.59 R2):
       // the sign-in card says so, from memory, until the next sign-in.
       holdSignOutOutcome(result);
-      queryClient.clear();
+      request.client.clear();
       // Known only until the account signs out (DESIGN.md §4.36, TAS-501) — and
       // the subscription commands' keys and pending change with it (TAS-515).
       forgetFreeUsed();
@@ -126,10 +130,15 @@ export function App() {
       navigate("/login", { replace: true });
     },
   });
+  const beginLogout = () => logout.mutate({
+    client: queryClient,
+    actor: companies !== null ? taskaApi.currentAccountId() : null,
+    family: companies !== null ? taskaApi.currentAccountSessionId() : null,
+  });
   const screenProps = {
     theme,
     toggleTheme,
-    onLogout: () => logout.mutate(),
+    onLogout: beginLogout,
     logoutPending: logout.isPending,
   };
 
@@ -227,7 +236,7 @@ export function App() {
   }, [from, onAuthRoute, navigate, queryClient]);
 
   if (companies !== null) {
-    return (
+    const content = (
       <ErrorBoundary fallback={(error) => <AppFailureScreen error={error} />} resetKey={location.pathname}>
         {companies.companyId === null ? (
           // Outside every company (§5.1): the sign-in and the picker share
@@ -377,7 +386,7 @@ export function App() {
                 <RequireSession>
                   <CompanyGate
                     logoutPending={logout.isPending}
-                    onLogout={() => logout.mutate()}
+                    onLogout={beginLogout}
                     theme={theme}
                     toggleTheme={toggleTheme}
                   />
@@ -425,6 +434,18 @@ export function App() {
           </Routes>
         )}
       </ErrorBoundary>
+    );
+    return (
+      <AccountSessionBoundary
+        pending={logout.isPending}
+        pendingFallback={<AuthShell theme={theme} toggleTheme={toggleTheme} entrance="none">
+          <div role="status">
+            <button autoFocus aria-disabled="true" className="secondary-button account-logout-pending" type="button">Logging out…</button>
+          </div>
+        </AuthShell>}
+      >
+        {content}
+      </AccountSessionBoundary>
     );
   }
 

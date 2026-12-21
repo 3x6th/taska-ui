@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type BrowserContext } from "@playwright/test";
 import {
   ANNA,
   B2B,
@@ -393,7 +393,7 @@ test("TAS-592: the tab closed while logging out — the next one opens signed ou
   expect(await accountRecord(next)).toBeNull();
 });
 
-test("TAS-592: a sign-in made in another tab while this one is logging out stays, and this tab goes on into it", async ({ context }) => {
+async function replacementWhileLoggingOut(context: BrowserContext, email: string) {
   const leaving = await context.newPage();
   await inCompany(leaving, "Northwind", COMPANY.northwind);
   const other = await context.newPage();
@@ -407,16 +407,29 @@ test("TAS-592: a sign-in made in another tab while this one is logging out stays
   await setHooks(other, {});
   await logOut(other);
   await expect(other).toHaveURL(`${B2B}/login`);
-  await signIn(other, "tom@example.com");
-  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+  await signIn(other, email);
+  await expect(other.getByText(`Signed in as ${email}`)).toBeVisible();
   const theirs = await accountRecord(other);
-  await expect(leaving.getByRole("button", { name: "Logging out…" })).toBeVisible();
+  const pending = leaving.getByRole("button", { name: "Logging out…" });
+  await expect(pending).toBeVisible();
+  await expect(pending).toHaveAttribute("aria-disabled", "true");
+  await expect(pending).toHaveCSS("cursor", "progress");
+  await expect(leaving.getByRole("heading", { name: "Projects", exact: true })).toHaveCount(0);
+  await expect(leaving.getByRole("list", { name: "Companies", exact: true })).toHaveCount(0);
 
   // One account session per browser: the tab that signed out meets the newer one, as any tab of it would.
-  await expect(leaving.getByText("Signed in as tom@example.com")).toBeVisible({ timeout: 12_000 });
+  await expect(leaving.getByText(`Signed in as ${email}`)).toBeVisible({ timeout: 12_000 });
   expect(await accountRecord(other)).toBe(theirs);
   await other.reload();
-  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+  await expect(other.getByText(`Signed in as ${email}`)).toBeVisible();
+}
+
+test("TAS-592: a sign-in made in another tab while this one is logging out stays, and this tab goes on into it", async ({ context }) => {
+  await replacementWhileLoggingOut(context, "tom@example.com");
+});
+
+test("TAS-521: a new family of the same account survives the original family's pending logout", async ({ context }) => {
+  await replacementWhileLoggingOut(context, "anna@example.com");
 });
 
 test("TAS-592: with no company selected, Log out is the same sign-out", async ({ page }) => {

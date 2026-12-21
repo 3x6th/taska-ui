@@ -169,7 +169,13 @@ export function AccountClientProvider({ client, children }: { client: QueryClien
 }
 
 /** Remount session readers while keeping the browser router and its history alive. */
-export function AccountSessionBoundary({ children }: { children: ReactNode }) {
+export function AccountSessionBoundary({ children, pending = false, pendingFallback }: {
+  children: ReactNode;
+  pending?: boolean;
+  pendingFallback?: ReactNode;
+}) {
   const version = useSyncExternalStore(subscribeAccount, accountVersion, accountVersion);
-  return <Fragment key={version}>{children}</Fragment>;
+  const [settledVersion, setSettledVersion] = useState(version);
+  if (!pending && settledVersion !== version) setSettledVersion(version);
+  return <Fragment key={version}>{pending && settledVersion !== version ? pendingFallback : children}</Fragment>;
 }

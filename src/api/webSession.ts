@@ -1113,11 +1113,12 @@ export class WebSessionClient {
    */
   signOut(expectedAccountId?: string): Promise<SignOutResult> {
     const account = this.readAccount();
-    if (expectedAccountId !== undefined && account?.userId !== expectedAccountId) return Promise.resolve(SIGNED_OUT);
+    if (expectedAccountId !== undefined && (!account || account.userId !== expectedAccountId || account.sessionId !== this.accountFamilyId)) return Promise.resolve(SIGNED_OUT);
     const bound = new AbortController();
     const asked = { account, bound };
     this.signOuts.add(asked);
-    this.moveAccountEpoch();
+    // Cancel old requests now; the local logout UI owns this transition until its result.
+    this.moveAccountEpoch(true);
     const timer = setTimeout(() => bound.abort(), this.signOutBoundMs);
     const ended = this.serialize(async (): Promise<SignOutResult> => {
       await this.restoring;
