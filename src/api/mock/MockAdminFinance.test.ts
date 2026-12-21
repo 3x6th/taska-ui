@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { FINANCE_IDS as ids, MockAdminFinance } from "./MockAdminFinance";
+import type { FinanceCommand, FinanceReconciliation, FinanceRefund } from "../adminFinance";
+const actor = "51700000-0000-4000-8000-000000000088";
+let role = "GLOBAL_ADMIN";
+let f: MockAdminFinance;
+const reconcile = (id: string, extra = {}) => ({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id, body: { confirmed: true, evidenceReference: "mock/evidence", ...extra } }) as FinanceCommand;
+const refund = (action: "decision" | "submit" | "confirm", body: object, version = f.refunds[0].version) => ({ action, actorId: actor, key: crypto.randomUUID(), tenantId: ids.company, id: ids.refund, version, body: { confirmed: true, ...body } }) as FinanceCommand;
+beforeEach(() => { role = "GLOBAL_ADMIN"; f = new MockAdminFinance(() => [{ id: ids.company, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] }], () => ({ id: actor, globalRole: role })); });
+describe("financial mock state machines", () => {
+  it("12 + 8 closes 20 once; replay returns the same receipt without a second period", () => {
+    const a = reconcile(ids.partial);
+    const b = reconcile(ids.topup);
+    expect((f.execute(a) as FinanceReconciliation).outcome).toBe("PARTIAL_WAITING");
+    expect(f.payments[0].state).toBe("CONFIRMED");
+    expect(f.invoices[0].state).toBe("PARTIALLY_PAID");
+    expect(f.periods.filter(x => x.invoiceId === ids.invoice)).toHaveLength(0);
+    const result = f.execute(b);
+    expect((result as FinanceReconciliation).outcome).toBe("PAID");
+    expect(f.execute(b)).toEqual(result);
+    expect(f.periods.filter(x => x.invoiceId === ids.invoice)).toHaveLength(1);
+    expect(f.invoices[0].allocated.amountMinor).toBe("2000");
+  });
+  it("late top-up cannot combine with the previous partial; late reserve is not a normal refund", () => {
+    f.execute(reconcile(ids.partial));
+    f.invoices[0].dueAt = new Date(Date.now() - 60000).toISOString();
+    const r = f.execute(reconcile(ids.topup)) as FinanceReconciliation;
+    expect(r.outcome).toBe("MANUAL_REVIEW");
+    expect(r.refundId).toBeTruthy();
+    expect(f.invoices[0].state).toBe("PARTIALLY_PAID");
+    expect(f.periods.filter(x => x.invoiceId === ids.invoice)).toHaveLength(0);
+    expect(f.refunds.some(x => x.id === r.refundId)).toBe(false);
+  });
+  it("a new review of the confirmed partial after its deadline reserves the full remainder", () => {
+    const c = reconcile(ids.partial);
+    f.execute(c);
+    f.invoices[0].dueAt = new Date(Date.now() - 60000).toISOString();
+    expect((f.execute(c) as FinanceReconciliation).outcome).toBe("PARTIAL_WAITING");
+    const next = f.execute(reconcile(ids.partial)) as FinanceReconciliation;
+    expect(next.outcome).toBe("MANUAL_REVIEW");
+    expect(next.refundId).toBeTruthy();
+    expect(next.payment.unallocated.amountMinor).toBe("1200");
+  });
+  it("25/20 reserves all 5 separately without revoking paid coverage", () => {
+    f.execute(reconcile(ids.excess));
+    const c: FinanceCommand = { action: "excess", actorId: actor, key: crypto.randomUUID(), body: { paymentFactId: ids.excess, reasonCode: "EXCESS", confirmed: true } };
+    const r = f.execute(c) as FinanceRefund;
+    expect(r.amount.amountMinor).toBe("500");
+    expect(f.execute(c)).toEqual(r);
+    expect(f.periods.find(x => x.invoiceId === r.invoiceId)?.state).toBe("GRANTED");
+    expect(() => f.execute({ ...c, key: crypto.randomUUID() })).toThrow();
+  });
+  it("DAY never invents exact time and refinement excludes the interval end", () => {
+    const p = f.payments.find(x => x.id === ids.day)!;
+    expect((f.execute(reconcile(ids.day)) as FinanceReconciliation).outcome).toBe("MANUAL_REVIEW");
+    expect(p.occurredAt).toBeUndefined();
+    const c: FinanceCommand = { action: "refine", actorId: actor, key: crypto.randomUUID(), id: p.id, body: { confirmed: true, occurredPrecision: "EXACT", occurredAt: p.occurredBefore!, payerRef: p.payerRef!, evidenceRef: "mock/exact", digest: "a".repeat(64) } };
+    expect(() => f.execute(c)).toThrow();
+    c.body.occurredAt = p.occurredNotBefore!;
+    const proof = f.execute(c);
+    expect(proof).toHaveProperty("evidenceId");
+    expect(p.occurredPrecision).toBe("DAY");
+    const r = f.execute(reconcile(ids.day, { evidenceReference: "mock/exact", evidenceId: "evidenceId" in proof ? proof.evidenceId : "" })) as FinanceReconciliation;
+    expect(r.outcome).toBe("PAID");
+  });
+  it.each(["Late renewal", "Late initial", "Closed creation"])("keeps distinct outcome for %s", bank => {
+    const r = f.execute(reconcile(f.payments.find(x => x.sourceReference === bank)!.id)) as FinanceReconciliation;
+    expect(r.outcome).toBe(bank === "Late renewal" ? "LATE_RENEWAL_NEW_PERIOD" : bank === "Late initial" ? "LATE_INITIAL_REFUND_AND_REINVOICE" : "CLOSED_CREATION_REFUND_REQUIRED");
+  });
+  it("assignment creates a payment fact without settling or granting coverage", () => {
+    const c: FinanceCommand = { action: "assign", actorId: actor, key: crypto.randomUUID(), id: ids.unmatched, body: { invoiceId: ids.invoice, payerRef: "mock-payer", evidenceReference: "mock/evidence", evidenceDigest: "a".repeat(64), confirmed: true } };
+    const result = f.execute(c);
+    expect(result).toMatchObject({ id: ids.unmatched, source: "WIRE", invoiceId: ids.invoice });
+    expect(f.unmatched).toHaveLength(0);
+    expect(f.invoices[0].state).toBe("OPEN");
+    expect(f.periods.filter(x => x.invoiceId === ids.invoice)).toHaveLength(0);
+  });
+  it("decision, sending and confirmation are separate; versions and original external reference matter", () => {
+    f.execute(refund("decision", { decision: "APPROVE", reason: "Verified", evidenceReference: "mock/bank-details" }));
+    expect(f.refunds[0].state).toBe("APPROVED");
+    expect(f.refunds[0].sendDueAt).toBeTruthy();
+    expect(() => f.execute(refund("submit", { externalReference: "mock/send", evidenceReference: "mock/proof" }, "1"))).toThrow();
+    f.execute(refund("submit", { externalReference: "mock/send", evidenceReference: "mock/proof" }));
+    expect(f.refunds[0].state).toBe("SUBMITTING");
+    expect(() => f.execute(refund("confirm", { externalReference: "wrong", evidenceReference: "mock/proof", confirmedAt: new Date().toISOString() }))).toThrow();
+    f.execute(refund("confirm", { externalReference: "mock/send", evidenceReference: "mock/proof", confirmedAt: new Date().toISOString() }));
+    expect(f.refunds[0].state).toBe("CONFIRMED");
+  });
+  it("requester cannot decide a full refund, unknown cannot be submitted, loss needs a recorded fact", () => {
+    f.refunds[0].requestedBy = actor;
+    expect(() => f.execute(refund("decision", { decision: "APPROVE", reason: "Verified" }))).toThrow();
+    f.refunds[0].requestedBy = ids.company;
+    f.refunds[0].state = "UNKNOWN";
+    expect(() => f.execute(refund("submit", { externalReference: "mock/send", evidenceReference: "mock/proof" }))).toThrow();
+    const d = f.disputes[0];
+    const c: FinanceCommand = { action: "outcome", actorId: actor, key: crypto.randomUUID(), tenantId: ids.company, id: d.id, version: "1", body: { outcome: "LOST_PARTIAL_COVERAGE_REVOKED", externalReference: "psp/dispute", evidenceReference: "psp/event", confirmedMoneyFactId: actor, confirmed: true } };
+    expect(() => f.execute(c)).toThrow();
+    c.body.confirmedMoneyFactId = ids.moneyFact;
+    f.execute(c);
+    expect(d.state).toBe("LOST");
+    expect(f.periods.find(x => x.invoiceId === d.invoiceId)?.state).toBe("REVOKED");
+    expect(f.refunds).toHaveLength(3);
+  });
+  it("read access and command replay never bypass the current role", () => {
+    const c = reconcile(ids.partial);
+    f.execute(c);
+    role = "USER";
+    expect(() => f.execute(c)).toThrow();
+    expect(() => f.list({ collection: "receipts" })).toThrow();
+  });
+  it("a changed body with the old key is an idempotency conflict, not a second decision", () => {
+    const c = reconcile(ids.partial);
+    f.execute(c);
+    expect(() => f.execute({ ...c, body: { ...c.body, evidenceReference: "other" } } as FinanceCommand)).toThrow();
+  });
+  it("uses actor and collection bound opaque pagination", () => {
+    const first = f.list({ collection: "receipts", limit: 2 });
+    const next = f.list({ collection: "receipts", limit: 2, cursor: first.nextCursor! });
+    expect(new Set([...first.items, ...next.items].map(x => x.id)).size).toBe(4);
+    expect(() => f.list({ collection: "refunds", tenantId: ids.company, cursor: first.nextCursor! })).toThrow();
+  });
+});
+it("assignment preserves original receipt evidence and an already verified payer", () => {
+  f.unmatched[0].payerRef = "original-payer";
+  const c: FinanceCommand = { action: "assign", actorId: actor, key: crypto.randomUUID(), id: ids.unmatched, body: { invoiceId: ids.invoice, payerRef: "other-payer", evidenceReference: "new/assignment", evidenceDigest: "b".repeat(64), confirmed: true } };
+  expect(() => f.execute(c)).toThrow();
+  c.body.payerRef = "original-payer";
+  expect(f.execute(c)).toMatchObject({ id: ids.unmatched, invoiceId: ids.invoice, payerRef: "original-payer" });
+  expect((f.execute(reconcile(ids.unmatched)) as FinanceReconciliation).outcome).toBe("PAID");
+});

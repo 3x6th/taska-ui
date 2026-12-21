@@ -1,3 +1,5 @@
+import { MockAdminFinance } from "./MockAdminFinance";
+import type { FinanceCommand, FinanceQuery } from "../adminFinance";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
@@ -140,6 +142,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getEntitlement: "session",
   // TAS-513: the owner's invoices and checkout, with the tab's company session,
   // picked by the session layer as for the REST leg.
+  listAdminFinance: "withheld",
+  getAdminFinanceInvoice: "withheld",
+  executeAdminFinance: "withheld",
   listInvoices: "session",
   getInvoice: "session",
   createCheckout: "session",
@@ -568,7 +573,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const withheld: readonly string[] = ACCOUNT_SESSION_WITHHELD_OPERATIONS;
   const platformScoped: readonly string[] = PLATFORM_SCOPED_OPERATIONS;
   /** One console request as the account: `serve`'s session check, then `answer` on the console's store. */
-  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[]) =>
+  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId?: string) =>
     web.call("session", (bearer) =>
       server.serve(
         bearer,
@@ -580,7 +585,22 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
         },
         args,
       ),
+      { expectedAccountId },
     );
+  const finance = new MockAdminFinance(() => server.administrativeFinanceCompanies(), () => store.currentUser());
+  const financeCall = async <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId = web.currentAccountId()) => {
+    if (!expectedAccountId) throw new TenancyUnavailableError("adminFinance");
+    const result = await asAccount(operation, answer, args, expectedAccountId);
+    // Same failure hook as the existing mock backend: accepted command, lost HTTP answer.
+    const raw = local.getItem("taska.mockTenantHooks");
+    const hooks = raw ? JSON.parse(raw) as { loseAnswer?: Record<string, number> } : {};
+    if ((hooks.loseAnswer?.[operation] ?? 0) > 0) {
+      hooks.loseAnswer![operation] -= 1;
+      local.setItem("taska.mockTenantHooks", JSON.stringify(hooks));
+      throw new TypeError("Failed to fetch");
+    }
+    return result;
+  };
   const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
     const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
     const before = toGlobalAccount(await asAccount("getGlobalAccount", () => server.getGlobalAccount(store, userId), [userId]));
@@ -604,6 +624,11 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
+    listAdminFinance: (query: FinanceQuery) => financeCall("listAdminFinance", () => finance.list(query), [query]),
+    getAdminFinanceInvoice: (tenantId: string, invoiceId: string) => financeCall("getAdminFinanceInvoice", () => finance.invoice(tenantId, invoiceId), [tenantId, invoiceId]),
+    executeAdminFinance: (command: FinanceCommand) => financeCall("executeAdminFinance", () => finance.execute(command), [], command.actorId),
+    currentAccountId: () => web.currentAccountId(),
+    onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };

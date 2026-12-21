@@ -1,3 +1,12 @@
+import type {
+  FinanceCollection,
+  FinanceCommand,
+  FinanceInvoice,
+  FinancePage,
+  FinanceQuery,
+  FinanceResult,
+  FinanceRows,
+} from "./adminFinance";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1335,6 +1344,11 @@ export interface WorkspaceRestrictedEvent {
 }
 
 export interface TaskaApi {
+  /** Full WEB_GLOBAL console only; no tenant session or platform-scope header. */
+  listAdminFinance<K extends FinanceCollection>(query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>>;
+  getAdminFinanceInvoice(tenantId: string, invoiceId: string): Promise<FinanceInvoice>;
+  executeAdminFinance(command: FinanceCommand): Promise<FinanceResult>;
+
   login(input: LoginInput): Promise<AuthTokens>;
   /**
    * `POST /auth/invitations/accept` — sets the invited account's password and

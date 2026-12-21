@@ -1,4 +1,4 @@
-import { Database, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
+import { Database, Radio, ScrollText, Users, Landmark, type LucideIcon } from "lucide-react";
 
 /**
  * The sections of the administration area (DESIGN.md §5.8). All four are drawn,
@@ -64,6 +64,12 @@ export const adminSections: AdminSection[] = [
   // placeholder. It only reads, and carries the marker.
   { id: "audit", label: "Audit", path: "/audit", icon: ScrollText, stories: [], readOnly: true },
 ];
+
+/** Financial writes exist only in the full WEB_GLOBAL console build. */
+export function availableAdminSections(web = import.meta.env.TASKA_ADMIN_WEB_SESSION === true): AdminSection[] {
+  if (!web) return adminSections;
+  return [...adminSections.slice(0, -1), { id: "finance", label: "Finance", path: "/finance", icon: Landmark, stories: [], readOnly: false }, adminSections[adminSections.length - 1]];
+}
 
 /**
  * The section a path belongs to, or `undefined` for the area's own root and

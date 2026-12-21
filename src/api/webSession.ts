@@ -759,6 +759,7 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
  * routes content; the mock, its `tenant-read` routes both.
  */
 export interface RequestOptions {
+  expectedAccountId?: string;
   read?: boolean;
   content?: boolean;
 }
@@ -2551,6 +2552,9 @@ export class WebSessionClient {
     }
 
     const account = this.readAccount();
+    if (options.expectedAccountId !== undefined && account?.userId !== options.expectedAccountId) {
+      throw new WorkspaceClosedError();
+    }
     try {
       return await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
     } catch (error) {

@@ -1,0 +1,138 @@
+import { expect, test, type Page } from "@playwright/test";
+import { adminUrl, signInToAdmin } from "./adminApp";
+import { FINANCE_IDS as ids } from "../src/api/mock/MockAdminFinance";
+test.use({ screenshot: "off", trace: "off", video: "off" });
+async function finance(page: Page) {
+  await signInToAdmin(page, "mark@example.com", "/finance");
+  await expect(page.getByRole("heading", { name: /Administration.*Finance/ })).toBeVisible();
+  await page.getByLabel("Company", { exact: true }).selectOption(ids.company);
+}
+const record = (page: Page) => page.getByRole("region", { name: "Financial record", exact: true });
+async function receipt(page: Page, name: string) {
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await record(page).getByRole("button", { name: "Verify invoice" }).click();
+  await expect(record(page).getByRole("heading", { name: /Verified invoice/ })).toBeVisible();
+}
+async function confirm(page: Page, action: string, fields: Record<string, string>) {
+  await record(page).getByRole("button", { name: action, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  for (const [label, value] of Object.entries(fields))
+    await dialog.getByLabel(label, { exact: true }).fill(value);
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await expect(dialog.getByRole("button", { name: action, exact: true })).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: action, exact: true }).click();
+}
+test("partial and timely top-up close the invoice once, refreshing the verified snapshot", async ({ page }) => {
+  await finance(page);
+  await receipt(page, "Partial 12 of 20");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("Partial payment recorded");
+  await expect(record(page)).toContainText("Partially paid");
+  await receipt(page, "Top-up 8 of 20");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("invoice is paid");
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByRole("listitem")).toHaveCount(2);
+});
+test("excess reserves the whole 5 separately from the paid period", async ({ page }) => {
+  await finance(page);
+  await receipt(page, "First payment 25 of 20");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(record(page).getByRole("button", { name: "Request excess return" })).toBeEnabled();
+  await record(page).getByRole("button", { name: "Request excess return" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await expect(dialog).toContainText("€5");
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Request excess return", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("Unallocated return");
+  await page.getByRole("button", { name: "Periods", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Periods records" }).getByText("Granted", { exact: true })).toHaveCount(2);
+});
+test("lost reply permits only the unchanged command", async ({ page }) => {
+  await finance(page);
+  await receipt(page, "Partial 12 of 20");
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: { executeAdminFinance: 1 } })));
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+  await expect(page.getByRole("button", { name: "Retry same request" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Back" })).toBeDisabled();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Record receipt", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Resume original request" }).click();
+  await page.getByRole("dialog").getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Retry same request" }).click();
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("Partial payment recorded");
+});
+test("unassigned receipt assignment remains separate from settlement", async ({ page }) => {
+  await finance(page);
+  await page.getByRole("button", { name: "Unassigned receipts", exact: true }).click();
+  await page.getByRole("button", { name: /Unassigned bank receipt/ }).click();
+  await record(page).getByLabel("Invoice UUID", { exact: true }).fill(ids.invoice);
+  await record(page).getByRole("button", { name: "Verify invoice" }).click();
+  await expect(record(page).getByRole("button", { name: "Assign invoice" })).toBeEnabled();
+  await confirm(page, "Assign invoice", { "Verified payer reference": "mock-payer", "Verified evidence reference": "mock/evidence", "Evidence digest (SHA-256)": "a".repeat(64) });
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("Observed");
+  await expect(page.getByText("No unassigned receipts on this page.")).toBeVisible();
+});
+test("refund approval, submission and confirmed movement are separate", async ({ page }) => {
+  await finance(page);
+  await page.getByRole("button", { name: "Refunds", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(ids.refund) }).click();
+  await confirm(page, "Decide refund", { Reason: "Verified bank details", "Verified evidence reference": "mock/bank-details" });
+  await expect(record(page).getByRole("button", { name: "Record refund submission" })).toBeVisible();
+  await confirm(page, "Record refund submission", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement" });
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("does not confirm");
+  await expect(record(page).getByRole("button", { name: "Confirm refund movement" })).toBeVisible();
+  await confirm(page, "Confirm refund movement", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement", "Confirmed money movement time (ISO with timezone)": new Date().toISOString() });
+  await expect(record(page)).toContainText("Confirmed");
+  await expect(record(page)).toContainText("Taska bears the outgoing bank fee");
+});
+test("partial dispute loss checks current independent coverage and never creates another refund", async ({ page }) => {
+  await finance(page);
+  await page.getByRole("button", { name: "Disputes", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(ids.dispute) }).click();
+  await record(page).getByRole("button", { name: "Record dispute outcome" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Final outcome", { exact: true }).selectOption("LOST_PARTIAL_COVERAGE_REVOKED");
+  await dialog.getByLabel("Verified external reference").fill("psp/dispute");
+  await dialog.getByLabel("Verified evidence reference").fill("psp/event");
+  await dialog.getByLabel("Previously verified money fact UUID").fill(ids.moneyFact);
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Record dispute outcome", exact: true }).click();
+  await expect(record(page)).toContainText("A new full payment is needed");
+  await expect(record(page)).toContainText("no second refund");
+});
+test("owner cannot open Finance; unknown receipt linkage does not authorize actions", async ({ page }) => {
+  await signInToAdmin(page, "anna@example.com", "/finance");
+  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reconcile receipt" })).toHaveCount(0);
+  await page.goto(adminUrl("/finance"));
+  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+});
+test("DAY precision needs verified exact refinement without changing the original fact", async ({ page }) => {
+  await finance(page);
+  await receipt(page, "Day precision");
+  const intervalStart = await record(page).locator("dt").filter({ hasText: /^Occurred Not Before$/ }).locator("..").locator("dd").innerText();
+  await confirm(page, "Refine statement time", { "Verified evidence reference": "mock/exact", "Evidence digest (SHA-256)": "a".repeat(64), "Verified exact time (ISO with timezone)": intervalStart });
+  const evidenceId = await page.getByRole("region", { name: "Financial action result" }).locator("dt").filter({ hasText: /^Evidence Id$/ }).locator("..").locator("dd").innerText();
+  await expect(record(page)).toContainText("Day");
+  await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/exact", "Verified refinement UUID (optional)": evidenceId });
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("invoice is paid");
+});
+for (const [bank, expected] of [
+  ["Late renewal", "new renewal period from manual confirmation"],
+  ["Late initial", "A replacement invoice was issued"],
+  ["Closed creation", "The company was not activated"],
+]) {
+  test(`${bank} preserves the server's distinct settlement outcome`, async ({ page }) => {
+    await finance(page);
+    await receipt(page, bank);
+    await confirm(page, "Reconcile receipt", { "Verified evidence reference": "mock/evidence" });
+    const result = page.getByRole("region", { name: "Financial action result" });
+    await expect(result).toContainText(expected);
+    if (bank !== "Late renewal")
+      await expect(result).toContainText("A reserve is not a payout");
+  });
+}

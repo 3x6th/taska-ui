@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { MockAdminFinance, FINANCE_IDS } from "../api/mock/MockAdminFinance";
+import { financeCommandPath, financeHeaders, financeInstant, financeReadPath, financeVersion, parseFinancePage, parseFinanceRow, parseFinanceResult, UnreadableFinanceError, type FinanceCommand } from "../api/adminFinance";
+import { financeCommandProblem, financeFailure, receiptActions, refundActions, independentCoverage } from "./finance";
+const actor = "51700000-0000-4000-8000-000000000088";
+const fixture = () => new MockAdminFinance(() => [{ id: FINANCE_IDS.company, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] }], () => ({ id: actor, globalRole: "GLOBAL_ADMIN" }));
+const command = (patch: Partial<FinanceCommand> = {}) => ({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: FINANCE_IDS.partial, body: { confirmed: true, evidenceReference: "mock/evidence", expectedInvoiceId: FINANCE_IDS.invoice }, ...patch }) as FinanceCommand;
+describe("full admin financial facts", () => {
+  it("keeps exact money, versions, payment IDs and server SLA metadata", () => {
+    const r = fixture().refunds[0];
+    const wire = { ...r, amount: { ...r.amount, amountMinor: "9007199254740993" }, version: "9223372036854775807", slaSnapshot: { calendarDigest: "a".repeat(64), timezone: "Europe/Madrid" }, sendDueAt: "2027-01-03T08:03:00Z" };
+    expect(parseFinanceRow("refunds", wire)).toEqual(wire);
+    expect(parseFinancePage("refunds", { items: [wire], nextCursor: "opaque/+=" }).nextCursor).toBe("opaque/+=");
+  });
+  it.each([undefined, null, {}, { items: true }, { items: [false] }])("rejects malformed financial pages without leaking raw data: %j", v => {
+    expect(() => parseFinancePage("receipts", v)).toThrow(UnreadableFinanceError);
+  });
+  it.each(["amount", "unallocated", "matchedUnallocated", "source", "observedAt", "id"])("requires payment %s", key => {
+    const p = { ...fixture().payments[0] } as Record<string, unknown>;
+    delete p[key];
+    expect(() => parseFinanceRow("receipts", p)).toThrow(UnreadableFinanceError);
+  });
+  it.each([false, 0, "0", "-1", "1.5", "9223372036854775808"])("rejects unsafe financial version %j", version => {
+    expect(financeVersion(version)).toBe(false);
+    expect(() => parseFinanceRow("refunds", { ...fixture().refunds[0], version })).toThrow();
+  });
+  it("rejects foreign tenant, wrong result id and boolean money", () => {
+    const f = fixture();
+    expect(() => parseFinanceRow("invoices", f.invoices[0], actor)).toThrow();
+    expect(() => parseFinanceResult(command({ id: actor }), { payment: f.payments[0], outcome: "PAID" })).toThrow();
+    expect(() => parseFinanceRow("receipts", { ...f.payments[0], amount: { amountMinor: false, currency: "EUR", exponent: 2 } })).toThrow();
+  });
+  it("preserves unknown states without enabling an action", () => {
+    expect(receiptActions({ ...fixture().payments[0], state: "FUTURE" })).toEqual([]);
+    expect(refundActions({ ...fixture().refunds[0], kind: "FUTURE" }, actor)).toEqual([]);
+  });
+  it("uses exact routes, opaque cursors and quoted versions only for versioned commands", () => {
+    expect(financeReadPath({ collection: "receipts", cursor: "opaque/+=" })).toBe("/admin/billing/wire-receipts?limit=50&cursor=opaque%2F%2B%3D");
+    expect(financeCommandPath(command())).toBe(`/admin/billing/wire-receipts/${FINANCE_IDS.partial}/confirm`);
+    expect(financeHeaders(command())).not.toHaveProperty("If-Match");
+    const c = command({ action: "submit", tenantId: FINANCE_IDS.company, id: FINANCE_IDS.refund, version: "7", body: { confirmed: true, externalReference: "bank/refund", evidenceReference: "bank/proof" } });
+    expect(financeCommandPath(c)).toBe(`/admin/tenants/${FINANCE_IDS.company}/refunds/${FINANCE_IDS.refund}/submit`);
+    expect(financeHeaders(c)["If-Match"]).toBe('"7"');
+  });
+  it("validates positive minor units and verified timestamp precision", () => {
+    expect(financeInstant("2026-12-21T12:23:34.123456Z")).toBe(true);
+    expect(financeInstant("2026-12-21T12:23:34.1234567Z")).toBe(false);
+    expect(financeInstant("2026-12-21T12:23:34")).toBe(false);
+    expect(financeCommandProblem(command())).toBeNull();
+    const c = command();
+    c.body = { confirmed: true, evidenceReference: "<script>" };
+    expect(financeCommandProblem(c)).toContain("References");
+  });
+  it("distinguishes definitive conflict, lost response and rejection after an unknown result", () => {
+    const e = Object.assign(new Error(), { status: 412, details: { code: "VERSION_CONFLICT" } });
+    expect(financeFailure(e, false)).toBe("conflict");
+    expect(financeFailure(e, true)).toBe("unknown");
+    expect(financeFailure(new TypeError(), false)).toBe("unknown");
+    expect(financeFailure(Object.assign(new Error(), { status: 403 }), false)).toBe("denied");
+  });
+});
+describe("independent current server coverage", () => {
+  const period = (patch = {}) => ({ ...fixture().periods[0], invoiceId: FINANCE_IDS.invoice, state: "REVOKED", startsAt: "2026-12-01T00:00:00Z", endsAt: "2026-12-30T00:00:00Z", ...patch });
+  const now = Date.parse("2026-12-15T00:00:00Z");
+  it("accepts independent coverage active now without covering the whole revoked interval", () => {
+    expect(independentCoverage([period(), period({ invoiceId: actor, state: "GRANTED", startsAt: "2026-12-10T00:00:00Z", endsAt: "2026-12-31T00:00:00Z" })], FINANCE_IDS.invoice, now)).toBe("present");
+  });
+  it.each(["2026-12-15T00:00:00Z", "2026-12-14T00:00:00Z"])("does not count independent coverage ending at/before now %s", endsAt => {
+    expect(independentCoverage([period(), period({ invoiceId: actor, state: "GRANTED", endsAt })], FINANCE_IDS.invoice, now)).toBe("absent");
+  });
+  it("refuses an inference from missing, invalid or incomplete facts", () => {
+    expect(independentCoverage([], FINANCE_IDS.invoice, now)).toBe("unknown");
+    expect(independentCoverage([period({ startsAt: "invalid" })], FINANCE_IDS.invoice, now)).toBe("unknown");
+    expect(independentCoverage([period({ state: "FUTURE" })], FINANCE_IDS.invoice, now)).toBe("unknown");
+  });
+});
