@@ -1,7 +1,7 @@
 import { brand } from "../../lib/brand";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -627,6 +627,7 @@ export interface MockRefusalHook {
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -4199,6 +4200,20 @@ export class MockTenantServer {
    * `createProject` — 422 when `used + 1 > limit`; `createAttachmentUploadUrl`
    * — 422 when `used + reserved + size > limit`. `args` are the method's.
    */
+  /** TAS-511's company picker: metadata only, without fabricating membership. */
+  listAdministrativeTenants(store: MockTaskaStore, page: { cursor?: string; limit?: number } = {}) {
+    if (store.currentUser().globalRole !== "GLOBAL_ADMIN") throw problem(403, "SCOPE_DENIED", "Global administrator required");
+    const limit = page.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "Invalid page size");
+    return this.read(state => {
+      const rows = state.tenants.filter(t => t.lifecycle !== "DELETED").sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const previous = page.cursor === undefined ? -1 : rows.findIndex(t => t.id === page.cursor);
+      if (page.cursor !== undefined && previous < 0) throw problem(400, "VALIDATION_FAILED", "Invalid cursor");
+      const selected = rows.slice(previous + 1, previous + 1 + limit);
+      return { items: selected.map(t => this.wireTenant(t)), nextCursor: previous + 1 + limit < rows.length ? selected.at(-1)?.id : null };
+    });
+  }
+
   async serve<T>(
     bearer: string | null,
     kind: MockRouteKind,
@@ -4226,6 +4241,11 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
+    // The administrative role recheck can fail after session admission, just as a real profile read can.
+    if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
+      const refusal = this.takeRefusal(operation);
+      if (refusal) throw refusal;
+    }
     // TAS-509: the account's tokens and connections are the server's, shared
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
@@ -10511,7 +10531,8 @@ export class MockTenantServer {
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook",
+      entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

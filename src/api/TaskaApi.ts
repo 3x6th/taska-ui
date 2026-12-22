@@ -1,3 +1,4 @@
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "./adminGrants";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1203,6 +1204,11 @@ export const ACCOUNT_SESSION_WITHHELD_OPERATIONS = [
  * test can hold them to it.
  */
 export const TENANCY_WITHHELD_OPERATIONS = [
+  "listAdminIntegrationGrants",
+  "createAdminIntegrationGrant",
+  "replaceAdminIntegrationGrant",
+  "revokeAdminIntegrationGrant",
+  "listAdministrativeTenants",
   "login",
   "refresh",
   "exchangeOAuthCode",
@@ -1732,6 +1738,8 @@ export interface TaskaApi {
    * told by `onWorkspaceChange`. `null` in today's build.
    */
   currentAccountId(): string | null;
+  /** The locally held family, when the stored account still matches it. */
+  currentAccountSessionId(): string | null;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — of them only
@@ -3716,6 +3724,13 @@ export interface TaskaApi {
    *   only), so a `null` there is not proof the operation had no value.
    */
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries>;
+  /** TAS-511: own administrative grants, full-MFA account web session, no AdminReadScope. */
+  listAdminIntegrationGrants(page?: AdminCursorPage): Promise<AdminGrantPage>;
+  createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated>;
+  replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant>;
+  revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void>;
+  listAdministrativeTenants(page?: AdminCursorPage): Promise<TenantPage>;
+
 
   /**
    * `POST /admin/outbox/{service}/{eventId}/retry` — `retryOutboxEvent`, the

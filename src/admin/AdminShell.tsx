@@ -7,7 +7,7 @@ import { TaskaLogo } from "../components/TaskaLogo";
 import { ThemeToggle } from "../components/ThemeToggle";
 import type { User } from "../domain/types";
 import type { Theme } from "../hooks/useTheme";
-import { adminSections, sectionForPath } from "./sections";
+import { availableAdminSections, sectionForPath } from "./sections";
 
 export interface AdminShellProps {
   user: User;
@@ -101,14 +101,15 @@ export function AdminSections() {
   // The app's root renders for the single tick before its index route
   // redirects into Data, and captioning that tick with nothing would make the
   // heading flicker.
-  const section = sectionForPath(location.pathname) ?? adminSections[0];
+  const sections = availableAdminSections();
+  const section = sectionForPath(location.pathname, sections) ?? sections[0];
   return (
     <SectionArea
       aside={section.readOnly ? <p className="admin-readonly">read-only</p> : null}
       current={section}
       exit={null}
       name="Administration"
-      sections={adminSections}
+      sections={sections}
     >
       <Outlet />
     </SectionArea>

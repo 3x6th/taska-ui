@@ -99,3 +99,16 @@ describe("createAdminApi", () => {
     await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "mark@example.com" });
   });
 });
+
+
+it("applies a one-shot profile refusal only after admitting the account session", async () => {
+  const api = createAdminApi("mock", "/api/v1", true);
+  window.localStorage.setItem("taska.mockTenantHooks", JSON.stringify({
+    refuseNext: { getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } },
+  }));
+  await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 401 });
+  expect(JSON.parse(window.localStorage.getItem("taska.mockTenantHooks")!).refuseNext.getCurrentUser.code).toBe("SERVICE_UNAVAILABLE");
+  await api.signIn({ email: "anna@example.com", password: "mock-accepts-anything" });
+  await expect(api.getCurrentUser()).rejects.toMatchObject({ status: 503, code: "SERVICE_UNAVAILABLE" });
+  await expect(api.getCurrentUser()).resolves.toMatchObject({ email: "anna@example.com" });
+});

@@ -1,3 +1,4 @@
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import { brand } from "../../lib/brand";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
@@ -10640,6 +10641,8 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   // TAS-508: the companies build's account session; today's build has none to name.
+  currentAccountSessionId(): string | null { return null; }
+
   currentAccountId(): string | null {
     return null;
   }
@@ -11357,6 +11360,22 @@ export class MockTaskaApi implements TaskaApi {
 
   async getProblematicOutboxSummary(): Promise<ProblematicOutboxSummary> {
     return wait(this.store.problematicOutboxSummary());
+  }
+
+  async listAdminIntegrationGrants(_page?: AdminCursorPage): Promise<AdminGrantPage> {
+    throw new TenancyUnavailableError("listAdminIntegrationGrants");
+  }
+  async createAdminIntegrationGrant(_body: AdminGrantRequest, _key: string): Promise<AdminGrantCreated> {
+    throw new TenancyUnavailableError("createAdminIntegrationGrant");
+  }
+  async replaceAdminIntegrationGrant(_id: string, _body: AdminGrantRequest, _version: string, _key: string): Promise<AdminGrant> {
+    throw new TenancyUnavailableError("replaceAdminIntegrationGrant");
+  }
+  async revokeAdminIntegrationGrant(_id: string, _version: string, _key: string): Promise<void> {
+    throw new TenancyUnavailableError("revokeAdminIntegrationGrant");
+  }
+  async listAdministrativeTenants(_page?: AdminCursorPage): Promise<TenantPage> {
+    throw new TenancyUnavailableError("listAdministrativeTenants");
   }
 
   async listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {
