@@ -853,6 +853,8 @@ export class WebSessionClient {
   private renewing: Promise<RenewOutcome> | null = null;
   private rotating: Promise<RotateOutcome> | null = null;
   private readonly names = new Map<string, string>();
+  /** The companies of the reader's own list as last read (`listTenants`) — never the platform directory's. */
+  private readonly memberOf = new Set<string>();
   /**
    * The company this tab is leaving (TAS-502, api-contract-guard B6), from
    * `leaveTenant`'s send until its company session is released: a closing
@@ -1187,7 +1189,11 @@ export class WebSessionClient {
   private dropSignedOut(account: AccountRecord | null): void {
     const held = this.readAccount();
     const newer = held !== null && held.sessionId !== account?.sessionId ? held : null;
-    this.moveAccountEpoch();
+    // The tab's own sign-out keeps its screens: whoever asked for it clears
+    // what the account read, and a form that signs out on its way — an
+    // invitation's activation — still has its answer to show. Another account
+    // in the record takes the screens away.
+    this.moveAccountEpoch(newer === null);
     if (this.owned) this.dropOwned();
     this.removeTab();
     if (this.profile.companies) {
@@ -1268,7 +1274,11 @@ export class WebSessionClient {
       throw error;
     }
     if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
-    for (const tenant of page.items) if (tenant.name !== null) this.names.set(tenant.id, tenant.name);
+    if (params.cursor === undefined) this.memberOf.clear();
+    for (const tenant of page.items) {
+      this.memberOf.add(tenant.id);
+      if (tenant.name !== null) this.names.set(tenant.id, tenant.name);
+    }
     this.renameOwned();
     return page;
   }
@@ -2843,7 +2853,9 @@ export class WebSessionClient {
     this.owned = { record, release: release ?? (() => undefined) };
     this.accountUserId = session.userId;
     this.refreshView();
-    if (!session.administrative) writeLastCompany(this.local, session.userId, tenantId);
+    // Every company session of a verified GLOBAL_ADMIN is administrative, their
+    // own companies' too: those are told by the list, when it has been read.
+    if (!session.administrative || this.memberOf.has(tenantId)) writeLastCompany(this.local, session.userId, tenantId);
   }
 
   /**
@@ -3186,11 +3198,18 @@ export class WebSessionClient {
     this.epoch = newEpoch(this.epoch.value + 1);
   }
 
+  /**
+   * Refuses everything asked under the account so far. `preserveLogin` leaves
+   * `contextVersion` where it is, so the screens and the account's query client
+   * stay (`AccountSessionBoundary`, `AccountClientProvider`): for this tab's own
+   * sign-in and sign-out only, whose callers go on from them.
+   */
   private moveAccountEpoch(preserveLogin = false): void {
     if (!preserveLogin) this.contextVersion += 1;
     this.accountEpoch.controller.abort();
     this.accountEpoch = newEpoch(this.accountEpoch.value + 1);
     this.names.clear();
+    this.memberOf.clear();
     // Sign-out, sign-in, expiry, another account: no leave of the account
     // before it says anything about the next one (release-reviewer R2-M1).
     this.lostLeaves.clear();

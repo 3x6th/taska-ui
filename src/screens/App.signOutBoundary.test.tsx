@@ -71,7 +71,6 @@ it("keeps the original focused logout control while the account generation is un
   expect(screen.getByRole("button", { name: "Logging out…" })).toBe(button);
   await act(async () => {
     state.user = null;
-    state.version += 1;
     state.listeners.forEach(listener => listener());
     state.release({ unconfirmed: null });
   });
@@ -156,7 +155,6 @@ it("starts local logout while offline instead of leaving a paused mutation behin
   expect(initial.getMutationCache().getAll()[0].state.isPaused).toBe(false);
   await act(async () => {
     state.user = null;
-    state.version += 1;
     state.listeners.forEach(listener => listener());
     state.release({ unconfirmed: null });
   });

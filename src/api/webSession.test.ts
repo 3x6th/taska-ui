@@ -620,7 +620,25 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(sent).not.toHaveBeenCalled();
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    // The tab's own sign-out is no other account: the screen that asked for it stays (TAS-521, B1).
+    expect(client.accountContextVersion()).toBe(version);
+  });
+
+  it("moves the account version when another account's session is in the record by the time the sign-out is answered", async () => {
+    const answered = gate<void>();
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
+    const { client, local } = await inNorthwind({ transport });
+    const version = client.accountContextVersion();
+    const out = client.signOut();
+    await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
+    const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    answered.resolve();
+    await out;
     expect(client.accountContextVersion()).toBeGreaterThan(version);
+    expect(client.currentAccountId()).toBe("user-b");
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
   });
 
   it("does not send an explicit sign-out under a replacement family before storage delivery", async () => {
@@ -2885,6 +2903,26 @@ describe("server-selected platform access (TAS-521)", () => {
     let first = true;
     await client.call("session", async () => { if (first) { first = false; throw refusal(401, "TOKEN_REVOKED"); } return "ok"; });
     expect(client.currentWorkspace()).toMatchObject({ administrative: true, mfaVerified: true, tenantSessionId: "ts-admin" });
+  });
+
+  it("remembers an administrative session's company when the reader's own list names it, never the directory's (N1)", async () => {
+    const { client, local, transport } = adminTab();
+    transport.listAdministrativeTenants.mockResolvedValue({
+      items: [{ id: GLOBEX, name: "Globex", ownerId: "x", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" }],
+    });
+    transport.listTenants.mockResolvedValue({
+      items: [{ id: NORTHWIND, name: "Northwind", ownerId: USER, lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "3" }],
+    });
+    await client.listTenants();
+    await client.listAdministrativeTenants();
+    await client.enterCompany(NORTHWIND);
+    expect(client.currentWorkspace()).toMatchObject({ administrative: true });
+    expect(client.lastCompanyHint()).toBe(NORTHWIND);
+    await client.enterCompany(GLOBEX);
+    expect(client.currentWorkspace()).toMatchObject({ tenantId: GLOBEX, administrative: true });
+    expect(client.lastCompanyHint()).toBe(NORTHWIND);
+    expect(transport.listTenants).toHaveBeenCalledTimes(1);
+    expect(stored(local, LAST_COMPANY_KEY)).toEqual({ userId: USER, companyId: NORTHWIND });
   });
 
   it.each([{ administrative: true, mfaVerified: false }, { administrative: "true", mfaVerified: true }, { administrative: true, mfaVerified: "true" }])("rejects contradictory proof %j", async (flags) => {
