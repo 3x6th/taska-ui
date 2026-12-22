@@ -134,6 +134,11 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
   in `RefundPrincipal` is internal. The UI can state the condition for a new full payment. To state
   a company's actual need for a new payment, the server must return that result with the outcome
   or an authorized summary. Do not scan payment periods or compare them to the browser clock.
+- **Excess returns answer in the legacy envelope.** `/admin/billing/unallocated-returns` is missing from
+  `RestErrorContract.COMPANY_PATHS`, so the top-level code is the gRPC name and the domain code is in `details.code`,
+  without `violations`. The screen reads both forms.
+- **Removal:** [TAS-616](https://jira.ozero.dev/browse/TAS-616) for late returns, the coverage flag, the dispute's
+  provider references and this envelope. **Compensation: none.**
 - **Limits.** No inferred links, proportional coverage, locally computed SLA or made-up fees. Use the
   server's dates, amounts and fee bearer when present. Showing a decision does not certify its audit
   entry. End-to-end audit and settlement still require backend acceptance.
