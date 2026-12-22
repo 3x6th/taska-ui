@@ -182,9 +182,14 @@ function exportFlag(local: MemoryStorage, enabled: boolean) {
 }
 
 it("a verified non-member platform session exports with generation zero, and EXPORT gates only new commands", async () => {
-  const { api, local } = await admin();
+  const { api, local, session } = await admin();
   const tenantId = MOCK_TENANT_IDS.northwind;
   await api.enterCompany(tenantId);
+  const tab = JSON.parse(session.getItem("taska.tab")!);
+  const transport = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 }).transport();
+  await expect(transport.getTenantCapabilities(tab.accessToken, tenantId, new AbortController().signal)).resolves.toMatchObject({
+    tenantId, actorUserId: MOCK_ACCOUNT_IDS.mark, membershipVersion: "0",
+  });
   local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ exportStepMs: 0 }));
   const before = JSON.parse(local.getItem(MOCK_SERVER_KEY)!).memberships;
   expect(before.some((row: { tenantId: string; userId: string }) => row.tenantId === tenantId && row.userId === MOCK_ACCOUNT_IDS.mark)).toBe(false);

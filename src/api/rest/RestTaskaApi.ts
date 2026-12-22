@@ -1,5 +1,7 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
+import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -105,6 +107,7 @@ import { newIdempotencyKey } from "../tenantCreation";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
+  WorkspaceClosedError,
   errorDetails,
   toFieldViolations,
   toReasons,
@@ -1718,11 +1721,12 @@ export class RestTaskaApi implements TaskaApi {
     return this.web?.lastCompanyHint() ?? null;
   }
 
+  currentAccountSessionId(): string | null { return this.webSession?.currentAccountSessionId() ?? null; }
+
   currentAccountId(): string | null {
     return this.webSession?.currentAccountId() ?? null;
   }
 
-  currentAccountSessionId(): string | null { return this.webSession?.currentAccountSessionId() ?? null; }
 
   /*
    * Creating a company (TAS-501): the session layer chooses each route's
@@ -3993,6 +3997,52 @@ export class RestTaskaApi implements TaskaApi {
         filterableColumns: response.meta?.filterableColumns ?? [],
       },
     }));
+  }
+
+  private administrativeGrantSession(operation: string): string {
+    if (this.webSession === null || this.web !== null) throw new TenancyUnavailableError(operation);
+    const actor = this.webSession.currentAccountId();
+    if (actor === null) throw new WorkspaceClosedError();
+    return actor;
+  }
+
+  private administrativePage(page: AdminCursorPage): string {
+    const search = new URLSearchParams();
+    if (page.cursor) search.set("cursor", page.cursor);
+    if (page.limit !== undefined) search.set("limit", String(page.limit));
+    return this.query(search);
+  }
+
+  async listAdminIntegrationGrants(page: AdminCursorPage = {}): Promise<AdminGrantPage> {
+    const expectedAccountId = this.administrativeGrantSession("listAdminIntegrationGrants");
+    return toAdminGrantPage(await this.request<unknown>(`/admin/integration-grants${this.administrativePage(page)}`, { expectedAccountId }));
+  }
+
+  async createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated> {
+    const expectedAccountId = this.administrativeGrantSession("createAdminIntegrationGrant");
+    const result = toAdminGrantCreated(await this.request<unknown>("/admin/integration-grants", {
+      method: "POST", body: adminGrantBody(body), headers: { "Idempotency-Key": key }, expectedAccountId,
+    }));
+    if (result.grant.actorUserId !== expectedAccountId || result.grant.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant> {
+    const expectedAccountId = this.administrativeGrantSession("replaceAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    const result = toAdminGrant(await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "PUT", body: adminGrantBody(body), headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    }));
+    if (result.id !== id || result.actorUserId !== expectedAccountId || result.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void> {
+    const expectedAccountId = this.administrativeGrantSession("revokeAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "DELETE", headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    });
   }
 
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {

@@ -1,5 +1,6 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import type { ManagementQuery, ManagementPage, ManagementCommand, ManagementResult } from "./adminManagement";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "./adminGrants";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1205,6 +1206,10 @@ export const ACCOUNT_SESSION_WITHHELD_OPERATIONS = [
  * test can hold them to it.
  */
 export const TENANCY_WITHHELD_OPERATIONS = [
+  "listAdminIntegrationGrants",
+  "createAdminIntegrationGrant",
+  "replaceAdminIntegrationGrant",
+  "revokeAdminIntegrationGrant",
   "login",
   "refresh",
   "exchangeOAuthCode",
@@ -1686,7 +1691,7 @@ export interface TaskaApi {
    * follows `nextCursor` (`readAllTenants` in src/api/tenants.ts).
    */
   listTenants(params?: ListTenantsParams): Promise<TenantPage>;
-  /** Separate platform directory, with this product account’s WEB_GLOBAL. */
+  /** Separate platform directory, with the current profile’s WEB_GLOBAL. */
   listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage>;
   /**
    * Makes `tenantId` this tab's company and answers the workspace — the one
@@ -3738,6 +3743,12 @@ export interface TaskaApi {
    *   only), so a `null` there is not proof the operation had no value.
    */
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries>;
+  /** TAS-511: own administrative grants, full-MFA account web session, no AdminReadScope. */
+  listAdminIntegrationGrants(page?: AdminCursorPage): Promise<AdminGrantPage>;
+  createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated>;
+  replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant>;
+  revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void>;
+
 
   /**
    * `POST /admin/outbox/{service}/{eventId}/retry` — `retryOutboxEvent`, the

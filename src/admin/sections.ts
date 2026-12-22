@@ -1,7 +1,7 @@
-import { Database, Radio, ScrollText, Users, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
+import { Database, Radio, ScrollText, Users, KeyRound, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
 
 /**
- * The sections of the administration area (DESIGN.md §5.8). All four are drawn,
+ * The four classic sections of the administration area (DESIGN.md §5.8) are drawn,
  * including any the backend has not built yet: the shape of the area is itself
  * information, and an admin who sees a placeholder knows more than an admin who
  * sees nothing at all. None is a placeholder since TAS-251 built Audit; the
@@ -65,6 +65,11 @@ export const adminSections: AdminSection[] = [
   { id: "audit", label: "Audit", path: "/audit", icon: ScrollText, stories: [], readOnly: true },
 ];
 
+const grantSection: AdminSection = {
+  id: "integration-grants", label: "Integration grants", path: "/integration-grants",
+  icon: KeyRound, stories: [], readOnly: false,
+};
+
 /**
  * The section a path belongs to, or `undefined` for the area's own root and
  * for an address that is no section at all.
@@ -87,4 +92,7 @@ export const managementSections: AdminSection[] = [
   { id: "flags", label: "Flags", path: "/flags", icon: Flag, stories: [], readOnly: false },
   { id: "plans", label: "Plans", path: "/plans", icon: Layers, stories: [], readOnly: false },
 ];
-export const webAdminSections = [...adminSections.slice(0, -1), ...managementSections, adminSections[adminSections.length - 1]];
+export const webAdminSections = [...adminSections.slice(0, -1), ...managementSections, grantSection, adminSections[adminSections.length - 1]];
+
+export const availableAdminSections = (webSession = import.meta.env.TASKA_ADMIN_WEB_SESSION === true) =>
+  webSession ? webAdminSections : adminSections;

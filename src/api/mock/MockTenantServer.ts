@@ -624,12 +624,12 @@ export interface MockMailboxEntry {
 }
 
 export interface MockRefusalHook {
-  violations?: FieldViolation[];
   status: number;
   code: string;
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -7224,12 +7224,12 @@ export class MockTenantServer {
   }
 
   /**
-   * `GET /tenants/{t}/capabilities` (§7.8): any ACTIVE member of the company,
+   * `GET /tenants/{t}/capabilities` (§7.8): an ACTIVE member or verified platform session,
    * with its session; `durationsSeconds` the two public durations —
    * `WIRE_RECONCILIATION_TARGET_SECONDS` 86 400 unless the
    * `reconciliationTargetSeconds` hook changes it or (`null`) leaves it out,
    * `UNPAID_CREATION_WINDOW_SECONDS` the creation window. `expiresAt` 30 s on.
-   * `items` (TAS-592, §4.59 R11): `export.create` only, as develop `38459ba2`
+   * `items`: `export.create` plus the ordinary owner-only `tenant.delete`; export
    * evaluates it (`TenantCapabilities.exportCreate`) — `SCOPE_DENIED` for a
    * company that is not ACTIVE, or paused or blocked while content is not read
    * under a restriction, with no `restrictions`; then the platform's flag
@@ -7249,7 +7249,7 @@ export class MockTenantServer {
         actorUserId: session.userId,
         policyVersion: "mock-policy-1",
         entitlementVersion: String(tenant.entitlementVersion),
-        membershipVersion: String(membership?.version ?? 1),
+        membershipVersion: String(membership?.version ?? 0),
         flagVersion: this.configuration().flags?.map(flag => `${flag.key}:${flag.version}`).join("|") ?? "mock-flags-1",
         evaluatedAt: new Date(now).toISOString(),
         durationsSeconds: {

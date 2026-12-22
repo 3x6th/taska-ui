@@ -1,5 +1,6 @@
 import { AdminManagementSection } from "./AdminManagementSection";
 import type { ManagementResource } from "../api/adminManagement";
+import { AdminGrantsSection } from "./AdminGrantsSection";
 import { Navigate, Route } from "react-router-dom";
 import { AdminAuditSection } from "./AdminAuditSection";
 import { AdminDataSection } from "./AdminDataSection";
@@ -56,6 +57,7 @@ export function adminSectionRoutes(management = false) {
       {management ? (["accounts", "companies", "flags", "plans"] as ManagementResource[]).map(resource =>
         <Route key={resource} path={`/${resource}`} element={<AdminManagementSection resource={resource} />} />) : null}
       <Route path="/audit" element={<AdminAuditSection />} />
+      {management ? <Route path="/integration-grants" element={<AdminGrantsSection />} /> : null}
       {/* Every section is drawn, including the ones with no endpoints yet
           (§4.19) — the shape of the area is itself information. */}
       {adminSections

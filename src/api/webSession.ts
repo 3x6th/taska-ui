@@ -783,6 +783,7 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
  */
 export interface RequestOptions {
   membershipBound?: boolean;
+  /** Frozen actor of an administrative command, checked at bearer selection and retry. */
   expectedAccountId?: string;
   read?: boolean;
   content?: boolean;
@@ -3279,7 +3280,7 @@ export class WebSessionClient {
   }
 
   /**
-   * Another tab changed the account record. Its own rotation (same account) is
+   * Another tab changed the account record. Its token rotation within the family is
    * nothing to this tab. The record gone means that tab signed out — which
    * ended this tab's company session on the server too (TAS-592) — or found
    * the family dead: this one drops its company and signs out too, without a
