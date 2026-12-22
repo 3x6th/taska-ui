@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminGrant, AdminGrantRequest } from "../api/adminGrants";
 import type { TaskaApi } from "../api/TaskaApi";
+import { WorkspaceClosedError } from "../api/errors";
 import { AdminHostContext } from "./adminHost";
 import { AdminGrantsSection } from "./AdminGrantsSection";
 const { api, state, listeners, defaults } = vi.hoisted(() => {
@@ -69,7 +70,7 @@ beforeEach(() => {
   api.revokeAdminIntegrationGrant.mockReset().mockImplementation(defaults.revoke);
   api.listAdministrativeTenants.mockReset().mockImplementation(defaults.companies);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); onlineManager.setOnline(true); vi.unstubAllGlobals(); });
 
 describe("Integration grants UI", () => {
   it("starts with selected companies + Read, never infers platform from an empty set", async () => {
@@ -434,5 +435,76 @@ describe("integration grants session-family boundary", () => {
     expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Create grant" })).toBeEnabled();
+  });
+});
+
+describe("integration grants role re-check", () => {
+  /** The connection drops and returns; the re-check it triggers ends in `cause`. */
+  const reconnect = async (cause: unknown) => {
+    const calls = api.getCurrentUser.mock.calls.length;
+    api.getCurrentUser.mockRejectedValueOnce(cause);
+    act(() => onlineManager.setOnline(false));
+    await act(async () => { onlineManager.setOnline(true); });
+    await waitFor(() => expect(api.getCurrentUser).toHaveBeenCalledTimes(calls + 1));
+    // Let the rejected check reach the screen before anything is asserted about it.
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+  };
+  const issue = async () => {
+    await review();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    return screen.findByLabelText("Integration token");
+  };
+  const refused = () => Object.assign(new Error(), { status: 403, code: "ADMIN_GRANT_REQUIRED", requestId: "recheck-denial" });
+
+  it.each([
+    ["a network failure", () => new TypeError("Failed to fetch")],
+    ["a 503", () => Object.assign(new Error(), { status: 503 })],
+  ])("keeps the token shown once through %s", async (_, cause) => {
+    const input = await issue();
+    await reconnect(cause());
+    expect(input).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Copy your integration token" })).toBeVisible();
+    expect(screen.queryByText(/Administrator access couldn’t be checked/)).toBeNull();
+  });
+
+  it("keeps an unknown create and resumes it with the same key", async () => {
+    await review();
+    api.createAdminIntegrationGrant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    await screen.findByText(/Retry repeats exactly the original request/);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await reconnect(new TypeError("Failed to fetch"));
+    expect(screen.getByRole("button", { name: "Create grant" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Resume original request" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+    await screen.findByLabelText("Integration token");
+    expect(api.createAdminIntegrationGrant).toHaveBeenCalledTimes(2);
+    expect(api.createAdminIntegrationGrant.mock.calls[1]).toEqual(api.createAdminIntegrationGrant.mock.calls[0]);
+  });
+
+  it("closes on a 403, stays closed through a later network failure, and reopens only on a good check", async () => {
+    await issue();
+    await reconnect(refused());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
+    expect(screen.getByText("recheck-denial")).toBeVisible();
+    await reconnect(new TypeError("Failed to fetch"));
+    expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Create grant" })).toBeEnabled();
+    expect(screen.queryByLabelText("Integration token")).toBeNull();
+  });
+
+  it("closes when the re-check belongs to a session the tab has left, or answers for another account", async () => {
+    await issue();
+    await reconnect(new WorkspaceClosedError());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Create grant" });
+    api.getCurrentUser.mockResolvedValueOnce({ id: "ac66fa89-1b9a-4bd1-a571-88be2995ab28", globalRole: "GLOBAL_ADMIN" });
+    act(() => onlineManager.setOnline(false));
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(await screen.findByText(/Administrator access couldn’t be checked/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
   });
 });

@@ -31,7 +31,7 @@ describe("administrative grants mock and account session", () => {
     await expect(pending.listAdminIntegrationGrants()).rejects.toBeDefined();
     const ordinary = open();
     await ordinary.signIn({ email: "anna@example.com", password: "x" });
-    await expect(ordinary.createAdminIntegrationGrant(input, key())).rejects.toMatchObject({ status: 403 });
+    await expect(ordinary.createAdminIntegrationGrant(input, key())).rejects.toMatchObject({ status: 403, code: "ADMIN_GRANT_REQUIRED" });
     await expect(new MockTaskaApi().listAdminIntegrationGrants()).rejects.toBeDefined();
     const companies = createCompaniesMockApi({ local: new MemoryStorage(), session: new MemoryStorage(), events: null, latencyMs: 0 });
     await expect(companies.listAdminIntegrationGrants()).rejects.toBeDefined();
@@ -103,12 +103,13 @@ describe("administrative grants mock and account session", () => {
   it("does not replay the one-time token after account proof changes", async () => {
     const { api, local } = await admin();
     const press = key();
-    await api.createAdminIntegrationGrant(input, press);
+    const { grant } = await api.createAdminIntegrationGrant(input, press);
     const accounts = JSON.parse(local.getItem(MOCK_ACCOUNTS_KEY) ?? "{}") as { passwords?: Record<string, string> };
     accounts.passwords ??= {};
     accounts.passwords[api.currentAccountId()!] = "changed-mock-proof";
     local.setItem(MOCK_ACCOUNTS_KEY, JSON.stringify(accounts));
     await expect(api.createAdminIntegrationGrant(input, press)).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    await expect(api.replaceAdminIntegrationGrant(grant.id, input, grant.version, key())).rejects.toMatchObject({ status: 403, code: "ADMIN_GRANT_REQUIRED" });
   });
 });
 

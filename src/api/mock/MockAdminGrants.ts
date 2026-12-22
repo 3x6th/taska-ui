@@ -19,7 +19,7 @@ export class MockAdminGrants {
 
   private actor(store: MockTaskaStore): string {
     const user = store.currentUser();
-    if (user.globalRole !== "GLOBAL_ADMIN" || user.status !== "ACTIVE") fail(403, "SCOPE_DENIED");
+    if (user.globalRole !== "GLOBAL_ADMIN" || user.status !== "ACTIVE") fail(403, "ADMIN_GRANT_REQUIRED");
     return user.id;
   }
   /** Existing mock account proof changes on email/password changes; never a PAT value. */
@@ -99,7 +99,7 @@ export class MockAdminGrants {
       if (body === null) grant.revoked = true;
       else {
         if (body.kind !== grant.kind || (body.oauthClientId ?? "") !== grant.oauthClientId || Date.parse(grant.expiresAt) <= this.now()) fail(400, "VALIDATION_FAILED");
-        if (grant.issuedIdentity !== this.identity(actor)) fail(403, "SCOPE_DENIED");
+        if (grant.issuedIdentity !== this.identity(actor)) fail(403, "ADMIN_GRANT_REQUIRED");
         grant.name = body.name;
         grant.scope = { kind: body.scope.kind, tenantIds: body.scope.kind === "TENANT_SET" ? [...body.scope.tenantIds] : [] };
         grant.level = body.level;

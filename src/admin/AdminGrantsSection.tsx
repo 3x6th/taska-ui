@@ -40,18 +40,30 @@ const grantViolations = (cause: unknown) => refusalViolations(cause)
   .sort((a, b) => (a.fieldOrder < 0 ? GRANT_FIELDS.length : a.fieldOrder) -
     (b.fieldOrder < 0 ? GRANT_FIELDS.length : b.fieldOrder) || a.index - b.index);
 
+/**
+ * A failed role check that ends access: the server said no, or the session is no longer this account's.
+ * Any other failure answers nothing, so a role confirmed earlier stands.
+ */
+const endsAccess = (cause: unknown) => isWorkspaceClosed(cause) || [401, 403].includes(apiErrorFacts(cause).status ?? 0);
+
 export function AdminGrantsSection() {
   const api = useAdminApi();
+  const queryClient = useQueryClient();
   const subscribe = useCallback((listener: () => void) => api.onWorkspaceChange(listener), [api]);
   const identity = useSyncExternalStore(subscribe,
     () => `${api.currentAccountId() ?? ""}:${api.currentAccountSessionId() ?? ""}`);
   const actor = api.currentAccountId();
   const family = api.currentAccountSessionId();
+  const roleKey = [...ME_QUERY_KEY, "integration-grants", actor, family];
   const me = useQuery({
-    queryKey: [...ME_QUERY_KEY, "integration-grants", actor, family],
+    queryKey: roleKey,
     enabled: actor !== null && family !== null,
     queryFn: async () => {
-      const person = await api.getCurrentUser();
+      const person = await api.getCurrentUser().catch((cause: unknown) => {
+        // A refusal stands until a check succeeds: a later network failure must not reopen the section.
+        const refusal = queryClient.getQueryState(roleKey)?.error;
+        throw refusal && endsAccess(refusal) && !endsAccess(cause) ? refusal : cause;
+      });
       if (api.currentAccountId() !== actor || api.currentAccountSessionId() !== family || person.id !== actor)
         throw new WorkspaceClosedError();
       return person;
@@ -59,7 +71,9 @@ export function AdminGrantsSection() {
     retry: false,
   });
   if (!actor || !family || me.isPending) return <p className="admin-note" role="status">Checking administrator access…</p>;
-  if (me.isError) return <div className="admin-grants"><ErrorNote live="alert" requestId={apiErrorFacts(me.error).requestId}>
+  // A background re-check that merely failed keeps the catalogue mounted: it holds
+  // the token shown once and the key of a create whose outcome is unknown.
+  if (me.isError && (me.data === undefined || endsAccess(me.error))) return <div className="admin-grants"><ErrorNote live="alert" requestId={apiErrorFacts(me.error).requestId}>
     Administrator access couldn’t be checked.
     <button className="secondary-button compact-button admin-grant-role-retry" onClick={() => void me.refetch()} type="button">Try again</button>
   </ErrorNote></div>;
