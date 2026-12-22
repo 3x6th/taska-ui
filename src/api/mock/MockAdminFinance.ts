@@ -339,7 +339,7 @@ export class MockAdminFinance {
     if (!financeVersion(c.version) || r.version !== c.version)
       denied("VERSION_CONFLICT", 412);
     if (r.kind === "SUBSCRIPTION_FULL" && r.requestedBy === c.actorId)
-      denied("INITIATOR_CANNOT_DECIDE", 403);
+      denied("INVALID_STATE", 409);
     if (c.action === "decision") {
       if (r.state !== "REQUESTED" || !c.body.reason.trim())
         denied("INVALID_STATE", 409);

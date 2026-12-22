@@ -88,6 +88,16 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
   const limit = [20, 50, 100].includes(Number(params.get("limit"))) ? Number(params.get("limit")) : 20;
   const selectedId = params.get("row");
   const [denied, setDenied] = useState(false);
+  const deniedNote = useRef<HTMLDivElement>(null);
+  const focusDenied = useRef(false);
+  // The refusal takes the controls with it, and focus with them.
+  useLayoutEffect(() => {
+    if (!denied || !focusDenied.current)
+      return;
+    focusDenied.current = false;
+    if (!document.activeElement || document.activeElement === document.body)
+      deniedNote.current?.focus();
+  }, [denied]);
   const [deniedError, setDeniedError] = useState<unknown>(null);
   const [intent, updateIntent] = useState<FinanceIntent | null>(() => financeIntent(api, actor, family));
   const setIntent = (next: FinanceIntent | null) => {
@@ -99,6 +109,15 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
     action: FinanceCommand["action"];
     selection?: FinanceSelection;
   } | null>(null);
+  const resume = useRef<HTMLButtonElement>(null);
+  const focusResume = useRef(false);
+  // The button that opened the dialog is disabled while its command is unresolved.
+  useLayoutEffect(() => {
+    if (dialog || !focusResume.current)
+      return;
+    focusResume.current = false;
+    resume.current?.focus();
+  }, [dialog]);
   const [result, setResult] = useState<FinanceResult | null>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const actionButtons = useRef<Partial<Record<FinanceCommand["action"], HTMLButtonElement | null>>>({});
@@ -147,6 +166,7 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
   }
   useLayoutEffect(() => { checkRound.current += 1; }, [context]);
   const refuse = (error?: unknown) => {
+    focusDenied.current = true;
     setDeniedError(error);
     access.current = false;
     setDenied(true);
@@ -292,13 +312,14 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
       <button
         className="secondary-button"
         onClick={() => setDialog({ action: intent.command.action })}
+        ref={resume}
         type="button">Resume original request</button>
       <button
         className="secondary-button"
         onClick={() => setDiscard(true)}
-        type="button">Discard replay</button>
+        type="button">Forget this request</button>
     </div> : null}
-    {denied ? <FinanceError error={deniedError} /> : <>
+    {denied ? <FinanceError error={deniedError} ref={deniedNote} /> : <>
       {!globalView(view) && !tenantId ? <p className="admin-note">Choose a company to read its {view}. No company is selected automatically.</p> : rows.error ? <FinanceError error={rows.error} onRetry={() => void rows.refetch()} /> : rows.isPending ? <p role="status">Loading financial records…</p> : <>
         <div className="finance-toolbar">
           <button
@@ -390,7 +411,7 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
       initialIntent={intent}
       invoice={invoice}
       onAccepted={accept}
-      onClose={() => setDialog(null)}
+      onClose={() => { focusResume.current = intent !== null; setDialog(null); }}
       onDenied={refuse}
       onIntent={setIntent}
       onRefresh={() => void refresh()}

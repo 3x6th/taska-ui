@@ -98,7 +98,7 @@ describe("financial mock state machines", () => {
   });
   it("requester cannot decide a full refund, unknown cannot be submitted, loss needs a recorded fact", () => {
     f.refunds[0].requestedBy = actor;
-    expect(() => f.execute(refund("decision", { decision: "APPROVE", reason: "Verified" }))).toThrow();
+    expect(() => f.execute(refund("decision", { decision: "APPROVE", reason: "Verified" }))).toThrow(expect.objectContaining({ status: 409, code: "INVALID_STATE" }));
     f.refunds[0].requestedBy = ids.company;
     f.refunds[0].state = "UNKNOWN";
     expect(() => f.execute(refund("submit", { externalReference: "mock/send", evidenceReference: "mock/proof" }))).toThrow();

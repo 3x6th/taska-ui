@@ -12,6 +12,7 @@ import type {
   FinanceResult,
 } from "../api/adminFinance";
 import { newIdempotencyKey } from "../api/tenantCreation";
+import { ErrorNote } from "../components/ErrorNote";
 import { Modal } from "../components/Modal";
 import { formatMoney } from "../lib/plans";
 import type { FinanceIntent, FinanceSelection } from "./AdminFinanceSection";
@@ -58,7 +59,8 @@ export function FinanceCommandDialog(p: Props) {
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  // An object, so the same sentence again is a new answer and scrolls into view again.
+  const [problem, setProblem] = useState<{ text: string } | null>(null);
   const [identifierProblem, setIdentifierProblem] = useState<FieldViolation | null>(null);
   const [stopped, setStopped] = useState(false);
   const mounted = useRef(true);
@@ -67,17 +69,32 @@ export function FinanceCommandDialog(p: Props) {
   const title = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLDivElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
   const errorId = useId();
   const violations = useMemo(() => identifierProblem ? [identifierProblem] : refusalViolations(error), [identifierProblem, error]);
   const sourceMethod = refund ? refund.sourceMethod : review?.sourceMethod;
   const actionLabel = financeActionLabel(p.action, sourceMethod);
   const recordsSubmission = p.action !== "submit" || sourceMethod === "WIRE";
-  const labelOf = (key: string) => key === "externalReference" && !recordsSubmission ? "Reference for this operation" : commonLabels[key] ?? key;
+  const labelOf = (key: string) => p.action === "outcome" && key === "externalReference" ? "Provider’s dispute ID"
+    : p.action === "outcome" && key === "evidenceReference" ? "Verified provider event ID"
+    : key === "externalReference" && !recordsSubmission ? "Reference for this operation" : commonLabels[key] ?? key;
   const fieldKey = (name: string) => name === "amount" || name === "amount.amountMinor" ? "amountMinor" : name;
   const fieldViolations = (key: string) => violations.filter(v => fieldKey(v.field) === key);
+  const minorUnits = /^[1-9][0-9]{0,18}$/.test(values.amountMinor ?? "") ? formatMoney({ amountMinor: values.amountMinor, currency: "EUR", exponent: 2 }) : null;
+  const hintOf = (key: string): string | null => {
+    if (key === "amountMinor")
+      return minorUnits ? `= ${minorUnits}` : null;
+    if (p.action === "submit" && sourceMethod === "PSP" && key === "externalReference")
+      return "The server requires a reference here but does not use it as the provider’s refund ID. Enter your own reference for this operation.";
+    if (p.action === "outcome" && key === "externalReference")
+      return "The dispute’s ID at the payment provider, not a Taska ID.";
+    if (p.action === "outcome" && key === "evidenceReference")
+      return "The ID of the provider event that reported this outcome and that the server has already verified.";
+    return null;
+  };
   const fieldProps = (key: string) => ({
     "aria-invalid": fieldViolations(key).length ? true : undefined,
-    "aria-describedby": fieldViolations(key).length ? `${errorId}-${key}` : undefined,
+    "aria-describedby": [fieldViolations(key).length ? `${errorId}-${key}` : "", hintOf(key) ? `${errorId}-${key}-hint` : ""].filter(Boolean).join(" ") || undefined,
   });
   // Only errors actually rendered beside a field are omitted from the summary.
   const inlineErrorFields = new Set<string>();
@@ -94,6 +111,8 @@ export function FinanceCommandDialog(p: Props) {
   useLayoutEffect(() => {
     const target = focusAfterCommit.current;
     focusAfterCommit.current = null;
+    // A new confirmation is read from its summary, wherever the form was scrolled.
+    if (target === "cancel" && !error && !problem && form.current?.parentElement) form.current.parentElement.scrollTop = 0;
     if (target === "cancel") cancel.current?.focus();
     if (target === "review") reviewButton.current?.focus();
     if (target === "invalid") {
@@ -102,8 +121,10 @@ export function FinanceCommandDialog(p: Props) {
           (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) &&
           !element.disabled && form.current?.contains(element) === true);
       (input ?? title.current)?.focus();
+      if (input) return;
     }
-  }, [review, error, violations]);
+    if (error || problem) notice.current?.scrollIntoView({ block: "nearest" });
+  }, [review, error, problem, violations]);
   const set = (key: string, value: string) => {
     if (key === "invoiceId") {
       recordRound.current += 1;
@@ -119,6 +140,7 @@ export function FinanceCommandDialog(p: Props) {
     setCheckingInvoice(true);
     setRecordInvoice(null);
     setError(null);
+    setProblem(null);
     try {
       const checked = await p.api.getAdminFinanceInvoice(p.tenantId, values.invoiceId);
       if (current() && recordRound.current === round)
@@ -145,7 +167,7 @@ export function FinanceCommandDialog(p: Props) {
       maxLength={key === "reason" ? 1000 : key === "evidenceReference" || key === "evidenceRef" ? 300 : 200}
       onChange={e => set(key, e.target.value)}
       required={!optional}
-      value={values[key] ?? ""} />{fieldError(key)}
+      value={values[key] ?? ""} />{hintOf(key) ? <p className="finance-hint" id={`${errorId}-${key}-hint`}>{hintOf(key)}</p> : null}{fieldError(key)}
   </div>;
   const select = (key: string, caption: string, options: string[]) => <div className="field">
     <label htmlFor={`finance-${key}`}>{caption}</label>
@@ -207,45 +229,43 @@ export function FinanceCommandDialog(p: Props) {
   function prepare() {
     if (!current())
       return;
+    setError(null);
+    setProblem(null);
     const command = makeCommand();
     const identifier = financeIdentifierProblem(command);
     setIdentifierProblem(identifier ? { ...identifier, code: "INVALID" } : null);
     if (identifier) {
       focusAfterCommit.current = "invalid";
-      setError(null);
-      setProblem(null);
       return;
     }
     if (!recordsSubmission && !values.externalReference) {
-      setProblem("Enter a reference for this operation.");
+      setProblem({ text: "Enter a reference for this operation." });
       return;
     }
     const issue = financeCommandProblem(command);
     if (issue) {
-      setProblem(issue);
+      setProblem({ text: issue });
       return;
     }
     if (p.action === "decision" && refund) {
       if (refund.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" && !["PAYER_NOT_VERIFIED", "DUPLICATE_REQUEST", "INVALID_BANK_DETAILS", "LEGAL_HOLD"].includes(values.reason)) {
-        setProblem("Use exactly one verified rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.");
+        setProblem({ text: "Use exactly one verified rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD." });
         return;
       }
       if (refund.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt && values.decision !== "REJECT" && !values.evidenceReference) {
-        setProblem("Enter the verified reference for complete bank details.");
+        setProblem({ text: "Enter the verified reference for complete bank details." });
         return;
       }
     }
-    setProblem(null);
     if (p.action === "record" && values.invoiceId && (!recordInvoice || recordInvoice.id !== values.invoiceId || recordInvoice.tenantId !== p.tenantId)) {
-      setProblem("Verify the invoice for the selected company before reviewing this receipt.");
+      setProblem({ text: "Verify the invoice for the selected company before reviewing this receipt." });
       return;
     }
     const checked = p.action === "record" ? recordInvoice : ["assign", "reconcile", "excess"].includes(p.action) ? p.invoice : null;
     const amount = p.action === "excess" && payment ? formatMoney(payment.unallocated)
-      : ["record", "recordUnmatched"].includes(p.action) ? `${values.amountMinor} EUR minor units`
+      : ["record", "recordUnmatched"].includes(p.action) ? minorUnits ?? ""
         : row && "amount" in row ? formatMoney(row.amount) : "No new money fact";
     focusAfterCommit.current = "cancel";
-    setError(null);
     setReview({
       command: structuredClone(command), ...(refund ? { sourceMethod: refund.sourceMethod } : {}), summary: `${actionLabel} · ${checked || (row && p.selection?.kind !== "receipts" && p.selection?.kind !== "unmatched") ? p.companyName : "Company linkage unverified"} · ${amount}`, unknown: false,
       ...(checked ? { invoice: { id: checked.id, tenantId: checked.tenantId, number: checked.number, total: checked.total, dueAt: checked.dueAt } } : {}),
@@ -256,7 +276,8 @@ export function FinanceCommandDialog(p: Props) {
     if (!review || !confirmed || sending.current || !current() || stopped)
       return;
     if (review.command.tenantId && review.command.tenantId !== p.tenantId) {
-      setProblem("Choose the original company before retrying this command.");
+      setError(null);
+      setProblem({ text: "Choose the original company before retrying this command." });
       return;
     }
     sending.current = true;
@@ -282,7 +303,9 @@ export function FinanceCommandDialog(p: Props) {
       }
       if (kind === "unknown") {
         const unresolved = { ...review, unknown: true };
+        focusAfterCommit.current = "cancel";
         setReview(unresolved);
+        setProblem({ text: "No confirmed answer arrived. The command may already have taken effect: retry only this same request, or check the server record." });
         p.onIntent(unresolved);
         p.onRefresh();
       }
@@ -300,7 +323,7 @@ export function FinanceCommandDialog(p: Props) {
         focusAfterCommit.current = "cancel";
         setStopped(true);
         p.onRefresh();
-        setProblem(kind === "conflict" ? "The version changed. Close this confirmation, reload the record and review a new decision." : "The server refused this command. No success is claimed. Close and check the record before starting a new action.");
+        setProblem({ text: kind === "conflict" ? "The version changed. Close this confirmation, reload the record and review a new decision." : "The server refused this command. No success is claimed. Close and check the record before starting a new action." });
       }
     }
     finally {
@@ -343,8 +366,9 @@ export function FinanceCommandDialog(p: Props) {
           }}
           type="button">Back</button>
         <button
+          aria-disabled={busy || undefined}
           className="primary-button"
-          disabled={!confirmed || busy || stopped}
+          disabled={!confirmed || stopped}
           onClick={() => void send()}
           type="button">{review.unknown ? "Retry same request" : actionLabel}</button>
       </> : <button
@@ -356,6 +380,9 @@ export function FinanceCommandDialog(p: Props) {
     <div className={`finance-form${review ? " finance-review" : ""}`} ref={form}>
       {review ? <>
         <p>{review.summary}</p>
+        <p>{p.action === "assign" ? "This assigns a receipt to an invoice. It does not activate the company or confirm payment." : p.action === "submit" ? refundSubmission(sourceMethod).consequence : p.action === "confirm" ? "Confirm only a verified external money movement, not an administrative approval." : p.action === "decision" ? "This records an administrative decision, separate from sending and confirming money." : p.action === "outcome" ? "The server applies the final outcome. A partial loss revokes the whole linked period without a proportional remainder or an additional refund." : p.action === "excess" ? "Reserve the entire eligible excess. This does not revoke the paid period or confirm a payout." : "Only the server response establishes the result. No money or coverage is confirmed before it answers."}</p>
+        {p.action === "reconcile" ? <p>If this receipt is already waiting for a top-up and the invoice deadline has passed, the server reserves the whole unallocated amount for return. First check that no top-up arrived in time.</p> : null}
+        {review.unknown ? <p role="status">The response was lost. This command may already have taken effect. Retry uses exactly the same account, target, version, body and key. Do not start another financial action. Keep this tab open: reloading loses the original request, so check the server record before any new action.</p> : null}
         <dl className="finance-facts finance-review-ids">
           <div>
             <dt>Account UUID</dt>
@@ -378,10 +405,6 @@ export function FinanceCommandDialog(p: Props) {
         {Object.entries(review.command.body).filter(([k]) => ["evidenceReference", "externalReference", "evidenceRef", "digest", "evidenceDigest", "reason", "decision", "outcome", "bankReference", "providerAccountId", "payerRef",].includes(k)).map(([k, v]) => <p key={k}>
           <strong>{labelOf(k)}:</strong> <span>{["decision", "outcome"].includes(k) ? financeStateText(String(v)) : String(v)}</span>
         </p>)}
-        <p>{p.action === "assign" ? "This assigns a receipt to an invoice. It does not activate the company or confirm payment." : p.action === "submit" ? refundSubmission(sourceMethod).consequence : p.action === "confirm" ? "Confirm only a verified external money movement, not an administrative approval." : p.action === "decision" ? "This records an administrative decision, separate from sending and confirming money." : p.action === "outcome" ? "The server applies the final outcome. A partial loss revokes the whole linked period without a proportional remainder or an additional refund." : p.action === "excess" ? "Reserve the entire eligible excess. This does not revoke the paid period or confirm a payout." : "Only the server response establishes the result. No money or coverage is confirmed before it answers."}</p>
-        {p.action === "reconcile" ? <p>If this receipt is already waiting for a top-up and the invoice deadline has passed, the server reserves the whole unallocated amount for return. First check that no top-up arrived in time.</p> : null}
-        {review.unknown ? <p role="status">The response was lost. This command may already have taken effect. Retry uses exactly the same account, target, version, body and key. Do not start another financial action. Keep this tab open: reloading loses the original request, so check the server record before any new action.</p> : null}
-
       </> : <>
         <p>{p.companyName || "Company linkage unverified"}{row ? ` · ${row.id}` : ""}</p>
         {p.action === "record" || p.action === "recordUnmatched" ? <>
@@ -403,14 +426,16 @@ export function FinanceCommandDialog(p: Props) {
           <p>Verified invoice: {p.invoice?.number} · {p.invoice?.id}</p>{field("evidenceReference")}{field("evidenceId", true)}<p>Enter the original checked evidence, or its verified refinement UUID. The banking reference is not a substitute. DAY requires a verified EXACT refinement before classification.</p>
         </> : null}
         {p.action === "decision" ? <>{select("decision", "Decision", ["APPROVE", "REJECT", ...(refund?.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt ? ["EVIDENCE_COMPLETE"] : [])])}{field("reason")}{needsEvidence ? field("evidenceReference") : null}{refund?.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" ? <p>Use exactly one rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.</p> : null}</> : null}
-        {p.action === "submit" || p.action === "confirm" || p.action === "outcome" ? <>{field("externalReference")}{recordsSubmission ? null : <p>The server requires a reference here but does not use it as the provider’s refund ID. Enter your own reference for this operation.</p>}{field("evidenceReference")}</> : null}
+        {p.action === "submit" || p.action === "confirm" || p.action === "outcome" ? <>{field("externalReference")}{field("evidenceReference")}</> : null}
         {p.action === "confirm" ? <>{field("confirmedAt")}<p>Use the verified timestamp between submittedAt ({refund?.submittedAt ?? "not supplied"}) and now. {refund?.sourceMethod === "PSP" ? "The external reference is the payment provider’s refund ID, not the reference entered when the refund was sent." : "A WIRE external reference must match the original submission."}</p>
         </> : null}
         {p.action === "outcome" ? <>{select("outcome", "Final outcome", ["WON", "WITHDRAWN_CONFIRMED", "LOST_FULL_REFUND", ...((row as FinanceDispute)?.state === "NEEDS_REVIEW" ? ["LOST_PARTIAL_COVERAGE_REVOKED"] : [])])}{values.outcome.startsWith("LOST") ? field("confirmedMoneyFactId") : null}</> : null}
         {p.action === "excess" ? <p>The entire eligible unallocated excess is requested. There is no amount input.</p> : null}
       </>}
-      {problem ? <p className="field-error" role="alert">{problem}</p> : null}
-      {error ? <FinanceError error={error} omitViolationFields={[...inlineErrorFields]} /> : null}
+      {error || problem ? <div className="finance-notice" ref={notice}>
+        {error ? <FinanceError error={error} omitViolationFields={[...inlineErrorFields]} sentence={problem?.text} />
+          : <ErrorNote live="alert">{problem?.text}</ErrorNote>}
+      </div> : null}
     </div>
   </Modal>;
 }

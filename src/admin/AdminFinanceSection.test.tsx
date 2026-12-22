@@ -87,11 +87,14 @@ describe("Finance UI", () => {
     await open("Partial 12 of 20");
     await verify();
     fireEvent.click(await reviewAndConfirm());
-    await screen.findByText("SCOPE_DENIED");
+    await screen.findByText(/SCOPE_DENIED/);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
     expect(screen.getByText("finance-rid")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Financial record" })).not.toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).not.toHaveTextContent("finance-rid");
+    expect(document.activeElement).toContainElement(alert);
   });
   it("another administrator's claim refuses the command and keeps the workspace", async () => {
     execute.mockRejectedValueOnce(Object.assign(new Error("denied"), { status: 403, code: "ASSIGNEE_REQUIRED", requestId: "claimed-rid" }));
@@ -123,6 +126,12 @@ describe("Finance UI", () => {
     field("Provider account ID", "ES12 3456");
     fireEvent.click(screen.getByRole("button", { name: "Review action" }));
     const input = screen.getByLabelText("Provider account ID");
+    field("Amount in EUR minor units", "20");
+    expect(screen.getByLabelText("Amount in EUR minor units")).toHaveAccessibleDescription("= €0.20");
+    field("Amount in EUR minor units", "9007199254740993");
+    expect(screen.getByLabelText("Amount in EUR minor units")).toHaveAccessibleDescription("= €90,071,992,547,409.93");
+    field("Amount in EUR minor units", "2.5");
+    expect(screen.getByLabelText("Amount in EUR minor units")).not.toHaveAccessibleDescription();
     expect(input).toHaveFocus();
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAccessibleDescription(/without spaces/);
@@ -172,7 +181,7 @@ describe("Finance UI", () => {
     field("Verified evidence reference", "mock/evidence");
     field("Verified exact time (ISO with timezone)", new Date().toISOString());
     fireEvent.click(screen.getByRole("button", { name: "Review action" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("700 EUR minor units");
+    expect(screen.getByRole("dialog")).toHaveTextContent("€7");
     expect(screen.getByRole("dialog")).not.toHaveTextContent(ids.excess);
   });
   it("account change immediately removes the old record and ignores its late answer", async () => {
@@ -258,12 +267,12 @@ describe("Finance context regressions", () => {
     fireEvent.click(await reviewAndConfirm());
     await screen.findByRole("button", { name: "Retry same request" });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard replay" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forget this request" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "Discard replay" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Forget this request" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole("checkbox"));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Discard replay" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Forget this request" }));
     expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
     expect(execute).toHaveBeenCalledTimes(1);
   });
@@ -553,5 +562,32 @@ describe("sending an approved refund", () => {
     const dialog = await review("Submit refund");
     expect(dialog).toHaveTextContent("(FUTURE) is not recognized. Submitting may send the full amount now.");
     expect(dialog).not.toHaveTextContent("This records sending");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(dialog).not.toHaveTextContent("provider’s refund ID");
   });
+});
+
+it("keeps focus on the sending button and names one refusal in one alert", async () => {
+  let refuse!: (error: unknown) => void;
+  execute.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+  setup();
+  await open("Partial 12 of 20");
+  await verify();
+  const send = await reviewAndConfirm();
+  send.focus();
+  fireEvent.click(send);
+  await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+  expect(send).toHaveFocus();
+  fireEvent.click(send);
+  expect(execute).toHaveBeenCalledTimes(1);
+  const scrolls = vi.spyOn(Element.prototype, "scrollIntoView");
+  await act(async () => refuse(Object.assign(new Error("Changed"), { status: 409, code: "INVALID_STATE", requestId: "one-rid" })));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("The server refused this command.");
+  expect(within(dialog).getByRole("alert")).not.toHaveTextContent("one-rid");
+  expect(within(dialog).getByText("one-rid")).toBeVisible();
+  expect(scrolls).toHaveBeenCalledWith({ block: "nearest" });
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+  scrolls.mockRestore();
 });

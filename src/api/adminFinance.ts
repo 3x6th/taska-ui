@@ -448,9 +448,9 @@ export function financeCommandProblem(c: FinanceCommand): string | null {
   if (identifier)
     return identifier.message;
   if (["reconcile", "assign", "record", "recordUnmatched", "submit", "confirm", "outcome"].includes(c.action) && !text("evidenceReference"))
-    return "Enter the verified evidence reference. A bank reference is not evidence.";
+    return c.action === "outcome" ? "Enter the verified provider event ID." : "Enter the verified evidence reference. A bank reference is not evidence.";
   if (["submit", "confirm", "outcome"].includes(c.action) && !text("externalReference"))
-    return "Enter the verified external reference.";
+    return c.action === "outcome" ? "Enter the provider’s dispute ID." : "Enter the verified external reference.";
   if (["record", "recordUnmatched"].includes(c.action)) {
     const amount = b.amount as {
       amountMinor?: unknown;

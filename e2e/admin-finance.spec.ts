@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { adminUrl, signInToAdmin } from "./adminApp";
 import { FINANCE_IDS as ids } from "../src/api/mock/MockAdminFinance";
 test.use({ screenshot: "off", trace: "off", video: "off" });
@@ -133,6 +133,50 @@ test("lost reply permits only the unchanged command", async ({ page }) => {
   await page.getByRole("button", { name: "Retry same request" }).click();
   await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("Partial payment recorded");
 });
+test("a refusal, a lost answer and the consequence stay in view with focus at 320x700", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await finance(page);
+  await receipt(page, "Partial 12 of 20");
+  await record(page).getByRole("button", { name: "Reconcile receipt" }).click();
+  const dialog = page.getByRole("dialog");
+  const body = dialog.locator(".modal-body");
+  // Whole and inside the scrolling body, not merely in the document.
+  const inBody = (target: Locator) => expect.poll(async () => {
+    const [box, frame] = [await target.boundingBox(), await body.boundingBox()];
+    return !!box && !!frame && box.y >= frame.y - 1 && box.y + box.height <= frame.y + frame.height + 1;
+  }).toBe(true);
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await inBody(dialog.locator(".error-note"));
+  await dialog.getByLabel("Verified evidence reference").fill("mock/evidence");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await inBody(dialog.getByText(/^Only the server response establishes the result/));
+  await assertFooterTargets(page);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminFinance: { status: 409, code: "INVALID_STATE" } } })));
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Reconcile receipt", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await inBody(dialog.locator(".error-note"));
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await receipt(page, "Partial 12 of 20");
+  await record(page).getByRole("button", { name: "Reconcile receipt" }).click();
+  await dialog.getByLabel("Verified evidence reference").fill("mock/evidence");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: { executeAdminFinance: 1 } })));
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Reconcile receipt", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Retry same request" })).toBeVisible();
+  await inBody(dialog.locator(".error-note"));
+  await expect(dialog.getByRole("alert")).toContainText("The command may already have taken effect");
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await assertFooterTargets(page);
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const resume = page.getByRole("button", { name: "Resume original request" });
+  await expect(resume).toBeFocused();
+  await expect(resume).toBeInViewport({ ratio: 1 });
+  expect((await page.getByRole("button", { name: "Refresh records" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
 test("unassigned receipt assignment remains separate from settlement", async ({ page }) => {
   await finance(page);
   await page.getByRole("button", { name: "Unassigned receipts", exact: true }).click();
@@ -171,6 +215,9 @@ test("an approved card refund is described as money the server sends now", async
   await expect(dialog).toContainText("The server sends the full amount through the payment provider now.");
   await page.setViewportSize({ width: 320, height: 700 });
   await assertFooterTargets(page);
+  const footer = (await dialog.locator(".modal-footer").boundingBox())!;
+  const send = (await dialog.getByRole("button", { name: action, exact: true }).boundingBox())!;
+  expect(send.x).toBeGreaterThanOrEqual(footer.x + 18);
   await dialog.getByRole("checkbox").check();
   await dialog.getByRole("button", { name: action, exact: true }).click();
   await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("The payment provider was asked to return the full amount.");
@@ -183,8 +230,8 @@ test("partial dispute loss states server facts without inferring independent cov
   await record(page).getByRole("button", { name: "Record dispute outcome" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Final outcome", { exact: true }).selectOption("LOST_PARTIAL_COVERAGE_REVOKED");
-  await dialog.getByLabel("Verified external reference").fill("psp/dispute");
-  await dialog.getByLabel("Verified evidence reference").fill("psp/event");
+  await dialog.getByLabel("Provider’s dispute ID", { exact: true }).fill("psp/dispute");
+  await dialog.getByLabel("Verified provider event ID", { exact: true }).fill("psp/event");
   await dialog.getByLabel("Previously verified money fact UUID").fill(ids.moneyFact);
   await dialog.getByRole("button", { name: "Review action" }).click();
   await dialog.getByRole("checkbox").check();
