@@ -15459,6 +15459,13 @@ a.settings-account-trigger {
 .admin-grant-list { flex: 1; min-height: 0; overflow: auto; }
 .admin-grants > .admin-pager { position: static; flex: none; }
 .admin-grant-recovery { display: flex; flex-direction: column; gap: 8px; margin-block: 8px; }
+/* With the recovery block above it the list has no height of its own to scroll in: the section scrolls whole. */
+.admin-grants:has(> .admin-grant-recovery) { overflow: auto; }
+.admin-grants:has(> .admin-grant-recovery) > .admin-grant-list { flex: none; overflow: visible; }
+@media (min-width: 821px) { .admin-grant-recovery > button { align-self: flex-start; } }
+/* The label is a column, where the shared field's `flex: 1` takes its height. */
+.admin-grant-secret .token-secret-input { flex: none; height: 38px; }
+@media (max-width: 820px) { .admin-grant-secret .token-secret-input { height: 44px; } }
 .admin-grant-pagination { flex-wrap: wrap; }
 .admin-grant-form select {
   appearance: auto;

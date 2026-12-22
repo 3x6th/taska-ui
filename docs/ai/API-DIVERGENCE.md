@@ -82,6 +82,16 @@ is cheaper than splitting an entry and the reader has to be told which.
   requires 1–19 decimal digits starting with 1–9 for both replacement and revocation. Read a zero
   version as supplied and withhold these actions. Do not increment it locally. Recheck when the
   gateway and published header schema agree. No zero-valued grant was observed on the stand.
+- **Refusals differ from the yml** (source at `a5afe23b`, not measured). `/admin/integration-grants` is missing from
+  `RestErrorContract.COMPANY_PATHS`, so it answers in the legacy envelope: a stale version is 409 `ABORTED` with
+  `details.code=VERSION_CONFLICT` (yml: 412), a missing `If-Match` is 400 `FAILED_PRECONDITION` (yml: 428), a
+  non-admin is 403 `PERMISSION_DENIED`, and `violations` never come, so a wrong client ID marks no field. The
+  screen accepts both conflict forms. **Compensation: none.**
+- **An «Active» grant may be dead.** `AdminGrantAuthority.java:40` accepts a grant only while its
+  `issued_auth_version` equals the user's; a change of the administrator's email, or a block and unblock, raises
+  that. The list does not say so. The UI shows what the list says; Replace then gets 403, Revoke still works.
+  Removed by TAS-617, with the refusal format above.
+  **Compensation: none.**
 - **Scope.** This updates the TAS-592 inventory for integration grants in the web-session build of
   Taska Admin. No new runtime measurement or deployment is claimed.
 

@@ -2,8 +2,9 @@ import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { adminUrl, enterAdminCode, enterAdminPassword, signInToAdmin } from "./adminApp";
 
-// Credential presentation is covered by Vitest. This browser file never issues
-// a new PAT, and disables visual recordings so grant checks cannot retain one.
+// Credential presentation is covered by Vitest. One test here issues a mock PAT
+// to measure its field and never reads the value; visual recordings are off so
+// no check can retain one.
 test.use({ screenshot: "off", trace: "off", video: "off" });
 const STORE = "taska.mockAdminGrants.v1";
 const NORTHWIND = "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01";
@@ -191,7 +192,7 @@ test("400 field violations return to the same OAuth form with exact words, reque
   await expect(field).toHaveValue("ops-console");
   await expect(field).toBeFocused();
   await expect(field).toHaveAttribute("aria-invalid", "true");
-  await expect(field).toHaveAccessibleDescription("Use the original OAuth client.");
+  await expect(field).toHaveAccessibleDescription("OAuth client ID: Use the original OAuth client.");
   await expect(dialog(page).getByLabel("Name", { exact: true })).not.toHaveAttribute("aria-invalid");
   await expect(dialog(page).locator(".error-note-detail")).toContainText(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
   expect((await stored(page, "Operations OAuth"))?.scope.kind).toBe("PLATFORM");
@@ -330,3 +331,60 @@ for (const theme of ["light", "dark"]) {
     await sibling.close();
   });
 }
+
+test("a refusal lands inside the visible dialog on a short phone, over the field that takes focus", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: {
+    createAdminIntegrationGrant: { status: 400, code: "VALIDATION_FAILED", title: "Check grant details",
+      violations: [{ field: "oauthClientId", code: "INVALID", message: "Use another client." }] },
+  } })));
+  await oauth(page, "Refused OAuth");
+  await dialog(page).getByRole("button", { name: "Create grant", exact: true }).click();
+  await expect(dialog(page).getByLabel("OAuth client ID")).toBeFocused();
+  await expect(dialog(page).getByRole("alert")).toHaveText("OAuth client ID: Use another client.");
+  await expect(dialog(page).locator(".error-note")).toBeInViewport({ ratio: 1 });
+});
+
+test("cancelling an unknown result focuses Resume, and the list and pager stay reachable at 320x568", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ loseAnswer: ["createAdminIntegrationGrant"] })));
+  await oauth(page, "Short screen OAuth");
+  await dialog(page).getByRole("button", { name: "Create grant", exact: true }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("outcome is unknown");
+  await dialog(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Resume original request" })).toBeFocused();
+  await expect(grants(page).getByRole("heading", { name: "Short screen OAuth" })).toBeAttached();
+  const list = await grants(page).evaluate(element => ({ height: element.clientHeight, content: element.scrollHeight }));
+  expect(list.height).toBeGreaterThan(200);
+  expect(list.height).toBe(list.content);
+  const section = await page.locator(".admin-grants").evaluate(element => ({ height: element.clientHeight, content: element.scrollHeight }));
+  expect(section.content).toBeGreaterThan(section.height);
+  const next = page.locator(".admin-grants > .admin-pager").getByRole("button", { name: "Next" });
+  await next.scrollIntoViewIfNeeded();
+  await expect(next).toBeInViewport({ ratio: 1 });
+});
+
+test("the one-time token field keeps a full control's height", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Create grant", exact: true }).click();
+  await dialog(page).getByLabel("Name", { exact: true }).fill("Measured PAT");
+  await dialog(page).getByRole("checkbox", { name: "Northwind", exact: true }).check();
+  await dialog(page).getByRole("button", { name: "Review permissions" }).click();
+  await dialog(page).getByRole("button", { name: "Create grant", exact: true }).click();
+  const token = dialog(page).getByLabel("Integration token");
+  for (const [width, height] of [[1280, 38], [390, 44]]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect((await token.boundingBox())!.height).toBe(height);
+  }
+});
+
+test("a revoke hands focus to the nearest grant that can still be revoked", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Revoke Operations OAuth" }).click();
+  await expect(dialog(page).getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await dialog(page).getByRole("button", { name: "Revoke grant", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Revoke Operations OAuth" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Revoke Expired audit" })).toBeFocused();
+});

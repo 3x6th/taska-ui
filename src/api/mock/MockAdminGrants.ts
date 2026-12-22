@@ -19,7 +19,7 @@ export class MockAdminGrants {
 
   private actor(store: MockTaskaStore): string {
     const user = store.currentUser();
-    if (user.globalRole !== "GLOBAL_ADMIN" || user.status !== "ACTIVE") fail(403, "ADMIN_GRANT_REQUIRED");
+    if (user.globalRole !== "GLOBAL_ADMIN" || user.status !== "ACTIVE") fail(403, "PERMISSION_DENIED"); // The gateway refuses before the grants are asked.
     return user.id;
   }
   /** Existing mock account proof changes on email/password changes; never a PAT value. */

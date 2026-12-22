@@ -332,7 +332,7 @@ it.each(["scope", "scope.kind", "level", "manageGlobalAccounts", "kind"])("assoc
     status: 400, violations: [{ field, code: "INVALID", message: "Review this permission." }],
   }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
-  await screen.findByText("Review this permission.");
+  await screen.findByText(/^(Access scope|Access level|Manage global accounts|Type): Review this permission\.$/);
   const control = field === "scope" || field === "scope.kind" ? screen.getByRole("group", { name: "Access scope" })
     : field === "level" ? screen.getByRole("group", { name: "Access level" })
     : field === "kind" ? screen.getByLabelText("Type") : screen.getByRole("checkbox", { name: "Manage global accounts" });
@@ -349,7 +349,7 @@ it("keeps the unknown-outcome explanation when a retry returns field violations 
     status: 400, violations: [{ field: "oauthClientId", code: "INVALID", message: "Check the original client." }],
   }));
   fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
-  expect(await screen.findByText("Check the original client.")).toBeVisible();
+  expect(await screen.findByText("OAuth client ID: Check the original client.")).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("The request’s outcome is unknown.");
   expect(screen.queryByRole("button", { name: "Review permissions" })).not.toBeInTheDocument();
   expect(api.createAdminIntegrationGrant.mock.calls[1]).toEqual(api.createAdminIntegrationGrant.mock.calls[0]);
@@ -506,5 +506,80 @@ describe("integration grants role re-check", () => {
     await act(async () => { onlineManager.setOnline(true); });
     expect(await screen.findByText(/Administrator access couldn’t be checked/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Create grant" })).toBeNull();
+  });
+});
+
+describe("integration grants refusals and focus", () => {
+  const second = "922e9874-4124-4aeb-b4a9-7ab4d984d102";
+  const revoke = async (name: string) => {
+    api.revokeAdminIntegrationGrant.mockImplementationOnce(async () => {
+      state.grants = state.grants.map(grant => grant.name === name ? { ...grant, revoked: true } : grant);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `Revoke ${name}` }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke grant" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: `Revoke ${name}` })).toBeNull());
+  };
+
+  it("hands focus after a revoke to the next grant, then the previous one, then Create grant", async () => {
+    state.grants = [state.grants[0], { ...state.grants[0], id: second, name: "Middle" }, { ...state.grants[0], id: "922e9874-4124-4aeb-b4a9-7ab4d984d103", name: "Last" }];
+    open();
+    await revoke("Middle");
+    expect(screen.getByRole("button", { name: "Revoke Last" })).toHaveFocus();
+    await revoke("Last");
+    expect(screen.getByRole("button", { name: "Revoke Audit report" })).toHaveFocus();
+    await revoke("Audit report");
+    expect(screen.getByRole("button", { name: "Create grant" })).toHaveFocus();
+  });
+
+  it("hands focus to Resume after an unknown create is cancelled, and to Create grant once it is settled or discarded", async () => {
+    await review();
+    api.createAdminIntegrationGrant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    await screen.findByText(/Retry repeats exactly the original request/);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const resume = screen.getByRole("button", { name: "Resume original request" });
+    expect(resume).toHaveFocus();
+    fireEvent.click(resume);
+    fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+    await screen.findByLabelText("Integration token");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("button", { name: "Create grant" })).toHaveFocus();
+  });
+
+  it("puts the refusal first in the form and opens Create on the name", async () => {
+    await review();
+    api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), { status: 400, code: "VALIDATION_FAILED" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    const alert = await screen.findByRole("alert");
+    expect(document.querySelector(".admin-grant-form")!.firstElementChild).toContainElement(alert);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create grant" }));
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveFocus();
+  });
+
+  it("says a token past its replay window can no longer be shown", async () => {
+    await review();
+    api.createAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), { status: 409, code: "IDEMPOTENCY_CONFLICT" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create grant" }));
+    expect(await screen.findByText("The original request may have created a grant; its token can no longer be shown. Revoke it if you find it in the list.")).toBeVisible();
+  });
+
+  it("allows that a refused replacement concerns only this grant", async () => {
+    api.replaceAdminIntegrationGrant.mockRejectedValueOnce(Object.assign(new Error(), { status: 403, code: "ADMIN_GRANT_REQUIRED" }));
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Replace Audit report" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review permissions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Replace grant" }));
+    expect(await screen.findByText(/This grant may no longer be valid/)).toBeVisible();
+    expect(screen.queryByText(/refused administrator access/)).toBeNull();
+  });
+
+  it("puts the state under the name and the grant ID last, and dates an expired grant in the past", async () => {
+    state.grants[0].expiresAt = "2000-01-01T00:00:00Z";
+    open();
+    const heading = await screen.findByRole("heading", { name: "Audit report" });
+    expect(heading.nextElementSibling).toHaveTextContent(`Expired ${new Date("2000-01-01T00:00:00Z").toLocaleString()}`);
+    expect(heading.parentElement!.lastElementChild).toHaveTextContent(`Grant ID: ${state.grants[0].id}`);
   });
 });

@@ -31,7 +31,7 @@ describe("administrative grants mock and account session", () => {
     await expect(pending.listAdminIntegrationGrants()).rejects.toBeDefined();
     const ordinary = open();
     await ordinary.signIn({ email: "anna@example.com", password: "x" });
-    await expect(ordinary.createAdminIntegrationGrant(input, key())).rejects.toMatchObject({ status: 403, code: "ADMIN_GRANT_REQUIRED" });
+    await expect(ordinary.createAdminIntegrationGrant(input, key())).rejects.toMatchObject({ status: 403, code: "PERMISSION_DENIED" });
     await expect(new MockTaskaApi().listAdminIntegrationGrants()).rejects.toBeDefined();
     const companies = createCompaniesMockApi({ local: new MemoryStorage(), session: new MemoryStorage(), events: null, latencyMs: 0 });
     await expect(companies.listAdminIntegrationGrants()).rejects.toBeDefined();

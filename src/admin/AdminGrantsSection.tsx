@@ -19,6 +19,12 @@ const scopeText = (scope: AdminGrant["scope"]) => scope.kind === "PLATFORM"
   ? "Entire platform"
   : scope.kind === "TENANT_SET" ? `Selected companies (${scope.tenantIds.length})` : `Unknown scope (${scope.kind})`;
 
+/** Revoked, or in force until its date, or past it: an expired grant never reads "Expires". */
+const grantState = (grant: AdminGrant, now: number) => {
+  const expired = Date.parse(grant.expiresAt) <= now;
+  return `${grant.revoked ? "Revoked · " : expired ? "" : "Active · "}${expired ? "Expired" : "Expires"} ${dateText(grant.expiresAt)}`;
+};
+
 const GRANT_FIELDS = [
   { name: "name", label: "Name" },
   { name: "kind", label: "Type" },
@@ -110,18 +116,44 @@ function GrantsCatalog({ actor, family }: { actor: string; family: string }) {
     return () => clearTimeout(timer);
   }, [grants.data, now]);
   const accessDenied = grants.isError && [401, 403].includes(apiErrorFacts(grants.error).status ?? 0);
+  const createRef = useRef<HTMLButtonElement>(null);
+  const resumeRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  /** The open dialog's command was accepted; read once, when the dialog closes. */
+  const accepted = useRef(false);
+  /** What just closed, for the closes that take the control they were opened from. */
+  const closed = useRef<{ grantId: string | null; revoked: boolean; resumed: boolean } | null>(null);
+  // Ahead of Modal's own return to the opener, which keeps any focus already placed (§5.9).
+  useLayoutEffect(() => {
+    const was = closed.current;
+    if (dialog || !was) return;
+    closed.current = null;
+    if (unresolved) { resumeRef.current?.focus(); return; }
+    const revokeOf = (id: string) => [...(listRef.current?.querySelectorAll<HTMLElement>("[data-revoke-grant]") ?? [])]
+      .find(button => button.dataset.revokeGrant === id);
+    const rowGone = was.revoked || (was.grantId !== null && !revokeOf(was.grantId));
+    if (!rowGone && !was.resumed) return;
+    const items = grants.data?.items ?? [];
+    const at = rowGone ? items.findIndex(grant => grant.id === was.grantId) : -1;
+    const nearest = at < 0 ? undefined : [...items.slice(at + 1), ...items.slice(0, at).reverse()]
+      .map(grant => revokeOf(grant.id)).find(button => button !== undefined);
+    (nearest ?? createRef.current)?.focus();
+  }, [dialog, unresolved, grants.data]);
   const refreshed = () => { void queryClient.invalidateQueries({ queryKey: GRANTS_KEY }); };
-  const changed = (text: string) => { setStatus(text); refreshed(); };
+  const changed = (text: string) => { accepted.current = true; setStatus(text); refreshed(); };
   const denied = (cause: unknown) => {
     setDialog(null);
-    setNotice({ text: "The server refused administrator access. No new permissions are shown as applied.", cause });
+    // The server also refuses to replace a grant issued before the administrator's email changed or a block.
+    setNotice({ text: dialog?.action === "replace" && apiErrorFacts(cause).status === 403
+      ? "The server refused this replacement, and nothing was changed. This grant may no longer be valid, for example if it was issued before your email changed or your account was blocked. If so, revoke it and create a new one."
+      : "The server refused administrator access. No new permissions are shown as applied.", cause });
     void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
   };
   return (
     <div className="admin-grants">
       <div className="admin-grants-heading">
         <h2 className="settings-row-title">Your integration grants</h2>
-        <button className="secondary-button compact-button" disabled={unresolved !== null || accessDenied} onClick={() => { setNotice(null); setDialog({ action: "create", grant: null }); }}>Create grant</button>
+        <button className="secondary-button compact-button" ref={createRef} disabled={unresolved !== null || accessDenied} onClick={() => { setNotice(null); setDialog({ action: "create", grant: null }); }}>Create grant</button>
       </div>
       <p className="admin-grants-note">These are your administrative permissions for integrations. A grant is separate from browser consent and code exchange; refreshing a token does not expand its permissions.</p>
       <p className="admin-grants-note" role="status">{status}</p>
@@ -134,24 +166,27 @@ function GrantsCatalog({ actor, family }: { actor: string; family: string }) {
             A PAT can be recovered only within the server’s 60-second replay window.
             Review the current grants before starting anything new.
           </ErrorNote>
-          <button className="secondary-button compact-button" disabled={accessDenied} onClick={() => setDialog({ action: unresolved.intent.action, grant: unresolved.grant, original: unresolved.intent })}>Resume original request</button>
+          <button className="secondary-button compact-button" ref={resumeRef} disabled={accessDenied} onClick={() => setDialog({ action: unresolved.intent.action, grant: unresolved.grant, original: unresolved.intent })}>Resume original request</button>
           <label className="admin-grant-checkbox"><input type="checkbox" checked={discardChecked} onChange={event => setDiscardChecked(event.target.checked)} />I checked the existing grants and understand that discarding the retry does not revoke a grant.</label>
-          <button className="secondary-button compact-button" disabled={!discardChecked} onClick={() => { setUnresolved(null); setDiscardChecked(false); }}>Discard retry</button>
+          <button className="secondary-button compact-button" disabled={!discardChecked} onClick={() => {
+            closed.current = { grantId: null, revoked: false, resumed: true };
+            setUnresolved(null); setDiscardChecked(false);
+          }}>Discard retry</button>
         </div>
       ) : null}
       {grants.isPending ? <p className="admin-note" role="status">Loading integration grants…</p>
         : grants.isError ? <ErrorNote requestId={apiErrorFacts(grants.error).requestId}>{accessDenied ? "Administrator access was refused. Grant commands are unavailable until access is checked again." : "Integration grants couldn’t be read."} <button className="admin-note-link" onClick={() => void grants.refetch()}>Try again</button></ErrorNote>
         : grants.data.items.length === 0 ? <p className="admin-note">No integration grants on this page.</p>
-        : <ul className="admin-grant-list" aria-label="Your integration grants">
+        : <ul className="admin-grant-list" ref={listRef} aria-label="Your integration grants">
           {grants.data.items.map(grant => (
             <li className="admin-grant-row" key={grant.id}>
               <div className="admin-grant-description">
                 <h3>{grant.name}</h3>
-                <p className="admin-grant-ids">Grant ID: {grant.id}</p>
+                <p>{grantState(grant, now)}</p>
                 <p>{grant.kind === "OAUTH" ? "OAuth" : grant.kind} · {scopeText(grant.scope)} · {levelText(grant.level)}</p>
                 <p>{grant.manageGlobalAccounts ? "Can manage global accounts" : "Cannot manage global accounts"}</p>
                 {grant.scope.kind === "TENANT_SET" ? <p className="admin-grant-ids">{grant.scope.tenantIds.join(", ")}</p> : null}
-                <p>{grant.revoked ? "Revoked" : Date.parse(grant.expiresAt) <= now ? "Expired" : "Active"} · Expires {dateText(grant.expiresAt)}</p>
+                <p className="admin-grant-ids">Grant ID: {grant.id}</p>
               </div>
               <div className="admin-grant-actions">
                 {canEditGrant(grant, now) ? (
@@ -166,6 +201,7 @@ function GrantsCatalog({ actor, family }: { actor: string; family: string }) {
                   <button
                     className="secondary-button compact-button"
                     aria-label={`Revoke ${grant.name}`}
+                    data-revoke-grant={grant.id}
                     disabled={unresolved !== null}
                     onClick={() => setDialog({ action: "revoke", grant })}
                   >Revoke</button>
@@ -193,7 +229,15 @@ function GrantsCatalog({ actor, family }: { actor: string; family: string }) {
           actor={actor}
           family={family}
           initialIntent={dialog.original}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            closed.current = {
+              grantId: dialog.grant?.id ?? null,
+              revoked: accepted.current && dialog.action === "revoke",
+              resumed: dialog.original !== undefined,
+            };
+            accepted.current = false;
+            setDialog(null);
+          }}
           onChanged={changed}
           onDenied={denied}
           onRefresh={refreshed}
@@ -243,6 +287,7 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
   const titleRef = useRef<HTMLHeadingElement>(null);
   const reviewRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const focusAfterCommit = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const [name, setName] = useState(grant?.name ?? "");
@@ -284,10 +329,14 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
     else {
       const field = [...(formRef.current?.querySelectorAll<HTMLElement>("[data-grant-field]") ?? [])]
         .find((element) => element.dataset.grantField === target);
-      if (field && field.matches("input:enabled,select:enabled")) field.focus();
+      if (field && field.matches("input:enabled,select:enabled")) field.focus({ preventScroll: true });
       else titleRef.current?.focus();
     }
   }, [intent, issued, blocked, error]);
+  // After the focus above: the refusal heads the form, and a scrolled dialog would hide it.
+  useLayoutEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
   const mounted = useRef(true), sending = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const close = () => { if (!pending) { if (unknown) onRefresh(); onClose(); } };
@@ -347,7 +396,9 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
       } else if (refusalCode(cause) === "IDEMPOTENCY_CONFLICT") {
         focusAfterCommit.current = "title";
         setBlocked(true); onRefresh();
-        setError({ text: "The original request can no longer be replayed. Check your grants; no new grant was automatically created.", cause });
+        setError({ text: intent.action === "create" && intent.body?.kind === "PAT"
+          ? "The original request may have created a grant; its token can no longer be shown. Revoke it if you find it in the list."
+          : "The original request can no longer be replayed. Check your grants; no new grant was automatically created.", cause });
       } else if (refusalCode(cause) === "TOKEN_REVOKED") {
         focusAfterCommit.current = "title";
         setBlocked(true); onRefresh(); setError({ text: "This grant has already been revoked. Review the refreshed list.", cause });
@@ -364,8 +415,19 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
   return (
     <Modal title={title} titleRef={titleRef} onClose={close} busy={pending}>
       {issued ? <GrantSecret issued={issued} onClose={onClose} /> : <div className="form-stack admin-grant-form" ref={formRef}>
+        {error ? (
+          <ErrorNote ref={errorRef} live="alert" requestId={apiErrorFacts(error.cause).requestId}
+            serverWords={lines.length ? null : apiErrorFacts(error.cause).message}>
+            {lines.length && (unknown || blocked) ? <span className="error-note-line">{error.text}</span> : null}
+            {lines.length ? lines.map((line, index) => (
+              <span className="error-note-line" id={`${fieldId}-violation-${index}`} key={index}>
+                {line.label ? `${line.label}: ` : ""}{line.message}
+              </span>
+            )) : error.text}
+          </ErrorNote>
+        ) : null}
         {!intent && action !== "revoke" ? <>
-          <label className="field">Name<input {...fieldProps("name")} value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" /></label>
+          <label className="field">Name<input {...fieldProps("name")} autoFocus value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" /></label>
           <div className="field">
             <label htmlFor={`${fieldId}-kind`}>Type</label>
             <select {...fieldProps("kind")} id={`${fieldId}-kind`} value={kind} disabled={action === "replace"} onChange={event => setKind(event.target.value as GrantKind)}>
@@ -393,7 +455,7 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
         </> : null}
         {intent ? <GrantSummary intent={intent} existing={grant} companyNames={companyNames} /> : action === "revoke" && grant ? <GrantSummary intent={{ action, actor, family, body: null, id: grant.id, version: grant.version, key: "" }} existing={grant} companyNames={companyNames} /> : null}
         <div className="modal-actions">
-          <button className="secondary-button" onClick={close} aria-disabled={pending || undefined}>Cancel</button>
+          <button className="secondary-button" autoFocus={action === "revoke"} onClick={close} aria-disabled={pending || undefined}>Cancel</button>
           {intent ? <>
             {!unknown && !blocked ? <button className="secondary-button" onClick={() => {
               if (!pending) { focusAfterCommit.current = "review"; setIntent(null); }
@@ -407,17 +469,6 @@ function GrantDialog({ action, grant, actor, family, initialIntent, onClose, onC
             } else confirm();
           }} disabled={action !== "revoke" && (scope === "TENANT_SET" && selected.length === 0)}>{action === "revoke" ? "Revoke grant" : "Review permissions"}</button>}
         </div>
-        {error ? (
-          <ErrorNote live="alert" requestId={apiErrorFacts(error.cause).requestId}
-            serverWords={lines.length ? null : apiErrorFacts(error.cause).message}>
-            {lines.length && (unknown || blocked) ? <span className="error-note-line">{error.text}</span> : null}
-            {lines.length ? lines.map((line, index) => (
-              <span className="error-note-line" id={`${fieldId}-violation-${index}`} key={index}>
-                {lines.length > 1 && line.label ? `${line.label}: ` : ""}{line.message}
-              </span>
-            )) : error.text}
-          </ErrorNote>
-        ) : null}
       </div>}
     </Modal>
   );
