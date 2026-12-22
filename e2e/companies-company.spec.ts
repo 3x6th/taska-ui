@@ -44,7 +44,7 @@ test("AC1: the owner renames Northwind, and the name changes everywhere it is dr
   await expect(page.getByText("Only the owner of Northwind Traders can rename it, pause it or transfer it.")).toBeVisible();
   await expect(said(page)).toHaveText("The company is now called Northwind Traders.");
   await expect(page.getByRole("button", { name: "Rename company" })).toBeFocused();
-  await expect(page).toHaveTitle("Northwind Traders — Taska");
+  await expect(page).toHaveTitle("Northwind Traders — Ladzu");
   if (!isMobile) await expect(page.getByRole("button", { name: "Northwind Traders, switch company" })).toBeVisible();
   await page.getByRole("button", { name: /Open profile/ }).click();
   await expect(page.locator(".user-profile-company")).toHaveText("Northwind Traders");
@@ -151,25 +151,25 @@ test("AC4: Initech — renaming is refused under the pause; Sofia resumes; past 
   ]);
 });
 
-test("Hooli is blocked: the owner is told only Taska can lift it, and every command is refused in the block's words", async ({ page }) => {
+test("Hooli is blocked: the owner is told only Ladzu can lift it, and every command is refused in the block's words", async ({ page }) => {
   await inCompany(page, "Hooli", COMPANY.hooli, "priya@example.com");
   await openGeneral(page, COMPANY.hooli);
-  await expect(stateLines(page)).toHaveText(["Blocked by Taska. No one can change anything in it, and only Taska can lift the block."]);
+  await expect(stateLines(page)).toHaveText(["Blocked by Ladzu. No one can change anything in it, and only Ladzu can lift the block."]);
   await page.getByRole("button", { name: "Pause company" }).click();
   await expect(pauseStrip(page).getByRole("button", { name: "Cancel" })).toBeFocused();
   await pauseStrip(page).getByRole("button", { name: "Pause company" }).click();
-  await expect(said(page)).toHaveText("Taska has blocked Hooli, so it was not paused.");
+  await expect(said(page)).toHaveText("Ladzu has blocked Hooli, so it was not paused.");
   await expect(page.getByRole("button", { name: "Pause company" })).toBeFocused();
   await page.getByRole("button", { name: "Rename company" }).click();
   await page.getByRole("textbox", { name: "Company name" }).fill("Hooli XYZ");
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator(".company-general-rename-form").getByRole("alert")).toHaveText("Taska has blocked Hooli, so it can’t be renamed.");
+  await expect(page.locator(".company-general-rename-form").getByRole("alert")).toHaveText("Ladzu has blocked Hooli, so it can’t be renamed.");
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Transfer ownership" }).click();
   const dialog = page.getByRole("dialog", { name: "Transfer ownership" });
   await dialog.getByRole("combobox", { name: "New owner" }).selectOption({ label: "Sofia Reyes · sofia@example.com" });
   await dialog.getByRole("button", { name: "Transfer ownership" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Taska has blocked Hooli, so it was not transferred.");
+  await expect(dialog.getByRole("alert")).toHaveText("Ladzu has blocked Hooli, so it was not transferred.");
 });
 
 test("B2 / TAS-522 B6: with the read flag off, Initech's owner is told on Projects, reaches General by Manage company and resumes; a member is told without the button", async ({

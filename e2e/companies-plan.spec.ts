@@ -72,7 +72,7 @@ test("the owner of Umbrella sees the money: price, paid until and automatic paym
   // TAS-556: the catalogue's notice of Team v2's terms is its own row, «New terms» — a notice, nothing to press.
   await expect(labels(page)).toHaveText(["Plan", "Price", "Paid until", "Automatic payments", "New terms", "Projects", "Seats", "Storage", "Issues per project"]);
   await expect(fact(page, "New terms")).toContainText("Team · version 2");
-  await expect(fact(page, "New terms")).toContainText("Taska is changing the terms of this plan. They apply on their own from that date.");
+  await expect(fact(page, "New terms")).toContainText("Ladzu is changing the terms of this plan. They apply on their own from that date.");
   await expect(fact(page, "New terms").getByRole("button")).toHaveCount(0);
   await expect(fact(page, "Price")).toHaveText("€15 a month");
   await expect(fact(page, "Automatic payments")).toHaveText("On");

@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       pageIcons(`${repoRoot}public/`),
-      shareImage(`${repoRoot}welcome/og-image.png`),
+      shareImage(brand(env), { defaultImage: `${repoRoot}welcome/og-image.png` }),
       pageBrand(brand(env)),
       {
         name: "taska-welcome-public-url",

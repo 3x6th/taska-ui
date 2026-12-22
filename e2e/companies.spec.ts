@@ -9,7 +9,7 @@ import { ANNA, B2B, COMPANY, LONG_NAME, PROJECT, companyPath, companyRow, inComp
 test("signing in lists the companies in the same card, and a row opens the company", async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(`${B2B}/companies`);
-  await expect(page).toHaveTitle("Choose a company — Taska");
+  await expect(page).toHaveTitle("Choose a company — Ladzu");
   // The card that held the form holds the list: one card, entered once.
   await expect(page.locator(".auth-card")).toHaveCount(1);
   await expect(page.locator(".auth-card-wrap.is-app-entrance")).toHaveCount(0);
@@ -23,7 +23,7 @@ test("signing in lists the companies in the same card, and a row opens the compa
   await expect(page.getByText("Signed in as anna@example.com")).toBeVisible();
   await companyRow(page, /^Northwind/).click();
   await expect(page).toHaveURL(companyPath(COMPANY.northwind));
-  await expect(page).toHaveTitle("Northwind — Taska");
+  await expect(page).toHaveTitle("Northwind — Ladzu");
 });
 
 test("the picker opened from inside the app enters on the token, not the sign-in card's 500 ms", async ({ page }) => {
@@ -68,7 +68,7 @@ test("an address without a company opens in the tab's company", async ({ page })
 test("Nina, in no company, is told so; Mark, the administrator, signs in with the code emailed to him", async ({ page }) => {
   await signIn(page, "nina@example.com");
   await expect(page.getByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
-  await expect(page.getByText("Work in Taska happens inside a company. Create one, or ask a company admin to invite you.")).toBeVisible();
+  await expect(page.getByText("Work in Ladzu happens inside a company. Create one, or ask a company admin to invite you.")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(`${B2B}/login`);
 
@@ -121,7 +121,7 @@ test("the switcher is in the shared bar at 768 and wider only, never in the boar
   await page.getByRole("button", { name: /Open profile/ }).click();
   const menu = page.getByRole("dialog", { name: "Current user profile" });
   await expect(menu.getByRole("link", { name: "Switch company" })).toHaveAttribute("href", "/companies");
-  await expect(menu.getByText("Taska role")).toBeVisible();
+  await expect(menu.getByText("Ladzu role")).toBeVisible();
   await expect(menu.getByRole("link", { name: "Administration" })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
@@ -202,7 +202,7 @@ test("Access tokens offers Create token for the tab's company (TAS-509), and foc
   // Every token of the reader, each naming its company (TAS-509's seed).
   await expect(list.getByRole("listitem")).toHaveCount(4);
   await expect(page.getByRole("button", { name: "Create token" })).toBeVisible();
-  await expect(page.getByText("This version of Taska can’t create tokens yet.")).toHaveCount(0);
+  await expect(page.getByText("This version of Ladzu can’t create tokens yet.")).toHaveCount(0);
   for (let left = 4; left > 0; left -= 1) {
     const row = list.getByRole("listitem").first();
     await row.getByRole("button", { name: /^Revoke / }).click();

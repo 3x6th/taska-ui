@@ -230,7 +230,7 @@ describe("a dispute's life (guard §4.4, L07)", () => {
 describe("a full refund of a subscription payment (guard §4.5, Q3)", () => {
   const REFUND = "9a3c2e77-6f4d-4e3a-9b5c-0000000009f1";
 
-  it("by bank transfer: the allocation, Taska's fee, no SLA until the evidence; L07's chain only; set dates kept; CONFIRMED revokes the only period", async () => {
+  it("by bank transfer: the allocation, Ladzu's fee, no SLA until the evidence; L07's chain only; set dates kept; CONFIRMED revokes the only period", async () => {
     const { api, setHooks, state } = await signedIn("tom@example.com", CY, {
       subscriptionRefund: { [REFUND]: { tenantId: CY, invoiceId: MOCK_INVOICE_IDS.cyberdyneInitial, reasonCode: "SERVICE_FAILURE" } },
     });

@@ -44,9 +44,8 @@ jobs:
           # link are written with (TAS-611). Without it they carry the
           # github.io address, which only redirects here.
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL || 'https://taska.ozero.dev/' }}
-          # What the landing calls the product and the address it prints
-          # (src/lib/brand.ts). Unset: Ladzu, ladzu.app. After a new name also
-          # run `npm run og:welcome`, which takes the share image again.
+          # Shared identity for the product, console and landing. Empty values
+          # use Ladzu and ladzu.app. The display host never sets a request URL.
           VITE_PRODUCT_NAME: ${{ vars.VITE_PRODUCT_NAME }}
           VITE_PRODUCT_HOST: ${{ vars.VITE_PRODUCT_HOST }}
           VITE_ROUTER_MODE: ${{ vars.VITE_ROUTER_MODE || 'hash' }}

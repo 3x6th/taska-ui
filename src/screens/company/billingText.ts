@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import type { Checkout, Invoice } from "../../api/billing";
 import { apiErrorFacts, isB2bErrorCode, refusalCode, refusalReasons, refusalRetryAfter } from "../../api/errors";
 import type { Money } from "../../api/tenants";
@@ -25,9 +26,9 @@ export const INVOICE_READ_FAILED = "This invoice could not be loaded.";
 export const OPENING_PAYMENT_LABEL = "Opening payment page";
 export const OPENING_PAYMENT_STATUS = "Opening the payment page.";
 export const NO_LONGER_PAYABLE_TEXT = "This invoice can no longer be paid.";
-export const NO_INVOICE_YET_TEXT = "There’s no invoice to pay yet. It appears here once Taska issues it.";
+export const NO_INVOICE_YET_TEXT = `There’s no invoice to pay yet. It appears here once ${brand().name} issues it.`;
 /** «Return to payment»'s fresh read of the checkout refused (api-contract-guard F2; the orchestrator's wording). */
-export const REOPEN_FAILED_TEXT = "Taska couldn’t reopen the payment page.";
+export const REOPEN_FAILED_TEXT = `${brand().name} couldn’t reopen the payment page.`;
 export const SECURE_PAGE_NOTE = "You’ll pay on a secure page from our payment provider and come back here.";
 
 export const billingLeadText = (company: string | null) => `Invoices for ${companyInside(company)} and how they were paid.`;
@@ -283,10 +284,10 @@ export function watchedPaymentState(input: {
       fact: "Confirming the payment.",
       explanation:
         stage === "stopped"
-          ? `Taska hasn’t heard back yet. Check again in a few minutes. ${DONT_PAY_AGAIN}`
+          ? `${brand().name} hasn’t heard back yet. Check again in a few minutes. ${DONT_PAY_AGAIN}`
           : stage === "slow"
             ? `This is taking a while. You can leave this page — the invoice will show the result. ${DONT_PAY_AGAIN}`
-            : "Taska is checking it with the payment provider. This page updates on its own — don’t pay again.",
+            : `${brand().name} is checking it with the payment provider. This page updates on its own — don’t pay again.`,
       // Past 30 s on an open checkout, its page again (the guard's §4 table); stopped, «Check again» —
       // after «Return to payment» on an open one, alone on a SUCCEEDED one (art-director N9).
       action: open && stage !== "fresh" ? "return" : stage === "stopped" ? "check" : null,
@@ -295,7 +296,7 @@ export function watchedPaymentState(input: {
   }
   return {
     kind: "unreadable",
-    fact: "Taska can’t show this payment’s state.",
+    fact: `${brand().name} can’t show this payment’s state.`,
     explanation: `This page keeps checking. ${DONT_PAY_AGAIN}`,
     action: null,
   };
@@ -401,8 +402,8 @@ export function payRefusalWords(
   }
   if (code === "OWNER_REQUIRED") return { text: `Only the owner of ${companyInside(company)} can pay its invoices.`, words: null };
   if (status === 429 || code === "RATE_LIMITED") return { text: `Too many attempts. Try again in ${formatWait(refusalRetryAfter(error))}.`, words: null };
-  if (unanswered(error)) return { text: "Taska couldn’t open the payment page. Press Pay again — it won’t create a second payment.", words: message || null };
-  return { text: "Taska couldn’t open the payment page.", words: isB2bErrorCode(code) ? null : message || null };
+  if (unanswered(error)) return { text: `${brand().name} couldn’t open the payment page. Press Pay again — it won’t create a second payment.`, words: message || null };
+  return { text: `${brand().name} couldn’t open the payment page.`, words: isB2bErrorCode(code) ? null : message || null };
 }
 
 /**

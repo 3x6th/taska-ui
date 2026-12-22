@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { apiErrorFacts, isDisplayNameInvalid, isSignupDisabled } from "../api/errors";
@@ -61,7 +62,7 @@ export function SignupPanel({
           Check your email
         </h1>
         <p className="auth-text">
-          If {signup.sent.email} can be used for a new Taska account, we’ve sent {signup.resent ? "another link" : "a link"} there.
+          If {signup.sent.email} can be used for a new {brand().name} account, we’ve sent {signup.resent ? "another link" : "a link"} there.
           Open it to choose your password.
         </p>
         {/* Two kinds of `aria-disabled` (§4.1): in flight while a resend is

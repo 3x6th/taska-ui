@@ -131,12 +131,12 @@ describe("the order of checks: origin, request, session, list", () => {
     vi.stubEnv("VITE_TASKA_OAUTH_ORIGIN", "https://oauth.example/consent");
     draw();
     expect(screen.getByRole("heading", { level: 1, name: "Apps can’t be connected here yet" })).toBeVisible();
-    expect(screen.getByText("This version of Taska can’t connect apps to a company yet. Go back to the app.")).toBeVisible();
+    expect(screen.getByText("This version of Ladzu can’t connect apps to a company yet. Go back to the app.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Continue|Cancel/ })).toBeNull();
     expect(await screen.findByText("Signed in as anna@example.com")).toBeVisible();
     expect(api.listTenants).not.toHaveBeenCalled();
     expect(api.enterCompany).not.toHaveBeenCalled();
-    expect(document.title).toBe("Connect an app — Taska");
+    expect(document.title).toBe("Connect an app — Ladzu");
   });
 
   it("no valid request: «isn't valid», drawn without a session and without sending anybody to sign in", () => {
@@ -180,7 +180,7 @@ describe("the step", () => {
     await screen.findByRole("radio", { name: /Globex/ });
     const lead = document.querySelector(".connect-lead");
     expect(lead?.textContent).toBe(
-      "The app at claude.ai is asking for read and write access to Taska. Choose the one company it will work in. You’ll confirm on the next page.",
+      "The app at claude.ai is asking for read and write access to Ladzu. Choose the one company it will work in. You’ll confirm on the next page.",
     );
     expect(lead?.querySelector("bdi[translate=no]")?.textContent).toBe("claude.ai");
     expect(screen.getAllByRole("radio").map((item) => item.closest("label")?.querySelector(".company-row-name")?.textContent)).toEqual([
@@ -203,7 +203,7 @@ describe("the step", () => {
     api.listTenants.mockResolvedValue({ items: [tenant(ids.initech, "Initech")], nextCursor: null });
     draw();
     expect(await screen.findByRole("radio", { name: /Initech/ })).toBeChecked();
-    expect(document.querySelector(".connect-lead")?.textContent).toMatch(/^An app is asking for read access to Taska\. /);
+    expect(document.querySelector(".connect-lead")?.textContent).toMatch(/^An app is asking for read access to Ladzu\. /);
     expect(continueButton()).not.toHaveAttribute("aria-disabled");
   });
 
@@ -211,7 +211,7 @@ describe("the step", () => {
     api.listTenants.mockResolvedValue({ items: [], nextCursor: null });
     const first = draw();
     expect(await screen.findByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeVisible();
-    expect(screen.getByText(/An app can work in Taska only inside a company\./)).toBeVisible();
+    expect(screen.getByText(/An app can work in Ladzu only inside a company\./)).toBeVisible();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     first.unmount();
@@ -335,7 +335,7 @@ describe("Continue", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Initech/ }));
     fireEvent.click(continueButton());
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+      "You’re signed in to Ladzu as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
     );
     expect(screen.getByRole("alert")).not.toHaveTextContent("Choose another company.");
     const first = api.approveTenantOAuthGrant.mock.calls[0][2];
@@ -409,7 +409,7 @@ describe("Continue", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Initech/ }));
     fireEvent.click(continueButton());
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.",
+      "Ladzu couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.",
     );
     expect(screen.getByText("words of DEPENDENCY_UNAVAILABLE")).toBeVisible();
     expect(radio(/Globex/)).toHaveAttribute("aria-disabled", "true");
@@ -433,7 +433,7 @@ describe("Continue", () => {
     continueButton().focus();
     fireEvent.click(continueButton());
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska’s answer didn’t match this connection request, so the app was not connected to Initech. Start connecting again from the app.",
+      "Ladzu’s answer didn’t match this connection request, so the app was not connected to Initech. Start connecting again from the app.",
     );
     expect(screen.getByText("rid-201")).toBeVisible();
     expect(assign).not.toHaveBeenCalled();

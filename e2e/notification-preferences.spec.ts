@@ -192,7 +192,7 @@ test("connects the candidate, selects all four channel combinations, and disconn
   await page.getByRole("button", { name: "Disconnect Telegram" }).click();
   await expect(page.getByRole("button", { name: "Connect Telegram" })).toBeVisible();
   await expect(email(page)).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByText(/Notifications in Taska are always kept/)).toBeVisible();
+  await expect(page.getByText(/Notifications in Ladzu are always kept/)).toBeVisible();
 });
 
 test("rolls back failed toggles and keeps a refused disconnect connected", async ({ page }) => {
@@ -200,7 +200,7 @@ test("rolls back failed toggles and keeps a refused disconnect connected", async
   await fixture(page, { failPatch: true });
   await email(page).click();
   await expect(
-    page.getByText("Taska could not confirm the notification change. Check the current choices."),
+    page.getByText("Ladzu could not confirm the notification change. Check the current choices."),
   ).toBeVisible();
   await expect(email(page)).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("button", { name: "Copy request id fixture-request-id" })).toBeVisible();
@@ -211,7 +211,7 @@ test("rolls back failed toggles and keeps a refused disconnect connected", async
   await fixture(page, { failDisconnect: true });
   await page.getByRole("button", { name: "Disconnect Telegram" }).click();
   await expect(
-    page.getByText("Taska could not confirm the Telegram disconnection. Check the current connection."),
+    page.getByText("Ladzu could not confirm the Telegram disconnection. Check the current connection."),
   ).toBeVisible();
   await expect(tg(page)).toHaveAttribute("aria-checked", "true");
 });
@@ -222,7 +222,7 @@ test("reconciles an expired candidate and stops polling once it is gone", async 
   await fixture(page, { failConfirm: true });
   await page.getByRole("button", { name: "Confirm Telegram account" }).click();
   await expect(
-    page.getByText("Taska could not confirm the Telegram connection. Check the current connection."),
+    page.getByText("Ladzu could not confirm the Telegram connection. Check the current connection."),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Connect Telegram" })).toBeVisible();
   await expect(tg(page)).toHaveAttribute("aria-checked", "false");
@@ -343,7 +343,7 @@ for (const theme of ["light", "dark"] as const) {
       await fixture(page, { failPatch: true });
       await email(page).click();
       await expect(
-        region.getByText("Taska could not confirm the notification change. Check the current choices."),
+        region.getByText("Ladzu could not confirm the notification change. Check the current choices."),
       ).toBeVisible();
       await expect(email(page)).toHaveAttribute("aria-checked", "true");
       await expect(email(page)).not.toHaveAttribute("aria-disabled");

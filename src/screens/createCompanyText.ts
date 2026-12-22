@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { apiErrorFacts, refusalCode, refusalRetryAfter } from "../api/errors";
 import { formatWait } from "./authText";
 import { retryAfterSeconds } from "../lib/retryAfter";
@@ -40,9 +41,9 @@ export interface CreationRefusal {
 }
 
 export const CREATION_REFUSED_TEXT = "This company was not created.";
-export const CREATION_NAME_OR_PLAN_TEXT = "Taska didn’t accept this name or plan. Check the name, or choose the plan again.";
-export const CREATION_UNAVAILABLE_TEXT = "Taska can’t create a company right now. Try again later.";
-export const CREATION_UNKNOWN_TEXT = "Taska couldn’t confirm the company was created. Try again — it won’t create a second one.";
+export const CREATION_NAME_OR_PLAN_TEXT = `${brand().name} didn’t accept this name or plan. Check the name, or choose the plan again.`;
+export const CREATION_UNAVAILABLE_TEXT = `${brand().name} can’t create a company right now. Try again later.`;
+export const CREATION_UNKNOWN_TEXT = `${brand().name} couldn’t confirm the company was created. Try again — it won’t create a second one.`;
 export const CREATION_GONE_TEXT = "That company no longer exists.";
 /** §4.59 R8: 409 `FREE_ELIGIBILITY_USED`. */
 export const CREATION_FREE_USED_TEXT = "This account has already created its free company.";

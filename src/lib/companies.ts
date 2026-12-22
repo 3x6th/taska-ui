@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
@@ -39,7 +40,7 @@ export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE 
 export const ACCOUNT_ROUTE = "/account";
 
 /** `/account`'s document title (§4.34, §4.45). */
-export const ACCOUNT_DOCUMENT_TITLE = "Account — Taska";
+export const ACCOUNT_DOCUMENT_TITLE = `Account — ${brand().name}`;
 
 /**
  * Router state of a move from one card of the sign-in shell to another across
@@ -170,7 +171,7 @@ export function tenantStateLine(tenant: Tenant, refusedThisVisit: ReadonlySet<st
   if (tenant.lifecycle === "OWNER_CANCELLED") return "Cancelled";
   if (tenant.lifecycle === "AUTO_CLOSED") return "Closed";
   if (tenant.lifecycle === "PROVISIONING") return "Being set up";
-  if (tenant.restrictions.includes("PLATFORM_BLOCK")) return "Blocked by Taska";
+  if (tenant.restrictions.includes("PLATFORM_BLOCK")) return `Blocked by ${brand().name}`;
   if (tenant.restrictions.includes("OWNER_PAUSE")) return "Paused by its owner";
   // TAS-512: the three financial ones, «Read-only» first — the fact alone does
   // not say that nothing in the company can be changed (§4.33).
@@ -281,8 +282,8 @@ export function closedCompanyWords(
         return {
           title: `${company} is blocked`,
           text: owner
-            ? "Taska has blocked this company, so its projects can’t be opened right now. Only Taska can lift the block."
-            : "Taska has blocked this company, so its projects can’t be opened right now.",
+            ? `${brand().name} has blocked this company, so its projects can’t be opened right now. Only ${brand().name} can lift the block.`
+            : `${brand().name} has blocked this company, so its projects can’t be opened right now.`,
         };
       case "OWNER_PAUSE":
         return {
@@ -341,9 +342,9 @@ export function restrictedSearchText(error: unknown, company: string | null): st
  * screen would call «This company».
  */
 export function documentTitleFor(path: { companyName: string | null; inCompany: boolean; picker: boolean }): string {
-  if (path.inCompany) return path.companyName === null ? "Taska" : `${path.companyName} — Taska`;
-  if (path.picker) return "Choose a company — Taska";
-  return "Taska";
+  if (path.inCompany) return path.companyName === null ? brand().name : `${path.companyName} — ${brand().name}`;
+  if (path.picker) return `Choose a company — ${brand().name}`;
+  return brand().name;
 }
 
 /* ------------------------------------------- a company that never opened */

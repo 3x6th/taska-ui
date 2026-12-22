@@ -74,7 +74,7 @@ test("a project that holds two issue types offers only those two, in the registr
 test("an ADMIN adds a type; it is offered in the filter and New issue, and an issue of it lands on the board with its icon", async ({
   page,
 }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
   await expect(rowNames(dialog)).toHaveText(["Task", "Bug", "Story"]);
 
@@ -130,7 +130,7 @@ test("an ADMIN adds a type; it is offered in the filter and New issue, and an is
 });
 
 test("an ADMIN renames and recolours a type, and every card of it follows", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
 
   await dialog.getByRole("button", { name: "Edit Bug" }).click();
@@ -165,7 +165,7 @@ test("an ADMIN renames and recolours a type, and every card of it follows", asyn
 test("an ADMIN reorders types from the keyboard; focus stays on the button, and the default follows the first", async ({
   page,
 }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
 
   const up = dialog.getByRole("button", { name: "Move Story up" });
@@ -198,7 +198,7 @@ test("an ADMIN reorders types from the keyboard; focus stays on the button, and 
 // its own; the registry is read again and shows the type that was added. The
 // mock's trigger in a type's name has another admin add one just before the move.
 test("a move made stale by a type added elsewhere says so, and the list then shows the current types", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
   const story = "Story [types changed meanwhile]";
   await dialog.getByRole("button", { name: "Edit Story" }).click();
@@ -223,7 +223,7 @@ test("a move made stale by a type added elsewhere says so, and the list then sho
 });
 
 test("a delete of a type issues have asks where they go, and an unused one goes at once", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
 
   const remove = dialog.getByRole("button", { name: "Delete Bug" });
@@ -267,7 +267,7 @@ for (const [role, email] of [
   ["VIEWER", "tom@example.com"],
 ] as const) {
   test(`a ${role} reads the types with no way to change them`, async ({ page }) => {
-    await openBoard(page, "Taska Platform", email);
+    await openBoard(page, "Ladzu Platform", email);
     const dialog = await openIssueTypes(page);
 
     await expect(rowNames(dialog)).toHaveText(["Task", "Bug", "Story"]);
@@ -332,7 +332,7 @@ test("the panel changes an issue's type in one write, and offers no type whose w
 test("lays the dialog out at 375 without sideways scrolling, every row's controls in reach", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile", "a phone width, once");
   await page.setViewportSize({ width: 375, height: 812 });
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
   await expect(rowNames(dialog)).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);
@@ -401,7 +401,7 @@ test("lays the dialog out at 375 without sideways scrolling, every row's control
 });
 
 test("draws Task, Bug and Story as plain 14px shapes on the board, and the card is no taller for it", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   await page.evaluate(() => document.fonts.ready);
 
   // TAS-102 a task, TAS-101 a bug, TAS-103 a story — one evaluate, after the fonts.
@@ -443,7 +443,7 @@ test("draws Task, Bug and Story as plain 14px shapes on the board, and the card 
 test("an ADMIN adds a diamond without an icon, and the Shape group is unavailable while an icon is chosen", async ({
   page,
 }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
 
   await dialog.getByRole("button", { name: "Add type" }).click();
@@ -546,7 +546,7 @@ for (const width of [1440, 375]) {
       "each width once, in the project that has it",
     );
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
-    await openBoard(page, "Taska Platform");
+    await openBoard(page, "Ladzu Platform");
     const dialog = await openIssueTypes(page);
     await expect(rowNames(dialog)).toHaveCount(3);
     await page.evaluate(() => document.fonts.ready);
@@ -614,7 +614,7 @@ test("deleting a type with issues moves them: the target, then the status it lac
 
 /** TAS-437: a new type runs on the project's main workflow unless another is chosen. */
 test("a new type runs on the main workflow by default, and Workflows lists it there", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   // Task — the registry's first type — gets a workflow of its own.
   await page.getByRole("button", { name: "Workflows" }).click();
   let workflows = page.getByRole("dialog", { name: "Workflows" });
@@ -695,7 +695,7 @@ test("an empty registry's first type goes on the shared workflow, chosen, with n
 
 /** §4.28 «Ещё применяется»: the mock answers a type named with the trigger 503 once, and the repeat finishes it. */
 test("a create the server is still applying is held, and pressing Add type again finishes it once", async ({ page }) => {
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const dialog = await openIssueTypes(page);
   await dialog.getByRole("button", { name: "Add type" }).click();
   const form = dialog.getByRole("form", { name: "New type" });

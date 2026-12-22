@@ -538,7 +538,7 @@ describe("deletions the list names (TAS-592, §4.59 R9)", () => {
     reset();
   });
 
-  it("draws each in --fg-2 with nothing to press: running, still retrying, and checked by Taska's operators", async () => {
+  it("draws each in --fg-2 with nothing to press: running, still retrying, and checked by Ladzu's operators", async () => {
     setDeletionSummaries([
       { projectId: "p-x", projectKey: "WEB", name: null, operationId: "op-1", state: "RUNNING", failureCode: null },
       { projectId: "p-y", projectKey: "MOB", name: "Mobile", operationId: "op-2", state: "RUNNING", failureCode: "DEPENDENCY_UNAVAILABLE" },
@@ -550,7 +550,7 @@ describe("deletions the list names (TAS-592, §4.59 R9)", () => {
     expect(lines.map((line) => line.textContent)).toEqual([
       "Deleting WEB…",
       "Deleting MOB… still retrying",
-      "OPS · Deletion needs a check by Taska’s operators.",
+      "OPS · Deletion needs a check by Ladzu’s operators.",
     ]);
     const strip = document.querySelector(".projects-deletions") as HTMLElement;
     expect(within(strip).queryAllByRole("button")).toHaveLength(0);

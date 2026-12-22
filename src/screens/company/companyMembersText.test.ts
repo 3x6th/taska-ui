@@ -200,7 +200,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(memberRefusalWords("suspend", refusal(403, "READ_ONLY"), who).text).toBe("Members can’t be changed right now.");
     // TAS-512: a known reason in the refusal names itself — the clause of §4.35.
     expect(memberRefusalWords("role", refusal(403, "READ_ONLY", { reasons: ["OVER_QUOTA"] }), who).text).toMatch(/ is over its plan’s limits, so members can’t be changed\.$/);
-    expect(memberRefusalWords("revoke", refusal(403, "READ_ONLY", { reasons: ["PLATFORM_BLOCK"] }), who).text).toMatch(/^Taska has blocked .*, so invitations can’t be changed\.$/);
+    expect(memberRefusalWords("revoke", refusal(403, "READ_ONLY", { reasons: ["PLATFORM_BLOCK"] }), who).text).toMatch(/^Ladzu has blocked .*, so invitations can’t be changed\.$/);
     expect(memberRefusalWords("revoke", refusal(403, "CAPABILITY_DISABLED"), who).text).toBe("Invitations can’t be changed right now.");
     expect(memberRefusalWords("role", refusal(403, "SCOPE_DENIED"), who).text).toBe("Only company admins can change members.");
     expect(memberRefusalWords("resend", refusal(429, "RATE_LIMITED", { retryAfterSeconds: 30 }), who).text).toBe(
@@ -277,11 +277,11 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(memberRefusalWords("suspend", refusal(409, "INVALID_STATE"), who)).toEqual({ text: "Priya Nair was not suspended.", words: null });
     expect(memberRefusalWords("reactivate", refusal(409, "SOMETHING_NEW"), who)).toEqual({ text: "Priya Nair was not reactivated.", words: "server words" });
     expect(memberRefusalWords("role", refusal(503, "DEPENDENCY_UNAVAILABLE"), who)).toEqual({
-      text: "Taska couldn’t confirm the change. The list shows what Taska has now.",
+      text: "Ladzu couldn’t confirm the change. The list shows what Ladzu has now.",
       words: "server words",
     });
     expect(memberRefusalWords("revoke", new TypeError("Failed to fetch"), who).text).toBe(
-      "Taska couldn’t confirm the change. The list shows what Taska has now.",
+      "Ladzu couldn’t confirm the change. The list shows what Ladzu has now.",
     );
     expect(memberRefusalWords("resend", refusal(400, "SOMETHING_NEW"), who).text).toBe("The invitation email to kai@example.com was not sent again.");
   });
@@ -290,7 +290,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     expect(inviteRefusalWords(refusal(422, "QUOTA_EXCEEDED")).text).toBe(
       "All seats are in use, so this invitation was not created. Remove a member or revoke an invitation to free a seat.",
     );
-    expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED")).text).toBe("Taska didn’t accept this email or one of the chosen projects.");
+    expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED")).text).toBe("Ladzu didn’t accept this email or one of the chosen projects.");
     expect(inviteRefusalWords(refusal(429, "RATE_LIMITED", { retryAfterSeconds: 120 })).text).toBe(
       "Too many invitations were sent just now. Try again in 2 minutes.",
     );
@@ -305,7 +305,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
     );
     expect(inviteRefusalWords(refusal(422, "QUOTA_EXCEEDED"), { ...sent, seats: null }).text).toMatch(/^All seats are in use, so/);
     expect(inviteRefusalWords(refusal(502, "DEPENDENCY_UNAVAILABLE"))).toEqual({
-      text: "Taska couldn’t confirm the invitation was created. Try again — it won’t create a second one.",
+      text: "Ladzu couldn’t confirm the invitation was created. Try again — it won’t create a second one.",
       words: "server words",
     });
     expect(inviteRefusalWords(refusal(409, "INVALID_STATE"))).toEqual({ text: "This invitation was not created.", words: null });
@@ -342,11 +342,11 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
         refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], violations: [{ field: "email", code: "FORMAT", message: "Invalid format" }] }),
         known,
       ),
-    ).toEqual({ text: "Taska didn’t accept this email address.", words: null });
+    ).toEqual({ text: "Ladzu didn’t accept this email address.", words: null });
     // INVITATION_INPUT with no field, and a project granted twice: the general sentence (the inference is gone).
     for (const reason of ["INVITATION_INPUT", "INVITATION_PROJECT_DUPLICATE"]) {
       expect(inviteRefusalWords(refusal(400, "VALIDATION_FAILED", { reasons: [reason] }), known), reason).toEqual({
-        text: "Taska didn’t accept this email or one of the chosen projects.",
+        text: "Ladzu didn’t accept this email or one of the chosen projects.",
         words: null,
       });
     }
@@ -358,7 +358,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       "Invitations are turned off for this company.",
     );
     for (const [reason, text] of [
-      ["PLATFORM_BLOCK", "Taska has blocked Northwind, so invitations can’t be sent."],
+      ["PLATFORM_BLOCK", "Ladzu has blocked Northwind, so invitations can’t be sent."],
       ["OWNER_PAUSE", "Northwind is paused, so invitations can’t be sent."],
       ["PAYMENT_DISPUTE", "A payment for Northwind is disputed, so invitations can’t be sent."],
       ["PAYMENT_EXPIRED", "Northwind’s paid period has ended, so invitations can’t be sent."],
@@ -373,7 +373,7 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       ),
     ).toEqual({ text: "One of the chosen projects isn’t available, so no invitation was created.", words: null });
     expect(inviteRefusalWords(refusal(400, "SOMETHING_NEW"), known)).toEqual({
-      text: "Taska didn’t accept this email or one of the chosen projects.",
+      text: "Ladzu didn’t accept this email or one of the chosen projects.",
       words: null,
     });
     // A violation of another field is never the address: the general sentence.
@@ -382,25 +382,25 @@ describe("the refusal table, by Problem.code (§4.38 «Отказы»)", () => {
       refusal(400, "VALIDATION_FAILED", { reasons: ["INVITATION_INPUT"], ...gatewayField }),
       refusal(400, "VALIDATION_FAILED", gatewayField),
     ]) {
-      expect(inviteRefusalWords(error, known)).toEqual({ text: "Taska didn’t accept this email or one of the chosen projects.", words: null });
+      expect(inviteRefusalWords(error, known)).toEqual({ text: "Ladzu didn’t accept this email or one of the chosen projects.", words: null });
     }
     expect(inviteRefusalWords(refusal(403, "SCOPE_DENIED"), known)).toEqual({ text: "Only company admins can invite people.", words: null });
     expect(leaveRefusalWords(refusal(409, "LAST_ADMIN"), "Globex").text).toBe("You’re the only active admin, so you didn’t leave Globex.");
     expect(leaveRefusalWords(refusal(409, "OWNER_MEMBERSHIP_PROTECTED"), "Globex").text).toBe("You own Globex, so you didn’t leave it.");
     // An answer that never came is not «you didn't leave»: the leave may have been applied (B-1).
     expect(leaveRefusalWords(refusal(500, "X"), null)).toEqual({
-      text: "Taska couldn’t confirm that you left this company. Press Leave company again to check.",
+      text: "Ladzu couldn’t confirm that you left this company. Press Leave company again to check.",
       words: "server words",
     });
     expect(leaveRefusalWords(new TypeError("Failed to fetch"), "Globex").text).toBe(
-      "Taska couldn’t confirm that you left Globex. Press Leave company again to check.",
+      "Ladzu couldn’t confirm that you left Globex. Press Leave company again to check.",
     );
     expect(leaveRefusalWords(refusal(409, "INVALID_STATE"), "Globex")).toEqual({ text: "You didn’t leave Globex.", words: null });
     expect(leaveRefusalWords(refusal(400, "SOMETHING_NEW"), "Globex")).toEqual({ text: "You didn’t leave Globex.", words: "server words" });
     expect(leaveRefusalWords(null, "Globex").text).toBe("You didn’t leave Globex.");
     // A 401 that reached the screen is unanswered too (release-reviewer N3).
     expect(leaveRefusalWords(refusal(401, "TOKEN_REVOKED"), "Globex").text).toBe(
-      "Taska couldn’t confirm that you left Globex. Press Leave company again to check.",
+      "Ladzu couldn’t confirm that you left Globex. Press Leave company again to check.",
     );
   });
 

@@ -477,7 +477,7 @@ describe("the email change", () => {
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.",
+      "Your sign-in changed while Ladzu was checking this. Sign out and sign in again, then try once more.",
     );
     expect(screen.getByLabelText("Current password")).not.toHaveAttribute("aria-invalid");
     expect(screen.getByLabelText("Current password")).toHaveValue("hunter2");
@@ -492,11 +492,11 @@ describe("the email change", () => {
     fireEvent.change(newEmail, { target: { value: "sofia@example.com" } });
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
     fireEvent.submit(newEmail.closest("form") as HTMLFormElement);
-    expect(await screen.findByRole("alert")).toHaveTextContent("That email already belongs to a Taska account.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("That email already belongs to a Ladzu account.");
     expect(screen.getByText("rid-1")).toBeInTheDocument();
     expect(screen.queryByText("the server's words")).toBeNull();
     expect(newEmail).toHaveAttribute("aria-invalid", "true");
-    expect(newEmail).toHaveAccessibleDescription("That email already belongs to a Taska account.");
+    expect(newEmail).toHaveAccessibleDescription("That email already belongs to a Ladzu account.");
     expect(screen.getByLabelText("Current password")).toHaveValue("hunter2");
   });
 
@@ -512,7 +512,7 @@ describe("the email change", () => {
     expect(screen.getByText("rid-1")).toBeInTheDocument();
   });
 
-  it("a Taska administrator (§4.55 R4): the client's sentence and the id, no words, nothing marked — at the start and at the code", async () => {
+  it("a Ladzu administrator (§4.55 R4): the client's sentence and the id, no words, nothing marked — at the start and at the code", async () => {
     state.answers.push(
       () => Promise.reject(refusal(403, "OPERATOR_REQUIRED")),
       () => Promise.resolve(CHALLENGE),
@@ -523,7 +523,7 @@ describe("the email change", () => {
     fireEvent.change(screen.getByLabelText("New email"), { target: { value: "anna.new@example.com" } });
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "hunter2" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
-    const sentence = "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.";
+    const sentence = "Your email was not changed. As a Ladzu administrator, your email can be changed only by Ladzu’s operators.";
     expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
     expect(screen.queryByText("the server's words")).toBeNull();
     expect(screen.getByLabelText("New email")).not.toHaveAttribute("aria-invalid");
@@ -542,7 +542,7 @@ describe("the email change", () => {
     const code = await toCodeStep();
     fireEvent.change(code, { target: { value: "12345678" } });
     fireEvent.click(screen.getByRole("button", { name: "Change email" }));
-    const taken = await screen.findByText("Another Taska account took that email before you confirmed. Start over with a different email.");
+    const taken = await screen.findByText("Another Ladzu account took that email before you confirmed. Start over with a different email.");
     expect(taken.closest(".settings-account-dead")).toHaveFocus();
     expect(screen.getByText("rid-1")).toBeInTheDocument();
     expect(screen.queryByLabelText("Code")).toBeNull();
@@ -703,7 +703,7 @@ describe("Send a new code (§4.55 R1)", () => {
     fireEvent.click(resend());
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.",
+        "Ladzu’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.",
       ),
     );
     expect(state.resends[1].key).toBe(state.resends[0].key);
@@ -726,7 +726,7 @@ describe("Send a new code (§4.55 R1)", () => {
     await toCodeStep();
     fireEvent.click(resend());
     expect(
-      await screen.findByText("Another Taska account took that email before you confirmed. Start over with a different email."),
+      await screen.findByText("Another Ladzu account took that email before you confirmed. Start over with a different email."),
     ).toBeInTheDocument();
   });
 

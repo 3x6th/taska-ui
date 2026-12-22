@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { Trash2, X } from "lucide-react";
@@ -1066,16 +1067,16 @@ export function ProjectMembersModal({
                       )
                     ) : globalRole === "GLOBAL_ADMIN" ? (
                       <>
-                        People need a Taska account first. Invite them from{" "}
+                        People need a {brand().name} account first. Invite them from{" "}
                         {/* Another app since TAS-526, with its own sign-in:
                             a plain link and a page load, not the router's. */}
                         <a className="admin-note-link" href={taskaAdminHref("/users")}>
-                          Taska Admin › Users
+                          {`${brand().name} Admin › Users`}
                         </a>
                         .
                       </>
                     ) : (
-                      "People need a Taska account first — a global admin can invite them."
+                      `People need a ${brand().name} account first — a global admin can invite them.`
                     )}
                   </p>
                 ) : null}

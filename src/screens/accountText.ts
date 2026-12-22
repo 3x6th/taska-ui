@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { MalformedAnswerError, wasAnswered } from "../api/accountCredentials";
 import { apiErrorFacts, refusalCode, refusalRetryAfter, refusalViolations } from "../api/errors";
 import { formatLockDeadline } from "../lib/accountLock";
@@ -36,14 +37,14 @@ const DEFAULT_WAIT_S = 60;
  */
 export const NEW_PASSWORD_HINT = "At least 8 characters, with an uppercase letter, a digit and a symbol.";
 
-export const FORGOT_LEAD = "Enter the email you sign in with. If it belongs to a Taska account, we’ll send a link to choose a new password.";
+export const FORGOT_LEAD = `Enter the email you sign in with. If it belongs to a ${brand().name} account, we’ll send a link to choose a new password.`;
 
 /**
  * «Check your email» — the one sentence every 202 gets (B4). The address is the
  * one the reader typed, as it was sent; nothing in it comes from the answer.
  */
 export const recoverySentText = (email: string, again: boolean) =>
-  `If ${email} belongs to a Taska account, we’ve sent ${again ? "another link" : "a link"} there. Open it to choose a new password.`;
+  `If ${email} belongs to a ${brand().name} account, we’ve sent ${again ? "another link" : "a link"} there. Open it to choose a new password.`;
 
 /**
  * Above the new password (orchestrator decision 4, art-director's build
@@ -54,15 +55,15 @@ export const recoverySentText = (email: string, again: boolean) =>
  */
 export const recoveryLead = (signedInHere: boolean) =>
   signedInHere
-    ? "Setting a new password signs you out of Taska on every device, this browser included. It also revokes your access tokens and disconnects your connected apps."
-    : "Setting a new password signs you out of Taska on every device. It also revokes your access tokens and disconnects your connected apps.";
+    ? `Setting a new password signs you out of ${brand().name} on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.`
+    : `Setting a new password signs you out of ${brand().name} on every device. It also revokes your access tokens and disconnects your connected apps.`;
 
 /**
  * The ghost under both recovery pages (art-director's build review N3): its
  * address is `/login` either way, which with a session held goes on into the
  * app — so then it says where it goes.
  */
-export const backLabel = (signedIn: boolean) => (signedIn ? "Back to Taska" : "Back to sign in");
+export const backLabel = (signedIn: boolean) => (signedIn ? `Back to ${brand().name}` : "Back to sign in");
 
 /** The forgot form's and Resend's press nothing answered (build review N2). */
 export const REQUEST_LOST_TEXT = "The server could not be reached, so the link may or may not have been sent. Try again to make sure.";
@@ -98,7 +99,7 @@ export const CODE_HINT = "Didn’t get it? Check your spam folder, or start over
 export const RESEND_EXHAUSTED_TEXT = "No more new codes for this change. Start over to get a new one.";
 /** R1: a 201 that does not narrow, or names another challenge — no words, no id. */
 export const RESEND_UNREADABLE_TEXT =
-  "Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.";
+  `${brand().name}’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.`;
 
 /** R1, a 201: the sentence above Code — the deadline is the challenge's, unchanged, and says so by being the same. */
 export function codeResentText(challenge: { maskedDestination: string | null; expiresAt: string | null }, now = new Date()): string {
@@ -142,12 +143,12 @@ export function tooManyWaitSeconds(error: unknown): number {
 }
 
 /** R2, 409 `EMAIL_IN_USE` on the start: under the row, no words. */
-export const EMAIL_IN_USE_TEXT = "That email already belongs to a Taska account.";
+export const EMAIL_IN_USE_TEXT = `That email already belongs to a ${brand().name} account.`;
 /** R2, 409 `EMAIL_IN_USE` on the confirmation or a resend: the dead-code block's place. */
-export const EMAIL_TAKEN_TEXT = "Another Taska account took that email before you confirmed. Start over with a different email.";
+export const EMAIL_TAKEN_TEXT = `Another ${brand().name} account took that email before you confirmed. Start over with a different email.`;
 /** R4, 403 `OPERATOR_REQUIRED` on any of the three: no words, nothing marked. */
 export const OPERATOR_REQUIRED_TEXT =
-  "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.";
+  `Your email was not changed. As a ${brand().name} administrator, your email can be changed only by ${brand().name}’s operators.`;
 /** R5: the first paragraph of step 1 for an account with no password. */
 export const NO_PASSWORD_EMAIL_LEAD = "Your account has no password, so you can change your email only within 5 minutes of signing in.";
 /**
@@ -177,7 +178,7 @@ export const EMAIL_CONFIRMED_TEXT = "Email confirmed.";
 export const ACCOUNT_LEAD =
   "Your email, and your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.";
 /** Under the address on `/account`, only for a reader «Confirm email» brought there (§4.59 R8): anyone else's address may be confirmed already. */
-export const CONFIRM_ADDRESS_HINT = "To confirm this address, choose Change email and enter it again. Taska sends a code to it.";
+export const CONFIRM_ADDRESS_HINT = `To confirm this address, choose Change email and enter it again. ${brand().name} sends a code to it.`;
 /** The way back from there to the form that was refused, beside «Email confirmed.» (§4.59 R8). */
 export const CREATE_COMPANY_LINK = "Create a company";
 export const PASSWORD_CHANGED_TEXT = "Password changed.";
@@ -297,7 +298,7 @@ export const VIOLATION_SENTENCES: Readonly<Record<string, Readonly<{ other: stri
  * own: it marks nothing (it is about the session, not a value), and nothing is
  * cleared.
  */
-export const SIGN_IN_CHANGED_TEXT = "Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.";
+export const SIGN_IN_CHANGED_TEXT = `Your sign-in changed while ${brand().name} was checking this. Sign out and sign in again, then try once more.`;
 
 /** The sentence for one violation of a field the table names: by its code, else the field's `other`. */
 export function violationSentence(field: string, code: string): string | null {
@@ -359,11 +360,11 @@ export const DELETION_CHECKING_TEXT = "Checking your companies";
 /* R4 — what the read answers. */
 /** TAS-559 §4.55 R6 (1): `reason` `ACCOUNT_DELETING` — the lead and the status alike. */
 export const DELETION_DELETING_TEXT = "Your account is already being deleted.";
-export const DELETION_NOT_READY_TEXT = "Taska can’t delete accounts yet.";
+export const DELETION_NOT_READY_TEXT = `${brand().name} can’t delete accounts yet.`;
 export const DELETION_REFUSED_TEXT = "Your account can’t be deleted right now.";
 export const DELETION_ALLOWED_STATUS = "Your account can be deleted.";
-export const DELETION_READ_FAILED_TEXT = "Taska couldn’t check whether your account can be deleted.";
-export const DELETION_READ_LOST_TEXT = "The server could not be reached, so Taska couldn’t check your companies.";
+export const DELETION_READ_FAILED_TEXT = `${brand().name} couldn’t check whether your account can be deleted.`;
+export const DELETION_READ_LOST_TEXT = `The server could not be reached, so ${brand().name} couldn’t check your companies.`;
 
 /* R5 — blocked. */
 export const DELETION_BLOCKED_TEXT = "Your account can’t be deleted yet.";
@@ -392,7 +393,7 @@ const OWNED_RESOLUTIONS: ReadonlyArray<readonly [string, OwnedResolution]> = [
   ["TRANSFER", { text: "Transfer ownership in Company\u00a0›\u00a0General.", to: "/company/general" }],
   ["CANCEL_CREATION", { text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" }],
   ["WAIT_FOR_DELETION", { text: "It’s being deleted. Check again once it’s gone.", to: null }],
-  ["DELETE", { text: "It has to be deleted, and this version of Taska can’t delete companies yet.", to: null }],
+  ["DELETE", { text: `It has to be deleted, and this version of ${brand().name} can’t delete companies yet.`, to: null }],
 ];
 /** §4.56 S7: an owned company still being set up, with no known way out. */
 export const OWNED_PROVISIONING_TEXT = "It’s still being set up. Check again once it’s ready.";
@@ -408,14 +409,14 @@ export function ownedResolution(resolutions: readonly string[], lifecycle: strin
  * page never say it differently. No contact is named (ask A158).
  */
 export const DELETION_CONSEQUENCES: readonly string[] = [
-  "You’re signed out of Taska everywhere at once, and your access tokens and connected apps stop working.",
+  `You’re signed out of ${brand().name} everywhere at once, and your access tokens and connected apps stop working.`,
   "You leave every company you belong to. The companies and their projects stay, and so do the issues and comments you wrote — shown as from a deleted user.",
   "This can’t be undone. Signing up again with the same email starts a new account, with nothing from this one.",
 ];
 export const DELETION_DATA_TITLE = "What happens to your data";
 export const DELETION_DATA_LINES: readonly string[] = [
-  "Your profile is removed from Taska’s active systems within 30 days. Backups that still contain it are deleted within 35 days of being made.",
-  "Invoices and payment records are kept separately for as long as the law requires, and aren’t deleted with your account. Taska releases them only after verifying who is asking.",
+  `Your profile is removed from ${brand().name}’s active systems within 30 days. Backups that still contain it are deleted within 35 days of being made.`,
+  `Invoices and payment records are kept separately for as long as the law requires, and aren’t deleted with your account. ${brand().name} releases them only after verifying who is asking.`,
   "Anything under a legal hold is also kept separately, until the hold ends.",
 ];
 
@@ -442,9 +443,9 @@ export const DELETION_CODE_NOT_SENT_TEXT = "The code was not sent.";
 export const DELETION_CODE_LOST_TEXT = "The server could not be reached, so the code may or may not have been sent. Send it again to make sure.";
 /** R7 amended: a 201 whose purpose is not DELETE_ACCOUNT, or that does not narrow — no words, no id, a new key. */
 export const DELETION_CODE_UNREADABLE_TEXT =
-  "Taska’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.";
+  `${brand().name}’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.`;
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Send code. */
-export const DELETION_CODE_CHANGED_TEXT = "No code was sent: something changed since Taska checked your companies.";
+export const DELETION_CODE_CHANGED_TEXT = `No code was sent: something changed since ${brand().name} checked your companies.`;
 /**
  * §4.56 S6 (§4.57 R13): 503 `POLICY_NOT_CONFIGURED` on Send code — the
  * channel pressed was offered a moment before and cannot carry a code right
@@ -452,8 +453,8 @@ export const DELETION_CODE_CHANGED_TEXT = "No code was sent: something changed s
  */
 export const deletionChannelNotReadyText = (channel: "EMAIL" | "TELEGRAM") =>
   channel === "TELEGRAM"
-    ? "The code was not sent: Taska can’t send codes to Telegram right now."
-    : "The code was not sent: Taska can’t send codes by email right now.";
+    ? `The code was not sent: ${brand().name} can’t send codes to Telegram right now.`
+    : `The code was not sent: ${brand().name} can’t send codes by email right now.`;
 
 /* R8 — the code step. */
 export const DELETION_ACKNOWLEDGEMENT =
@@ -463,13 +464,13 @@ export const DELETION_ACKNOWLEDGEMENT_MISSING = "Tick this box to delete your ac
 /* R10 — Delete account's refusals. */
 export const ACCOUNT_NOT_DELETED_TEXT = "Your account was not deleted.";
 /** R10 amended: 409 `LAST_ADMIN` / `OWNER_MEMBERSHIP_PROTECTED` on Delete account. */
-export const ACCOUNT_CHANGED_TEXT = "Your account was not deleted: something changed since Taska checked your companies.";
+export const ACCOUNT_CHANGED_TEXT = `Your account was not deleted: something changed since ${brand().name} checked your companies.`;
 /**
  * R10 amended: 409 `INVALID_STATE` on Delete account — the top note. A
  * deletion already under way is 409 `ACCOUNT_DELETING` since develop
  * `55021b13` (§4.56 S5), which is the deletion accepted, not this.
  */
-export const DELETION_NOT_ACCEPTED_TEXT = "Taska didn’t accept this request.";
+export const DELETION_NOT_ACCEPTED_TEXT = `${brand().name} didn’t accept this request.`;
 /** An unknown outcome (build NB1, B4): no answer, a 408 or a 5xx that did not say it did nothing, or after one anything not definite — with the server's words and id when it answered. Never «not deleted». */
 export const ACCOUNT_DELETION_LOST_TEXT =
   "The server could not be reached, so your account may or may not have been deleted. Press Delete account again to make sure.";
@@ -480,10 +481,10 @@ export const failedOperationDetail = (operation: { id: string; failureCode: stri
 /* R11 / R12 amended — `/account-deleted`. */
 export const ACCOUNT_DELETED_TITLE = "Your account is being deleted";
 export const ACCOUNT_DELETED_TEXT =
-  "You’re signed out. Taska is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.";
-export const ACCOUNT_DELETION_REVIEW_TEXT = "Taska needs to check this deletion first, which can take a while.";
+  `You’re signed out. ${brand().name} is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.`;
+export const ACCOUNT_DELETION_REVIEW_TEXT = `${brand().name} needs to check this deletion first, which can take a while.`;
 export const deletionReferenceText = (id: string) => `Reference ${id}`;
-export const ACCOUNT_DELETION_UNCONFIRMED_TITLE = "Taska couldn’t confirm whether your account was deleted";
+export const ACCOUNT_DELETION_UNCONFIRMED_TITLE = `${brand().name} couldn’t confirm whether your account was deleted`;
 export const ACCOUNT_DELETION_UNCONFIRMED_TEXT = "You’re signed out in this browser. Your account may or may not have been deleted.";
 
 /* R17 — the door from `/companies`. */

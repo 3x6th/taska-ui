@@ -162,13 +162,13 @@ describe("the accept's outcomes", () => {
 
   it("says §4.44's sentences", () => {
     expect(acceptRefusalText({ kind: "unconfirmed" }, "Northwind", "existing")).toBe(
-      "Taska couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.",
+      "Ladzu couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.",
     );
     expect(acceptRefusalText({ kind: "unconfirmed" }, "Northwind", "new")).toBe(
-      "Taska couldn’t confirm your account was created. Try again — it won’t create a second one.",
+      "Ladzu couldn’t confirm your account was created. Try again — it won’t create a second one.",
     );
     expect(acceptRefusalText({ kind: "account-exists" }, "Globex", "new")).toBe(
-      "A Taska account for this address already exists, so no new one was created. Sign in with it to join Globex.",
+      "A Ladzu account for this address already exists, so no new one was created. Sign in with it to join Globex.",
     );
     expect(acceptRefusalText({ kind: "account-changed" }, "Globex", "existing")).toBe(
       "Your account changed in another tab, so this tab can’t confirm you joined Globex.",
@@ -180,7 +180,7 @@ describe("the accept's outcomes", () => {
     );
     expect(refusalShowsRequestId({ kind: "name" })).toBe(false);
     expect(refusalShowsRequestId({ kind: "details" })).toBe(true);
-    expect(acceptRefusalText({ kind: "details" }, "Globex", "existing")).toBe("Taska didn’t accept these details.");
+    expect(acceptRefusalText({ kind: "details" }, "Globex", "existing")).toBe("Ladzu didn’t accept these details.");
     // §4.57 R9: the password's refusal points at the hint, with the id and no server words.
     expect(acceptRefusalText({ kind: "password" }, "Globex", "new")).toBe("That password doesn’t meet the rule under New password.");
     expect(refusalShowsRequestId({ kind: "password" })).toBe(true);
@@ -192,7 +192,7 @@ describe("the accept's outcomes", () => {
   });
 
   it("a company not taking members: by its reasons, the block, the pause, the dispute, else the general sentence", () => {
-    expect(closedLead(["OWNER_PAUSE", "PLATFORM_BLOCK"], "Hooli")).toBe("Taska has blocked Hooli, so no one can join it right now.");
+    expect(closedLead(["OWNER_PAUSE", "PLATFORM_BLOCK"], "Hooli")).toBe("Ladzu has blocked Hooli, so no one can join it right now.");
     expect(closedLead(["OWNER_PAUSE"], "Initech")).toBe("Initech is paused, so no one can join it right now.");
     // §4.59 R7: at develop `38459ba2` a dispute stops joining again.
     expect(closedLead(["PAYMENT_DISPUTE"], "Umbrella")).toBe("A payment for Umbrella is disputed, so no one can join it right now.");
@@ -209,7 +209,7 @@ describe("the accept's outcomes", () => {
     const tail = " Your invitation isn’t used up — open it again from your email later.";
     expect(previewClosedText("Initech")).toBe(`Initech can’t take new members right now.${tail}`);
     expect(previewClosedText("Initech", ["OWNER_PAUSE"])).toBe(`Initech is paused, so no one can join it right now.${tail}`);
-    expect(previewClosedText("Hooli", ["OWNER_PAUSE", "PLATFORM_BLOCK"])).toBe(`Taska has blocked Hooli, so no one can join it right now.${tail}`);
+    expect(previewClosedText("Hooli", ["OWNER_PAUSE", "PLATFORM_BLOCK"])).toBe(`Ladzu has blocked Hooli, so no one can join it right now.${tail}`);
     expect(previewClosedText("Soylent", ["PAYMENT_DISPUTE"])).toBe(`A payment for Soylent is disputed, so no one can join it right now.${tail}`);
     expect(previewClosedText("Stark", ["TENANT_INACTIVE"])).toBe(`Stark can’t take new members right now.${tail}`);
     expect(previewClosedText("Stark", ["TENANT_DELETING"])).toBe("This company is being deleted.");
@@ -220,7 +220,7 @@ describe("the accept's outcomes", () => {
     // TAS-564 B7: the accept's 409 is another account's acceptance — the reader's own is a 200, whatever the key.
     expect(finalRefusalCard("accepted", "Northwind", true)).toMatchObject({
       title: "This invitation was already accepted",
-      text: "You didn’t join Northwind: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open Northwind.",
+      text: "You didn’t join Northwind: this invitation was accepted from a different Ladzu account. If that account is yours, sign in with it to open Northwind.",
     });
     expect(finalRefusalCard("accepted", "Northwind", false).text).toBe(finalRefusalCard("accepted", "Northwind", true).text);
     expect(finalRefusalCard("dead", "Northwind", true).text).toMatch(/^You didn’t join Northwind\. It was revoked/);

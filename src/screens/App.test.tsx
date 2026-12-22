@@ -55,7 +55,7 @@ const { fakeApi, expireSession, signIn, signOut, metaReads, breakNotFound, notFo
     getProject: async (projectId: string) => ({
       id: projectId,
       projectKey: "TAS",
-      name: "Taska Platform",
+      name: "Ladzu Platform",
       createdBy: "3f1f5a2e-0000-4000-8000-000000000001",
       createdAt: now,
       updatedAt: now,
@@ -230,7 +230,7 @@ describe("App error boundary", () => {
     const heading = screen.getByRole("heading", { level: 1, name: "This page could not be shown" });
     expect(heading).toHaveFocus();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Taska hit an error while drawing this page. Reloading usually clears it; if it comes back, the line below is what to report.",
+      "Ladzu hit an error while drawing this page. Reloading usually clears it; if it comes back, the line below is what to report.",
     );
     // The message, and not the stack.
     expect(screen.getByText("Cannot read properties of undefined (reading 'label')")).toBeVisible();

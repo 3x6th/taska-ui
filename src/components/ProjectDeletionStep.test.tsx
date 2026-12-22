@@ -161,7 +161,7 @@ describe("the step", () => {
     const { answerButton } = renderStep();
     expect(descriptions(answerButton())).toEqual([
       "WEB and everything in it will be deleted for everyone: 12\u00A0issues, with their comments, attachments and work log.",
-      "This can’t be undone. There’s no trash: Taska can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
+      "This can’t be undone. There’s no trash: Ladzu can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
     ]);
   });
 
@@ -253,7 +253,7 @@ describe("the step", () => {
     fireEvent.change(field, { target: { value: "WEB" } });
     fireEvent.click(answerButton());
     expect(
-      await screen.findByText("Taska couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one."),
+      await screen.findByText("Ladzu couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one."),
     ).toBeInTheDocument();
     expect(store.intent("project-1")).toMatchObject({ open: true, keyText: "WEB", version: "7" });
     // Typed differently, still matching: what goes is the frozen intent.
@@ -298,7 +298,7 @@ describe("the step", () => {
     answer(refused(422, "CONFIRMATION_REQUIRED"));
     fireEvent.change(field, { target: { value: "WEB" } });
     fireEvent.click(answerButton());
-    expect(await screen.findByText("Taska didn’t accept the key you typed, so WEB was not deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu didn’t accept the key you typed, so WEB was not deleted.")).toBeInTheDocument();
     expect(screen.getByText(/the server's words/)).toBeInTheDocument();
     expect(field).toHaveFocus();
     expect(field).toHaveAttribute("aria-invalid", "true");
@@ -401,7 +401,7 @@ describe("Edit project's second row", () => {
     const step = await screen.findByRole("dialog", { name: "Delete project" });
     expect(descriptions(within(step).getByRole("button", { name: "Delete project" }))).toEqual([
       "WEB and everything in it will be deleted for everyone: 12\u00A0issues, with their comments, attachments and work log.",
-      "This can’t be undone. There’s no trash: Taska can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
+      "This can’t be undone. There’s no trash: Ladzu can’t restore WEB or anything in it, and nothing from it carries over to a new project.",
     ]);
   });
 
@@ -425,13 +425,13 @@ describe("Edit project's second row", () => {
     const step = await pressDelete([refused(503, "UNAVAILABLE")]);
     // Inside the step, where the answer still is, R9's own sentence.
     expect(
-      await within(step).findByText("Taska couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one."),
+      await within(step).findByText("Ladzu couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one."),
     ).toBeInTheDocument();
 
     dropFromList();
     const edit = await screen.findByRole("dialog", { name: "Edit project" });
     const sentence = within(edit).getByText(
-      "Taska couldn’t confirm that the deletion of WEB started. A project leaves Projects as soon as its deletion starts, so it may already be under way.",
+      "Ladzu couldn’t confirm that the deletion of WEB started. A project leaves Projects as soon as its deletion starts, so it may already be under way.",
     );
     expect(within(edit).queryByText(/Press Delete project again/)).not.toBeInTheDocument();
     expect(within(edit).queryByRole("alert")).not.toBeInTheDocument();

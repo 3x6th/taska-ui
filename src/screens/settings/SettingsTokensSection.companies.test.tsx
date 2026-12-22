@@ -102,8 +102,8 @@ describe("the page (first ruling 1, addendum ruling 3)", () => {
       "Company: One you can’t open",
     ]);
     expect(screen.getByRole("button", { name: "Create token" })).toBeVisible();
-    expect(screen.queryByText("This version of Taska can’t create tokens yet.")).toBeNull();
-    expect(screen.getByText("Taska’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company.")).toBeVisible();
+    expect(screen.queryByText("This version of Ladzu can’t create tokens yet.")).toBeNull();
+    expect(screen.getByText("Ladzu’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company.")).toBeVisible();
   });
 
   it("waits for the company list, and says a name it could not load", async () => {
@@ -170,7 +170,7 @@ describe("creating a token for the tab's company", () => {
     expect(key).toMatch(UUID);
     expect(api.createAccessToken).not.toHaveBeenCalled();
     expect(within(created).getByText(/^Company: Northwind · Read and write · Expires /)).toBeVisible();
-    expect(within(created).getByText("Taska’s MCP server lets an agent read and change your issues in Northwind with this token.")).toBeVisible();
+    expect(within(created).getByText("Ladzu’s MCP server lets an agent read and change your issues in Northwind with this token.")).toBeVisible();
     // The row is placed from the answer, with its company, and never the value.
     fireEvent.click(within(created).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("CI runner")).toBeVisible();
@@ -191,7 +191,7 @@ describe("creating a token for the tab's company", () => {
     fireEvent.change(name, { target: { value: "CI runner" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create token" }));
     expect(
-      await within(dialog).findByText("Taska couldn’t confirm the token was created. Press Create token again — it won’t create a second one."),
+      await within(dialog).findByText("Ladzu couldn’t confirm the token was created. Press Create token again — it won’t create a second one."),
     ).toBeVisible();
     expect(name).toHaveAttribute("readonly");
     fireEvent.change(name, { target: { value: "Something else" } });
@@ -218,7 +218,7 @@ describe("creating a token for the tab's company", () => {
     fireEvent.change(name, { target: { value: "CI runner" } });
     const press = () => fireEvent.click(within(dialog).getByRole("button", { name: "Create token" }));
     press();
-    expect(await within(dialog).findByText("Taska can’t create tokens right now. Try again later.")).toBeVisible();
+    expect(await within(dialog).findByText("Ladzu can’t create tokens right now. Try again later.")).toBeVisible();
     expect(name).toHaveAttribute("readonly");
     press();
     expect(
@@ -229,7 +229,7 @@ describe("creating a token for the tab's company", () => {
     expect(within(dialog).getByText("rid-CAPABILITY_DISABLED")).toBeVisible();
     expect(name).not.toHaveAttribute("readonly");
     press();
-    expect(await within(dialog).findByText("Taska didn’t accept this token’s name or lifetime.")).toBeVisible();
+    expect(await within(dialog).findByText("Ladzu didn’t accept this token’s name or lifetime.")).toBeVisible();
     const keys = (api.createTenantAccessToken.mock.calls as Array<[string, unknown, string]>).map((call) => call[2]);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).not.toBe(keys[1]);
@@ -249,12 +249,12 @@ describe("creating a token for the tab's company", () => {
     press();
     expect(await within(dialog).findByText("The token was not created.")).toBeVisible();
     press();
-    expect(await within(dialog).findByText(/Taska couldn’t confirm the token was created/)).toBeVisible();
+    expect(await within(dialog).findByText(/Ladzu couldn’t confirm the token was created/)).toBeVisible();
     // A 5xx carries the server's words.
     expect(within(dialog).getByText("tenant words")).toBeVisible();
     press();
     expect(
-      await within(dialog).findByText("This token was created, but Taska can’t show its value again. Revoke it in the list and create another."),
+      await within(dialog).findByText("This token was created, but Ladzu can’t show its value again. Revoke it in the list and create another."),
     ).toBeVisible();
     expect(within(dialog).getByRole("textbox", { name: "Name" })).not.toHaveAttribute("readonly");
   });
@@ -267,7 +267,7 @@ describe("creating a token for the tab's company", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create token" }));
     expect(
       await within(dialog).findByText(
-        "Taska’s answer named a different company, so the token’s value isn’t shown. Find it in the list, revoke it and create another.",
+        "Ladzu’s answer named a different company, so the token’s value isn’t shown. Find it in the list, revoke it and create another.",
       ),
     ).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create token" }));

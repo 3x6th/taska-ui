@@ -164,12 +164,12 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-describe("Taska Admin's gate", () => {
+describe("Ladzu Admin's gate", () => {
   it("draws the sign-in form, and nothing of the console, without a session", async () => {
     const { api, calls } = harness();
     renderApp(api, "/users");
 
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     // The address asked for is kept, to be rendered once signed in.
     expect(where()).toBe("/users");
@@ -203,7 +203,7 @@ describe("Taska Admin's gate", () => {
     await withSession(api, "mark@example.com");
     renderApp(api, "/nowhere");
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-    expect(screen.getByText("Taska Admin has no page at this address.")).toBeInTheDocument();
+    expect(screen.getByText("Ladzu Admin has no page at this address.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to Data" })).toHaveAttribute("href", "/data");
     // The bar is the app's own: the product's projects are nowhere on it.
     expect(screen.queryByRole("link", { name: /projects/i })).toBeNull();
@@ -214,7 +214,7 @@ describe("Taska Admin's gate", () => {
     renderApp(api, "/users");
     await signIn("anna@example.com");
 
-    expect(await screen.findByRole("heading", { name: "This account can’t open Taska Admin" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toHaveFocus();
     expect(screen.getByText(/You’re signed in as anna@example.com\./)).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     expect(calls.filter((call) => ADMIN_READS.includes(call))).toEqual([]);
@@ -228,7 +228,7 @@ describe("Taska Admin's gate", () => {
     await withSession(api, "mark@example.com");
     renderApp(api, "/data");
 
-    expect(await screen.findByRole("heading", { name: "This account can’t open Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeInTheDocument();
     expect(calls.filter((call) => ADMIN_READS.includes(call))).toEqual([]);
   });
 
@@ -310,7 +310,7 @@ describe("Taska Admin's gate", () => {
   });
 });
 
-describe("Taska Admin's hand-over from the sign-in card", () => {
+describe("Ladzu Admin's hand-over from the sign-in card", () => {
   it("holds «Signing in» until the role is known, then replaces the card with no empty frame and no second entrance", async () => {
     const answer = deferred<void>();
     const { api, calls } = harness((mock) => answer.promise.then(() => mock.getCurrentUser()));
@@ -324,7 +324,7 @@ describe("Taska Admin's hand-over from the sign-in card", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     answer.resolve();
-    expect(await screen.findByRole("heading", { name: "This account can’t open Taska Admin" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toHaveFocus();
     expect(cardWrap()).toHaveClass("is-continued");
     expect(planeSeen()).toBe(false);
   });
@@ -386,7 +386,7 @@ describe("Taska Admin's hand-over from the sign-in card", () => {
   });
 });
 
-describe("Taska Admin's session", () => {
+describe("Ladzu Admin's session", () => {
   it("signs out to the form, from the first section next time, with the cache cleared", async () => {
     const { api } = harness();
     await withSession(api, "mark@example.com");
@@ -396,10 +396,10 @@ describe("Taska Admin's session", () => {
     // so it is no landmark of its own to find it by.
     const bar = document.querySelector<HTMLElement>(".topbar")!;
     expect(within(bar).getByText("Mark Lee")).toHaveAttribute("title", "mark@example.com");
-    expect(within(bar).getByRole("link", { name: "Taska" })).toHaveAttribute("href", "/");
+    expect(within(bar).getByRole("link", { name: "Ladzu" })).toHaveAttribute("href", "/");
 
     fireEvent.click(within(bar).getByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(where()).toBe("/");
     expect(queryClient.getQueryCache().getAll()).toEqual([]);
     expect(window.localStorage.getItem(ADMIN_MOCK_SESSION_KEY)).toBeNull();
@@ -422,7 +422,7 @@ describe("Taska Admin's session", () => {
     expect(logout.calls()).toBe(1);
 
     logout.release();
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
   });
 
   it("sends one sign-out for two presses on the refusal", async () => {
@@ -438,7 +438,7 @@ describe("Taska Admin's session", () => {
     expect(logout.calls()).toBe(1);
 
     logout.release();
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
   });
 
   it("sends one sign-out for two presses on «Couldn’t check»", async () => {
@@ -454,7 +454,7 @@ describe("Taska Admin's session", () => {
     expect(logout.calls()).toBe(1);
 
     logout.release();
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
   });
 
   it("signs a refused account out from the refusal", async () => {
@@ -462,7 +462,7 @@ describe("Taska Admin's session", () => {
     await withSession(api, "anna@example.com");
     renderApp(api, "/data");
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(await screen.findByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(api.hasSession()).toBe(false);
   });
 
@@ -485,7 +485,7 @@ describe("Taska Admin's session", () => {
   });
 });
 
-describe("Taska Admin's sign-in refusals", () => {
+describe("Ladzu Admin's sign-in refusals", () => {
   it("draws a locked account's deadline, as the product's form does", async () => {
     const { api } = harness();
     renderApp(api);
@@ -502,7 +502,7 @@ describe("Taska Admin's sign-in refusals", () => {
     await signIn("nobody@example.com");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid credentials");
-    expect(screen.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeInTheDocument();
     expect(api.hasSession()).toBe(false);
   });
 
@@ -521,7 +521,7 @@ describe("Taska Admin's sign-in refusals", () => {
     refusal = new TypeError("Failed to fetch");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t reach Taska. Check your connection and try again."),
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t reach Ladzu. Check your connection and try again."),
     );
   });
 });

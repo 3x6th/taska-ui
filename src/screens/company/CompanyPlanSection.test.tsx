@@ -229,7 +229,7 @@ describe("who sees what (B1, art-director B4)", () => {
     state.entitlementPlan = "retired-elsewhere";
     renderPlan();
     await ready();
-    expect(dd("Plan")).toHaveTextContent("This plan isn’t in Taska’s plan list.");
+    expect(dd("Plan")).toHaveTextContent("This plan isn’t in Ladzu’s plan list.");
     expect(labels()).not.toContain("Price");
     expect(dd("Renewal")).toHaveTextContent("Cancelled");
     // A change is scheduled: read-only comes with the last paid period (art-director blocker 4).
@@ -274,7 +274,7 @@ describe("the subscription's own terms (§4.40, TAS-556)", () => {
     await ready();
     expect(labels()).toEqual(["Plan", "Price", "Paid until", "Automatic payments", "Scheduled change", "New terms", "Projects", "Seats", "Storage", "Issues per project"]);
     expect(dd("New terms")).toHaveTextContent(
-      /^Team · version 3, €25 a monthFrom [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d\d:\d\d · 8 projectsTaska is changing the terms of this plan\. They apply on their own from that date\.$/,
+      /^Team · version 3, €25 a monthFrom [A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d\d:\d\d · 8 projectsLadzu is changing the terms of this plan\. They apply on their own from that date\.$/,
     );
     expect(dd("New terms").querySelector("time")).toHaveAttribute("dateTime", IN_A_MONTH);
     // A notice, not the owner's choice: nothing to press on its row.
@@ -286,7 +286,7 @@ describe("the subscription's own terms (§4.40, TAS-556)", () => {
     renderPlan();
     await ready();
     expect(dd("New terms")).toHaveTextContent(
-      "Team · version 3, €25 a monthThe start date isn’t set yet · 8 projectsTaska is changing the terms of this plan. They apply on their own once the date is set.",
+      "Team · version 3, €25 a monthThe start date isn’t set yet · 8 projectsLadzu is changing the terms of this plan. They apply on their own once the date is set.",
     );
     expect(dd("New terms").querySelector("time")).toBeNull();
   });
@@ -315,7 +315,7 @@ describe("the subscription's own terms (§4.40, TAS-556)", () => {
     state.subscription = { ...state.subscription, currentTerms: { ...legacy, id: "team-other" } };
     renderPlan();
     await ready();
-    expect(dd("Plan")).toHaveTextContent("This plan isn’t in Taska’s plan list.");
+    expect(dd("Plan")).toHaveTextContent("This plan isn’t in Ladzu’s plan list.");
     expect(labels()).not.toContain("Price");
   });
 });

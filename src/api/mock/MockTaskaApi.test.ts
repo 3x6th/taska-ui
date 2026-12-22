@@ -156,7 +156,7 @@ describe("MockTaskaApi", () => {
       await expect(reloaded.getCurrentUser()).resolves.toMatchObject({ email: "mark@example.com" });
     });
 
-    it("keeps Taska Admin's session under its own key and leaves the product's alone (TAS-526)", async () => {
+    it("keeps Ladzu Admin's session under its own key and leaves the product's alone (TAS-526)", async () => {
       const admin = new MockTaskaApi(undefined, { sessionKey: "taska.admin.mockSession" });
       await admin.login({ email: "mark@example.com", password: "mock-accepts-anything" });
 
@@ -661,20 +661,20 @@ describe("MockTaskaApi", () => {
     it("changes the three fields the route takes, and moves updatedAt", async () => {
       const before = await api.getProject(project.id);
       const saved = await api.updateProject(project.id, {
-        name: "Taska Core",
+        name: "Ladzu Core",
         description: "Gateway and services",
         color: "#8b5cf6",
       });
 
       expect(saved).toMatchObject({
         id: project.id,
-        name: "Taska Core",
+        name: "Ladzu Core",
         description: "Gateway and services",
         color: "#8b5cf6",
       });
       expect(saved.updatedAt).not.toBe(before.updatedAt);
       // And it is stored, not merely answered with.
-      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Taska Core" });
+      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Ladzu Core" });
     });
 
     it("leaves out what the body left out", async () => {
@@ -726,7 +726,7 @@ describe("MockTaskaApi", () => {
 
     it("refuses a blank name rather than storing one", async () => {
       await expect(api.updateProject(project.id, { name: "   " })).rejects.toThrow(/1 to 255/);
-      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Taska Platform" });
+      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Ladzu Platform" });
     });
 
     it("refuses a member below ADMIN, and says so as PERMISSION_DENIED", async () => {
@@ -737,7 +737,7 @@ describe("MockTaskaApi", () => {
       await expect(api.updateProject(project.id, { name: "Mark was here" })).rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       });
-      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Taska Platform" });
+      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Ladzu Platform" });
     });
 
     it("refuses a non-member the same way it refuses a member", async () => {
@@ -775,7 +775,7 @@ describe("MockTaskaApi", () => {
       await expect(api.updateProject(project.id, { name: "Too late" })).rejects.toMatchObject({
         code: "PERMISSION_DENIED",
       });
-      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Taska Platform" });
+      await expect(api.getProject(project.id)).resolves.toMatchObject({ name: "Ladzu Platform" });
     });
   });
 
@@ -3073,7 +3073,7 @@ describe("MockTaskaApi", () => {
         issueKey: null,
         projectId: project.id,
         title: "You were added to a project",
-        body: "You were added to Taska Platform",
+        body: "You were added to Ladzu Platform",
       });
 
       // An issue notification older than the columns: all three null as well.
