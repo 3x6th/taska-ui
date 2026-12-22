@@ -119,6 +119,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   createTenant: "session",
   getTenant: "session",
   getTenantOperation: "session",
+  getTenantDeletionOperation: "session",
+  createTenantDeletionChallenge: "session",
+  deleteTenant: "session",
   cancelTenantCreation: "session",
   // TAS-502: every one with the tab's company session, picked by the session
   // layer as for the REST leg; `MockTenantServer` checks it the blueprint's way.
@@ -329,6 +332,9 @@ type SessionMethods = Pick<
   | "createTenant"
   | "getTenant"
   | "getTenantOperation"
+  | "getTenantDeletionOperation"
+  | "createTenantDeletionChallenge"
+  | "deleteTenant"
   | "cancelTenantCreation"
   | "listTenantMembers"
   | "setTenantMemberRole"
@@ -452,6 +458,9 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
     getTenantOperation: (tenantId, operationId) => web.getTenantOperation(tenantId, operationId),
+    getTenantDeletionOperation: (tenantId, operationId) => web.getTenantDeletionOperation(tenantId, operationId),
+    createTenantDeletionChallenge: (tenantId, channel, key) => web.createTenantDeletionChallenge(tenantId, channel, key),
+    deleteTenant: (tenantId, body, version, key, options) => web.deleteTenant(tenantId, body, version, key, options),
     cancelTenantCreation: (tenantId, version, key) => web.cancelTenantCreation(tenantId, version, key),
     listTenantMembers: (tenantId, params) => web.listTenantMembers(tenantId, params),
     setTenantMemberRole: (tenantId, userId, role, version, key) => web.setTenantMemberRole(tenantId, userId, role, version, key),

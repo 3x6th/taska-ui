@@ -239,3 +239,17 @@ async function repeatProfileRefusal(page: Page) {
     localStorage.setItem("taska.mockTenantHooks", JSON.stringify(hooks));
   });
 }
+
+test("platform access cannot delete even its own company through the rail or direct route", async ({ page }) => {
+  await signInAdmin(page);
+  await setHooks(page, { count: ["createTenantDeletionChallenge", "deleteTenant"] });
+  await page.goto(companyPath(COMPANY.piedPiper, "/company/general"));
+  await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Delete company", exact: true })).toHaveCount(0);
+  await page.goto(companyPath(COMPANY.piedPiper, "/company/delete"));
+  await expect(page.getByText("Company deletion is unavailable with platform access.")).toBeVisible();
+  await expect(page.getByLabel("Company name", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send code", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("taska.tab")!).administrative)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks")!).calls ?? {})).toEqual({});
+});

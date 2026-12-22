@@ -8,7 +8,7 @@ import { TopBar } from "../../components/TopBar";
 import { tenantsQueryOptions } from "../../lib/companies";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
 import type { ScreenProps } from "../App";
-import { useCompanies } from "../../hooks/useCompanies";
+import { useCompanies, useWorkspace } from "../../hooks/useCompanies";
 import { companyTenantOptions } from "./companyGeneral";
 import { companyMembersOptions } from "./companyMembersQuery";
 import type { CompanyZoneOutlet } from "./companyZone";
@@ -51,6 +51,7 @@ export function CompanyScreen({ theme, toggleTheme, onLogout, logoutPending }: S
   const section = companySectionForPath(location.pathname) ?? companySections[0];
   const companyId = useCompanyAddress()?.companyId ?? "";
   const companies = useCompanies();
+  const administrative = useWorkspace()?.administrative === true;
   // Observed, not asked for: the sections read the company themselves (useCompanyMarker's way).
   const tenant = useQuery({ ...companyTenantOptions(companyId), enabled: false });
   const row = companies.data?.find((item) => item.id === companyId) ?? null;
@@ -61,7 +62,7 @@ export function CompanyScreen({ theme, toggleTheme, onLogout, logoutPending }: S
   const [headingDescribedBy, setHeadingDescribedBy] = useState<string | null>(null);
   const outlet = useMemo<CompanyZoneOutlet>(() => ({ setHeadingItem, setHeadingDescribedBy }), []);
   // One list per answer, so the rail's scroll-into-view runs when Billing or Activity joins it and not on every render (N7).
-  const rail = useMemo(() => railSections({ owner, activity }), [owner, activity]);
+  const rail = useMemo(() => railSections({ owner, activity, administrative }), [owner, activity, administrative]);
 
   return (
     <main className="page-shell">

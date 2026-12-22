@@ -326,11 +326,11 @@ describe("blocked (R5; §4.55 R7–R9)", () => {
     // CANCEL_CREATION: the whole row a link to the company's projects.
     expect(within(row("Acme")).getByRole("link")).toHaveAttribute("href", "/c/t-3/projects");
     expect(row("Acme")).toHaveTextContent("Cancel its creation — it hasn’t opened yet.");
-    // WAIT_FOR_DELETION and DELETE: plain text, no link.
+    // WAIT_FOR_DELETION has no link; DELETE opens its owner-only section.
     expect(within(row("Bolt")).queryByRole("link")).toBeNull();
     expect(row("Bolt")).toHaveTextContent("It’s being deleted. Check again once it’s gone.");
-    expect(within(row("Unnamed company")).queryByRole("link")).toBeNull();
-    expect(row("Unnamed company")).toHaveTextContent("It has to be deleted, and this version of Taska can’t delete companies yet.");
+    expect(within(row("Unnamed company")).getByRole("link")).toHaveAttribute("href", "/c/t-2/company/delete");
+    expect(row("Unnamed company").querySelector(".deletion-owned-guidance")?.textContent).toBe("Delete it in Company\u00a0›\u00a0Delete company.");
     // An unknown resolution: the name alone, a link to Company › General.
     expect(within(row("Cobalt")).getByRole("link")).toHaveAttribute("href", "/c/t-5/company/general");
     expect(row("Cobalt").querySelector(".deletion-owned-guidance")).toBeNull();

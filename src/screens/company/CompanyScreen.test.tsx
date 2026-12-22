@@ -304,7 +304,7 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
   it("the owner by the list's ownerId: sixth, after the owner's Billing (TAS-513) and Export, before the exit — with the Audit's icon, and no read made for it", async () => {
     rail.owner = "anna";
     renderInCompany("/company/general");
-    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Delete company", "Activity", "Back to projects"]));
     const activity = within(zoneRail()).getByRole("link", { name: "Activity" });
     expect(activity).toHaveAttribute("href", "/company/activity");
     expect(activity.querySelector("svg.lucide-scroll-text")).not.toBeNull();
@@ -316,7 +316,7 @@ describe("the rail's «Activity» (TAS-524, §4.41 «Где», api-contract-guar
     cleanup();
     rail.tenantCalls = 0;
     renderInCompany("/company/plan");
-    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
+    await waitFor(() => expect(railLinks()).toEqual(["General", "Members", "Plan", "Billing", "Export", "Delete company", "Activity", "Back to projects"]));
     expect(rail.activityCalls).toBe(0);
     expect(rail.membersCalls).toBe(0);
     expect(rail.tenantCalls).toBe(1);
