@@ -31,6 +31,8 @@ export function leadText(company: string | null, admin: boolean): string {
 }
 
 export const UNCHECKED_TEXT = "Taska couldn’t check what you can change here, so changes aren’t offered.";
+/** In `UNCHECKED_TEXT`'s place for a platform administrator who is no member of the company (TAS-521). */
+export const PLATFORM_READER_TEXT = "You’re here with platform access, not as a member.";
 export const LOADING_TEXT = "Loading members";
 export const MEMBERS_READ_FAILED = "Members could not be loaded.";
 export const MEMBERS_REFRESH_FAILED = "Members could not be refreshed. The last loaded list is shown.";

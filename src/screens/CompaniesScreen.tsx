@@ -1,6 +1,6 @@
 import { usePlatformAccount } from "../hooks/usePlatformAccount";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronRight, Plus } from "lucide-react";
+import { Building2, Check, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { taskaApi } from "../api/client";
@@ -177,6 +177,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
 
         {platform.allowed ? (
           <AddressLink className="company-create-row" path={PLATFORM_COMPANIES_ROUTE} state={{ focusHeading: true }}>
+            <Building2 aria-hidden="true" className="company-create-icon" size={15} />
             Platform companies
           </AddressLink>
         ) : null}

@@ -2925,6 +2925,43 @@ describe("server-selected platform access (TAS-521)", () => {
     expect(stored(local, LAST_COMPANY_KEY)).toEqual({ userId: USER, companyId: NORTHWIND });
   });
 
+  it("one administrator's list says nothing about the next: no last company for B from A's memberships", async () => {
+    const { client, local, transport } = adminTab();
+    await client.listTenants();
+    await client.signOut();
+    transport.startWebSession.mockResolvedValueOnce({ ...accessSession("b-session", "b"), userId: "admin-b", mfaVerified: true });
+    await client.signIn({ email: "b@example.com", password: "x" });
+    transport.createTenantSession.mockResolvedValueOnce({ ...adminSession("ts-b", "tb"), userId: "admin-b" });
+    await client.enterCompany(NORTHWIND);
+    expect(client.currentWorkspace()).toMatchObject({ tenantId: NORTHWIND, administrative: true });
+    expect(client.lastCompanyHint()).toBeNull();
+    expect(local.getItem(LAST_COMPANY_KEY)).toBeNull();
+  });
+
+  it("MFA_REQUIRED on opening a company ends the account session, as on a re-selection", async () => {
+    const { client, local, transport } = adminTab();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.createTenantSession.mockRejectedValueOnce(refusal(403, "MFA_REQUIRED"));
+    await expect(client.enterCompany(NORTHWIND)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(client.hasSession()).toBe(false);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("MFA_REQUIRED for an account another tab has replaced leaves the newer session alone", async () => {
+    const { client, local, transport } = adminTab();
+    const answer = gate<unknown>();
+    transport.createTenantSession.mockImplementationOnce(() => answer.promise);
+    const entering = client.enterCompany(NORTHWIND).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(transport.createTenantSession).toHaveBeenCalledTimes(1));
+    const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    answer.reject(refusal(403, "MFA_REQUIRED"));
+    expect(await entering).toBeInstanceOf(Error);
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  });
+
   it.each([{ administrative: true, mfaVerified: false }, { administrative: "true", mfaVerified: true }, { administrative: true, mfaVerified: "true" }])("rejects contradictory proof %j", async (flags) => {
     const { client, transport } = adminTab();
     transport.createTenantSession.mockResolvedValue({ ...adminSession(), ...flags });

@@ -17,7 +17,7 @@ import type { TenantOperation } from "../../api/tenants";
 import { ApiNotice } from "../../components/ApiNotice";
 import { Avatar } from "../../components/Avatar";
 import { ErrorNote } from "../../components/ErrorNote";
-import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
+import { useCompanies, useCompanyName, usePlatformWorkspace } from "../../hooks/useCompanies";
 import { useMutation } from "../../hooks/useMutation";
 import { COMPANIES_ROUTE, TENANTS_QUERY_KEY } from "../../lib/companies";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
@@ -52,6 +52,7 @@ import {
   MEMBERS_REFRESH_FAILED,
   SEATS_FULL_HINT,
   SEATS_READ_FAILED,
+  PLATFORM_READER_TEXT,
   UNCHECKED_TEXT,
   demoteQuestion,
   expiredLine,
@@ -425,6 +426,16 @@ function CompanyMembers({ companyId }: { companyId: string }) {
   const groups = ready && members.data ? groupRows(members.data, admin ? invitations.data : undefined) : null;
   const ownerByList = companies.data?.find((tenant) => tenant.id === companyId)?.ownerId;
   const isOwner = access.row !== null ? access.owner : meId !== null && ownerByList === meId;
+  // Platform access (TAS-521) opens a company its reader may not be a member
+  // of, and there is nothing for them to leave. `members.data` is every page
+  // (`companyMembersOptions`), so a known reader without a row in it is no
+  // member; without the profile, their own company list says. Neither known:
+  // no Leave is offered.
+  const platform = usePlatformWorkspace();
+  const listed = companies.data?.some((tenant) => tenant.id === companyId);
+  const member = access.row !== null || listed === true;
+  const platformReader = platform && !member && (meId !== null || listed === false);
+  const canLeave = !platform || member;
   const seatLine = seats ? seatLineText(seats) : null;
   // §4.57 R5: a row refusal whose row the re-read took away moves above the groups, until the next action.
   const rowKeys = groups
@@ -441,7 +452,7 @@ function CompanyMembers({ companyId }: { companyId: string }) {
       <div className="settings-plane">
         <div className="settings-column company-members" ref={section}>
           {ready ? <p className="settings-lead">{leadText(company, admin)}</p> : null}
-          {ready && !access.known ? <p className="company-members-unchecked">{UNCHECKED_TEXT}</p> : null}
+          {ready && !access.known ? <p className="company-members-unchecked">{platformReader ? PLATFORM_READER_TEXT : UNCHECKED_TEXT}</p> : null}
 
           {admin ? (
             <div className="company-seats">
@@ -546,7 +557,7 @@ function CompanyMembers({ companyId }: { companyId: string }) {
 
               {isOwner ? (
                 <p className="company-leave company-leave-owner">{ownerCannotLeaveText(company)}</p>
-              ) : (
+              ) : canLeave ? (
                 <LeaveZone
                   answer={sendLeave}
                   asking={asking?.kind === "leave"}
@@ -565,7 +576,7 @@ function CompanyMembers({ companyId }: { companyId: string }) {
                   refusal={leaveRefusal}
                   sent={meId === null ? 0 : invitationsSentBy(invitations.data, meId)}
                 />
-              )}
+              ) : null}
             </>
           ) : null}
 

@@ -218,3 +218,72 @@ it("keeps Check again focused through both the profile and catalog stage without
   await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
   expect(button).toHaveFocus();
 });
+
+describe("paging puts focus on what it added (§4.9)", () => {
+  const row = (id: string, lifecycle = "ACTIVE") => ({ id, name: `Company ${id}`, lifecycle, restrictions: [] });
+  const pages = (...answers: { items: ReturnType<typeof row>[]; nextCursor: string | null }[]) =>
+    answers.forEach((answer) => api.listAdministrativeTenants.mockResolvedValueOnce(answer));
+  const load = async () => {
+    const button = await screen.findByRole("button", { name: "Load more companies" });
+    button.focus();
+    fireEvent.click(button);
+  };
+  const start = () => render(<PlatformCompaniesScreen {...props} />, { wrapper: companiesHarness({ path: "/companies/platform" }).wrapper });
+
+  it("the first new row on a middle page and on the last, brought into view", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    pages({ items: [row("1"), row("2")], nextCursor: "b" }, { items: [row("3"), row("4")], nextCursor: "c" }, { items: [row("5")], nextCursor: null });
+    start();
+    await load();
+    await waitFor(() => expect(screen.getByRole("link", { name: "Company 3" })).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Load more companies" })).toBeInTheDocument();
+    await load();
+    const last = await screen.findByRole("link", { name: "Company 5" });
+    await waitFor(() => expect(last).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Load more companies" })).not.toBeInTheDocument();
+    expect(scroll.mock.contexts.at(-1)).toBe(last);
+    expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+    scroll.mockRestore();
+  });
+
+  it("a company being deleted is a row to read, not a link, and takes focus all the same; closed rows look closed in the server's order", async () => {
+    pages({ items: [row("1", "AUTO_CLOSED"), row("2")], nextCursor: "b" }, { items: [row("3", "DELETING"), row("4")], nextCursor: null });
+    start();
+    expect(await screen.findByRole("link", { name: /Company 1/ })).toHaveClass("is-closed");
+    expect(screen.getByRole("link", { name: "Company 2" })).not.toHaveClass("is-closed");
+    await load();
+    const deleting = (await screen.findByText("Company 3")).closest(".company-row");
+    await waitFor(() => expect(deleting).toHaveFocus());
+    expect(deleting).toHaveTextContent("Being deleted");
+    expect(deleting).toHaveClass("is-closed");
+    expect(screen.queryByRole("link", { name: /Company 3/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Company 1Closed", "Company 2", "Company 3Being deleted", "Company 4"]);
+  });
+
+  it("a page refused keeps focus on its button and says «More companies»; the retry goes to the first new row", async () => {
+    pages({ items: [row("1")], nextCursor: "b" });
+    start();
+    await screen.findByRole("link", { name: "Company 1" });
+    api.listAdministrativeTenants.mockRejectedValueOnce(unavailable());
+    await load();
+    expect(await screen.findByText("More companies could not be loaded.")).toBeVisible();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(retry).toHaveFocus();
+    pages({ items: [row("2")], nextCursor: null });
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Company 2" })).toHaveFocus());
+  });
+
+  it.each([
+    { what: "an empty last page", answer: () => Promise.resolve({ items: [], nextCursor: null }) },
+    { what: "a refusal of access", answer: () => Promise.reject(Object.assign(new Error("denied"), { status: 403 })) },
+  ])("$what takes the button away: the heading has the focus", async ({ answer }) => {
+    pages({ items: [row("1")], nextCursor: "b" });
+    start();
+    await screen.findByRole("link", { name: "Company 1" });
+    api.listAdministrativeTenants.mockImplementationOnce(answer);
+    await load();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Platform companies" })).toHaveFocus());
+  });
+});

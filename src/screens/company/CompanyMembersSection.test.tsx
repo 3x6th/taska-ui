@@ -36,17 +36,19 @@ const { fakeApi, state } = vi.hoisted(() => {
     operationAt: [] as number[],
     invitationsAt: [] as number[],
     quotasAt: [] as number[],
+    workspace: null as null | Record<string, unknown>,
+    companiesRead: null as null | (() => Promise<unknown>),
   };
   const api = {
     getCurrentUser: async () =>
       state.meRead
         ? state.meRead()
         : { id: state.me, email: `${state.me}@example.com`, displayName: state.me, status: "ACTIVE", color: "#f59e0b" },
-    listTenants: async () => ({
+    listTenants: async () => state.companiesRead ? state.companiesRead() : ({
       items: [{ id: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b04", name: "Umbrella", ownerId: "tom", lifecycle: "ACTIVE", restrictions: [], createdAt: null, creationDeadline: null, version: "1" }],
       nextCursor: null,
     }),
-    currentWorkspace: () => null,
+    currentWorkspace: () => state.workspace,
     onWorkspaceChange: () => () => {},
     listTenantMembers: async () => {
       state.calls.push("members");
@@ -184,12 +186,65 @@ beforeEach(() => {
   state.operationAt = [];
   state.invitationsAt = [];
   state.quotasAt = [];
+  state.workspace = null;
+  state.companiesRead = null;
 });
 
 afterEach(() => {
   vi.useRealTimers();
   notifyManager.setScheduler((callback) => setTimeout(callback, 0));
   Reflect.deleteProperty(document, "hidden");
+});
+
+describe("platform access (TAS-521)", () => {
+  const PLATFORM_LINE = "You’re here with platform access, not as a member.";
+  const own = { id: COMPANY, name: "Umbrella", ownerId: "tom", lifecycle: "ACTIVE", restrictions: [], createdAt: null, creationDeadline: null, version: "1" };
+  beforeEach(() => {
+    state.workspace = { tenantId: COMPANY, tenantName: "Umbrella", tenantSessionId: "s", administrative: true, mfaVerified: true };
+  });
+
+  it("a reader who is no member is told so and has nothing to leave", async () => {
+    state.me = "mark";
+    state.companiesRead = async () => ({ items: [], nextCursor: null });
+    renderSection();
+    expect(await screen.findByText(PLATFORM_LINE)).toHaveClass("company-members-unchecked");
+    expect(rowOf("Sofia Reyes")).toBeInTheDocument();
+    expect(screen.queryByText(/couldn’t check/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Leaving removes you/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Leave company" })).not.toBeInTheDocument();
+  });
+
+  it("the reader's row on a later page of the list still makes them a member", async () => {
+    state.me = "sofia";
+    state.companiesRead = () => new Promise(() => {});
+    let page = 0;
+    state.membersRead = async () => (page++ === 0
+      ? { items: umbrella().slice(0, 3), nextCursor: "next" }
+      : { items: umbrella().slice(3), nextCursor: null });
+    renderSection();
+    expect(await screen.findByRole("button", { name: "Leave company" })).toBeInTheDocument();
+    expect(screen.queryByText(PLATFORM_LINE)).not.toBeInTheDocument();
+  });
+
+  it("a member with platform access keeps Leave; an ordinary session's member does too", async () => {
+    state.me = "sofia";
+    state.companiesRead = async () => ({ items: [own], nextCursor: null });
+    renderSection();
+    expect(await screen.findByRole("button", { name: "Leave company" })).toBeInTheDocument();
+    expect(screen.queryByText(PLATFORM_LINE)).not.toBeInTheDocument();
+  });
+
+  it("without a profile the reader's own company list decides, and until it answers no Leave is offered", async () => {
+    state.meRead = () => Promise.reject(refusal(503, "UNAVAILABLE"));
+    const companies = gate<unknown>();
+    state.companiesRead = () => companies.promise;
+    renderSection();
+    expect(await screen.findByText(/couldn’t check/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Leave company" })).not.toBeInTheDocument();
+    await act(async () => companies.resolve({ items: [], nextCursor: null }));
+    expect(await screen.findByText(PLATFORM_LINE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Leave company" })).not.toBeInTheDocument();
+  });
 });
 
 describe("gating by the reader's own row (B8)", () => {

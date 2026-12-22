@@ -1366,6 +1366,11 @@ export class WebSessionClient {
           if (error.refused) this.expireAccount();
           throw new WorkspaceClosedError();
         }
+        // The account's sign-in no longer carries its emailed code: only a new one opens a company, as in `reselect`.
+        if (refusalCode(error) === "MFA_REQUIRED" && accountEpoch === this.accountEpoch && this.holds(account)) {
+          this.expireAccount();
+          throw new WorkspaceClosedError();
+        }
         throw error;
       }
       this.notifyChange();

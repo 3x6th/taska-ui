@@ -5333,7 +5333,9 @@ export class MockTenantServer {
   private async listTenantInvitations(bearer: string | null, tenantId: string, params: ListInvitationPageParams): Promise<unknown> {
     await this.delay("listTenantInvitations");
     return this.read((state) => {
-      const { session } = this.authorizeInvitations(state, bearer, tenantId, "listTenantInvitations");
+      const { session } =
+        this.administrativeRead(state, bearer, tenantId, "listTenantInvitations") ??
+        this.authorizeInvitations(state, bearer, tenantId, "listTenantInvitations");
       const limit = this.pageLimit(params);
       const filter = params.state;
       if (filter !== undefined && filter !== "PENDING" && filter !== "EXPIRED") throw problem(400, "VALIDATION_FAILED", "state must be PENDING or EXPIRED");
@@ -6252,7 +6254,9 @@ export class MockTenantServer {
   private async listTenantActivity(bearer: string | null, tenantId: string, params: ListTenantActivityParams): Promise<unknown> {
     await this.delay("listTenantActivity");
     const answer = this.read((state) => {
-      const { session } = this.authorizeMembers(state, bearer, tenantId, "listTenantActivity", "ADMIN_READ");
+      const { session } =
+        this.administrativeRead(state, bearer, tenantId, "listTenantActivity") ??
+        this.authorizeMembers(state, bearer, tenantId, "listTenantActivity", "ADMIN_READ");
       const violations: FieldViolation[] = [];
       const limit = params.limit ?? 50;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) violations.push({ field: "limit", code: "INVALID", message: "limit must be 1-100" });

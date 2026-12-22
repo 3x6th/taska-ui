@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, LONG_NAME, MOCK_SERVER_KEY, PROJECT, companyPath, setHooks, signIn } from "./companiesFixtures";
+import { B2B, COMPANY, LONG_NAME, MOCK_SERVER_KEY, PROJECT, companyPath, openCompanyZone, setHooks, signIn } from "./companiesFixtures";
 
 async function signInAdmin(page: Page) {
   await signIn(page, "mark@example.com");
@@ -128,6 +128,52 @@ test("catalog loads one page at a time and another account cannot inherit its ro
   await other.close();
 });
 
+test("paging moves focus to the first new row, in view: a middle page, then a last one that starts with a company being deleted", async ({ page }) => {
+  await signInAdmin(page);
+  const expected = await manyCompanies(page, 95);
+  await page.evaluate(({ key, id }) => {
+    const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; lifecycle: string }> };
+    state.tenants.find(tenant => tenant.id === id)!.lifecycle = "DELETING";
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, id: expected[100] });
+  await openDirectory(page);
+  const rows = page.getByRole("list", { name: "Platform companies" }).locator(".company-row");
+  const more = page.getByRole("button", { name: "Load more companies" });
+  await expect(rows).toHaveCount(50);
+  // A press while the profile is still being checked sends nothing (§4.1).
+  await expect(more).not.toHaveAttribute("aria-disabled", "true");
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(100);
+  await expect(rows.nth(50)).toBeFocused();
+  await expect(rows.nth(50)).toBeInViewport({ ratio: 1 });
+  await expect(more).not.toHaveAttribute("aria-disabled", "true");
+  await more.click();
+  await expect(rows).toHaveCount(expected.length);
+  await expect(more).toHaveCount(0);
+  await expect(rows.nth(100)).toBeFocused();
+  await expect(rows.nth(100)).toBeInViewport({ ratio: 1 });
+  await expect(rows.nth(100)).toContainText("Being deleted");
+  await expect(rows.nth(100).getByRole("link")).toHaveCount(0);
+  expect(await rows.nth(100).evaluate(node => node.tagName)).toBe("DIV");
+});
+
+test("Members under platform access: no Leave for an administrator who is no member; their own company keeps its owner's line", async ({ page }) => {
+  await signInAdmin(page);
+  await page.goto(companyPath(COMPANY.northwind));
+  await expect(page).toHaveTitle("Northwind (platform access) — Taska");
+  await openCompanyZone(page, COMPANY.northwind, "Members");
+  await expect(page.getByText("You’re here with platform access, not as a member.")).toBeVisible();
+  await expect(page.locator(".company-member-row").filter({ hasText: "Anna Ivanova" })).toBeVisible();
+  await expect(page.getByText(/couldn’t check|Leaving removes you/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Leave company" })).toHaveCount(0);
+
+  await page.goto(companyPath(COMPANY.piedPiper, "/company/members"));
+  await expect(page.locator(".company-member-row").first()).toBeVisible();
+  await expect(page.locator(".company-leave-owner")).toBeVisible();
+  await expect(page.getByText("You’re here with platform access, not as a member.")).toHaveCount(0);
+});
+
 test("OTP completion and immediate picker navigation keep the rendered route aligned with browser history", async ({ page }) => {
   await signInAdmin(page);
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
@@ -143,17 +189,17 @@ test("OTP completion and immediate picker navigation keep the rendered route ali
 });
 
 
-async function manyCompanies(page: Page): Promise<string[]> {
-  return page.evaluate(key => {
+async function manyCompanies(page: Page, extra = 55): Promise<string[]> {
+  return page.evaluate(({ key, extra }) => {
     const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; name: string; createdAt: string; lifecycle: string }> };
     const original = state.tenants[0];
-    for (let i = 0; i < 55; i++) state.tenants.push({ ...original,
+    for (let i = 0; i < extra; i++) state.tenants.push({ ...original,
       id: `bf000000-0000-4000-8000-${String(i).padStart(12, "0")}`, name: `Directory fixture ${i}`,
-      createdAt: `2026-12-01T00:00:${String(i).padStart(2, "0")}Z` });
+      createdAt: new Date(Date.UTC(2026, 11, 1) + i * 1000).toISOString() });
     localStorage.setItem(key, JSON.stringify(state));
     return state.tenants.filter(row => row.lifecycle !== "DELETED")
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id)).map(row => row.id);
-  }, MOCK_SERVER_KEY);
+  }, { key: MOCK_SERVER_KEY, extra });
 }
 
 for (const { width, theme } of [{ width: 320, theme: "light" }, { width: 390, theme: "dark" }]) {

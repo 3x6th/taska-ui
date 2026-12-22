@@ -51,6 +51,9 @@ describe("platform company access (TAS-521)", () => {
     expect(context.members.some((member) => member.userId === MOCK_ACCOUNT_IDS.mark)).toBe(false);
     expect((await api.listTenantMembers(MOCK_TENANT_IDS.northwind)).items.some((member) => member.userId === MOCK_ACCOUNT_IDS.mark)).toBe(false);
     expect((await api.getTenantQuotas(MOCK_TENANT_IDS.northwind)).tenantId).toBe(MOCK_TENANT_IDS.northwind);
+    // The administrator's reads of the invitations and the log are answered too, and close nothing; the writes stay the members'.
+    await expect(api.listTenantInvitations(MOCK_TENANT_IDS.northwind)).resolves.toMatchObject({ items: expect.any(Array) });
+    await expect(api.listTenantActivity(MOCK_TENANT_IDS.northwind)).resolves.toMatchObject({ items: expect.any(Array) });
     await expect(api.getEntitlement(MOCK_TENANT_IDS.northwind)).rejects.toMatchObject({ status: 403 });
     await expect(api.listNotifications()).rejects.toMatchObject({ status: 403 });
     await expect(api.markAllNotificationsRead()).rejects.toMatchObject({ status: 403 });
