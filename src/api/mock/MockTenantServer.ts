@@ -640,7 +640,7 @@ export interface MockTenantHooks {
   clockOffsetMs?: number;
   provisioning?: { stepMs?: number; outcome?: string; failureCode?: string };
   refuseNext?: Record<string, MockRefusalHook>;
-  loseAnswer?: string[];
+  loseAnswer?: string[] | Record<string, number>;
   firstPaymentConfirmed?: string[];
   latePaymentConfirmed?: string[];
   memberOperationStepMs?: number;
@@ -2631,7 +2631,7 @@ function businessDatesAfter(from: number, count: number): number {
 }
 
 /** The WIRE SLA set a refund gets once its evidence is complete — every field at once, frozen. */
-function wireSla(evidenceAt: number): Pick<
+export function wireSla(evidenceAt: number): Pick<
   StoredRefund,
   "evidenceCompletedAt" | "businessCalendarId" | "calendarVersion" | "slaPolicyVersion" | "slaSnapshot" | "decisionDueAt" | "sendDueAt"
 > {
@@ -4247,6 +4247,12 @@ export class MockTenantServer {
       }
       return this.wireTenant(tenant) as Record<string, unknown>;
     });
+  }
+
+  administrativeFinanceCompanies(): import("../adminFinance").FinanceCompany[] {
+    return this.read(state => state.tenants.filter(t => t.lifecycle !== "DELETED").map(t => ({
+      id: t.id, name: t.name, lifecycle: t.lifecycle, restrictions: [...t.restrictions],
+    })));
   }
 
   /**
@@ -9335,11 +9341,12 @@ export class MockTenantServer {
    * any other reason would close the company in the session layer.
    */
   private exportContentGate(tenant: StoredTenant): void {
-    if (tenant.restrictions.includes("PENDING_FIRST_PAYMENT")) {
+    const restrictions = this.restrictionsOf(tenant);
+    if (restrictions.includes("PENDING_FIRST_PAYMENT")) {
       throw problem(403, "CAPABILITY_DISABLED", "The tenant's content is not available", ["PENDING_FIRST_PAYMENT"]);
     }
-    if (closesContent(tenant.restrictions) && !this.contentReadUnderRestriction()) {
-      const denying = tenant.restrictions.filter((code) => code === "OWNER_PAUSE" || code === "PLATFORM_BLOCK");
+    if (closesContent(restrictions) && !this.contentReadUnderRestriction()) {
+      const denying = restrictions.filter((code) => code === "OWNER_PAUSE" || code === "PLATFORM_BLOCK");
       throw problem(403, "CAPABILITY_DISABLED", "The tenant's content is not available", orderedRestrictions(denying));
     }
   }
@@ -10868,11 +10875,18 @@ export class MockTenantServer {
     return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
-  /** `loseAnswer` holds `operation`: taken once. */
+  /** Existing one-shot lists and Finance's counted failures share the same hook. */
   takeLostAnswer(operation: string): boolean {
     const hooks = this.hooks();
-    if (!Array.isArray(hooks.loseAnswer) || !hooks.loseAnswer.includes(operation)) return false;
-    hooks.loseAnswer = hooks.loseAnswer.filter((item) => item !== operation);
+    const loss = hooks.loseAnswer;
+    if (Array.isArray(loss)) {
+      if (!loss.includes(operation)) return false;
+      hooks.loseAnswer = loss.filter((item) => item !== operation);
+    } else {
+      const count = loss?.[operation];
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) return false;
+      loss![operation] = count - 1;
+    }
     this.writeHooks(hooks);
     return true;
   }

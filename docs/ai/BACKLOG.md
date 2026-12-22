@@ -16,6 +16,12 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - A shared date for applying new terms cannot be derived from publication time. Check any future subscriber-specific effective dates against the server's notification calendar.
 - The accepted account deletion has an operation ID and a state. A later authoritative completion check needs a supported read for that administrative operation.
 
+## Evidence gaps in administrative finance (TAS-517, 2026-12-21)
+
+- For D251, the final dispute outcome does not establish whether independent paid coverage remains. A definitive answer needs a server result at a known time.
+- For D246, a late return reference may have no corresponding list entry. Preserve the reference. Expose the settlement state before promising a tracking link.
+- Bank receipts can lack invoice and company links. No single history endpoint returns all administrative decisions. See [the finance contract notes](API-DIVERGENCE.md).
+
 ## Conscious decisions to revisit
 
 - ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.

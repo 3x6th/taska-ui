@@ -210,6 +210,28 @@ it("a verified non-member platform session exports with generation zero, and EXP
   expect(api.currentWorkspace()).toMatchObject({ tenantId, administrative: true, mfaVerified: true });
 });
 
+it.each(["OWNER_PAUSE", "PLATFORM_BLOCK"])("export capability and all export routes apply the same restriction hook: %s", async restriction => {
+  const { api, local } = await admin();
+  const tenantId = MOCK_TENANT_IDS.northwind;
+  await api.enterCompany(tenantId);
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ exportStepMs: 0 }));
+  const item = await api.createTenantExport(tenantId, { includeAttachments: false }, crypto.randomUUID());
+  await expect(api.getTenantExport(tenantId, item.id)).resolves.toMatchObject({ state: "READY" });
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({
+    exportStepMs: 0, contentReadUnderRestriction: false, restrict: { [tenantId]: [restriction] },
+  }));
+  expect((await api.getTenantCapabilities(tenantId)).capabilities.find(row => row.action === "export.create")?.allowed).toBe(false);
+  for (const run of [
+    () => api.createTenantExport(tenantId, { includeAttachments: false }, crypto.randomUUID()),
+    () => api.getTenantExport(tenantId, item.id),
+    () => api.downloadTenantExport(tenantId, item.id),
+  ]) await expect(run()).rejects.toMatchObject({ status: 403, code: "CAPABILITY_DISABLED", reasons: [restriction] });
+  expect(api.currentWorkspace()).toMatchObject({ tenantId, administrative: true });
+  const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+  expect(state.exports.map((row: { id: string }) => row.id)).toEqual([item.id]);
+  expect(state.memberships.some((row: { tenantId: string; userId: string }) => row.tenantId === tenantId && row.userId === MOCK_ACCOUNT_IDS.mark)).toBe(false);
+});
+
 it.each(["platform-to-member", "member-to-platform", "member-version"])("rechecks export scope/generation on read, download and replay: %s", async transition => {
   const { api, local, session } = await admin();
   const tenantId = MOCK_TENANT_IDS.piedPiper;

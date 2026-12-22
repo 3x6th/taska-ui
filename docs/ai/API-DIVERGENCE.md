@@ -132,6 +132,30 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
   Resume TAS-537 after private signup delivery works. Confirm the link,
   activation and web sign-in for both owners before testing company isolation.
 
+### TAS-517 · Available bank and refund evidence (2026-12-21)
+
+- **Source check at backend `a5afe23b`.** This qualifies the historical TAS-592 inventory for Taska
+  Admin. It does not establish a deployed revision. No live financial operation was attempted.
+- **Receipt links.** `PaymentFactDto` has no tenant ID. Its invoice ID is optional. Its source reference
+  identifies the financial fact. It cannot fill in an absent evidence reference. Show the links that
+  exist, including the assigned tenant on `UnmatchedWireReceiptDto`, without looking up every company.
+  The available timestamps, actors, evidence and outcomes give a partial history. There is no single
+  payment timeline resource. The audit log is a separate view.
+- **Late returns.** `WireExceptions.reserve` records a `LATE` settlement case and can return a refund
+  ID. `RefundHistory.get` and the page query in `SubscriptionRefunds` use invoice refund requests and
+  `excess_return_details`. That view in `0021-excess-return.sql` is limited to applied initial
+  overpayments. A returned reference cannot guarantee a row in either read, a completed transfer
+  or a date for the bank to credit the account. Keep the reference and the server's outcome visible.
+- **Independent paid coverage (D251).** After a partial loss, the outcome records the revocation
+  of the linked period. In `PaymentDisputes`, `affectsCurrentCoverage` applies only to an open dispute.
+  It cannot answer whether another paid period is active after a final decision. The separate check
+  in `RefundPrincipal` is internal. The UI can state the condition for a new full payment. To state
+  a company's actual need for a new payment, the server must return that result with the outcome
+  or an authorized summary. Do not scan payment periods or compare them to the browser clock.
+- **Limits.** No inferred links, proportional coverage, locally computed SLA or made-up fees. Use the
+  server's dates, amounts and fee bearer when present. Showing a decision does not certify its audit
+  entry. End-to-end audit and settlement still require backend acceptance.
+
 ### Closed by TAS-154: `GET /projects/{projectId}` answers 200
 
 - **Endpoint:** `GET /api/v1/projects/{projectId}`

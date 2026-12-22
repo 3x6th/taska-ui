@@ -1,4 +1,4 @@
-import { Database, Radio, ScrollText, Users, KeyRound, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
+import { Database, Radio, ScrollText, Users, Landmark, KeyRound, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
 
 /**
  * The four classic sections of the administration area (DESIGN.md §5.8) are drawn,
@@ -70,6 +70,11 @@ const grantSection: AdminSection = {
   icon: KeyRound, stories: [], readOnly: false,
 };
 
+const financeSection: AdminSection = {
+  id: "finance", label: "Finance", path: "/finance",
+  icon: Landmark, stories: [], readOnly: false,
+};
+
 /**
  * The section a path belongs to, or `undefined` for the area's own root and
  * for an address that is no section at all.
@@ -92,7 +97,10 @@ export const managementSections: AdminSection[] = [
   { id: "flags", label: "Flags", path: "/flags", icon: Flag, stories: [], readOnly: false },
   { id: "plans", label: "Plans", path: "/plans", icon: Layers, stories: [], readOnly: false },
 ];
-export const webAdminSections = [...adminSections.slice(0, -1), ...managementSections, grantSection, adminSections[adminSections.length - 1]];
+export const webAdminSections = [
+  ...adminSections.slice(0, -1), ...managementSections, grantSection, financeSection,
+  adminSections[adminSections.length - 1],
+];
 
 export const availableAdminSections = (webSession = import.meta.env.TASKA_ADMIN_WEB_SESSION === true) =>
   webSession ? webAdminSections : adminSections;

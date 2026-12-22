@@ -3,6 +3,8 @@ import { MockAdminManagement } from "./MockAdminManagement";
 import type { ManagementQuery, ManagementCommand } from "../adminManagement";
 import type { AdminCursorPage, AdminGrantRequest } from "../adminGrants";
 import { MockAdminGrants } from "./MockAdminGrants";
+import { MockAdminFinance } from "./MockAdminFinance";
+import type { FinanceCommand, FinanceQuery } from "../adminFinance";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
@@ -155,6 +157,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getEntitlement: "session",
   // TAS-513: the owner's invoices and checkout, with the tab's company session,
   // picked by the session layer as for the REST leg.
+  listAdminFinance: "withheld",
+  getAdminFinanceInvoice: "withheld",
+  executeAdminFinance: "withheld",
   listInvoices: "session",
   getInvoice: "session",
   createCheckout: "session",
@@ -625,6 +630,18 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
       { expectedAccountId: expectedAccountId ?? web.currentAccountId() ?? undefined },
     );
   const management = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementRevokeAccess(id));
+  const finance = new MockAdminFinance(() => server.administrativeFinanceCompanies(), () => store.currentUser());
+  const financeCall = async <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId = web.currentAccountId()) => {
+    if (!expectedAccountId) throw new TenancyUnavailableError("adminFinance");
+    const result = await asAccount(operation, () => {
+      const refusal = server.takeRefusal(operation);
+      if (refusal) throw refusal;
+      return answer();
+    }, args, expectedAccountId);
+    // Both the existing one-shot hook and Finance's counted failures commit first.
+    if (server.takeLostAnswer(operation)) throw new TypeError("Failed to fetch");
+    return result;
+  };
   const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
     const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
     const before = toGlobalAccount(await asAccount("getGlobalAccount", () => server.getGlobalAccount(store, userId), [userId]));
@@ -677,6 +694,9 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),
     replaceAdminIntegrationGrant: (id: string, body: AdminGrantRequest, version: string, key: string) => asAccount("replaceAdminIntegrationGrant", () => grants.mutate(store, body, id, version, key).grant, [id, body, version, key]),
     revokeAdminIntegrationGrant: async (id: string, version: string, key: string) => { await asAccount("revokeAdminIntegrationGrant", () => grants.mutate(store, null, id, version, key), [id, version, key]); },
+    listAdminFinance: (query: FinanceQuery) => financeCall("listAdminFinance", () => finance.list(query), [query]),
+    getAdminFinanceInvoice: (tenantId: string, invoiceId: string) => financeCall("getAdminFinanceInvoice", () => finance.invoice(tenantId, invoiceId), [tenantId, invoiceId]),
+    executeAdminFinance: (command: FinanceCommand) => financeCall("executeAdminFinance", () => finance.execute(command), [], command.actorId),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };

@@ -111,7 +111,7 @@ export class MockAdminGrants {
     state.receipts[receiptKey] = { body: request, grantId: grant.id, version: grant.version, at: this.now(), create };
     this.save(state);
     const result = { grant: wire(grant), secret: create && grant.kind === "PAT" ? mockSecret(grant) : null };
-    if (hooks.loseAnswer?.includes(operation)) {
+    if (Array.isArray(hooks.loseAnswer) && hooks.loseAnswer.includes(operation)) {
       hooks.loseAnswer = hooks.loseAnswer.filter(name => name !== operation);
       this.storage.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(hooks));
       throw new TypeError("Failed to fetch");
