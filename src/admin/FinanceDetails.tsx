@@ -4,7 +4,7 @@ import { apiErrorFacts, refusalViolations } from "../api/errors";
 import type { FinancePayment } from "../api/adminFinance";
 import { RequestId } from "../components/RequestId";
 import { formatMoney } from "../lib/plans";
-import { financeStateText } from "./finance";
+import { assigneeRefusal, financeStateText } from "./finance";
 const FACTS = ["id", "tenantId", "invoiceId", "paymentId", "paymentFactId", "periodId", "refundId", "replacementInvoiceId", "source", "sourceMethod", "providerAccountId", "payerRef", "state", "kind", "purpose", "version", "number", "issuedAt", "dueAt", "periodStartsAt", "periodEndsAt", "reason", "reasonCode", "occurredPrecision", "occurredAt", "occurredNotBefore", "occurredBefore", "observedAt", "reconciliationTargetAt", "confirmedBy", "confirmedAt", "requestedBy", "requestedAt", "decidedAt", "submittedAt", "resolvedAt", "openedAt", "evidenceCompletedAt", "decisionDueAt", "sendDueAt", "startsAt", "endsAt", "finalOutcome", "confirmedMoneyFactId", "evidenceId", "sourceFactId", "verifiedBy", "verifiedAt"];
 const label = (v: string) => v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
 export function FinanceFacts({ value, unmatched = false }: {
@@ -36,7 +36,7 @@ export function FinanceError({ error, onRetry, omitViolationFields = [] }: {
   const violations = refusalViolations(error);
   const summary = violations.filter(v => !omitViolationFields.includes(v.field));
   return <div className="admin-note finance-error" role="alert">
-    <p>{facts.status === 401 || facts.status === 403 ? "The server refused financial access. This action requires a fully signed-in platform administrator." : violations.length ? "The server reported validation errors." : "This financial request could not be completed. Check the record before deciding again."}</p>
+    <p>{assigneeRefusal(error) ? "The server refused this command: another administrator has claimed this excess return, and only they can continue it." : facts.status === 401 || facts.status === 403 ? "The server refused financial access. This action requires a fully signed-in platform administrator." : violations.length ? "The server reported validation errors." : "This financial request could not be completed. Check the record before deciding again."}</p>
     {facts.message && !violations.length ? <p>{facts.message}</p> : null}
     {summary.length ? <ul>{summary.map((v, i) =>
       <li key={i}>{label(v.field)}: {v.message}</li>)}

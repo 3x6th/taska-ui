@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { apiErrorFacts, refusalViolations } from "../api/errors";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { apiErrorFacts, refusalViolations, type FieldViolation } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
 import { financeUuid } from "../api/adminFinance";
 import type {
@@ -16,7 +16,7 @@ import { Modal } from "../components/Modal";
 import { formatMoney } from "../lib/plans";
 import type { FinanceIntent, FinanceSelection } from "./AdminFinanceSection";
 import { FinanceError, FinanceFacts } from "./FinanceDetails";
-import { financeActionLabels, financeCommandProblem, financeFailure, financeStateText } from "./finance";
+import { financeActionLabel, financeCommandProblem, financeFailure, financeIdentifierProblem, financeStateText, refundSubmission } from "./finance";
 interface Props {
   api: TaskaApi;
   actor: string;
@@ -59,6 +59,7 @@ export function FinanceCommandDialog(p: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [identifierProblem, setIdentifierProblem] = useState<FieldViolation | null>(null);
   const [stopped, setStopped] = useState(false);
   const mounted = useRef(true);
   const sending = useRef(false);
@@ -67,7 +68,11 @@ export function FinanceCommandDialog(p: Props) {
   const form = useRef<HTMLDivElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const errorId = useId();
-  const violations = refusalViolations(error);
+  const violations = useMemo(() => identifierProblem ? [identifierProblem] : refusalViolations(error), [identifierProblem, error]);
+  const sourceMethod = refund ? refund.sourceMethod : review?.sourceMethod;
+  const actionLabel = financeActionLabel(p.action, sourceMethod);
+  const recordsSubmission = p.action !== "submit" || sourceMethod === "WIRE";
+  const labelOf = (key: string) => key === "externalReference" && !recordsSubmission ? "Reference for this operation" : commonLabels[key] ?? key;
   const fieldKey = (name: string) => name === "amount" || name === "amount.amountMinor" ? "amountMinor" : name;
   const fieldViolations = (key: string) => violations.filter(v => fieldKey(v.field) === key);
   const fieldProps = (key: string) => ({
@@ -132,7 +137,7 @@ export function FinanceCommandDialog(p: Props) {
     }
   }
   const field = (key: string, optional = false) => <div className="field" key={key}>
-    <label htmlFor={`finance-${key}`}>{commonLabels[key] ?? key}</label>
+    <label htmlFor={`finance-${key}`}>{labelOf(key)}</label>
     <input
       {...fieldProps(key)}
       autoComplete="off"
@@ -203,6 +208,18 @@ export function FinanceCommandDialog(p: Props) {
     if (!current())
       return;
     const command = makeCommand();
+    const identifier = financeIdentifierProblem(command);
+    setIdentifierProblem(identifier ? { ...identifier, code: "INVALID" } : null);
+    if (identifier) {
+      focusAfterCommit.current = "invalid";
+      setError(null);
+      setProblem(null);
+      return;
+    }
+    if (!recordsSubmission && !values.externalReference) {
+      setProblem("Enter a reference for this operation.");
+      return;
+    }
     const issue = financeCommandProblem(command);
     if (issue) {
       setProblem(issue);
@@ -230,7 +247,7 @@ export function FinanceCommandDialog(p: Props) {
     focusAfterCommit.current = "cancel";
     setError(null);
     setReview({
-      command: structuredClone(command), summary: `${financeActionLabels[p.action]} · ${checked || (row && p.selection?.kind !== "receipts" && p.selection?.kind !== "unmatched") ? p.companyName : "Company linkage unverified"} · ${amount}`, unknown: false,
+      command: structuredClone(command), ...(refund ? { sourceMethod: refund.sourceMethod } : {}), summary: `${actionLabel} · ${checked || (row && p.selection?.kind !== "receipts" && p.selection?.kind !== "unmatched") ? p.companyName : "Company linkage unverified"} · ${amount}`, unknown: false,
       ...(checked ? { invoice: { id: checked.id, tenantId: checked.tenantId, number: checked.number, total: checked.total, dueAt: checked.dueAt } } : {}),
     });
     setConfirmed(false);
@@ -300,7 +317,7 @@ export function FinanceCommandDialog(p: Props) {
       if (!sending.current)
         p.onClose();
     }}
-    title={review ? `Confirm · ${financeActionLabels[p.action]}` : financeActionLabels[p.action]}
+    title={review ? `Confirm · ${actionLabel}` : actionLabel}
     titleRef={title}
     focusableBody={review !== null}
     footer={<>
@@ -329,7 +346,7 @@ export function FinanceCommandDialog(p: Props) {
           className="primary-button"
           disabled={!confirmed || busy || stopped}
           onClick={() => void send()}
-          type="button">{review.unknown ? "Retry same request" : financeActionLabels[p.action]}</button>
+          type="button">{review.unknown ? "Retry same request" : actionLabel}</button>
       </> : <button
         className="primary-button"
         onClick={prepare}
@@ -359,9 +376,10 @@ export function FinanceCommandDialog(p: Props) {
         {review.invoice ? <p>Verified invoice {review.invoice.number} · {review.invoice.id}. Total {formatMoney(review.invoice.total)}. Due {review.invoice.dueAt}.{review.command.action === "reconcile" ? " The server may record a partial payment without granting coverage." : ""}</p> : null}
         <FinanceFacts value={review.command.body} />
         {Object.entries(review.command.body).filter(([k]) => ["evidenceReference", "externalReference", "evidenceRef", "digest", "evidenceDigest", "reason", "decision", "outcome", "bankReference", "providerAccountId", "payerRef",].includes(k)).map(([k, v]) => <p key={k}>
-          <strong>{commonLabels[k] ?? k}:</strong> <span>{["decision", "outcome"].includes(k) ? financeStateText(String(v)) : String(v)}</span>
+          <strong>{labelOf(k)}:</strong> <span>{["decision", "outcome"].includes(k) ? financeStateText(String(v)) : String(v)}</span>
         </p>)}
-        <p>{p.action === "assign" ? "This assigns a receipt to an invoice. It does not activate the company or confirm payment." : p.action === "submit" ? "This records sending the refund. It does not confirm that money was returned." : p.action === "confirm" ? "Confirm only a verified external money movement, not an administrative approval." : p.action === "decision" ? "This records an administrative decision, separate from sending and confirming money." : p.action === "outcome" ? "The server applies the final outcome. A partial loss revokes the whole linked period without a proportional remainder or an additional refund." : p.action === "excess" ? "Reserve the entire eligible excess. This does not revoke the paid period or confirm a payout." : "Only the server response establishes the result. No money or coverage is confirmed before it answers."}</p>
+        <p>{p.action === "assign" ? "This assigns a receipt to an invoice. It does not activate the company or confirm payment." : p.action === "submit" ? refundSubmission(sourceMethod).consequence : p.action === "confirm" ? "Confirm only a verified external money movement, not an administrative approval." : p.action === "decision" ? "This records an administrative decision, separate from sending and confirming money." : p.action === "outcome" ? "The server applies the final outcome. A partial loss revokes the whole linked period without a proportional remainder or an additional refund." : p.action === "excess" ? "Reserve the entire eligible excess. This does not revoke the paid period or confirm a payout." : "Only the server response establishes the result. No money or coverage is confirmed before it answers."}</p>
+        {p.action === "reconcile" ? <p>If this receipt is already waiting for a top-up and the invoice deadline has passed, the server reserves the whole unallocated amount for return. First check that no top-up arrived in time.</p> : null}
         {review.unknown ? <p role="status">The response was lost. This command may already have taken effect. Retry uses exactly the same account, target, version, body and key. Do not start another financial action. Keep this tab open: reloading loses the original request, so check the server record before any new action.</p> : null}
 
       </> : <>
@@ -385,8 +403,8 @@ export function FinanceCommandDialog(p: Props) {
           <p>Verified invoice: {p.invoice?.number} · {p.invoice?.id}</p>{field("evidenceReference")}{field("evidenceId", true)}<p>Enter the original checked evidence, or its verified refinement UUID. The banking reference is not a substitute. DAY requires a verified EXACT refinement before classification.</p>
         </> : null}
         {p.action === "decision" ? <>{select("decision", "Decision", ["APPROVE", "REJECT", ...(refund?.kind === "SUBSCRIPTION_FULL" && refund.sourceMethod === "WIRE" && !refund.evidenceCompletedAt ? ["EVIDENCE_COMPLETE"] : [])])}{field("reason")}{needsEvidence ? field("evidenceReference") : null}{refund?.kind === "UNALLOCATED_RETURN" && values.decision === "REJECT" ? <p>Use exactly one rejection code as the reason: PAYER_NOT_VERIFIED, DUPLICATE_REQUEST, INVALID_BANK_DETAILS or LEGAL_HOLD.</p> : null}</> : null}
-        {p.action === "submit" || p.action === "confirm" || p.action === "outcome" ? <>{field("externalReference")}{field("evidenceReference")}</> : null}
-        {p.action === "confirm" ? <>{field("confirmedAt")}<p>Use the verified timestamp between submittedAt ({refund?.submittedAt ?? "not supplied"}) and now. A WIRE external reference must match the original submission.</p>
+        {p.action === "submit" || p.action === "confirm" || p.action === "outcome" ? <>{field("externalReference")}{recordsSubmission ? null : <p>The server requires a reference here but does not use it as the provider’s refund ID. Enter your own reference for this operation.</p>}{field("evidenceReference")}</> : null}
+        {p.action === "confirm" ? <>{field("confirmedAt")}<p>Use the verified timestamp between submittedAt ({refund?.submittedAt ?? "not supplied"}) and now. {refund?.sourceMethod === "PSP" ? "The external reference is the payment provider’s refund ID, not the reference entered when the refund was sent." : "A WIRE external reference must match the original submission."}</p>
         </> : null}
         {p.action === "outcome" ? <>{select("outcome", "Final outcome", ["WON", "WITHDRAWN_CONFIRMED", "LOST_FULL_REFUND", ...((row as FinanceDispute)?.state === "NEEDS_REVIEW" ? ["LOST_PARTIAL_COVERAGE_REVOKED"] : [])])}{values.outcome.startsWith("LOST") ? field("confirmedMoneyFactId") : null}</> : null}
         {p.action === "excess" ? <p>The entire eligible unallocated excess is requested. There is no amount input.</p> : null}

@@ -2,7 +2,7 @@ import { wireSla } from "../api/mock/MockTenantServer";
 import { describe, expect, it } from "vitest";
 import { MockAdminFinance, FINANCE_IDS } from "../api/mock/MockAdminFinance";
 import { financeCommandPath, financeHeaders, financeInstant, financeReadPath, financeVersion, parseFinancePage, parseFinanceRow, parseFinanceResult, UnreadableFinanceError, type FinanceCommand } from "../api/adminFinance";
-import { financeCommandProblem, financeFailure, receiptActions, refundActions } from "./finance";
+import { financeActionLabel, financeCommandProblem, financeFailure, financeIdentifierProblem, receiptActions, refundActions, refundSubmission } from "./finance";
 const actor = "51700000-0000-4000-8000-000000000088";
 const fixture = () => new MockAdminFinance(() => [{ id: FINANCE_IDS.company, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] }], () => ({ id: actor, globalRole: "GLOBAL_ADMIN" }));
 const command = (patch: Partial<FinanceCommand> = {}) => ({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: FINANCE_IDS.partial, body: { confirmed: true, evidenceReference: "mock/evidence", expectedInvoiceId: FINANCE_IDS.invoice }, ...patch }) as FinanceCommand;
@@ -59,6 +59,32 @@ describe("full admin financial facts", () => {
     expect(financeFailure(new TypeError(), false)).toBe("unknown");
     expect(financeFailure(Object.assign(new Error(), { status: 408 }), false)).toBe("unknown");
     expect(financeFailure(Object.assign(new Error(), { status: 403 }), false)).toBe("denied");
+    expect(financeFailure(Object.assign(new Error(), { status: 401 }), false)).toBe("denied");
+  });
+  it.each([{ code: "ASSIGNEE_REQUIRED" }, { code: "PERMISSION_DENIED", details: { code: "ASSIGNEE_REQUIRED" } }])("another administrator's claim rejects the command only: %j", facts => {
+    const e = Object.assign(new Error(), { status: 403, ...facts });
+    expect(financeFailure(e, false)).toBe("rejected");
+    expect(financeFailure(e, true)).toBe("unknown");
+  });
+  it("calls a refund submission a record only for WIRE", () => {
+    expect(financeActionLabel("submit", "WIRE")).toBe("Record refund submission");
+    expect(refundSubmission("WIRE").consequence).toContain("records sending");
+    expect(financeActionLabel("submit", "PSP")).toBe("Send refund through the payment provider");
+    expect(refundSubmission("PSP").consequence).toContain("sends the full amount through the payment provider now");
+    for (const method of ["FUTURE", "", undefined]) {
+      expect(financeActionLabel("submit", method)).toBe("Submit refund");
+      expect(refundSubmission(method).consequence).toContain("may send the full amount now");
+      expect(refundSubmission(method).consequence).not.toContain("records");
+    }
+  });
+  it.each(["bankReference", "providerAccountId", "payerRef"])("refuses %s outside the server's character set and length", key => {
+    const body = { bankReference: "bank/1", providerAccountId: "acct:1", payerRef: "payer_1", evidenceReference: "mock/evidence", amount: { amountMinor: "700", currency: "EUR", exponent: 2 }, occurredPrecision: "EXACT", occurredAt: "2026-12-21T12:23:34Z" };
+    const record = (value: string) => command({ action: "record", body: { ...body, [key]: value } } as Partial<FinanceCommand>);
+    expect(financeCommandProblem(record("Aa0._:/-"))).toBeNull();
+    for (const bad of ["ES12 3456", "naïve", "a".repeat(201)]) {
+      expect(financeIdentifierProblem(record(bad))?.field).toBe(key);
+      expect(financeCommandProblem(record(bad))).not.toBeNull();
+    }
   });
 });
 it.each(["evidenceCompletedAt", "businessCalendarId", "calendarVersion", "slaPolicyVersion", "decisionDueAt", "sendDueAt", "slaSnapshot", "feeBearer"])("rejects a WIRE approval without mandatory %s rather than reconstructing it", key => {

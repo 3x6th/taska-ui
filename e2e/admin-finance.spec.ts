@@ -157,6 +157,25 @@ test("refund approval, submission and confirmed movement are separate", async ({
   await expect(record(page)).toContainText("Confirmed");
   await expect(record(page)).toContainText("Taska bears the outgoing bank fee");
 });
+test("an approved card refund is described as money the server sends now", async ({ page }) => {
+  await finance(page);
+  await page.getByRole("button", { name: "Refunds", exact: true }).click();
+  await page.getByRole("button", { name: new RegExp(ids.pspRefund) }).click();
+  const action = "Send refund through the payment provider";
+  await expect(record(page).getByRole("button", { name: "Record refund submission" })).toHaveCount(0);
+  await record(page).getByRole("button", { name: action, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reference for this operation", { exact: true }).fill("ops/1");
+  await dialog.getByLabel("Verified evidence reference", { exact: true }).fill("ops/case");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await expect(dialog).toContainText("The server sends the full amount through the payment provider now.");
+  await page.setViewportSize({ width: 320, height: 700 });
+  await assertFooterTargets(page);
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: action, exact: true }).click();
+  await expect(page.getByRole("region", { name: "Financial action result" })).toContainText("The payment provider was asked to return the full amount.");
+  await nextActionFocus(page, "Confirm refund movement");
+});
 test("partial dispute loss states server facts without inferring independent coverage or another refund", async ({ page }) => {
   await finance(page);
   await page.getByRole("button", { name: "Disputes", exact: true }).click();

@@ -36,6 +36,7 @@ export const FINANCE_IDS = {
   day: "51700000-0000-4000-8000-000000000014",
   unmatched: "51700000-0000-4000-8000-000000000021",
   refund: "51700000-0000-4000-8000-000000000031",
+  pspRefund: "51700000-0000-4000-8000-000000000034",
   dispute: "51700000-0000-4000-8000-000000000041",
   moneyFact: "51700000-0000-4000-8000-000000000042",
 } as const;
@@ -132,7 +133,16 @@ export class MockAdminFinance {
     this.submissions.set("51700000-0000-4000-8000-000000000032", "mock/original-refund");
     const disputeInvoice = invoice(7, "RENEWAL", "PAID");
     disputeInvoice.paymentMethod = "PSP";
-    this.invoices.push(disputeInvoice);
+    const refundInvoice = invoice(8, "RENEWAL", "PAID");
+    Object.assign(refundInvoice, { paymentMethod: "PSP", allocated: money("2000"), remaining: money("0") });
+    this.invoices.push(disputeInvoice, refundInvoice);
+    this.refunds.push({
+      id: FINANCE_IDS.pspRefund, tenantId: FINANCE_IDS.company, invoiceId: refundInvoice.id,
+      paymentId: "51700000-0000-4000-8000-000000000096", paymentIds: ["51700000-0000-4000-8000-000000000096"],
+      kind: "SUBSCRIPTION_FULL", state: "APPROVED", amount: money("2000"), version: "2", sourceMethod: "PSP",
+      requestedAt: nowIso(), decidedAt: nowIso(), requestedBy: "51700000-0000-4000-8000-000000000098",
+      reason: "Service failure", reasonCode: "SERVICE_FAILURE", awaitingEvidence: false, overdue: false,
+    });
     this.periods.push({
       id: id(), tenantId: FINANCE_IDS.company, invoiceId: disputeInvoice.id,
       planVersionId: disputeInvoice.planVersionId, startsAt: new Date(now - 86400000).toISOString(),
@@ -359,6 +369,13 @@ export class MockAdminFinance {
         denied("INVALID_STATE", 409);
       r.state = "SUBMITTING";
       r.submittedAt = now;
+      if (r.sourceMethod !== "WIRE") {
+        // `SubscriptionRefunds.dispatch`: the receipt is the SUBMITTING state; the
+        // provider's answer is a later version. The typed reference is not kept.
+        const receipt = { ...r, version: String(BigInt(r.version) + 1n) };
+        r.version = String(BigInt(r.version) + 2n);
+        return receipt;
+      }
       this.submissions.set(r.id, c.body.externalReference);
     }
     else if (c.action === "confirm") {

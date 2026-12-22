@@ -424,6 +424,13 @@ export function parseFinanceResult(c: FinanceCommand, v: unknown): FinanceResult
     fail();
   return answer;
 }
+const identifierFields = ["bankReference", "providerAccountId", "payerRef"] as const;
+/** The first bank identifier the server's `opaque` rule (WireBook) would refuse; an empty one is a missing field, not a bad one. */
+export function financeIdentifierProblem(c: FinanceCommand): { field: string; message: string } | null {
+  const b = c.body as unknown as Record<string, unknown>;
+  const field = identifierFields.find(key => typeof b[key] === "string" && b[key] !== "" && !financeReference(b[key]));
+  return field ? { field, message: "Use up to 200 letters, numbers, dots, underscores, colons, slashes or hyphens, without spaces." } : null;
+}
 export function financeCommandProblem(c: FinanceCommand): string | null {
   const b = c.body as unknown as Record<string, unknown>;
   const text = (key: string) => typeof b[key] === "string" ? b[key] as string : "";
@@ -437,6 +444,9 @@ export function financeCommandProblem(c: FinanceCommand): string | null {
     if (b[field] !== undefined && !financeReference(text(field), field === "evidenceRef" || c.action === "record" || c.action === "recordUnmatched" || c.action === "reconcile" ? 300 : 200))
       return "References must use letters, numbers, dot, underscore, colon, slash or hyphen within the stated length.";
   }
+  const identifier = financeIdentifierProblem(c);
+  if (identifier)
+    return identifier.message;
   if (["reconcile", "assign", "record", "recordUnmatched", "submit", "confirm", "outcome"].includes(c.action) && !text("evidenceReference"))
     return "Enter the verified evidence reference. A bank reference is not evidence.";
   if (["submit", "confirm", "outcome"].includes(c.action) && !text("externalReference"))
@@ -449,8 +459,8 @@ export function financeCommandProblem(c: FinanceCommand): string | null {
     };
     if (typeof amount?.amountMinor !== "string" || !/^[1-9][0-9]{0,18}$/.test(amount.amountMinor) || BigInt(amount.amountMinor) > 9223372036854775807n || amount.currency !== "EUR" || amount.exponent !== 2)
       return "Enter a positive EUR amount in minor units, within int64.";
-    if (!text("bankReference") || text("bankReference").length > 200 || !text("providerAccountId") || text("providerAccountId").length > 200)
-      return "Enter the bank reference and provider account identifier (up to 200 characters).";
+    if (!text("bankReference") || !text("providerAccountId"))
+      return "Enter the bank reference and provider account identifier.";
     if (b.occurredPrecision === "DAY") {
       const a = text("occurredNotBefore"), z = text("occurredBefore");
       if (!financeInstant(a) || !financeInstant(z) || Date.parse(z) <= Date.parse(a) || Date.parse(z) - Date.parse(a) > 26 * 3600000)

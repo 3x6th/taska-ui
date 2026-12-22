@@ -82,16 +82,55 @@ describe("Finance UI", () => {
     expect(execute.mock.calls[0][0]).toEqual(execute.mock.calls[1][0]);
   });
   it("a definite denial hides Resume and the dialog and retains the request ID", async () => {
-    execute.mockRejectedValueOnce(Object.assign(new Error("denied"), { status: 403, code: "ASSIGNEE_REQUIRED", requestId: "finance-rid" }));
+    execute.mockRejectedValueOnce(Object.assign(new Error("denied"), { status: 403, code: "SCOPE_DENIED", requestId: "finance-rid" }));
     setup();
     await open("Partial 12 of 20");
     await verify();
     fireEvent.click(await reviewAndConfirm());
-    await screen.findByText("ASSIGNEE_REQUIRED");
+    await screen.findByText("SCOPE_DENIED");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
     expect(screen.getByText("finance-rid")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Financial record" })).not.toBeInTheDocument();
+  });
+  it("another administrator's claim refuses the command and keeps the workspace", async () => {
+    execute.mockRejectedValueOnce(Object.assign(new Error("denied"), { status: 403, code: "ASSIGNEE_REQUIRED", requestId: "claimed-rid" }));
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    fireEvent.click(await reviewAndConfirm());
+    await screen.findByText(/another administrator has claimed this excess return/);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("claimed-rid")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Reconcile receipt" })).toBeDisabled();
+    expect(screen.queryByText(/fully signed-in platform administrator/)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Financial record" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Record receipt" })).toBeEnabled();
+  });
+  it("reconciling warns that an overdue partial receipt is reserved for return", async () => {
+    setup();
+    await open("Partial 12 of 20");
+    await verify();
+    await reviewAndConfirm();
+    expect(screen.getByRole("dialog")).toHaveTextContent("the server reserves the whole unallocated amount for return. First check that no top-up arrived in time.");
+  });
+  it("shows a refused bank identifier at its own field before review", async () => {
+    setup();
+    await open("Record receipt");
+    field("Bank reference", "new/bank");
+    field("Provider account ID", "ES12 3456");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    const input = screen.getByLabelText("Provider account ID");
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/without spaces/);
+    expect(screen.getByLabelText("Bank reference")).not.toHaveAttribute("aria-invalid");
+    field("Provider account ID", "ES123456");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(execute).not.toHaveBeenCalled();
   });
   it("does not bind a payment to another verified invoice or restore a stale invoice read", async () => {
     finance.execute({ action: "reconcile", actorId: actor, key: crypto.randomUUID(), id: ids.excess, body: { confirmed: true, evidenceReference: "mock/evidence" } });
@@ -468,4 +507,51 @@ it("offers the excess return after DAY refinement without needing an invented ra
   const result = await screen.findByRole("region", { name: "Financial action result" });
   expect(result).toHaveTextContent("€5");
   expect(result).toHaveTextContent("Unallocated return");
+});
+
+describe("sending an approved refund", () => {
+  const at = `/finance?company=${ids.company}&view=refunds&row=${ids.pspRefund}`;
+  const send = "Send refund through the payment provider";
+  async function review(action: string) {
+    await open(action);
+    field("Reference for this operation", "ops/1");
+    field("Verified evidence reference", "ops/case");
+    fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+    return screen.getByRole("dialog");
+  }
+  it("says a card refund is sent by the server, before and after", async () => {
+    setup(at);
+    await screen.findByRole("button", { name: send });
+    expect(screen.queryByRole("button", { name: "Record refund submission" })).not.toBeInTheDocument();
+    const dialog = await review(send);
+    expect(dialog).toHaveTextContent("The server sends the full amount through the payment provider now. Do not refund it separately in the provider’s dashboard.");
+    expect(dialog).not.toHaveTextContent("This records sending");
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(within(dialog).getByRole("button", { name: send }));
+    const result = await screen.findByRole("region", { name: "Financial action result" });
+    expect(result).toHaveTextContent("The payment provider was asked to return the full amount.");
+    expect(result).not.toHaveTextContent("CONFIRMED");
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm refund movement" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("the payment provider’s refund ID, not the reference entered when the refund was sent");
+  });
+  it("keeps the card wording when a lost request is resumed", async () => {
+    execute.mockRejectedValueOnce(new TypeError("lost"));
+    setup(at);
+    await screen.findByRole("button", { name: send });
+    const dialog = await review(send);
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.click(within(dialog).getByRole("button", { name: send }));
+    await screen.findByRole("button", { name: "Retry same request" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume original request" }));
+    expect(screen.getByRole("dialog", { name: `Confirm · ${send}` })).toHaveTextContent("The server sends the full amount through the payment provider now.");
+  });
+  it("does not call an unrecognized method a record", async () => {
+    finance.refunds.find(row => row.id === ids.pspRefund)!.sourceMethod = "FUTURE";
+    setup(at);
+    await screen.findByRole("button", { name: "Submit refund" });
+    const dialog = await review("Submit refund");
+    expect(dialog).toHaveTextContent("(FUTURE) is not recognized. Submitting may send the full amount now.");
+    expect(dialog).not.toHaveTextContent("This records sending");
+  });
 });

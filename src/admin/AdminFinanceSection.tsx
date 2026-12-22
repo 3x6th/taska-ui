@@ -21,7 +21,7 @@ import { FinanceError, FinanceFacts, FinanceDiscardDialog } from "./FinanceDetai
 import { financeIntent, rememberFinanceIntent } from "./financeIntent";
 import {
   disputeActions,
-  financeActionLabels,
+  financeActionLabel,
   financeOutcomes,
   receiptActions,
   refundActions,
@@ -42,6 +42,8 @@ export type FinanceSelection = {
   row: FinanceRows[View];
 };
 export type FinanceIntent = {
+  /** Kept with the request: resuming it opens without the selected record. */
+  sourceMethod?: string;
   invoice?: Pick<FinanceInvoice, "id" | "tenantId" | "number" | "total" | "dueAt">;
   command: FinanceCommand;
   summary: string;
@@ -364,7 +366,7 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
           key={action}
           ref={element => { actionButtons.current[action] = element; }}
           onClick={() => openAction(action)}
-          type="button">{financeActionLabels[action]}</button>)}{excess ? <button
+          type="button">{financeActionLabel(action, "sourceMethod" in selected ? selected.sourceMethod : undefined)}</button>)}{excess ? <button
             className="secondary-button"
             disabled={intent !== null}
             onClick={() => openAction("excess")}
@@ -378,7 +380,7 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
           <FinanceFacts value={result} />
           <FinanceFacts value={result.payment} />{result.refundId ? <p>Return reserved · {result.refundId}. A reserve is not a payout. Late-return records may not be available in the normal refunds list; do not create another return.</p> : null}</> : <>
           <p role="status">Server response received. {"state" in result ? financeStateText(result.state) : "Verified evidence recorded."}</p>
-          <FinanceFacts value={result} />{"state" in result && ["SUBMITTING", "UNKNOWN", "FAILED"].includes(result.state) ? <p>This response does not confirm that money was returned. Check the original movement; do not submit a second return.</p> : null}{"state" in result && result.state === "CONFIRMED" ? <p>The server confirms this financial fact. A receipt confirmation alone does not establish paid coverage.</p> : null}</>}{"finalOutcome" in result && result.finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <p role="status">{partialLossNotice}</p> : null}</section> : null}
+          <FinanceFacts value={result} />{"sourceMethod" in result && result.sourceMethod === "PSP" && result.state === "SUBMITTING" ? <p>The payment provider was asked to return the full amount. This receipt does not include the provider’s answer, so check the state of the refreshed record. Do not submit a second return or refund it in the provider’s dashboard.</p> : "state" in result && ["SUBMITTING", "UNKNOWN", "FAILED"].includes(result.state) ? <p>This response does not confirm that money was returned. Check the original movement; do not submit a second return.</p> : null}{"state" in result && result.state === "CONFIRMED" ? <p>The server confirms this financial fact. A receipt confirmation alone does not establish paid coverage.</p> : null}</>}{"finalOutcome" in result && result.finalOutcome === "LOST_PARTIAL_COVERAGE_REVOKED" ? <p role="status">{partialLossNotice}</p> : null}</section> : null}
     </>}
     {discard && intent && !denied ? <FinanceDiscardDialog onClose={() => setDiscard(false)} onDiscard={() => { setIntent(null); setDiscard(false); void refresh(); }} /> : null}
     {dialog && actor && !denied ? <FinanceCommandDialog

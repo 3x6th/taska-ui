@@ -1,4 +1,4 @@
-import { apiErrorFacts, refusalCode } from "../api/errors";
+import { apiErrorFacts, namesRefusal, refusalCode } from "../api/errors";
 import { financeVersion, type FinanceAction, type FinanceDispute, type FinancePayment, type FinanceRefund } from "../api/adminFinance";
 export const financeOutcomes: Record<string, string> = {
   PARTIAL_WAITING: "Partial payment recorded. Waiting for the remaining amount before the invoice deadline. Matched money is not paid coverage.",
@@ -33,10 +33,36 @@ export const financeActionLabels: Record<FinanceAction, string> = {
   reconcile: "Reconcile receipt", excess: "Request excess return", decision: "Decide refund", submit: "Record refund submission",
   confirm: "Confirm refund movement", outcome: "Record dispute outcome",
 };
-export { financeCommandProblem } from "../api/adminFinance";
+const WIRE_SUBMISSION = {
+  label: financeActionLabels.submit,
+  consequence: "This records sending the refund. It does not confirm that money was returned.",
+};
+/**
+ * What `submit` does depends on where the money came from. For WIRE the server
+ * only records a transfer made at the bank; for PSP it calls the provider's
+ * refund itself. A method this build does not know is never called a record.
+ */
+export function refundSubmission(sourceMethod: string | undefined): { label: string; consequence: string } {
+  if (sourceMethod === "WIRE")
+    return WIRE_SUBMISSION;
+  if (sourceMethod === "PSP")
+    return {
+      label: "Send refund through the payment provider",
+      consequence: "The server sends the full amount through the payment provider now. Do not refund it separately in the provider’s dashboard. Its response does not confirm that money was returned.",
+    };
+  return {
+    label: "Submit refund",
+    consequence: `The payment method of this refund (${sourceMethod ?? "not supplied"}) is not recognized. Submitting may send the full amount now. Do not send the money separately until the refreshed record shows what happened.`,
+  };
+}
+export const financeActionLabel = (action: FinanceAction, sourceMethod: string | undefined): string =>
+  action === "submit" ? refundSubmission(sourceMethod).label : financeActionLabels[action];
+export { financeCommandProblem, financeIdentifierProblem } from "../api/adminFinance";
+/** Another administrator holds the excess return: a refusal of this command, not of the workspace. */
+export const assigneeRefusal = (error: unknown): boolean => namesRefusal(error, "ASSIGNEE_REQUIRED");
 export function financeFailure(error: unknown, afterUnknown: boolean): "unknown" | "conflict" | "denied" | "rejected" {
   const { status } = apiErrorFacts(error);
-  if (status === 401 || status === 403)
+  if (status === 401 || (status === 403 && !assigneeRefusal(error)))
     return "denied";
   if (afterUnknown || status === null || status === 408 || status >= 500)
     return "unknown";

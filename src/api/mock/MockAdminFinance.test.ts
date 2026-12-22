@@ -109,7 +109,13 @@ describe("financial mock state machines", () => {
     f.execute(c);
     expect(d.state).toBe("LOST");
     expect(f.periods.find(x => x.invoiceId === d.invoiceId)?.state).toBe("REVOKED");
-    expect(f.refunds).toHaveLength(3);
+    expect(f.refunds).toHaveLength(4);
+  });
+  it("a card refund is sent by the server: the typed reference is not kept and the provider's answer is a later version", () => {
+    const row = f.refunds.find(r => r.id === ids.pspRefund)!;
+    const receipt = f.execute({ action: "submit", actorId: actor, key: crypto.randomUUID(), tenantId: ids.company, id: row.id, version: row.version, body: { confirmed: true, externalReference: "ops/1", evidenceReference: "ops/case" } }) as FinanceRefund;
+    expect(receipt).toMatchObject({ state: "SUBMITTING", version: "3" });
+    expect(row).toMatchObject({ state: "SUBMITTING", version: "4" });
   });
   it("read access and command replay never bypass the current role", () => {
     const c = reconcile(ids.partial);
