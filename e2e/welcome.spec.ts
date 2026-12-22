@@ -398,9 +398,7 @@ test("with less motion asked for, every chapter has a card of its own that stays
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe("auto");
 });
 
-test("on a phone a finger drags a card after a hold, and scrolls the page without one", async ({ page, isMobile }) => {
-  test.skip(!isMobile, "The finger's gesture.");
-  await open(page);
+async function boardTouch(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: { x: number; y: number }[]) =>
     cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
@@ -413,6 +411,58 @@ test("on a phone a finger drags a card after a hold, and scrolls the page withou
     }
   };
 
+  return { touch, glide };
+}
+
+test("a held card stays steady as the next lane scrolls under the finger in either direction", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The finger's gesture.");
+  await open(page);
+  const { touch, glide } = await boardTouch(page);
+  await scrollTo(page, 250);
+  const top = await page.evaluate(() => window.scrollY);
+  const area = page.locator(".wl-board-scroll");
+  const preview = page.locator(".drag-overlay-card");
+
+  for (const [direction, to] of [[1, "In Progress"], [-1, "To Do"]] as const) {
+    const card = (await boardCard(page, "HRB-42").boundingBox())!;
+    // Grasp the leading edge. Most of the card still overlaps the old lane
+    // when the finger has already reached its neighbour.
+    const from = { x: card.x + (direction > 0 ? card.width - 42 : 42), y: card.y + 48 };
+    const edge = { x: direction > 0 ? 364 : 26, y: from.y };
+    await touch("touchStart", [from]);
+    await expect(preview).toBeVisible();
+    const left = await area.evaluate((node) => node.scrollLeft);
+    await glide(from, edge);
+    const samples = await area.evaluate(async (node) => {
+      const ghost = document.querySelector(".drag-overlay-card")!;
+      const frames = [];
+      for (let i = 0; i < 12; i++) {
+        await new Promise(requestAnimationFrame);
+        const rect = ghost.getBoundingClientRect();
+        frames.push({ left: node.scrollLeft, x: rect.x, right: rect.right });
+      }
+      return frames;
+    });
+    for (const [index, frame] of samples.entries()) {
+      expect(direction * (frame.left - (samples[index - 1]?.left ?? left))).toBeGreaterThanOrEqual(0);
+      expect(frame.x).toBeCloseTo(samples[0].x, 0);
+      expect(frame.x).toBeGreaterThanOrEqual(-1);
+      expect(frame.right).toBeLessThanOrEqual(391);
+    }
+    expect(direction * (samples.at(-1)!.left - left)).toBeGreaterThan(0);
+    await expect(column(page, to)).toHaveClass(/is-over/);
+    await touch("touchEnd", []);
+    await expect(column(page, to).locator('[data-card="HRB-42"]')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".wl-board-line")).toContainText(`to ${to}`);
+    await expect(area).toHaveCSS("scroll-snap-type", "x");
+    expect(await page.evaluate(() => window.scrollY)).toBe(top);
+  }
+});
+
+test("on a phone a finger drags a card after a hold, and scrolls the page without one", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The finger's gesture.");
+  await open(page);
+  const { touch, glide } = await boardTouch(page);
   // One column fits a phone, so the board is parked between two of them.
   await scrollTo(page, 250);
   await page.locator(".wl-board-scroll").evaluate((area) => {
