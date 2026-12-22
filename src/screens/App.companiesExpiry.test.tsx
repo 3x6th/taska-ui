@@ -36,6 +36,7 @@ const { fakeApi, session } = vi.hoisted(() => {
     lastCompanyHint: () => null,
     currentWorkspace: () => workspace,
     onWorkspaceChange: () => () => {},
+    accountContextVersion: () => 0,
     onWorkspaceClosed: () => () => {},
     onWorkspaceLeft: () => () => {},
     onWorkspacePending: () => () => {},

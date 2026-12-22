@@ -1,9 +1,10 @@
+import { usePlatformAccount } from "../hooks/usePlatformAccount";
 import { brand } from "../lib/brand";
 import { useId, useRef, useState, type MouseEvent } from "react";
-import { ArrowLeftRight, LogOut, Settings, Settings2 } from "lucide-react";
-import { COMPANIES_ROUTE } from "../lib/companies";
+import { ArrowLeftRight, Building2, LogOut, Settings, Settings2 } from "lucide-react";
+import { COMPANIES_ROUTE, PLATFORM_COMPANIES_ROUTE } from "../lib/companies";
 import { COMPANY_ZONE, inCompanyZone } from "../screens/company/sections";
-import { useCompanyMarker, useCompanyName } from "../hooks/useCompanies";
+import { useCompanyMarker, useCompanyName, usePlatformWorkspace } from "../hooks/useCompanies";
 import { AddressLink } from "./CompanyRouter";
 import { CompanyMarkerWord } from "./CompanyMarkerWord";
 import { useCompanyAddress } from "../lib/companyAddress";
@@ -40,6 +41,8 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
   const companyName = useCompanyName(address?.companyId ?? null);
   // TAS-512 (§4.34): the company's state, after its name — the only place it is seen below 768.
   const marker = useCompanyMarker(address?.companyId ?? null);
+  const platform = usePlatformWorkspace();
+  const platformAccount = usePlatformAccount(user);
 
   // Escape and a press outside, from the hook the notifications popover and the
   // global search dropdown share (§4.16, §7). This used to be the only copy in
@@ -79,6 +82,21 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
     setOpen(false);
   };
 
+  const companyDetails = companies && address?.companyId ? (
+    <div className="user-profile-company-row">
+      <dt>Company</dt>
+      <dd className="user-profile-company">
+        {companyName ?? "This company"}
+        {platform ? (
+          <>{" "}<CompanyMarkerWord company={companyName} marker="platform access" /></>
+        ) : null}
+        {marker ? (
+          <>{" "}<CompanyMarkerWord company={companyName} marker={marker} /></>
+        ) : null}
+      </dd>
+    </div>
+  ) : null;
+
   const person = user;
 
   return (
@@ -117,20 +135,7 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
                 </div>
               </header>
               <dl className="user-profile-details">
-                {companies && address?.companyId ? (
-                  <div className="user-profile-company-row">
-                    <dt>Company</dt>
-                    <dd className="user-profile-company">
-                      {companyName ?? "This company"}
-                      {marker ? (
-                        <>
-                          {" "}
-                          <CompanyMarkerWord company={companyName} marker={marker} />
-                        </>
-                      ) : null}
-                    </dd>
-                  </div>
-                ) : null}
+                {companyDetails}
                 <div>
                   <dt>Status</dt>
                   <dd>
@@ -161,7 +166,10 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
           ) : (
             // Nothing invented about who this is — only that we could not find
             // out, and that leaving is still possible.
-            <p className="user-profile-unknown">Your profile could not be loaded.</p>
+            <>
+              <p className="user-profile-unknown">Your profile could not be loaded.</p>
+              {platform ? <dl className="user-profile-details">{companyDetails}</dl> : null}
+            </>
           )}
           {/* One divider above the rows — this block's own top border —
               and none between them: Log out is already set apart by
@@ -176,6 +184,13 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
               >
                 <ArrowLeftRight aria-hidden="true" size={15} />
                 Switch company
+              </AddressLink>
+            ) : null}
+            {platformAccount.allowed ? (
+              <AddressLink className="user-profile-link" onFollow={() => setOpen(false)}
+                path={PLATFORM_COMPANIES_ROUTE} state={{ focusHeading: true }}>
+                <Building2 aria-hidden="true" size={15} />
+                Platform companies
               </AddressLink>
             ) : null}
             {/* The tab's company's zone (TAS-522, §5.10), for every role, in a

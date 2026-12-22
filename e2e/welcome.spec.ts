@@ -754,7 +754,10 @@ test.describe("the list in one column", () => {
         await scrollToListEnd(page, 400);
         // Held: with everything open, every row is.
         if (expanded === "false") expect((await rowsAt(page)).map(({ top }) => top)).toEqual(STACKED);
-        await groupRow(page, name).press("Enter");
+        // The press alone is measured. Focus given by a script scrolls smoothly on its own, to clear
+        // `scroll-padding-top`, and a tick of that landing after the press moves the page by a pixel or two.
+        await groupRow(page, name).evaluate((row) => row.focus({ preventScroll: true }));
+        await page.keyboard.press("Enter");
         await expect(groupRow(page, name)).toHaveAttribute("aria-expanded", expanded);
         await expect(groupRow(page, name)).toBeFocused();
         // Where the browser would have moved the page after the press, it has by now.

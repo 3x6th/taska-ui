@@ -1,3 +1,4 @@
+import { sharedMockServerStorage } from "../../test/sharedMockServerStorage";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { TenancyUnavailableError, apiErrorFacts, refusalCode, refusalViolations } from "../errors";
@@ -63,7 +64,7 @@ async function inCompany(email: string, tenantId: string, local?: MemoryStorage)
   const opened = browser();
   const storage = local ?? opened.local;
   const api = createCompaniesMockApi({
-    local: storage,
+    local: sharedMockServerStorage(storage),
     session: new MemoryStorage(),
     locks: createLocalLockManager(),
     events: null,

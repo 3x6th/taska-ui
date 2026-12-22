@@ -23,6 +23,15 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - Finance: after a lost response the dialog says the same thing twice, in the paragraph and in the note.
 - Finance: the record card shows raw field names and times; loading is text and the empty queue says so twice.
 
+## Left by the review of #184 (TAS-521, 2026-12-22)
+
+- On phones the platform-access mode shows only on the board, in the profile menu and in the title. Projects and the company pages need the marker too (§4.34).
+- Plan and Notifications in a non-member company offer "Try again" for a refusal that a retry cannot change. Waits for TAS-618.
+- Browser Back from a company to the directory returns to the top; every return re-reads all loaded pages, each one an audit row (`staleTime: 0`).
+- A retry after a failed first read leaves focus on "Load more companies" below the rows: give the two buttons different `key`s.
+- A late page takes focus back from a reader who has moved on. The house rule in §4.9, so change it for every pager together or not at all.
+- The mock lets an administrator read the activity of a company that is not `ACTIVE`; the backend answers `INVALID_STATE`.
+
 ## Conscious decisions to revisit
 
 - ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.

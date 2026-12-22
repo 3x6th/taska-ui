@@ -1,7 +1,7 @@
 import { MockAdminFinance } from "./MockAdminFinance";
 import type { FinanceCommand, FinanceQuery } from "../adminFinance";
 import type { AdminCursorPage, AdminGrantRequest } from "../adminGrants";
-import { toTenantPage } from "../tenants";
+import type { ListTenantsParams } from "../tenants";
 import { MockAdminGrants } from "./MockAdminGrants";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
@@ -100,6 +100,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   verifyAdminMfa: "session",
   resendAdminMfa: "session",
   listTenants: "session",
+  listAdministrativeTenants: "session",
+  accountMfaVerified: "session",
+  currentAccountSessionId: "session",
+  accountContextVersion: "session",
   enterCompany: "session",
   leaveCompany: "session",
   currentWorkspace: "session",
@@ -112,7 +116,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
-  currentAccountSessionId: "session",
+  observedAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -287,7 +291,6 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   createAdminIntegrationGrant: "withheld",
   replaceAdminIntegrationGrant: "withheld",
   revokeAdminIntegrationGrant: "withheld",
-  listAdministrativeTenants: "withheld",
   retryOutboxEvent: "withheld",
   blockUser: "withheld",
   unblockUser: "withheld",
@@ -318,6 +321,10 @@ type SessionMethods = Pick<
   | "verifyAdminMfa"
   | "resendAdminMfa"
   | "listTenants"
+  | "listAdministrativeTenants"
+  | "accountMfaVerified"
+  | "currentAccountSessionId"
+  | "accountContextVersion"
   | "enterCompany"
   | "leaveCompany"
   | "currentWorkspace"
@@ -329,7 +336,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
-  | "currentAccountSessionId"
+  | "observedAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -429,7 +436,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
   const methodOf = (api: MockTaskaApi, name: keyof TaskaApi) => (api[name] as AnyMethod).bind(api);
 
   const sessionMethods: SessionMethods = {
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener) => web.onSessionExpired(listener),
     getTenancy: () => B2B_TENANCY,
@@ -437,6 +444,10 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     verifyAdminMfa: (challengeId, code) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId) => web.resendAdminMfa(challengeId),
     listTenants: (params) => web.listTenants(params),
+    listAdministrativeTenants: (params) => web.listAdministrativeTenants(params),
+    accountMfaVerified: () => web.accountMfaVerified(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
+    accountContextVersion: () => web.accountContextVersion(),
     enterCompany: (tenantId) => web.enterCompany(tenantId),
     leaveCompany: () => web.leaveCompany(),
     currentWorkspace: () => web.currentWorkspace(),
@@ -448,7 +459,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
-    currentAccountSessionId: () => web.currentAccountSessionId(),
+    observedAccountId: () => web.observedAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -532,7 +543,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
             (bearer) => server.serve(bearer, route, name, (store) => Promise.resolve(methodOf(apiFor(store), name)(...args)), args),
             // The company's project content: a refusal is an answer about the
             // company (§4.35), and an answer lifts a pause's mark (TAS-504).
-            { read: route === "tenant-read", content: route === "tenant-read" },
+            { read: route === "tenant-read", membershipBound: route === "tenant-self", content: route === "tenant-read" },
           );
     }
   }
@@ -636,7 +647,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     signIn: (input: LoginInput) => web.signIn(input),
     verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId: string) => web.resendAdminMfa(challengeId),
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
@@ -650,7 +661,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),
     replaceAdminIntegrationGrant: (id: string, body: AdminGrantRequest, version: string, key: string) => asAccount("replaceAdminIntegrationGrant", () => grants.mutate(store, body, id, version, key).grant, [id, body, version, key]),
     revokeAdminIntegrationGrant: async (id: string, version: string, key: string) => { await asAccount("revokeAdminIntegrationGrant", () => grants.mutate(store, null, id, version, key), [id, version, key]); },
-    listAdministrativeTenants: async (page?: AdminCursorPage) => toTenantPage(await asAccount("listAdministrativeTenants", () => server.listAdministrativeTenants(store, page), [page])),
+    listAdministrativeTenants: (params?: ListTenantsParams) => web.listAdministrativeTenants(params),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };

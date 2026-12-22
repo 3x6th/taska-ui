@@ -1,8 +1,8 @@
 import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../api/TaskaApi";
 import { ForeignCompanyAnswerError } from "../api/tenants";
 import { useCompanyMarker } from "../hooks/useCompanies";
@@ -85,6 +85,17 @@ beforeEach(() => {
   state.listCalls = 0;
   state.tenantFailure = null;
   state.refusal = null;
+});
+
+/*
+ * React Query tells its observers on a timer of its own, and the last answer's
+ * can still be pending when a test ends. Unmounting does not call it off, and
+ * React reads `window` when it comes: after the last test that is after jsdom
+ * has gone. Unmounted first, so nothing new is asked; then that timer runs.
+ */
+afterEach(async () => {
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
 /** A page under the gate: two writes — one marked as a quota write, one not — and the session's client handed out. */

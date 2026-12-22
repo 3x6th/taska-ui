@@ -1904,6 +1904,7 @@ h1 {
    picker's foot (§4.33) and the closed company (§4.35): the cursor, no fade,
    and focus kept (§4.1, §4.59 R1). */
 .user-profile-logout[aria-disabled="true"],
+.account-logout-pending[aria-disabled="true"],
 .companies-footer-actions .auth-ghost[aria-disabled="true"],
 .company-closed-logout[aria-disabled="true"] {
   cursor: progress;
@@ -13954,9 +13955,10 @@ button.attachment-open:hover:not(:disabled) {
    18px is the theme toggle's inset; only the wrap holding this card takes it,
    so /login, /invite, /auth/callback and the picker are drawn as before.
    /connect's card (TAS-544, §4.51) takes it too: with five companies and a
-   refusal it is 650 tall. */
+   refusal it is 650 tall. The platform directory (TAS-521) is up to 50 rows a page. */
 .auth-card-wrap:has(.account-card),
-.auth-card-wrap:has(.connect-card) {
+.auth-card-wrap:has(.connect-card),
+.auth-card-wrap:has(.platform-companies-card) {
   padding-block: 18px;
 }
 
@@ -15570,4 +15572,41 @@ a.settings-account-trigger {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+/* Platform access is independent of the company's restriction marker. */
+.company-switcher.has-platform-access {
+  max-width: 320px;
+}
+.platform-companies-more {
+  min-height: 32px;
+  margin-top: 16px;
+}
+@media (max-width: 820px) {
+  .platform-companies-more {
+    min-height: 44px;
+  }
+}
+
+/* Platform-directory reads stay focusable and keep the in-flight recipe. */
+.platform-companies-card .secondary-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 1;
+}
+@media (max-width: 820px) {
+  .platform-companies-card .auth-retry,
+  .platform-companies-card .auth-ghost {
+    min-height: 44px;
+  }
+}
+
+/* What paging focuses or brings into view keeps its ring off the screen's edge (§4.28). */
+.platform-companies-card .company-row,
+.platform-companies-card .secondary-button {
+  scroll-margin-block: 8px;
+}
+
+/* A company being deleted: its state to read, nothing to open. */
+.company-row.is-static:hover {
+  background: transparent;
 }

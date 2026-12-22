@@ -205,3 +205,32 @@ it("adopts a same-actor sign-in only after its Storage event, while token rotati
   await api.createAdminIntegrationGrant(body, key());
   expect(sent.at(-1)?.headers.Authorization).toBe("Bearer replacement-access");
 });
+
+describe("the company directory of the grants form, by the one verified read (TAS-511, TAS-521)", () => {
+  const row = { id: COMPANY, name: "Company", lifecycle: "ACTIVE", ownerId: OTHER, version: "3" };
+  it.each([
+    ["no items", {}],
+    ["a row without an id", { items: [row, { name: "No id" }] }],
+    ["a company twice", { items: [row, row] }],
+    ["the cursor it was asked with", { items: [row], nextCursor: "page-2" }],
+  ])("rejects a page with %s instead of offering a shorter list", async (_name, page) => {
+    gateway(request => request.path.startsWith("/admin/tenants") ? json(200, page) : undefined);
+    const { api } = await open();
+    await expect(api.listAdministrativeTenants({ limit: 50, cursor: "page-2" })).rejects.toThrow("could not be verified");
+    expect(api.hasSession()).toBe(true);
+  });
+
+  it("does not take a late page under a replacement family, nor adopt that family before its Storage event", async () => {
+    const local = new MemoryStorage();
+    gateway(request => {
+      if (!request.path.startsWith("/admin/tenants")) return;
+      const saved = JSON.parse(local.getItem(profile.accountKey)!);
+      local.setItem(profile.accountKey, JSON.stringify({ ...saved, sessionId: "replacement-family" }));
+      return json(200, { items: [row] });
+    });
+    const { api } = await open(local);
+    await expect(api.listAdministrativeTenants()).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(api.currentAccountSessionId()).toBeNull();
+    expect(JSON.parse(local.getItem(profile.accountKey)!).sessionId).toBe("replacement-family");
+  });
+});

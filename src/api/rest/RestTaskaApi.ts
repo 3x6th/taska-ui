@@ -13,7 +13,6 @@ import {
   type FinanceResult,
   type FinanceRows,
 } from "../adminFinance";
-import { toTenantPage } from "../tenants";
 import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
@@ -1467,8 +1466,8 @@ export class RestTaskaApi implements TaskaApi {
     return tokens;
   }
 
-  async logout(): Promise<SignOutResult> {
-    if (this.webSession) return this.webSession.signOut();
+  async logout(expectedAccountId?: string): Promise<SignOutResult> {
+    if (this.webSession) return this.webSession.signOut(expectedAccountId);
     this.authVersion += 1;
     this.signInVersion += 1;
     // Deliberately clearTokens() and not expireSession(): signing out is the
@@ -1685,6 +1684,22 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("listTenants").listTenants(params);
   }
 
+  observedAccountId(): string | null { return this.web?.observedAccountId() ?? null; }
+
+  accountContextVersion(): number { return this.web?.accountContextVersion() ?? 0; }
+
+  currentAccountSessionId(): string | null {
+    return this.webSession?.currentAccountSessionId() ?? null;
+  }
+
+  accountMfaVerified(): boolean { return this.web?.accountMfaVerified() ?? false; }
+
+  async listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage> {
+    // Both web sessions have it: the product's account and Taska Admin's own (TAS-511).
+    if (this.webSession === null) throw new TenancyUnavailableError("listAdministrativeTenants");
+    return this.webSession.listAdministrativeTenants(params);
+  }
+
   async enterCompany(tenantId: string): Promise<Workspace> {
     return this.companies("enterCompany").enterCompany(tenantId);
   }
@@ -1724,8 +1739,6 @@ export class RestTaskaApi implements TaskaApi {
   lastCompanyHint(): string | null {
     return this.web?.lastCompanyHint() ?? null;
   }
-
-  currentAccountSessionId(): string | null { return this.webSession?.currentAccountSessionId() ?? null; }
 
   currentAccountId(): string | null {
     return this.webSession?.currentAccountId() ?? null;
@@ -2110,6 +2123,12 @@ export class RestTaskaApi implements TaskaApi {
         if (params.cursor !== undefined) search.set("cursor", params.cursor);
         if (params.limit !== undefined) search.set("limit", String(params.limit));
         return send(`/tenants${this.query(search)}`, {}, bearer, signal);
+      },
+      listAdministrativeTenants: (bearer, params, signal) => {
+        const search = new URLSearchParams();
+        if (params.cursor !== undefined) search.set("cursor", params.cursor);
+        if (params.limit !== undefined) search.set("limit", String(params.limit));
+        return send(`/admin/tenants${this.query(search)}`, {}, bearer, signal);
       },
       createTenantSession: (bearer, tenantId, idempotencyKey) =>
         send("/auth/tenant-sessions", { method: "POST", body: { tenantId }, headers: key(idempotencyKey) }, bearer),
@@ -4055,11 +4074,6 @@ export class RestTaskaApi implements TaskaApi {
     });
   }
 
-  async listAdministrativeTenants(page: AdminCursorPage = {}): Promise<TenantPage> {
-    const expectedAccountId = this.administrativeGrantSession("listAdministrativeTenants");
-    return toTenantPage(await this.request<unknown>(`/admin/tenants${this.administrativePage(page)}`, { expectedAccountId }));
-  }
-
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {
     if (this.web) return Promise.reject(new TenancyUnavailableError("listAuditEntries"));
     const search = new URLSearchParams();
@@ -4923,7 +4937,12 @@ export class RestTaskaApi implements TaskaApi {
         // A read: a refusal of the company's content is an answer about the
         // company (§4.35); a read of its content that answers lifts a pause's
         // or a block's mark (TAS-504).
-        { read, content: read && isContentPath(path), expectedAccountId: options.expectedAccountId },
+        {
+          read,
+          content: read && isContentPath(path),
+          membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences",
+          expectedAccountId: options.expectedAccountId,
+        },
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*

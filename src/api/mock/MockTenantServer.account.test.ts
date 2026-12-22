@@ -189,10 +189,10 @@ describe("the password change (changeAccountPassword)", () => {
   it("keeps the family that sent it — this browser's tabs — and revokes another browser's", async () => {
     const here = browser();
     const tab = here.open();
-    const sibling = here.open();
     // Another browser on the same server: the mock's server lives in `local`, so it shares that.
     const other = here.open();
     await signedIn(tab);
+    const sibling = here.open();
     await tab.enterCompany(MOCK_TENANT_IDS.northwind);
     await sibling.enterCompany(MOCK_TENANT_IDS.globex);
     // A second sign-in is a second family — the other browser's — whose record replaces ours in this shared storage;

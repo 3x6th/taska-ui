@@ -306,7 +306,7 @@ export function CompanySetupScreen({
   const [shownAt] = useState(() => Date.now());
   useEffect(() => {
     if (answered === null) return;
-    accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => upsertTenant(list, answered));
+    accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => upsertTenant(list, answered, taskaApi.currentWorkspace()?.administrative !== true));
     const was = previousLifecycle.current;
     previousLifecycle.current = answered.lifecycle;
     if (answered.lifecycle !== "PROVISIONING" && answered.lifecycle !== "AWAITING_PAYMENT") {

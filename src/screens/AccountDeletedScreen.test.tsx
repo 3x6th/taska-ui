@@ -19,6 +19,7 @@ import { App } from "./App";
 const { fakeApi, state } = vi.hoisted(() => {
   const state = {
     session: true,
+    owner: "anna",
     expired: [] as Array<() => void>,
     logouts: 0,
     deletion: null as null | (() => Promise<unknown>),
@@ -33,7 +34,9 @@ const { fakeApi, state } = vi.hoisted(() => {
     },
     onAccountChanged: () => () => {},
     currentAccountId: () => (state.session ? "anna" : null),
+    observedAccountId: () => (state.session ? state.owner : null),
     onWorkspaceChange: () => () => {},
+    currentWorkspace: () => null,
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     getMeta: () => new Promise(() => {}),
     getCurrentUser: () => new Promise(() => {}),
@@ -105,6 +108,7 @@ async function deleted(answer: () => Promise<unknown>) {
 
 beforeEach(() => {
   state.session = true;
+  state.owner = "anna";
   state.expired = [];
   state.logouts = 0;
   state.deletion = null;
@@ -275,4 +279,22 @@ describe("today's build (no VITE_TASKA_TENANTS)", () => {
       view.unmount();
     }
   });
+});
+
+
+it.each(["started", "unconfirmed", "already deleting"] as const)("does not show or sign out a different stored account for %s", async (kind) => {
+  const { DeletionUnconfirmedError } = await import("../api/accountDeletion");
+  await deleted(async () => {
+    if (kind === "unconfirmed") throw new DeletionUnconfirmedError();
+    if (kind === "already deleting") throw Object.assign(new Error("deleting"), { status: 409, code: "ACCOUNT_DELETING" });
+    return operation("PENDING");
+  });
+  expect(heldDeletionOutcome()).not.toBeNull();
+  state.owner = "sofia"; // Storage changed before the notification updates the tab's account.
+  openAt("/account-deleted");
+  await waitFor(() => expect(where()).toHaveTextContent("/companies"));
+  expect(screen.queryByRole("heading", { name: /Your account is being deleted|couldn.t confirm/ })).not.toBeInTheDocument();
+  expect(state.logouts).toBe(0);
+  expect(state.session).toBe(true);
+  expect(heldDeletionOutcome()).toBeNull();
 });

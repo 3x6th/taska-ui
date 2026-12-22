@@ -254,6 +254,20 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
   [TAS-162](https://jira.ozero.dev/browse/TAS-162) is answered, and the
   non-member case this entry used to wait on is the bullet directly above.
 
+### TAS-521 · Directory access and session authority (2026-12-21)
+
+- **Source check only.** At gateway `a5afe23b`, `GET /admin/tenants` lists companies without
+  assuming membership. Its 200 response description still says “Current active memberships”.
+  The operation's detailed description and server implementation define an audited platform
+  directory. Its pages cannot be used to populate the member list.
+- **Session mode.** `WebSessionStore.openTenant` chooses an administrative tenant session for a
+  current GLOBAL_ADMIN with the required assurance, even if a normal membership also exists.
+  The request contains only the tenant ID. Use the actual `AccessSessionDto.administrative` flag,
+  keep ordinary membership rows from `GET /tenants` and never grant project permissions from a label.
+- **Limit.** The TAS-602 observations above describe an earlier deployment. This UI change covers
+  opening, isolation and labelling. It cannot certify which project, board or member-only reads
+  a particular deployment allows. No client-side substitute for a refused operation.
+
 ### Closed by TAS-263: a failed workflow read was silently replaced by the mock's workflow
 
 **Closed on 2026-10-17. The compensation went in three steps, and this entry

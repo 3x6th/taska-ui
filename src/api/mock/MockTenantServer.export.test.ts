@@ -1,3 +1,4 @@
+import { sharedMockServerStorage } from "../../test/sharedMockServerStorage";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { TenancyUnavailableError, apiErrorFacts, refusalCode, refusalReasons, refusalViolations } from "../errors";
@@ -45,7 +46,7 @@ function browser() {
 async function inCompany(email: string, tenantId: string, local?: MemoryStorage) {
   const made = browser();
   const shared = local ?? made.local;
-  const api = createCompaniesMockApi({ local: shared, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
+  const api = createCompaniesMockApi({ local: sharedMockServerStorage(shared), session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
   await api.signIn({ email, password: "x" });
   await api.enterCompany(tenantId);
   const hooks = (value: Record<string, unknown>) => shared.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(value));

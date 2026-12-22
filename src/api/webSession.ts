@@ -254,6 +254,7 @@ export interface B2bTransport {
   resendAdminMfa(challengeId: string, idempotencyKey: string): Promise<unknown>;
   /** `GET /tenants` with WEB_GLOBAL. */
   listTenants(bearer: string, params: ListTenantsParams, signal: AbortSignal): Promise<unknown>;
+  listAdministrativeTenants(bearer: string, params: ListTenantsParams, signal: AbortSignal): Promise<unknown>;
   /** `POST /auth/tenant-sessions` with WEB_GLOBAL — 201 `AccessSession` with `tenantId`. */
   createTenantSession(bearer: string, tenantId: string, idempotencyKey: string): Promise<unknown>;
   /** `DELETE /auth/tenant-sessions/{sessionId}` with WEB_GLOBAL — 204. */
@@ -545,6 +546,8 @@ export interface AccessSession {
   tenantId: string | null;
   accessToken: string;
   refreshToken: string;
+  mfaVerified: boolean;
+  administrative: boolean;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -558,7 +561,13 @@ export function toAccessSession(wire: unknown): AccessSession | null {
   const accessToken = text(row.accessToken);
   const refreshToken = text(row.refreshToken);
   if (sessionId === null || userId === null || accessToken === null || refreshToken === null) return null;
-  return { sessionId, userId, tenantId: text(row.tenantId), accessToken, refreshToken };
+  if (row.mfaVerified !== undefined && typeof row.mfaVerified !== "boolean") return null;
+  if (row.administrative !== undefined && typeof row.administrative !== "boolean") return null;
+  const tenantId = text(row.tenantId);
+  const administrative = row.administrative === true;
+  const mfaVerified = row.mfaVerified === true;
+  if (administrative && (!mfaVerified || tenantId === null)) return null;
+  return { sessionId, userId, tenantId, accessToken, refreshToken, mfaVerified, administrative };
 }
 
 /**
@@ -573,6 +582,8 @@ export function isMfaChallenge(wire: unknown): boolean {
 
 interface AccountRecord {
   v: 1;
+  /** Absent only in a record written before assurance was retained. */
+  mfaVerified?: boolean;
   userId: string;
   sessionId: string;
   accessToken: string;
@@ -583,6 +594,9 @@ interface AccountRecord {
 
 interface TabRecord {
   v: 1;
+  accountSessionId?: string;
+  mfaVerified?: boolean;
+  administrative?: boolean;
   tabId: string;
   userId: string;
   tenantId: string;
@@ -608,7 +622,7 @@ function toAccountRecord(value: unknown): AccountRecord | null {
   const refreshToken = text(row.refreshToken);
   if (row.v !== 1 || userId === null || sessionId === null || accessToken === null || refreshToken === null) return null;
   const pending = pendingOf(row.pending);
-  return { v: 1, userId, sessionId, accessToken, refreshToken, ...(pending ? { pending } : {}) };
+  return { v: 1, userId, sessionId, accessToken, refreshToken, ...(typeof row.mfaVerified === "boolean" ? { mfaVerified: row.mfaVerified } : {}), ...(pending ? { pending } : {}) };
 }
 
 function toTabRecord(value: unknown): TabRecord | null {
@@ -639,8 +653,11 @@ function toTabRecord(value: unknown): TabRecord | null {
     tenantId,
     tenantName: text(row.tenantName),
     tenantSessionId,
+    ...(text(row.accountSessionId) ? { accountSessionId: text(row.accountSessionId)! } : {}),
     accessToken,
     refreshToken,
+    ...(typeof row.mfaVerified === "boolean" ? { mfaVerified: row.mfaVerified } : {}),
+    ...(typeof row.administrative === "boolean" ? { administrative: row.administrative } : {}),
     ...(pending ? { pending } : {}),
   };
 }
@@ -761,6 +778,8 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
 export interface RequestOptions {
   /** Frozen actor of an administrative command, checked at bearer selection and retry. */
   expectedAccountId?: string;
+  /** An account's own route inside a company: a refusal for want of membership does not close an administrator's company. */
+  membershipBound?: boolean;
   read?: boolean;
   content?: boolean;
 }
@@ -826,6 +845,8 @@ export class WebSessionClient {
   private view: Workspace | null = null;
   private accountUserId: string | null;
   private accountFamilyId: string | null;
+  private contextVersion = 0;
+  private accountAssurance: boolean | undefined;
   private readonly restoring: Promise<void>;
   /** The tab record's company while `restore()` has not finished: the company the tab is already in. */
   private restoringTenantId: string | null = null;
@@ -835,6 +856,8 @@ export class WebSessionClient {
   private renewing: Promise<RenewOutcome> | null = null;
   private rotating: Promise<RotateOutcome> | null = null;
   private readonly names = new Map<string, string>();
+  /** The companies of the reader's own list as last read (`listTenants`) — never the platform directory's. */
+  private readonly memberOf = new Set<string>();
   /**
    * The company this tab is leaving (TAS-502, api-contract-guard B6), from
    * `leaveTenant`'s send until its company session is released: a closing
@@ -920,6 +943,7 @@ export class WebSessionClient {
     const initialAccount = this.readAccount();
     this.accountUserId = initialAccount?.userId ?? null;
     this.accountFamilyId = initialAccount?.sessionId ?? null;
+    this.accountAssurance = initialAccount?.mfaVerified;
     deps.events?.addEventListener("storage", this.onStorage);
     deps.events?.addEventListener("pagehide", this.onPageHide);
     deps.events?.addEventListener("pageshow", this.onPageShow);
@@ -1037,7 +1061,7 @@ export class WebSessionClient {
   private takeAccountSession(session: AccessSession): void {
     const previous = this.readAccount();
     const owned = this.owned;
-    this.moveAccountEpoch();
+    this.moveAccountEpoch(this.accountUserId === null);
     if (owned) {
       this.dropOwned();
       if (previous) void this.revokeQuietly(owned.record.tenantSessionId, previous, false);
@@ -1054,10 +1078,12 @@ export class WebSessionClient {
       v: 1,
       userId: session.userId,
       sessionId: session.sessionId,
+      mfaVerified: session.mfaVerified,
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
     });
     this.accountUserId = session.userId;
+    this.accountFamilyId = session.sessionId;
     this.notifyChange();
   }
 
@@ -1091,11 +1117,14 @@ export class WebSessionClient {
    * The queue keeps its order — what is asked next still waits for the switch,
    * which finds no account when it answers, as after another tab's sign-out.
    */
-  signOut(): Promise<SignOutResult> {
+  signOut(expectedAccountId?: string): Promise<SignOutResult> {
+    const account = this.readAccount();
+    if (expectedAccountId !== undefined && (!account || account.userId !== expectedAccountId || account.sessionId !== this.accountFamilyId)) return Promise.resolve(SIGNED_OUT);
     const bound = new AbortController();
-    const asked = { account: this.readAccount(), bound };
+    const asked = { account, bound };
     this.signOuts.add(asked);
-    this.moveAccountEpoch();
+    // Cancel old requests now; the local logout UI owns this transition until its result.
+    this.moveAccountEpoch(true);
     const timer = setTimeout(() => bound.abort(), this.signOutBoundMs);
     const ended = this.serialize(async (): Promise<SignOutResult> => {
       await this.restoring;
@@ -1164,7 +1193,11 @@ export class WebSessionClient {
   private dropSignedOut(account: AccountRecord | null): void {
     const held = this.readAccount();
     const newer = held !== null && held.sessionId !== account?.sessionId ? held : null;
-    this.moveAccountEpoch();
+    // The tab's own sign-out keeps its screens: whoever asked for it clears
+    // what the account read, and a form that signs out on its way — an
+    // invitation's activation — still has its answer to show. Another account
+    // in the record takes the screens away.
+    this.moveAccountEpoch(newer === null);
     if (this.owned) this.dropOwned();
     this.removeTab();
     if (this.profile.companies) {
@@ -1180,6 +1213,7 @@ export class WebSessionClient {
       if (this.profile.companies) clearLastCompany(this.local);
     }
     this.accountUserId = newer?.userId ?? null;
+    this.accountFamilyId = newer?.sessionId ?? null;
     this.notifyChange();
   }
 
@@ -1213,9 +1247,18 @@ export class WebSessionClient {
     return account?.userId === this.accountUserId && account.sessionId === this.accountFamilyId ? this.accountFamilyId : null;
   }
 
+  observedAccountId(): string | null { return this.readAccount()?.userId ?? null; }
+
   /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
   currentAccountId(): string | null {
     return this.accountUserId;
+  }
+
+  accountContextVersion(): number { return this.contextVersion; }
+
+  accountMfaVerified(): boolean {
+    const record = this.readAccount();
+    return record?.userId === this.accountUserId && record.sessionId === this.accountFamilyId && record.mfaVerified === true;
   }
 
   /* -------------------------------------------------------------- companies */
@@ -1236,9 +1279,49 @@ export class WebSessionClient {
       throw error;
     }
     if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
-    for (const tenant of page.items) if (tenant.name !== null) this.names.set(tenant.id, tenant.name);
+    if (params.cursor === undefined) this.memberOf.clear();
+    for (const tenant of page.items) {
+      this.memberOf.add(tenant.id);
+      if (tenant.name !== null) this.names.set(tenant.id, tenant.name);
+    }
     this.renameOwned();
     return page;
+  }
+
+  async listAdministrativeTenants(params: ListTenantsParams = {}): Promise<TenantPage> {
+    const epoch = this.accountEpoch;
+    try {
+      const answer = await this.withAccount(bearer => this.transport.listAdministrativeTenants(bearer, params, epoch.controller.signal));
+      if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+      if (typeof answer !== "object" || answer === null || !Array.isArray((answer as { items?: unknown }).items)) {
+        throw new Error("The company directory response could not be verified.");
+      }
+      const row = answer as { items: unknown[]; nextCursor?: unknown };
+      if (row.nextCursor !== undefined && row.nextCursor !== null &&
+          (typeof row.nextCursor !== "string" || row.nextCursor.length === 0 || row.nextCursor.length > 2048)) {
+        throw new Error("The company directory response could not be verified.");
+      }
+      const page = toTenantPage(answer);
+      if (page.items.length !== row.items.length || new Set(page.items.map((item) => item.id)).size !== page.items.length ||
+          (params.cursor !== undefined && page.nextCursor === params.cursor)) {
+        throw new Error("The company directory response could not be verified.");
+      }
+      for (const tenant of page.items) if (tenant.name !== null) this.names.set(tenant.id, tenant.name);
+      this.renameOwned();
+      return page;
+    } catch (error) {
+      if (epoch !== this.accountEpoch) throw new WorkspaceClosedError();
+      if (error instanceof AccountGone) {
+        if (error.refused) this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      const code = refusalCode(error);
+      if (code === "MFA_REQUIRED") { this.expireAccount(); throw new WorkspaceClosedError(); }
+      if (apiErrorFacts(error).status === 403 && this.owned?.record.administrative === true) {
+        this.closeWorkspace(this.owned, code ?? "SCOPE_DENIED", apiErrorFacts(error).requestId, [], null);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1286,6 +1369,11 @@ export class WebSessionClient {
         discardWaiting();
         if (error instanceof AccountGone) {
           if (error.refused) this.expireAccount();
+          throw new WorkspaceClosedError();
+        }
+        // The account's sign-in no longer carries its emailed code: only a new one opens a company, as in `reselect`.
+        if (refusalCode(error) === "MFA_REQUIRED" && accountEpoch === this.accountEpoch && this.holds(account)) {
+          this.expireAccount();
           throw new WorkspaceClosedError();
         }
         throw error;
@@ -1708,7 +1796,7 @@ export class WebSessionClient {
    */
   async getEntitlement(tenantId: string): Promise<Entitlement> {
     return ofCompany(
-      toEntitlement(await this.inCompany(tenantId, (bearer, signal) => this.transport.getEntitlement(bearer, tenantId, signal))),
+      toEntitlement(await this.inCompany(tenantId, (bearer, signal) => this.transport.getEntitlement(bearer, tenantId, signal), { membershipBound: true })),
       tenantId,
     );
   }
@@ -2010,7 +2098,8 @@ export class WebSessionClient {
     const epoch = this.accountEpoch;
     await this.settled();
     const account = this.readAccount();
-    if (epoch !== this.accountEpoch || account === null) throw new WorkspaceClosedError();
+    if (epoch !== this.accountEpoch || account === null || account.userId !== this.accountUserId ||
+        account.sessionId !== this.accountFamilyId) throw new WorkspaceClosedError();
     const lost = this.lostDeletion;
     const pinned =
       options.afterUnknown === true &&
@@ -2031,9 +2120,12 @@ export class WebSessionClient {
                 sentWith = bearer;
                 return this.transport.deleteAccount(bearer, body, idempotencyKey);
               },
-              { proof: true },
+              // A confirmed account-deletion operation outlives the session it removes (B4).
+              { proof: true, acceptDetachedAnswer: true },
             );
     } catch (error) {
+      const current = this.readAccount();
+      if (current !== null && current.userId !== account.userId) throw new WorkspaceClosedError();
       if (epoch !== this.accountEpoch) throw new DeletionUnconfirmedError();
       // While an unknown outcome is open on this challenge, a 404 on it is no
       // dead code: past the 24 hours, or to a bearer it cannot verify, the
@@ -2065,6 +2157,8 @@ export class WebSessionClient {
       if (apiErrorFacts(error).status === 401 && options.afterUnknown === true) throw new DeletionUnconfirmedError();
       throw error;
     }
+    const current = this.readAccount();
+    if (current !== null && current.userId !== account.userId) throw new WorkspaceClosedError();
     this.lostDeletion = null;
     return toTenantOperation(answer);
   }
@@ -2213,7 +2307,7 @@ export class WebSessionClient {
       expiresInDays: input.expiresInDays,
     };
     return toIssuedTenantToken(
-      await this.inCompany(tenantId, (bearer) => this.transport.createTenantPersonalToken(bearer, body, idempotencyKey)),
+      await this.inCompany(tenantId, (bearer) => this.transport.createTenantPersonalToken(bearer, body, idempotencyKey), { membershipBound: true }),
       tenantId,
     );
   }
@@ -2520,21 +2614,28 @@ export class WebSessionClient {
         throw new WorkspaceClosedError();
       }
     };
+    // The account the request left under must still be the browser's, pinned or not.
+    const ensureSender = (sent: AccountRecord | null) => {
+      ensureOwner();
+      if (!this.sameAccountFamily(sent)) throw new WorkspaceClosedError();
+    };
     ensureOwner();
     const read = options.read === true;
     const owned = this.owned;
     if (owned) {
+      const account = this.readAccount();
+      if (account?.userId !== owned.record.userId || account.sessionId !== this.accountFamilyId) throw new WorkspaceClosedError();
       const sent = owned.record.accessToken;
       const number = ++this.sent;
       try {
         const answer = await this.answerFor(epoch, () => send(sent, epoch.controller.signal));
-        ensureOwner();
+        ensureSender(account);
         if (this.lostLeaves.size > 0) this.answeredAfterLostLeave(owned, number);
         // The projects answered: whatever closed them is over (TAS-504).
         if (options.content === true && owned === this.owned) this.liftRestriction(owned.record.tenantId);
         return answer;
       } catch (error) {
-        ensureOwner();
+        ensureSender(account);
         if (isWorkspaceClosed(error)) throw error;
         const { status, requestId, message } = apiErrorFacts(error);
         if (status === 401 && !isRetry) {
@@ -2545,7 +2646,13 @@ export class WebSessionClient {
         }
         const code = refusalCode(error);
         const reasons = refusalReasons(error);
-        if (code !== null && CLOSING_CODES.has(code)) {
+        if (owned.record.administrative === true && code === "MFA_REQUIRED") {
+          this.expireAccount();
+          throw new WorkspaceClosedError();
+        }
+        const personalMembershipRefusal = owned.record.administrative === true &&
+          options.membershipBound === true && code === "MEMBERSHIP_INACTIVE";
+        if (code !== null && CLOSING_CODES.has(code) && !personalMembershipRefusal) {
           if (this.closeWorkspace(owned, code, requestId, reasons, message)) throw new WorkspaceClosedError();
           throw error;
         }
@@ -2574,14 +2681,23 @@ export class WebSessionClient {
       }
     }
 
-    const account = this.readAccount();
+    let account: AccountRecord | null;
+    try {
+      account = await this.accountForRequest();
+    } catch (error) {
+      if (error instanceof AccountGone) {
+        if (error.refused) this.expireAccount();
+        throw new WorkspaceClosedError();
+      }
+      throw error;
+    }
     ensureOwner(account);
     try {
       const answer = await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
-      ensureOwner();
+      ensureSender(account);
       return answer;
     } catch (error) {
-      ensureOwner();
+      ensureSender(account);
       if (isWorkspaceClosed(error) || account === null || apiErrorFacts(error).status !== 401) throw error;
       const outcome: RotateOutcome = isRetry ? (this.holds(account) ? "refused" : "replaced") : await this.rotateAccount(account);
       ensureOwner();
@@ -2647,11 +2763,17 @@ export class WebSessionClient {
     try {
       const session = toAccessSession(await this.transport.refreshWebSession(record.refreshToken, key));
       if (owned !== this.owned) return "closed";
-      if (session === null || session.tenantId !== record.tenantId || session.sessionId !== record.tenantSessionId) {
+      if (session === null || session.tenantId !== record.tenantId || session.userId !== record.userId ||
+          session.sessionId !== record.tenantSessionId || session.administrative !== record.administrative) {
         return "refused";
       }
       const { pending: _spent, ...rest } = record;
-      this.keepTab(owned, { ...rest, accessToken: session.accessToken, refreshToken: session.refreshToken });
+      this.keepTab(owned, {
+        ...rest, accessToken: session.accessToken, refreshToken: session.refreshToken,
+        administrative: session.administrative, mfaVerified: session.mfaVerified,
+      });
+      this.refreshView();
+      this.notifyChange();
       return "renewed";
     } catch (error) {
       if (owned !== this.owned) return "closed";
@@ -2694,6 +2816,10 @@ export class WebSessionClient {
       const { code, requestId, message } = apiErrorFacts(error);
       const transport = isTransportFailure(error);
       const reason = transport ? TRANSPORT_FAILURE_REASON : (refusalCode(error) ?? code ?? "UNKNOWN");
+      if (reason === "MFA_REQUIRED" && this.readAccount()?.sessionId === this.accountFamilyId) {
+        this.expireAccount();
+        return "closed";
+      }
       // While a leave of this company is out, the re-selection's «no longer a
       // member» is what lets its 401 read as «left» (ruling 2b).
       if (this.leaving === tenantId && (reason === "MEMBERSHIP_INACTIVE" || reason === "TENANT_NOT_FOUND")) {
@@ -2711,7 +2837,8 @@ export class WebSessionClient {
     const session = toAccessSession(answer);
     const account = this.readAccount();
     if (account === null) throw new AccountGone(false);
-    if (session === null || session.tenantId !== tenantId || session.userId !== account.userId) {
+    if (session === null || session.tenantId !== tenantId || session.userId !== account.userId ||
+        (session.administrative && account.mfaVerified !== true)) {
       throw new Error("The company session answer held no session for that company.");
     }
     return session;
@@ -2719,20 +2846,34 @@ export class WebSessionClient {
 
   /** Makes `tenantId` this tab's company: a new session, owned by this document. */
   private async mint(tenantId: string, tenantName: string | null): Promise<void> {
-    await this.install(await this.createSession(tenantId), tenantName);
+    const epoch = this.accountEpoch;
+    const family = this.readAccount()?.sessionId;
+    const session = await this.createSession(tenantId);
+    if (epoch !== this.accountEpoch || this.readAccount()?.sessionId !== family) throw new WorkspaceClosedError();
+    await this.install(session, tenantName);
   }
 
   private async install(session: AccessSession, tenantName: string | null): Promise<void> {
     const tenantId = session.tenantId as string;
     // A brand-new id: nobody else can hold its lock, so this does not wait.
+    const epoch = this.accountEpoch;
+    const family = this.readAccount()?.sessionId;
     const release = await this.acquire(session.sessionId);
+    const account = this.readAccount();
+    if (epoch !== this.accountEpoch || account?.userId !== session.userId || account.sessionId !== family) {
+      release?.();
+      throw new WorkspaceClosedError();
+    }
     const record: TabRecord = {
       v: 1,
       tabId: this.documentTabId,
       userId: session.userId,
+      accountSessionId: account.sessionId,
       tenantId,
       tenantName: this.names.get(tenantId) ?? tenantName,
       tenantSessionId: session.sessionId,
+      mfaVerified: session.mfaVerified,
+      administrative: session.administrative,
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
     };
@@ -2740,7 +2881,9 @@ export class WebSessionClient {
     this.owned = { record, release: release ?? (() => undefined) };
     this.accountUserId = session.userId;
     this.refreshView();
-    writeLastCompany(this.local, session.userId, tenantId);
+    // Every company session of a verified GLOBAL_ADMIN is administrative, their
+    // own companies' too: those are told by the list, when it has been read.
+    if (!session.administrative || this.memberOf.has(tenantId)) writeLastCompany(this.local, session.userId, tenantId);
   }
 
   /**
@@ -2756,15 +2899,47 @@ export class WebSessionClient {
       this.removeTab();
       return;
     }
+    const epoch = this.accountEpoch;
     const release = await this.acquire(tab.tenantSessionId, this.ownershipWaitMs);
-    if (release !== null) {
-      this.owned = { record: tab, release };
-      this.accountUserId = tab.userId;
+    const current = this.readAccount();
+    if (epoch !== this.accountEpoch || current?.userId !== account.userId || current.sessionId !== account.sessionId) {
+      release?.();
+      return;
+    }
+    let restored = tab;
+    if (release !== null && tab.accountSessionId === account.sessionId && tab.administrative === true) {
+      const key = tab.pending?.key ?? this.newKey();
+      this.writeTab({ ...tab, pending: { key } });
+      try {
+        const answer = toAccessSession(await this.transport.refreshWebSession(tab.refreshToken, key));
+        if (epoch !== this.accountEpoch || this.readAccount()?.sessionId !== account.sessionId) { release(); return; }
+        if (answer === null || answer.sessionId !== tab.tenantSessionId || answer.userId !== tab.userId ||
+            answer.tenantId !== tab.tenantId || !answer.administrative || !answer.mfaVerified) throw new WorkspaceClosedError();
+        const { pending: _pending, ...record } = tab;
+        restored = { ...record, accessToken: answer.accessToken, refreshToken: answer.refreshToken,
+          administrative: answer.administrative, mfaVerified: answer.mfaVerified };
+      } catch (error) {
+        release();
+        if (epoch !== this.accountEpoch || this.readAccount()?.sessionId !== account.sessionId) return;
+        if (isTransportFailure(error)) return;
+        this.removeTab();
+        if (epoch === this.accountEpoch && this.readAccount()?.sessionId === account.sessionId) {
+          try { await this.mint(tab.tenantId, tab.tenantName); this.notifyChange(); } catch { /* No old mode is published. */ }
+        }
+        return;
+      }
+    }
+    const verifiedMode = tab.accountSessionId === account.sessionId && typeof tab.administrative === "boolean" && typeof tab.mfaVerified === "boolean" && (!tab.administrative || tab.mfaVerified);
+    if (release !== null && verifiedMode) {
+      this.writeTab(restored);
+      this.owned = { record: restored, release };
       this.refreshView();
       this.notifyChange();
       return;
     }
-    // A duplicate: another document owns that session. Never use, renew or
+    if (release !== null) { release(); void this.revokeQuietly(tab.tenantSessionId); }
+    // A duplicate or legacy record: confirm a fresh mode before publishing.
+    // Another document may own that session. Never use, renew or
     // revoke the copied credentials — forget them and make this tab's own.
     this.removeTab();
     try {
@@ -2820,6 +2995,7 @@ export class WebSessionClient {
     if (owned !== this.owned) return true;
     if (this.leaving !== null && this.leaving === owned.record.tenantId) return false;
     const { tenantId, tenantName, tenantSessionId } = owned.record;
+    if (reason === "TENANT_NOT_FOUND") this.names.delete(tenantId);
     const left = (reason === "MEMBERSHIP_INACTIVE" || reason === "TENANT_NOT_FOUND") && this.lostLeaveOf(owned) !== null;
     if (left) this.forgetLostLeaves(tenantId);
     this.moveEpoch();
@@ -2846,21 +3022,49 @@ export class WebSessionClient {
    * the account dying, and one typed password would sign every tab out. A
    * refused rotation is still the account dying, with `proof` or without.
    */
-  private async withAccount<T>(send: (bearer: string) => Promise<T>, options: { proof?: boolean } = {}): Promise<T> {
-    const account = this.readAccount();
+  private sameAccountFamily(expected: AccountRecord | null): boolean {
+    const current = this.readAccount();
+    return current?.userId === expected?.userId && current?.sessionId === expected?.sessionId;
+  }
+
+  private async accountForRequest(): Promise<AccountRecord | null> {
+    let account = this.readAccount();
+    if (account === null) return null;
+    if (account.userId !== this.accountUserId || account.sessionId !== this.accountFamilyId) throw new AccountGone(false);
+    if (account.mfaVerified === undefined) {
+      const outcome = await this.rotateAccount(account);
+      if (outcome === "unreachable") throw new TypeError("The account assurance could not be checked.");
+      if (outcome !== "rotated") throw new AccountGone(outcome === "refused");
+      account = this.readAccount();
+      if (account?.userId !== this.accountUserId || account.sessionId !== this.accountFamilyId) throw new AccountGone(false);
+    }
+    return account;
+  }
+
+  private async withAccount<T>(
+    send: (bearer: string) => Promise<T>,
+    options: { proof?: boolean; acceptDetachedAnswer?: boolean } = {},
+  ): Promise<T> {
+    const account = await this.accountForRequest();
     if (account === null) throw new AccountGone(false);
     try {
-      return await send(account.accessToken);
+      const answer = await send(account.accessToken);
+      if (!options.acceptDetachedAnswer && !this.sameAccountFamily(account)) throw new AccountGone(false);
+      return answer;
     } catch (error) {
+      if (!this.sameAccountFamily(account)) throw new AccountGone(false);
       if (apiErrorFacts(error).status !== 401) throw error;
       const outcome = await this.rotateAccount(account);
       if (outcome === "unreachable") throw error;
       if (outcome !== "rotated") throw new AccountGone(outcome === "refused");
       const renewed = this.readAccount();
-      if (renewed === null || renewed.userId !== account.userId) throw new AccountGone(false);
+      if (renewed === null || renewed.userId !== account.userId || renewed.sessionId !== account.sessionId) throw new AccountGone(false);
       try {
-        return await send(renewed.accessToken);
+        const answer = await send(renewed.accessToken);
+        if (!options.acceptDetachedAnswer && !this.sameAccountFamily(renewed)) throw new AccountGone(false);
+        return answer;
       } catch (retryError) {
+        if (!this.sameAccountFamily(renewed)) throw new AccountGone(false);
         if (apiErrorFacts(retryError).status === 401) {
           if (options.proof === true) throw retryError;
           throw new AccountGone(this.holds(renewed));
@@ -2887,7 +3091,7 @@ export class WebSessionClient {
     const run = this.locks
       .request(this.profile.refreshLock, {}, async (): Promise<RotateOutcome> => {
         let record = this.readAccount();
-        if (record === null || record.userId !== stale.userId) return "replaced";
+        if (record === null || record.userId !== stale.userId || record.sessionId !== stale.sessionId) return "replaced";
         if (record.accessToken !== stale.accessToken && record.pending === undefined) return "rotated";
         const key = record.pending?.key ?? this.newKey();
         if (record.pending === undefined) {
@@ -2897,14 +3101,19 @@ export class WebSessionClient {
         try {
           const session = toAccessSession(await this.transport.refreshWebSession(record.refreshToken, key));
           if (!this.holds(record)) return "replaced";
-          if (session === null || session.tenantId !== null || session.userId !== record.userId) return "refused";
+          if (session === null || session.tenantId !== null || session.userId !== record.userId || session.sessionId !== record.sessionId) return "refused";
           this.writeAccount({
             v: 1,
             userId: record.userId,
             sessionId: record.sessionId,
+            mfaVerified: session.mfaVerified,
             accessToken: session.accessToken,
             refreshToken: session.refreshToken,
           });
+          if (this.owned?.record.administrative === true && !session.mfaVerified) {
+            this.closeWorkspace(this.owned, "MFA_REQUIRED", null, [], null);
+          }
+          this.notifyChange();
           return "rotated";
         } catch (error) {
           if (isTransportFailure(error)) return "unreachable";
@@ -2956,6 +3165,8 @@ export class WebSessionClient {
     }
     this.removeItem(this.local, this.profile.accountKey);
     this.accountUserId = null;
+    this.accountFamilyId = null;
+    this.accountAssurance = undefined;
     this.notifyChange();
     // A sign-out under way is the reader's own leaving, not an expiry (TAS-592).
     if (had && this.signOuts.size === 0) this.expired.emit();
@@ -2982,7 +3193,16 @@ export class WebSessionClient {
     }
     if (key !== null && key !== this.profile.accountKey) return;
     const account = this.readAccount();
-    if (account !== null && account.userId === this.accountUserId && (this.profile.companies || account.sessionId === this.accountFamilyId)) return;
+    if (account !== null && account.userId === this.accountUserId && account.sessionId === this.accountFamilyId) {
+      if (account.mfaVerified !== this.accountAssurance) {
+        this.accountAssurance = account.mfaVerified;
+        if (account.mfaVerified === false && this.owned?.record.administrative === true) {
+          this.closeWorkspace(this.owned, "MFA_REQUIRED", null, [], null);
+        }
+        this.notifyChange();
+      }
+      return;
+    }
     if (account === null && this.accountUserId === null && this.owned === null) return;
     const hadAccount = this.accountUserId !== null;
     this.moveAccountEpoch();
@@ -2993,6 +3213,8 @@ export class WebSessionClient {
       forgetAllTenantExportRecords(this.local);
     }
     this.accountUserId = account?.userId ?? null;
+    this.accountFamilyId = account?.sessionId ?? null;
+    this.accountAssurance = account?.mfaVerified;
     this.notifyChange();
     if (account === null && hadAccount && this.signOuts.size === 0) this.expired.emit();
   };
@@ -3004,9 +3226,18 @@ export class WebSessionClient {
     this.epoch = newEpoch(this.epoch.value + 1);
   }
 
-  private moveAccountEpoch(): void {
+  /**
+   * Refuses everything asked under the account so far. `preserveLogin` leaves
+   * `contextVersion` where it is, so the screens and the account's query client
+   * stay (`AccountSessionBoundary`, `AccountClientProvider`): for this tab's own
+   * sign-in and sign-out only, whose callers go on from them.
+   */
+  private moveAccountEpoch(preserveLogin = false): void {
+    if (!preserveLogin) this.contextVersion += 1;
     this.accountEpoch.controller.abort();
     this.accountEpoch = newEpoch(this.accountEpoch.value + 1);
+    this.names.clear();
+    this.memberOf.clear();
     // Sign-out, sign-in, expiry, another account: no leave of the account
     // before it says anything about the next one (release-reviewer R2-M1).
     this.lostLeaves.clear();
@@ -3050,16 +3281,19 @@ export class WebSessionClient {
       return;
     }
     const { tenantId, tenantName, tenantSessionId } = owned.record;
+    const administrative = owned.record.administrative === true && owned.record.mfaVerified === true;
+    const mfaVerified = owned.record.mfaVerified === true;
     const view = this.view;
-    if (view && view.tenantId === tenantId && view.tenantName === tenantName && view.tenantSessionId === tenantSessionId) {
+    if (view && view.tenantId === tenantId && view.tenantName === tenantName && view.tenantSessionId === tenantSessionId && view.administrative === administrative && view.mfaVerified === mfaVerified) {
       return;
     }
-    this.view = Object.freeze({ tenantId, tenantName, tenantSessionId });
+    this.view = Object.freeze({ tenantId, tenantName, tenantSessionId, administrative, mfaVerified });
   }
 
   private notifyChange(): void {
     const account = this.readAccount();
-    this.accountFamilyId = account?.userId === this.accountUserId ? account.sessionId : null;
+    // Never adopts a family: one that replaced this tab's is its `storage` event's to take, with the epoch.
+    if (account?.userId !== this.accountUserId || account?.sessionId !== this.accountFamilyId) this.accountFamilyId = null;
     for (const listener of [...this.changeListeners]) listener();
   }
 
@@ -3075,6 +3309,7 @@ export class WebSessionClient {
 
   /** One record, one `setItem`: the pair and its pending key never land apart. */
   private writeAccount(record: AccountRecord): void {
+    this.accountAssurance = record.mfaVerified;
     this.writeJson(this.local, this.profile.accountKey, record);
   }
 

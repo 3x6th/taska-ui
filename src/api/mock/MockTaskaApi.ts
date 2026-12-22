@@ -4817,8 +4817,19 @@ export class MockTaskaStore {
   }
 
   /** Every project the reader is on, archived ones included — what a project-scoped read checks against. */
+  private administrativeActorId: string | null = null;
+
+  /** Effective project authority for one server-selected company session; never changes membership rows. */
+  setAdministrativeAccess(userId: string | null): void {
+    this.administrativeActorId = userId;
+  }
+
+  private get administrativeAccess(): boolean {
+    return this.administrativeActorId !== null && this.administrativeActorId === this.currentUserId;
+  }
+
   private memberProjects(): Project[] {
-    return this.projects.filter((project) => project.memberIds?.includes(this.currentUserId));
+    return this.projects.filter((project) => this.administrativeAccess || project.memberIds?.includes(this.currentUserId));
   }
 
   createProject(input: CreateProjectInput): Project {
@@ -4862,7 +4873,7 @@ export class MockTaskaStore {
       // ever demonstrate the absent case the card draws for (TAS-148).
       description || undefined,
       color || undefined,
-      [this.currentUserId],
+      this.administrativeAccess ? [] : [this.currentUserId],
       now(),
     );
     // Last, as the server lists it: the newest `created_at` (TAS-394).
@@ -4872,7 +4883,7 @@ export class MockTaskaStore {
     this.issueTypesByProject[project.id] = description.includes(MOCK_PROJECT_TRIGGERS.noIssueTypes)
       ? []
       : SEED_ISSUE_TYPES.map((type) => ({ ...type, generation: makeId("generation") }));
-    this.membersByProject[project.id] = [
+    this.membersByProject[project.id] = this.administrativeAccess ? [] : [
       {
         userId: this.currentUserId,
         role: "ADMIN",
@@ -4881,7 +4892,7 @@ export class MockTaskaStore {
         user: this.userSummary(this.currentUserId),
       },
     ];
-    return project;
+    return this.withCurrentUserRole(project);
   }
 
   getProject(projectId: string): Project {
@@ -5004,7 +5015,7 @@ export class MockTaskaStore {
       throw new MockApiError("NOT_FOUND", "Project not found");
     }
     const member = this.membersByProject[projectId]?.find((item) => item.userId === this.currentUserId);
-    if (member?.role !== "ADMIN") {
+    if (!this.administrativeAccess && member?.role !== "ADMIN") {
       throw new MockApiError("PERMISSION_DENIED", "Project ADMIN role is required");
     }
     if (!project.archivedAt) {
@@ -5048,7 +5059,7 @@ export class MockTaskaStore {
   private refuseArchivedWrite(projectId: string): void {
     const project = this.projects.find((item) => item.id === projectId);
     if (!project?.archivedAt) return;
-    if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
+    if (!this.administrativeAccess && !this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
       throw new MockApiError("PERMISSION_DENIED", "Access denied");
     }
     this.refuseArchivedProject(project);
@@ -5086,7 +5097,7 @@ export class MockTaskaStore {
    * returns is one this reader is actually on.
    */
   private withCurrentUserRole(project: Project): Project {
-    const role = this.membersByProject[project.id]?.find((member) => member.userId === this.currentUserId)?.role;
+    const role = this.administrativeAccess ? "ADMIN" : this.membersByProject[project.id]?.find((member) => member.userId === this.currentUserId)?.role;
     return role ? { ...project, currentUserRole: role } : project;
   }
 
@@ -5094,8 +5105,8 @@ export class MockTaskaStore {
     const project = this.projects.find((item) => item.id === projectId);
     const member = this.membersByProject[projectId]?.find((item) => item.userId === this.currentUserId);
     return {
-      role: member?.role ?? "VIEWER",
-      isMember: Boolean(member),
+      role: this.administrativeAccess ? "ADMIN" : member?.role ?? "VIEWER",
+      isMember: this.administrativeAccess || Boolean(member),
       projectExists: Boolean(project),
     };
   }
@@ -5140,7 +5151,7 @@ export class MockTaskaStore {
     const id = memberWriteId(userId);
     const rows = this.memberRowsForWrite(projectId);
     this.refuseArchivedWrite(projectId);
-    if (rows.find((member) => member.userId === this.currentUserId)?.role !== "ADMIN") {
+    if (!this.administrativeAccess && rows.find((member) => member.userId === this.currentUserId)?.role !== "ADMIN") {
       throw new MockApiError(
         "PERMISSION_DENIED",
         `Actor ${this.currentUserId} is not an admin of project: ${projectId}`,
@@ -5205,10 +5216,10 @@ export class MockTaskaStore {
    */
   private memberRowsForWrite(projectId: string): ProjectMember[] {
     const rows = this.membersByProject[projectId];
-    if (!rows?.length) {
+    if (!rows?.length && !(this.administrativeAccess && this.projects.some((project) => project.id === projectId))) {
       throw new MockApiError("NOT_FOUND", `Project: ${projectId} doesn't exist`);
     }
-    return rows;
+    return rows ?? (this.membersByProject[projectId] = []);
   }
 
   /**
@@ -5231,7 +5242,7 @@ export class MockTaskaStore {
     const id = memberWriteId(userId);
     const rows = this.memberRowsForWrite(projectId);
     this.refuseArchivedWrite(projectId);
-    if (rows.find((member) => member.userId === this.currentUserId)?.role !== "ADMIN") {
+    if (!this.administrativeAccess && rows.find((member) => member.userId === this.currentUserId)?.role !== "ADMIN") {
       throw new MockApiError(
         "PERMISSION_DENIED",
         `User with id: ${this.currentUserId} is not an admin of project: ${projectId}`,
@@ -5321,13 +5332,13 @@ export class MockTaskaStore {
       throw new MockApiError("NOT_FOUND", "Project not found");
     }
     const member = this.membersByProject[projectId]?.find((item) => item.userId === this.currentUserId);
-    if (!member) {
+    if (!member && !this.administrativeAccess) {
       throw new MockApiError("PERMISSION_DENIED", "You don't have access to this project");
     }
     const registry = this.registryOf(projectId);
     return {
       project: this.withCurrentUserRole(project),
-      role: member.role,
+      role: this.administrativeAccess ? "ADMIN" : member!.role,
       members: this.listMembers(projectId),
       labels: this.listProjectLabels(projectId).map(({ id, name, color }) => ({ id, name, color })),
       issueTypes: registry.map((type) => ({ ...type })),
@@ -5366,7 +5377,7 @@ export class MockTaskaStore {
    */
   listProjectWorkflows(projectId: string): ProjectWorkflowList {
     this.getProject(projectId);
-    if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
+    if (!this.administrativeAccess && !this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
       throw new MockApiError("PERMISSION_DENIED", "You don't have access to this project");
     }
     const registry = this.registryOf(projectId);
@@ -5870,7 +5881,7 @@ export class MockTaskaStore {
    */
   private requireWorkflowRole(projectId: string): void {
     this.getProject(projectId);
-    const role = this.membersByProject[projectId]?.find((member) => member.userId === this.currentUserId)?.role;
+    const role = this.getMembership(projectId).isMember ? this.getMembership(projectId).role : undefined;
     if (!role) throw new MockApiError("PERMISSION_DENIED", "Access denied");
     // Between the membership and the role, as workflow-service checks it since
     // backend PR #159.
@@ -6221,7 +6232,7 @@ export class MockTaskaStore {
     const access = () => {
       const project = this.projects.find((item) => item.id === projectId);
       if (!project) throw new MockApiError("NOT_FOUND", "Project not found");
-      if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
+      if (!this.administrativeAccess && !this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
         throw new MockApiError("PERMISSION_DENIED", "Access denied");
       }
     };
@@ -6336,7 +6347,7 @@ export class MockTaskaStore {
     const access = () => {
       const project = this.projects.find((item) => item.id === projectId);
       if (!project) throw new MockApiError("NOT_FOUND", "Project not found");
-      if (!this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
+      if (!this.administrativeAccess && !this.membersByProject[projectId]?.some((member) => member.userId === this.currentUserId)) {
         throw new MockApiError("PERMISSION_DENIED", "Access denied");
       }
       return project;
@@ -6616,7 +6627,7 @@ export class MockTaskaStore {
     if (!issue || this.deletingProjects.has(issue.projectId)) {
       throw new MockApiError("NOT_FOUND", `Issue not found: ${issueKey}`);
     }
-    if (!this.membersByProject[issue.projectId]?.some((member) => member.userId === this.currentUserId)) {
+    if (!this.administrativeAccess && !this.membersByProject[issue.projectId]?.some((member) => member.userId === this.currentUserId)) {
       throw new MockApiError("PERMISSION_DENIED", "Access denied");
     }
     // An archived project's issue answers like any other (backend PR #159).
@@ -7058,7 +7069,7 @@ export class MockTaskaStore {
   private requireIssueTypeAdmin(projectId: string): void {
     const project = this.projects.find((item) => item.id === projectId);
     if (!project) throw new MockApiError("NOT_FOUND", "Project not found");
-    const role = this.membersByProject[projectId]?.find((member) => member.userId === this.currentUserId)?.role;
+    const role = this.getMembership(projectId).isMember ? this.getMembership(projectId).role : undefined;
     if (role !== "ADMIN") throw new MockApiError("PERMISSION_DENIED", ISSUE_TYPE_ADMIN_REQUIRED_MESSAGE);
     this.refuseArchivedProject(project);
   }
@@ -10609,6 +10620,17 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("listTenants");
   }
 
+  observedAccountId(): string | null { return null; }
+
+  accountContextVersion(): number { return 0; }
+
+  currentAccountSessionId(): string | null { return null; }
+
+  accountMfaVerified(): boolean { return false; }
+  async listAdministrativeTenants(_params?: ListTenantsParams): Promise<TenantPage> {
+    throw new TenancyUnavailableError("listAdministrativeTenants");
+  }
+
   async enterCompany(_tenantId: string): Promise<Workspace> {
     throw new TenancyUnavailableError("enterCompany");
   }
@@ -10650,8 +10672,6 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   // TAS-508: the companies build's account session; today's build has none to name.
-  currentAccountSessionId(): string | null { return null; }
-
   currentAccountId(): string | null {
     return null;
   }
@@ -11392,9 +11412,6 @@ export class MockTaskaApi implements TaskaApi {
   }
   async revokeAdminIntegrationGrant(_id: string, _version: string, _key: string): Promise<void> {
     throw new TenancyUnavailableError("revokeAdminIntegrationGrant");
-  }
-  async listAdministrativeTenants(_page?: AdminCursorPage): Promise<TenantPage> {
-    throw new TenancyUnavailableError("listAdministrativeTenants");
   }
 
   async listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {

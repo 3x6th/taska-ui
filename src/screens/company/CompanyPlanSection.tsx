@@ -204,7 +204,7 @@ function CompanyPlan({ companyId }: { companyId: string }) {
   /** Another owner now (TAS-504 G6): the list row follows the company, the owner's cache goes, and the tab re-enters it. */
   const followOwner = useCallback(
     async (answer: Tenant) => {
-      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list ? upsertTenant(list, answer) : list));
+      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, (list) => (list ? upsertTenant(list, answer, taskaApi.currentWorkspace()?.administrative !== true) : list));
       void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
       queryClient.removeQueries({ queryKey: COMPANY_SUBSCRIPTION_KEY });
       try {

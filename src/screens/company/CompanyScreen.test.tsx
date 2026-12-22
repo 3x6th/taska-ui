@@ -28,6 +28,7 @@ const { fakeApi, rail } = vi.hoisted(() => {
     tenantCalls: 0,
   };
   const known: Record<string, unknown> = {
+    accountContextVersion: () => 0,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     // TAS-527: the app and the gate listen for the account's own changes.

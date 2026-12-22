@@ -163,6 +163,40 @@ test("a new identity beside a foreign session: said, not signed out by the accep
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
 });
 
+test("a platform invitation opened under another account: a refused password is shown on the form, name and password kept", async ({ page }) => {
+  await signIn(page);
+  await expect(heading(page)).toHaveText("Choose a company");
+  // Leo's, `MOCK_INVITE_TOKENS` in src/api/mock/MockTaskaApi.ts.
+  await page.goto(`${B2B}/?token=Lk3vQ9xW2mTz8RbN4cYp7HfJ1sDg6EaU5oKiVwXqZrM`);
+  await expect(page).toHaveURL(`${B2B}/invite`);
+  await expect(page.getByLabel("Email")).toHaveValue("leo@example.com");
+  const foreign = page.getByText("You’re signed in on this browser. Activating this invitation signs you out first.");
+  await expect(foreign).toBeVisible();
+  const name = page.getByLabel("Name", { exact: true });
+  const password = page.getByLabel("New password");
+  await name.fill("Leo F");
+  await password.fill("weakpassword");
+  await page.getByRole("button", { name: "Activate account" }).click();
+
+  // The sign-out went first; the form it was asked from still shows what the activation was answered.
+  await expect(page.getByRole("alert")).toHaveText("Password must have at least 1 upper character");
+  expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+  await expect(page).toHaveURL(`${B2B}/invite`);
+  await expect(foreign).toHaveCount(0);
+  await expect(name).toHaveValue("Leo F");
+  await expect(password).toHaveValue("weakpassword");
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+
+  // Nothing was spent by it: the same form finishes, and the next account reads its own companies.
+  await password.fill(STRONG);
+  await page.getByRole("button", { name: "Activate account" }).click();
+  await expect(page).toHaveURL(`${B2B}/login`);
+  await expect(page.getByText("Password set. Sign in with your email and new password.")).toBeVisible();
+  await signInHere(page, "nina@example.com");
+  await expect(heading(page)).toHaveText("You’re not in a company yet");
+  await expect(page.getByText("Signed in as nina@example.com")).toBeVisible();
+});
+
 test("an account already has the address (401): the fields leave, Log out and switch account, then the account's Join", async ({ page }) => {
   await signIn(page, "anna@example.com");
   await expect(page).not.toHaveURL(`${B2B}/login`);

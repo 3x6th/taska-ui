@@ -12,7 +12,7 @@ import {
   switcherStateLabel,
   tenantGroup,
 } from "../lib/companies";
-import { useCompanies, useCompanyMarker, useCompanyName, usePrefetchPlans, useRefusedThisVisit } from "../hooks/useCompanies";
+import { useCompanies, useCompanyMarker, useCompanyName, usePrefetchPlans, useRefusedThisVisit, usePlatformWorkspace } from "../hooks/useCompanies";
 import { AddressLink } from "./CompanyRouter";
 import { useAppPath, useCompanyAddress } from "../lib/companyAddress";
 import { COMPANY_ZONE, inCompanyZone } from "../screens/company/sections";
@@ -38,6 +38,7 @@ export function CompanySwitcher() {
   const name = useCompanyName(companyId);
   // TAS-512 (§4.34): «blocked», «paused» or «read-only», so a member learns of it before a write is refused.
   const marker = useCompanyMarker(companyId);
+  const platform = usePlatformWorkspace();
   const refused = useRefusedThisVisit();
   // A write of this tab in flight: the other companies wait (api-contract-guard §4).
   const writing = useIsMutating() > 0;
@@ -76,12 +77,12 @@ export function CompanySwitcher() {
   const unread = !known && companies.isPending;
 
   return (
-    <div className="company-switcher" ref={rootRef}>
+    <div className={`company-switcher${platform ? " has-platform-access" : ""}`} ref={rootRef}>
       <button
         aria-controls={open ? popoverId : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={`${name ?? "Company"}${marker ? `, ${marker}` : ""}, switch company`}
+        aria-label={`${name ?? "Company"}${platform ? ", platform access" : ""}${marker ? `, ${marker}` : ""}, switch company`}
         className="company-switcher-trigger"
         disabled={unread}
         onClick={() => setOpen((value) => !value)}
@@ -94,6 +95,7 @@ export function CompanySwitcher() {
         ) : (
           <span className={known ? "company-switcher-name" : "company-switcher-name is-unknown"}>{name ?? "Company"}</span>
         )}
+        {platform ? <span aria-hidden="true" className="company-marker">platform access</span> : null}
         {marker && !unread ? (
           <span aria-hidden="true" className="company-marker">
             {marker}
