@@ -39,6 +39,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   const workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
   const tenant = () => ({ id: "n", name: "Northwind", ownerId: "tom", lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
   const known: Record<string, unknown> = {
+    accountContextVersion: () => 0,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     enterCompany: async () => undefined,

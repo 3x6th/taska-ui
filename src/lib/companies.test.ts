@@ -267,3 +267,9 @@ describe("the closed company's words (§4.35)", () => {
     expect(documentTitleFor({ companyName: null, inCompany: false, picker: false })).toBe("Taska");
   });
 });
+
+
+it("preserves a platform-catalog link across sign-in rather than opening the sole membership", () => {
+  expect(chooseCompanyRoute({ remembered: "/companies/platform", hint: "n", tenants: [], refusedThisVisit: new Set() }))
+    .toEqual({ route: "/companies/platform" });
+});

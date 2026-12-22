@@ -1904,6 +1904,7 @@ h1 {
    picker's foot (§4.33) and the closed company (§4.35): the cursor, no fade,
    and focus kept (§4.1, §4.59 R1). */
 .user-profile-logout[aria-disabled="true"],
+.account-logout-pending[aria-disabled="true"],
 .companies-footer-actions .auth-ghost[aria-disabled="true"],
 .company-closed-logout[aria-disabled="true"] {
   cursor: progress;
@@ -15425,4 +15426,30 @@ a.settings-account-trigger {
   font-size: 12.5px;
   line-height: 1.45;
   text-wrap: pretty;
+}
+
+/* Platform access is independent of the company's restriction marker. */
+.company-switcher.has-platform-access {
+  max-width: 320px;
+}
+.platform-companies-more {
+  min-height: 32px;
+  margin-top: 16px;
+}
+@media (max-width: 820px) {
+  .platform-companies-more {
+    min-height: 44px;
+  }
+}
+
+
+/* Platform-directory reads stay focusable and keep the in-flight recipe. */
+.platform-companies-card .secondary-button[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 1;
+}
+@media (max-width: 820px) {
+  .platform-companies-card .auth-retry {
+    min-height: 44px;
+  }
 }

@@ -28,6 +28,7 @@ const { fakeApi, calls, reset } = vi.hoisted(() => {
       get(_target, property) {
         if (typeof property !== "string" || property === "then") return undefined;
         if (property === "hasSession") return () => session.signedIn;
+        if (property === "accountContextVersion") return () => 0;
         if (property.startsWith("on")) return () => () => {};
         return () => {
           calls.push(property);

@@ -153,7 +153,7 @@ function slowLogout(api: TaskaApi) {
   let calls = 0;
   api.logout = () => {
     calls += 1;
-    return out.promise.then(logout);
+    return out.promise.then(() => logout());
   };
   return { calls: () => calls, release: () => out.resolve() };
 }

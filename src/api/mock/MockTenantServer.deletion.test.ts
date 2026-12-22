@@ -1,3 +1,4 @@
+import { sharedMockServerStorage } from "../../test/sharedMockServerStorage";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { isAccountDeleting } from "../accountDeletion";
@@ -35,7 +36,7 @@ const ids = MOCK_TENANT_IDS;
 function browser() {
   const local = new MemoryStorage();
   const locks = createLocalLockManager();
-  const open = () => createCompaniesMockApi({ local, session: new MemoryStorage(), locks, events: null, latencyMs: 0, ownershipWaitMs: 25 });
+  const open = () => createCompaniesMockApi({ local: sharedMockServerStorage(local), session: new MemoryStorage(), locks, events: null, latencyMs: 0, ownershipWaitMs: 25 });
   return { local, open };
 }
 
