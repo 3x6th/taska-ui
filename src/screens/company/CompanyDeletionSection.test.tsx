@@ -4,6 +4,7 @@ import { companiesHarness } from "../../test/companiesHarness";
 import { createLocalLockManager } from "../../api/webSession";
 import { readDeletion, rememberDeletion, rememberAcceptedDeletion } from "../../lib/tenantDeletion";
 import { TenantDeletionContextChangedError } from "../../api/tenantDeletion";
+import { WorkspaceClosedError } from "../../api/errors";
 import { CompanyDeletionSection } from "./CompanyDeletionSection";
 
 const { api, state } = vi.hoisted(() => {
@@ -14,13 +15,14 @@ const { api, state } = vi.hoisted(() => {
     user, tenantId, challengeId,
     workspace: { tenantId, tenantSessionId: "source-a", tenantName: "Northwind" } as { tenantId: string; tenantSessionId: string; tenantName: string; administrative?: boolean } | null,
     company: { id: tenantId, ownerId: user, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] as string[], version: "2" },
-    actor: user, allowed: true, expiresMs: 30_000,
+    actor: user, account: user, family: "source-family" as string | null, allowed: true, expiresMs: 30_000,
   };
   const api = {
     getCurrentUser: vi.fn(async () => ({ id: state.user })),
     getTenant: vi.fn(async () => ({ ...state.company })),
     getTenantCapabilities: vi.fn(async () => ({ tenantId, actorUserId: state.actor, expiresAt: new Date(Date.now() + state.expiresMs).toISOString(), capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }], wireReconciliationTargetSeconds: null })),
-    currentAccountId: () => state.user,
+    currentAccountId: () => state.account,
+    currentAccountSessionId: () => state.family,
     currentWorkspace: () => state.workspace,
     onWorkspaceChange: () => () => {},
     createTenantDeletionChallenge: vi.fn(async () => ({ challengeId, expiresAt: new Date(Date.now() + 600_000).toISOString(), delivery: "EMAIL", maskedDestination: "a***@example.com" })),
@@ -63,6 +65,7 @@ beforeEach(() => {
   Object.assign(state.company, { name: "Northwind", ownerId: state.user, lifecycle: "ACTIVE", version: "2", restrictions: [] });
   state.workspace = { tenantId: A, tenantSessionId: "source-a", tenantName: "Northwind" };
   state.actor = state.user; state.allowed = true; state.expiresMs = 30_000;
+  state.account = state.user; state.family = "source-family";
   api.deleteTenant.mockResolvedValue({ id: state.challengeId, tenantId: A, type: "DELETE_TENANT", state: "RUNNING" });
   vi.stubGlobal("navigator", { ...navigator, locks: createLocalLockManager() });
 });
@@ -219,6 +222,100 @@ it("focuses each committed step once and leaves later query renders alone", asyn
   expect(ack).toHaveFocus();
 });
 
+
+it.each(["request", "confirm"].flatMap(stage =>
+  ["unobserved family", "observed family", "account", "workspace", "administrative"].map(change => ({ stage, change })),
+))("holds back $stage before fresh reads after a changed $change", async ({ stage, change }) => {
+  const scope = stage === "confirm" ? await codeStep() : open();
+  if (stage === "request") await confirmName();
+  const reads = [api.getTenant.mock.calls.length, api.getTenantCapabilities.mock.calls.length];
+  const requests = api.createTenantDeletionChallenge.mock.calls.length;
+  if (change === "unobserved family") state.family = null;
+  if (change === "observed family") state.family = "replacement-family";
+  if (change === "account") state.account = "replacement-account";
+  if (change === "workspace") state.workspace = { tenantId: "B", tenantSessionId: "source-b", tenantName: "Globex" };
+  if (change === "administrative") state.workspace = { ...state.workspace!, administrative: true };
+  fireEvent.click(screen.getByRole("button", { name: stage === "confirm" ? "Delete company" : "Send code" }));
+  const reload = await screen.findByRole("button", { name: "Reload company" });
+  expect(reload).toHaveFocus();
+  expect(screen.getByRole("alert")).toHaveTextContent("Your sign-in or company changed");
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(screen.queryByLabelText("Company name")).toBeNull();
+  expect([api.getTenant.mock.calls.length, api.getTenantCapabilities.mock.calls.length]).toEqual(reads);
+  expect(api.createTenantDeletionChallenge).toHaveBeenCalledTimes(requests);
+  expect(api.deleteTenant).not.toHaveBeenCalled();
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  expect(scope.go).not.toHaveBeenCalled();
+});
+
+it.each(["request", "confirm"].flatMap(stage =>
+  ["family", "account"].map(change => ({ stage, change })),
+))("checks a changed $change after the $stage authority reads fail in the strict SDK", async ({ stage, change }) => {
+  const scope = stage === "confirm" ? await codeStep() : open();
+  if (stage === "request") await confirmName();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  api.getTenant.mockImplementationOnce(async () => { await wait; throw new WorkspaceClosedError(); });
+  const reads = api.getTenant.mock.calls.length;
+  const requests = api.createTenantDeletionChallenge.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: stage === "confirm" ? "Delete company" : "Send code" }));
+  await waitFor(() => expect(api.getTenant).toHaveBeenCalledTimes(reads + 1));
+  if (change === "family") state.family = null;
+  else state.account = "replacement-account";
+  await act(async () => { release(); });
+  const reload = await screen.findByRole("button", { name: "Reload company" });
+  expect(reload).toHaveFocus();
+  expect(screen.getByRole("alert")).toHaveTextContent("Your sign-in or company changed");
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(api.createTenantDeletionChallenge).toHaveBeenCalledTimes(requests);
+  expect(api.deleteTenant).not.toHaveBeenCalled();
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  expect(scope.go).not.toHaveBeenCalled();
+});
+
+it("keeps a definite permission refusal distinct from a change of session", async () => {
+  open(); await confirmName();
+  api.getTenant.mockRejectedValueOnce(Object.assign(new Error("refused"), { status: 403, code: "SCOPE_DENIED" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  expect(await screen.findByRole("button", { name: "Check again" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Reload company" })).toBeNull();
+  expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+  expect(state.family).toBe("source-family");
+});
+
+it("checks the original family again after waiting for another tab's deletion lock", async () => {
+  let release!: () => void;
+  vi.stubGlobal("navigator", { ...navigator, locks: { request: async (_key: string, _options: object, run: () => Promise<void>) => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return run();
+  } } });
+  const scope = await codeStep();
+  const reads = api.getTenant.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  await waitFor(() => expect(release).toBeDefined());
+  state.family = null;
+  await act(async () => { release(); });
+  expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
+  expect(api.getTenant).toHaveBeenCalledTimes(reads);
+  expect(api.deleteTenant).not.toHaveBeenCalled();
+  expect(scope.go).not.toHaveBeenCalled();
+});
+
+it("holds back an unknown-result replay under another family without losing its saved receipt", async () => {
+  await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  const retry = await screen.findByRole("button", { name: "Retry same request" });
+  const original = readDeletion(localStorage, state.user, A);
+  const reads = api.getTenant.mock.calls.length;
+  state.family = null;
+  fireEvent.click(retry);
+  expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+  expect(api.getTenant).toHaveBeenCalledTimes(reads);
+  expect(readDeletion(localStorage, state.user, A)).toEqual(original);
+  expect(screen.queryByLabelText("Code")).toBeNull();
+});
 
 it("clears a never-sent intent and focuses Reload after the SDK detects a replaced session", async () => {
   const scope = await codeStep();

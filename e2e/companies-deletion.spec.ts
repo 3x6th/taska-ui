@@ -186,7 +186,7 @@ async function replaceAccountFamily(page: Page) {
 test.describe("company deletion family boundary", () => {
   for (const stage of ["code request", "final confirmation"]) {
     test(`a same-account sign-in before Storage delivery holds back the old ${stage}`, async ({ page }) => {
-      await openForm(page, { count: ["deleteTenant", "createTenantDeletionChallenge"] });
+      await openForm(page, { count: ["deleteTenant", "createTenantDeletionChallenge", "getTenant", "getTenantCapabilities"] });
       if (stage === "final confirmation") {
         const code = await sendCode(page);
         await page.getByLabel("Code", { exact: true }).fill(code);
@@ -196,12 +196,19 @@ test.describe("company deletion family boundary", () => {
       }
       // A genuine new family in this window writes no Storage event to the old SDK.
       const family = await replaceAccountFamily(page);
+      const before = await page.evaluate(() => (JSON.parse(localStorage.getItem("taska.mockTenantHooks")!) as {
+        calls?: Record<string, number>;
+      }).calls ?? {});
       await page.getByRole("button", { name: stage === "code request" ? "Send code" : "Delete company", exact: true }).click();
       const reload = page.getByRole("button", { name: "Reload company", exact: true });
       await expect(reload).toBeFocused();
       await expect(page.getByRole("alert")).toContainText("Your sign-in or company changed");
       await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
+      await expect(page.getByLabel("Company name", { exact: true })).toHaveCount(0);
       expect(await count(page)).toBe(0);
+      expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("taska.mockTenantHooks")!) as {
+        calls?: Record<string, number>;
+      }).calls ?? {})).toEqual(before);
       const state = await page.evaluate(({ key, savedKey, company }) => {
         const server = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; lifecycle: string }>; operations: Array<{ type?: string }> };
         return { lifecycle: server.tenants.find(row => row.id === company)?.lifecycle,
@@ -213,6 +220,39 @@ test.describe("company deletion family boundary", () => {
       if ((page.viewportSize()?.width ?? 1920) <= 820) expect((await reload.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     });
   }
+
+  test("rotating real tokens within the original family preserves both deletion steps", async ({ page }) => {
+    await openForm(page, { count: ["deleteTenant", "createTenantDeletionChallenge"] });
+    const rotate = () => page.evaluate(async () => {
+      const serverPath = "/src/api/mock/MockTenantServer.ts";
+      const storePath = "/src/api/mock/MockTaskaApi.ts";
+      const sessionPath = "/src/api/webSession.ts";
+      const { MockTenantServer } = await import(serverPath) as typeof import("../src/api/mock/MockTenantServer");
+      const { MockTaskaStore } = await import(storePath) as typeof import("../src/api/mock/MockTaskaApi");
+      const { toAccessSession } = await import(sessionPath) as typeof import("../src/api/webSession");
+      const key = "taska.webSession";
+      const before = JSON.parse(localStorage.getItem(key)!) as {
+        userId: string; sessionId: string; accessToken: string; refreshToken: string;
+      };
+      const server = new MockTenantServer({ storage: localStorage, accountStore: new MockTaskaStore(), latencyMs: 0 });
+      const answer = toAccessSession(await server.transport().refreshWebSession(before.refreshToken, crypto.randomUUID()));
+      if (!answer || answer.userId !== before.userId || answer.sessionId !== before.sessionId || answer.tenantId !== null)
+        throw new Error("Expected a rotation within the original account family");
+      localStorage.setItem(key, JSON.stringify({ ...before, v: 1,
+        accessToken: answer.accessToken, refreshToken: answer.refreshToken, mfaVerified: answer.mfaVerified,
+      }));
+      return { family: answer.sessionId, rotated: answer.accessToken !== before.accessToken && answer.refreshToken !== before.refreshToken };
+    });
+    const first = await rotate();
+    expect(first.rotated).toBe(true);
+    const code = await sendCode(page);
+    await page.getByLabel("Code", { exact: true }).fill(code);
+    expect(await rotate()).toEqual({ family: first.family, rotated: true });
+    await page.getByRole("button", { name: "Delete company", exact: true }).click();
+    await expect(page).toHaveURL(statusPath);
+    expect(await count(page)).toBe(1);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("taska.webSession")!).sessionId as string)).toBe(first.family);
+  });
 
   test("a refused refresh after same-account replacement never reselects with the replacement global session", async ({ page }) => {
     await openForm(page);

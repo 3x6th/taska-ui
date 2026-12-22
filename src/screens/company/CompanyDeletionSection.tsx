@@ -38,6 +38,11 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const tenant = useQuery(companyTenantOptions(companyId));
   const caps = useQuery(companyDurationsOptions(companyId));
   const { refetch: refetchCapabilities } = caps;
+  const [source] = useState(() => ({
+    actor: taskaApi.currentAccountId(),
+    family: taskaApi.currentAccountSessionId(),
+    workspace: taskaApi.currentWorkspace()?.tenantSessionId,
+  }));
   const [name, setName] = useState("");
   const [ack, setAck] = useState(false);
   const [channel, setChannel] = useState<DeletionChannelName>("EMAIL");
@@ -82,6 +87,18 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const saved = userId ? readDeletion(localStorage, userId, companyId) : null;
   const canConfirm = !administrative && (allowed || !!intent) && name === (frozen?.name ?? current?.name) && ack;
 
+  function isCurrentContext() {
+    const workspace = taskaApi.currentWorkspace();
+    return source.actor !== null && source.family !== null && source.workspace !== undefined &&
+      source.actor === userId && taskaApi.currentAccountId() === source.actor &&
+      taskaApi.currentAccountSessionId() === source.family && workspace?.tenantId === companyId &&
+      workspace.tenantSessionId === source.workspace && workspace.administrative !== true;
+  }
+
+  function requireCurrentContext(requestSent = false) {
+    if (!isCurrentContext()) throw new TenantDeletionContextChangedError(requestSent);
+  }
+
   function lockChangedSession() {
     setSessionChanged(true);
     setChallenge(null); setFrozen(null); setCode(""); setName(""); setAck(false);
@@ -97,7 +114,12 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   }
 
   async function fresh() {
-    const [company, authority] = await Promise.all([tenant.refetch(), caps.refetch()]);
+    requireCurrentContext();
+    const [company, authority] = await Promise.all([tenant.refetch(), caps.refetch()]).catch(error => {
+      requireCurrentContext();
+      throw error;
+    });
+    requireCurrentContext();
     if (company.isError) throw company.error;
     if (authority.isError) throw authority.error;
     if (!company.data || !authority.data || !userId ||
@@ -112,12 +134,15 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     sending.current = true; setPending(true); setNote(null);
     try {
       const company = await fresh();
+      if (!mounted.current) return;
+      requireCurrentContext();
       if (company.name !== name || company.version !== current.version) {
         setNote({ text: "The company changed. Review its current name and confirm again." }); return;
       }
       const press = challengePress.current?.channel === channel ? challengePress.current : { channel, key: newIdempotencyKey() };
       challengePress.current = press;
       const answer = await taskaApi.createTenantDeletionChallenge(companyId, channel, press.key);
+      requireCurrentContext(true);
       if (!mounted.current) return;
       focusAfterCommit.current = "cancel";
       setChallenge(answer); setFrozen({ name: company.name, version: company.version! }); setCode("");
@@ -141,11 +166,13 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     let press: TenantDeletionRecord | null = intent;
     let sent = false;
     const workspace = taskaApi.currentWorkspace();
-    const isCurrent = () => mounted.current && taskaApi.currentAccountId() === userId && taskaApi.currentWorkspace()?.administrative !== true && taskaApi.currentWorkspace()?.tenantSessionId === workspace?.tenantSessionId;
+    const isCurrent = () => mounted.current && isCurrentContext();
 
     try {
+      requireCurrentContext();
       await withDeletionLock(userId, companyId, async () => {
-        if (!isCurrent()) return;
+        if (!mounted.current) return;
+        requireCurrentContext();
         const existing = readDeletion(localStorage, userId, companyId);
         if (existing && existing.key !== intent?.key) {
           if (isCurrent()) address?.go(companyDeletionRoute(companyId), { replace: true });
@@ -155,7 +182,8 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
         // acceptance may already have removed the right to read the company.
         if (!intent) {
           const company = await fresh();
-          if (!isCurrent()) return;
+          if (!mounted.current) return;
+          requireCurrentContext();
           if (company.name !== frozen.name || company.version !== frozen.version || name !== frozen.name) {
             setChallenge(null); setFrozen(null); setCode(""); setAck(false);
             setNote({ text: "The company changed. Review its current name and confirm again." }); return;
