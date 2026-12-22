@@ -1,4 +1,5 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
+import type { ManagementQuery, ManagementPage, ManagementCommand, ManagementResult } from "../adminManagement";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -8938,6 +8939,7 @@ export class MockTaskaStore {
     if (!UUID_PATTERN.test(userId)) {
       throw new MockApiError("INVALID_ARGUMENT", `User id ${userId} is not a UUID`);
     }
+    if (this.managementDeleted.has(userId)) throw new MockApiError("ABORTED", "INVALID_STATE");
     return this.getUser(userId);
   }
 
@@ -8956,15 +8958,15 @@ export class MockTaskaStore {
     const previousStatus = user.status;
     user.status = currentStatus;
     // The account's version moves with every change of its state (TAS-592, `AdminAccountDto.version`).
-    this.accountVersions.set(user.id, this.accountVersion(user.id) + 1);
+    this.accountVersions.set(user.id, this.accountVersion(user.id) + 1n);
     return { userId: user.id, previousStatus, currentStatus, changedAt: now() };
   }
 
   /** `AdminAccountDto.version` in this store: 1 until the account's state first changes. */
-  private readonly accountVersions = new Map<string, number>();
+  private readonly accountVersions = new Map<string, bigint>();
 
-  private accountVersion(userId: string): number {
-    return this.accountVersions.get(userId) ?? 1;
+  private accountVersion(userId: string): bigint {
+    return this.accountVersions.get(userId) ?? 1n;
   }
 
   /**
@@ -8973,10 +8975,10 @@ export class MockTaskaStore {
    * account. The mock server answers the route from this
    * (`MockTenantServer.getGlobalAccount`).
    */
-  globalAccount(userId: string): { userId: string; role: "USER" | "GLOBAL_ADMIN"; state: UserStatus; version: string } | null {
+  globalAccount(userId: string): { userId: string; role: "USER" | "GLOBAL_ADMIN"; state: UserStatus | "DELETED"; version: string } | null {
     const user = this.users.find((item) => item.id === userId);
     if (!user) return null;
-    return { userId: user.id, role: user.globalRole === "GLOBAL_ADMIN" ? "GLOBAL_ADMIN" : "USER", state: user.status, version: String(this.accountVersion(user.id)) };
+    return { userId: user.id, role: user.globalRole === "GLOBAL_ADMIN" ? "GLOBAL_ADMIN" : "USER", state: this.managementDeleted.has(user.id) ? "DELETED" : user.status, version: String(this.accountVersion(user.id)) };
   }
 
   /**
@@ -9002,6 +9004,32 @@ export class MockTaskaStore {
     this.changeUserStatus(user, this.blockedFrom.get(user.id) ?? "ACTIVE");
     this.blockedFrom.delete(user.id);
     return null;
+  }
+
+  private readonly managementDeleted = new Set<string>();
+
+  managementAdminCount(): number { return this.activeGlobalAdmins(); }
+
+  changeManagementRole(userId: string, role: "USER" | "GLOBAL_ADMIN"): string | null {
+    const user = this.users.find(row => row.id === userId);
+    if (!user || user.status !== "ACTIVE") return "INVALID_STATE";
+    if ((user.globalRole === "GLOBAL_ADMIN" ? "GLOBAL_ADMIN" : "USER") === role) return null;
+    if (user.globalRole === "GLOBAL_ADMIN" && role === "USER" && this.activeGlobalAdmins() <= 1) return "LAST_ADMIN";
+    user.globalRole = role;
+    this.accountVersions.set(userId, this.accountVersion(userId) + 1n);
+    return null;
+  }
+
+  applyManagementAccount(userId: string, row: { role: string; state: string; version: string }, blockedFrom?: string): void {
+    const user = this.users.find(item => item.id === userId);
+    if (!user || !["USER", "GLOBAL_ADMIN"].includes(row.role) || !["ACTIVE", "INVITED", "BLOCKED", "LOCKED", "DELETED"].includes(row.state)) return;
+    if (BigInt(row.version) < BigInt(this.accountVersion(userId))) return;
+    user.globalRole = row.role as "USER" | "GLOBAL_ADMIN";
+    user.status = (row.state === "DELETED" ? "BLOCKED" : row.state) as UserStatus;
+    if (row.state === "DELETED") this.managementDeleted.add(userId); else this.managementDeleted.delete(userId);
+    if (blockedFrom === "ACTIVE" || blockedFrom === "INVITED") this.blockedFrom.set(userId, blockedFrom);
+    else this.blockedFrom.delete(userId);
+    this.accountVersions.set(userId, BigInt(row.version));
   }
 
   /** `blocked_from_status`: what `changeGlobalAccountState`'s BLOCK found, for its UNBLOCK. */
@@ -9585,7 +9613,7 @@ export class MockTaskaStore {
         id: user.id,
         email: user.email,
         display_name: user.displayName,
-        status: user.status,
+        status: this.managementDeleted.has(user.id) ? "DELETED" : user.status,
         global_role: user.globalRole ?? null,
         // Masked here, not in the client. `admin-service` replaces a
         // `MASK_FULL` column's value with this exact literal before it leaves
@@ -10666,7 +10694,15 @@ export class MockTaskaApi implements TaskaApi {
     return null;
   }
 
+
   // Creating a company (TAS-501): today's build has none, like the list above.
+  async readAdminManagement(_query: ManagementQuery): Promise<ManagementPage> {
+    throw new TenancyUnavailableError("readAdminManagement");
+  }
+  async executeAdminManagement(_command: ManagementCommand): Promise<ManagementResult> {
+    throw new TenancyUnavailableError("executeAdminManagement");
+  }
+
   async listBillingPlans(_params?: ListBillingPlansParams): Promise<PlanVersionPage> {
     throw new TenancyUnavailableError("listBillingPlans");
   }

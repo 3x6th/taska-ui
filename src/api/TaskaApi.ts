@@ -1,4 +1,5 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
+import type { ManagementQuery, ManagementPage, ManagementCommand, ManagementResult } from "./adminManagement";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1339,6 +1340,8 @@ export interface WorkspaceRestrictedEvent {
 }
 
 export interface TaskaApi {
+  readAdminManagement(query: ManagementQuery): Promise<ManagementPage>;
+  executeAdminManagement(command: ManagementCommand): Promise<ManagementResult>;
   login(input: LoginInput): Promise<AuthTokens>;
   /**
    * `POST /auth/invitations/accept` — sets the invited account's password and

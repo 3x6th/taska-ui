@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { TaskaApi } from "../api/TaskaApi";
+import { LEGACY_TENANCY } from "../api/TaskaApi";
 import type { AdminRowQuery, AdminRowsQuery, User } from "../domain/types";
 import { AdminApp } from "./AdminApp";
 
@@ -244,6 +245,10 @@ const {
   };
 
   const api = {
+    getTenancy: () => LEGACY_TENANCY,
+    currentAccountId: () => null,
+    currentAccountSessionId: () => null,
+    onWorkspaceChange: () => () => {},
     hasSession: () => true,
     onSessionExpired: () => () => {},
     // `GET /meta` (TAS-173), answered with no dictionaries: every reader then

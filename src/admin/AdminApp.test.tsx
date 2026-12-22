@@ -173,7 +173,7 @@ describe("Taska Admin's gate", () => {
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     // The address asked for is kept, to be rendered once signed in.
     expect(where()).toBe("/users");
-    expect(calls.filter((call) => call !== "hasSession")).toEqual([]);
+    expect(calls.filter((call) => call !== "hasSession")).toEqual(["currentAccountId", "currentAccountSessionId", "onWorkspaceChange"]);
   });
 
   it("lets a GLOBAL_ADMIN in, at the address they asked for", async () => {

@@ -1,3 +1,4 @@
+import { MockAdminManagement } from "./MockAdminManagement";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { createLocalLockManager, WEB_SESSION_KEY } from "../webSession";
@@ -168,4 +169,83 @@ it("supports a one-shot catalog failure after platform admission", async () => {
   local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ refuseNext: { listAdministrativeTenants: { status: 503, code: "SERVICE_UNAVAILABLE" } } }));
   await expect(api.listAdministrativeTenants()).rejects.toMatchObject({ status: 503 });
   expect((await api.listAdministrativeTenants()).items.length).toBeGreaterThan(0);
+});
+
+
+function exportFlag(local: MemoryStorage, enabled: boolean) {
+  const store = new MockTaskaStore(); store.restoreSession(MOCK_ACCOUNT_IDS.mark);
+  const server = new MockTenantServer({ storage: local, accountStore: store, latencyMs: 0 });
+  const model = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, value) => server.managementPlatformBlock(id, value));
+  const actor = MOCK_ACCOUNT_IDS.mark;
+  const flag = model.read({ resource: "flags", actor }).items.find(row => row.id === "EXPORT")!;
+  model.execute({ resource: "flags", actor, action: "UPDATE_FLAG", target: "EXPORT", version: flag.version, key: crypto.randomUUID(), review: [], body: { booleanValue: enabled } });
+}
+
+it("a verified non-member platform session exports with generation zero, and EXPORT gates only new commands", async () => {
+  const { api, local } = await admin();
+  const tenantId = MOCK_TENANT_IDS.northwind;
+  await api.enterCompany(tenantId);
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ exportStepMs: 0 }));
+  const before = JSON.parse(local.getItem(MOCK_SERVER_KEY)!).memberships;
+  expect(before.some((row: { tenantId: string; userId: string }) => row.tenantId === tenantId && row.userId === MOCK_ACCOUNT_IDS.mark)).toBe(false);
+  expect((await api.getTenantCapabilities(tenantId)).capabilities.find(row => row.action === "export.create")?.allowed).toBe(true);
+  const request = crypto.randomUUID();
+  const item = await api.createTenantExport(tenantId, { includeAttachments: false }, request);
+  expect(item.state).toBe("READY");
+  expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).exports.find((row: { id: string }) => row.id === item.id)).toMatchObject({ scope: "COMPANY", administrator: true, generation: 0 });
+  await expect(api.getTenantExport(tenantId, item.id)).resolves.toMatchObject({ id: item.id, state: "READY" });
+  expect((await api.downloadTenantExport(tenantId, item.id)).size).toBeGreaterThan(0);
+  exportFlag(local, false);
+  expect((await api.getTenantCapabilities(tenantId)).capabilities.find(row => row.action === "export.create")?.allowed).toBe(false);
+  await expect(api.createTenantExport(tenantId, { includeAttachments: false }, crypto.randomUUID())).rejects.toMatchObject({ status: 403, code: "CAPABILITY_DISABLED" });
+  expect((await api.createTenantExport(tenantId, { includeAttachments: false }, request)).id).toBe(item.id);
+  await expect(api.getTenantExport(tenantId, item.id)).resolves.toMatchObject({ id: item.id, state: "READY" });
+  expect((await api.downloadTenantExport(tenantId, item.id)).size).toBeGreaterThan(0);
+  expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).memberships).toEqual(before);
+  expect(api.currentWorkspace()).toMatchObject({ tenantId, administrative: true, mfaVerified: true });
+});
+
+it.each(["platform-to-member", "member-to-platform", "member-version"])("rechecks export scope/generation on read, download and replay: %s", async transition => {
+  const { api, local, session } = await admin();
+  const tenantId = MOCK_TENANT_IDS.piedPiper;
+  await api.enterCompany(tenantId);
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ exportStepMs: 0 }));
+  const tab = JSON.parse(session.getItem("taska.tab")!);
+  const edit = (change: (state: { sessions: Array<{ id: string; administrative?: boolean }>; memberships: Array<{ tenantId: string; userId: string; version: number }> }) => void) => {
+    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!); change(state); local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+  };
+  // Only the fixture's selected mode changes; role alone never grants platform access.
+  if (transition !== "platform-to-member") edit(state => { state.sessions.find(row => row.id === tab.tenantSessionId)!.administrative = false; });
+  const request = crypto.randomUUID();
+  const item = await api.createTenantExport(tenantId, { includeAttachments: false }, request);
+  if (transition === "member-version") edit(state => { state.memberships.find(row => row.tenantId === tenantId && row.userId === MOCK_ACCOUNT_IDS.mark)!.version += 1; });
+  else edit(state => { state.sessions.find(row => row.id === tab.tenantSessionId)!.administrative = transition === "member-to-platform"; });
+  await expect(api.getTenantExport(tenantId, item.id)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  await expect(api.downloadTenantExport(tenantId, item.id)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  await expect(api.createTenantExport(tenantId, { includeAttachments: false }, request)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  expect(JSON.parse(local.getItem(MOCK_SERVER_KEY)!).exports).toHaveLength(1);
+  expect(api.currentWorkspace()?.tenantId).toBe(tenantId);
+});
+
+it("legacy archives without generation stay readable only under the prior ordinary-member policy", async () => {
+  const { api, local, session } = await admin();
+  const tenantId = MOCK_TENANT_IDS.piedPiper;
+  await api.enterCompany(tenantId);
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ exportStepMs: 0 }));
+  const tab = JSON.parse(session.getItem("taska.tab")!);
+  const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+  state.sessions.find((row: { id: string }) => row.id === tab.tenantSessionId).administrative = false;
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+  const request = crypto.randomUUID();
+  const item = await api.createTenantExport(tenantId, { includeAttachments: false }, request);
+  const saved = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+  delete saved.exports[0].generation; delete saved.exports[0].administrator;
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(saved));
+  await expect(api.getTenantExport(tenantId, item.id)).resolves.toMatchObject({ id: item.id });
+  const promoted = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+  promoted.sessions.find((row: { id: string }) => row.id === tab.tenantSessionId).administrative = true;
+  local.setItem(MOCK_SERVER_KEY, JSON.stringify(promoted));
+  await expect(api.getTenantExport(tenantId, item.id)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  await expect(api.downloadTenantExport(tenantId, item.id)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  await expect(api.createTenantExport(tenantId, { includeAttachments: false }, request)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
 });

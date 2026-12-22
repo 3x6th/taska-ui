@@ -10,6 +10,12 @@ stop mattering get deleted with a line of why.
 
 Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
+## Publishing administrative operations (TAS-530, 2026-12-21)
+
+- Verify the flag read and update routes from TAS-462 and the version creation and publication routes from TAS-313 and TAS-483 when the gateway publishes them. See [contract notes](API-DIVERGENCE.md).
+- A shared date for applying new terms cannot be derived from publication time. Check any future subscriber-specific effective dates against the server's notification calendar.
+- The accepted account deletion has an operation ID and a state. A later authoritative completion check needs a supported read for that administrative operation.
+
 ## Conscious decisions to revisit
 
 - ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.

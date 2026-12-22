@@ -1,4 +1,4 @@
-import { Database, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
+import { Database, Radio, ScrollText, Users, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
 
 /**
  * The sections of the administration area (DESIGN.md §5.8). All four are drawn,
@@ -80,3 +80,11 @@ export function sectionForPath(
 export function jiraUrl(key: string): string {
   return `https://jira.ozero.dev/browse/${key}`;
 }
+
+export const managementSections: AdminSection[] = [
+  { id: "accounts", label: "Accounts", path: "/accounts", icon: Shield, stories: [], readOnly: false },
+  { id: "companies", label: "Companies", path: "/companies", icon: Building2, stories: [], readOnly: false },
+  { id: "flags", label: "Flags", path: "/flags", icon: Flag, stories: [], readOnly: false },
+  { id: "plans", label: "Plans", path: "/plans", icon: Layers, stories: [], readOnly: false },
+];
+export const webAdminSections = [...adminSections.slice(0, -1), ...managementSections, adminSections[adminSections.length - 1]];

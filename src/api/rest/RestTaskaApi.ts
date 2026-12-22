@@ -1,4 +1,5 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
+import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -1667,18 +1668,14 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("listTenants").listTenants(params);
   }
 
-  observedAccountId(): string | null { return this.web?.observedAccountId() ?? null; }
+  observedAccountId(): string | null { return this.webSession?.observedAccountId() ?? null; }
 
-  accountContextVersion(): number { return this.web?.accountContextVersion() ?? 0; }
+  accountContextVersion(): number { return this.webSession?.accountContextVersion() ?? 0; }
 
-  currentAccountSessionId(): string | null {
-    return this.web?.currentAccountSessionId() ?? null;
-  }
-
-  accountMfaVerified(): boolean { return this.web?.accountMfaVerified() ?? false; }
+  accountMfaVerified(): boolean { return this.webSession?.accountMfaVerified() ?? false; }
 
   async listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage> {
-    return this.companies("listAdministrativeTenants").listAdministrativeTenants(params);
+    return this.accountSession("listAdministrativeTenants").listAdministrativeTenants(params);
   }
 
   async enterCompany(tenantId: string): Promise<Workspace> {
@@ -1698,7 +1695,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   onWorkspaceChange(listener: () => void): () => void {
-    return this.web ? this.web.onWorkspaceChange(listener) : () => {};
+    return this.webSession ? this.webSession.onWorkspaceChange(listener) : () => {};
   }
 
   onWorkspaceClosed(listener: (event: WorkspaceClosedEvent) => void): () => void {
@@ -1722,8 +1719,10 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   currentAccountId(): string | null {
-    return this.web?.currentAccountId() ?? null;
+    return this.webSession?.currentAccountId() ?? null;
   }
+
+  currentAccountSessionId(): string | null { return this.webSession?.currentAccountSessionId() ?? null; }
 
   /*
    * Creating a company (TAS-501): the session layer chooses each route's
@@ -4099,6 +4098,32 @@ export class RestTaskaApi implements TaskaApi {
    * blank one, and the mock refuses it with the same code, so neither mode can
    * quietly send one.
    */
+  async readAdminManagement(query: ManagementQuery) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("readAdminManagement");
+    validateManagementQuery(query);
+    if (query.resource === "flags") return { items: [], nextCursor: null, unavailable: new ManagementUnavailableError().message };
+    if (query.resource === "plans") {
+      const page = managementPage(query, await this.request(`/billing/plans?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`, { skipAuth: true }));
+      return { ...page, unavailable: "This gateway publishes the plan catalog, but administrative draft creation and publication are unavailable. No command will be sent." };
+    }
+    const path = query.resource === "accounts" ? `/admin/accounts/${this.segment(query.target ?? "")}`
+      : query.target ? `/tenants/${this.segment(query.target)}` : `/admin/tenants?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`;
+    return managementPage(query, await this.request(path, { expectedAccountId: query.actor }));
+  }
+
+  async executeAdminManagement(command: ManagementCommand) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("executeAdminManagement");
+    validateManagementCommand(command);
+    if (command.resource === "flags" || command.resource === "plans") throw new ManagementUnavailableError();
+    const answer = await this.exchange<unknown>(managementPath(command), {
+      method: command.resource === "companies" ? "PUT" : "POST", body: command.body,
+      expectedAccountId: command.actor,
+      headers: { "Idempotency-Key": command.key, ...(command.version ? { "If-Match": `"${command.version}"` } : {}) },
+    });
+    if (answer.status !== (command.action === "DELETE_ACCOUNT" ? 202 : 200)) throw new ManagementAnswerError();
+    return managementResult(command, answer.data);
+  }
+
   async blockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("blockUser");
     if (this.webSession) return this.changeGlobalAccountStatus(userId, "BLOCK", reason);
@@ -4859,7 +4884,7 @@ export class RestTaskaApi implements TaskaApi {
         // A read: a refusal of the company's content is an answer about the
         // company (§4.35); a read of its content that answers lifts a pause's
         // or a block's mark (TAS-504).
-        { read, content: read && isContentPath(path), membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences" },
+        { read, content: read && isContentPath(path), expectedAccountId: options.expectedAccountId, membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences" },
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*
@@ -5080,6 +5105,7 @@ function subresourceHeaders(idempotencyKey: string, expectedVersion: number | nu
 }
 
 interface RequestOptions {
+  expectedAccountId?: string;
   method?: string;
   body?: unknown;
   skipAuth?: boolean;

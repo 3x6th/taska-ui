@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { tabbables, trapTab } from "../lib/focusTrap";
 
 interface ModalProps {
+  className?: string;
   title: string;
   eyebrow?: ReactNode;
   onClose: () => void;
@@ -45,6 +46,7 @@ interface ModalProps {
 
 export function Modal({
   title,
+  className,
   eyebrow,
   onClose,
   children,
@@ -143,7 +145,7 @@ export function Modal({
           Shift+Tab from Close and drew its ring around the whole viewport. */}
       <button className="modal-backdrop" onClick={onClose} aria-label="Close modal" tabIndex={-1} type="button" />
       <section
-        className="modal"
+        className={className ? `modal ${className}` : "modal"}
         role="dialog"
         aria-modal="true"
         aria-label={title}

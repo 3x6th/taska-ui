@@ -6,7 +6,7 @@ import { TaskaLogo } from "../components/TaskaLogo";
 import { ThemeToggle } from "../components/ThemeToggle";
 import type { User } from "../domain/types";
 import type { Theme } from "../hooks/useTheme";
-import { adminSections, sectionForPath } from "./sections";
+import { adminSections, webAdminSections, sectionForPath } from "./sections";
 
 export interface AdminShellProps {
   user: User;
@@ -95,19 +95,20 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
  * console's crumb and `read-only` marker, and no rail exit — there are no
  * projects in this app to go back to, and the product is in the top bar.
  */
-export function AdminSections() {
+export function AdminSections({ management = false }: { management?: boolean }) {
   const location = useLocation();
   // The app's root renders for the single tick before its index route
   // redirects into Data, and captioning that tick with nothing would make the
   // heading flicker.
-  const section = sectionForPath(location.pathname) ?? adminSections[0];
+  const sections = management ? webAdminSections : adminSections;
+  const section = sectionForPath(location.pathname, sections) ?? sections[0];
   return (
     <SectionArea
       aside={section.readOnly ? <p className="admin-readonly">read-only</p> : null}
       current={section}
       exit={null}
       name="Administration"
-      sections={adminSections}
+      sections={sections}
     >
       <Outlet />
     </SectionArea>

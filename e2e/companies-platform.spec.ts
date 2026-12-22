@@ -253,3 +253,40 @@ test("platform access cannot delete even its own company through the rail or dir
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("taska.tab")!).administrative)).toBe(true);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks")!).calls ?? {})).toEqual({});
 });
+
+test("a non-member platform session exports and downloads while the management EXPORT flag gates new starts", async ({ page }) => {
+  await signInAdmin(page);
+  await setHooks(page, { exportStepMs: 0 });
+  await page.goto(companyPath(COMPANY.northwind, "/company/export"));
+  await expect(page.getByRole("heading", { level: 1, name: "Export" })).toBeVisible();
+  await page.getByRole("button", { name: "Start export", exact: true }).click();
+  await expect(page.locator(".company-export-status")).toContainText("Ready to download.");
+  const saved = await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem("taska.mockServer.v21")!);
+    const tab = JSON.parse(sessionStorage.getItem("taska.tab")!);
+    const item = state.exports.at(-1);
+    return { generation: item.generation, administrator: item.administrator, scope: item.scope,
+      members: state.memberships.filter((row: { tenantId: string; userId: string }) => row.tenantId === tab.tenantId && row.userId === tab.userId).length };
+  });
+  expect(saved).toEqual({ generation: 0, administrator: true, scope: "COMPANY", members: 0 });
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download archive", exact: true }).click();
+  expect((await downloading).suggestedFilename()).toMatch(/\.zip$/);
+  await page.evaluate(async () => {
+    const module = "/src/api/mock/mockCompanies.ts";
+    const { createAccountSessionMockApi } = await import(module) as typeof import("../src/api/mock/mockCompanies");
+    // Reuse the already verified WEB_GLOBAL only for this fixture's administrative command.
+    const account = createAccountSessionMockApi({ profile: { accountKey: "taska.webSession", refreshLock: "platform-export-flag", companies: false }, events: null, latencyMs: 0 });
+    const actor = account.currentAccountId()!;
+    const flag = (await account.readAdminManagement({ resource: "flags", actor })).items.find(row => row.id === "EXPORT")!;
+    await account.executeAdminManagement({ resource: "flags", actor, action: "UPDATE_FLAG", target: "EXPORT", version: flag.version,
+      key: crypto.randomUUID(), review: [], body: { booleanValue: false } });
+  });
+  await page.reload();
+  await expect(page.locator(".company-export-withheld")).toHaveText("Exports are turned off for this company.");
+  await expect(page.getByRole("button", { name: /^Start/ })).toHaveCount(0);
+  const repeated = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download archive", exact: true }).click();
+  expect((await repeated).suggestedFilename()).toMatch(/\.zip$/);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("taska.tab")!).administrative)).toBe(true);
+});
