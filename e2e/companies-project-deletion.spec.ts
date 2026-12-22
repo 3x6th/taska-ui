@@ -19,7 +19,7 @@ import { COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setH
 const WEB = "58e93598-ea1a-460d-9d72-f1f201c310e2";
 const NW = COMPANY.northwind;
 const DELETING_WEB = "WEB is being deleted. It’s already hidden from everyone, and it still counts in Northwind’s usage until the deletion is done.";
-const UNCONFIRMED = "Taska couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one.";
+const UNCONFIRMED = "Ladzu couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one.";
 
 const projectCard = (page: Page, name: string) => page.locator(".project-card", { hasText: name });
 const deletionLine = (page: Page) => page.locator(".projects-deletion-line");
@@ -183,7 +183,7 @@ test("a deletion that outlives the window: «Check again» reads once, and one s
   await expect(deletionLine(page)).toBeFocused();
 });
 
-test("MANUAL_REVIEW: the line says Taska checks it, the operation's id to copy, the page's status said once", async ({ page }) => {
+test("MANUAL_REVIEW: the line says Ladzu checks it, the operation's id to copy, the page's status said once", async ({ page }) => {
   await inCompany(page, "Northwind", NW);
   await setHooks(page, { projectDeletion: { steps: 1, outcome: "MANUAL_REVIEW" } });
   const step = await openStepFromCard(page, "Web App", "WEB");
@@ -191,9 +191,9 @@ test("MANUAL_REVIEW: the line says Taska checks it, the operation's id to copy, 
   await answer(step).click();
 
   await expect(deletionLine(page)).toHaveText(
-    "WEB is being deleted. Taska needs to check this deletion before it can finish. Until then it stays hidden and still counts in Northwind’s usage.",
+    "WEB is being deleted. Ladzu needs to check this deletion before it can finish. Until then it stays hidden and still counts in Northwind’s usage.",
   );
-  await expect(page.getByRole("status").filter({ hasText: "Taska needs to check" })).toHaveText("Taska needs to check the deletion of WEB before it can finish.");
+  await expect(page.getByRole("status").filter({ hasText: "Ladzu needs to check" })).toHaveText("Ladzu needs to check the deletion of WEB before it can finish.");
   await expect(page.locator(".projects-deletion-detail")).toContainText("MANUAL_REVIEW · operation");
   await expect(page.locator(".projects-deletion-detail").getByRole("button", { name: /^Copy operation id / })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
@@ -222,7 +222,7 @@ test("a key the server did not take (422): the field is invalid and focused with
   const field = step.getByLabel("Type WEB to confirm");
   await field.fill("WEB");
   await answer(step).click();
-  await expect(step.getByRole("alert")).toContainText("Taska didn’t accept the key you typed, so WEB was not deleted.");
+  await expect(step.getByRole("alert")).toContainText("Ladzu didn’t accept the key you typed, so WEB was not deleted.");
   await expect(field).toBeFocused();
   await expect(field).toHaveAttribute("aria-invalid", "true");
   expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 3]);
@@ -299,6 +299,6 @@ test.describe("a fresh page", () => {
     await expect(deletionLine(page)).toHaveText("Deleting WEB… still retrying");
     await setHooks(page, { projectDeletion: { steps: 0, outcome: "MANUAL_REVIEW" } });
     await page.reload();
-    await expect(deletionLine(page)).toHaveText("WEB · Deletion needs a check by Taska’s operators.");
+    await expect(deletionLine(page)).toHaveText("WEB · Deletion needs a check by Ladzu’s operators.");
   });
 });

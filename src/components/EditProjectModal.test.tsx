@@ -27,7 +27,7 @@ const { fakeApi, calls, reset, refuseArchive, refuseUpdate } = vi.hoisted(() => 
       return {
         id: projectId,
         projectKey: "TAS",
-        name: "Taska Platform",
+        name: "Ladzu Platform",
         createdBy: "user-anna",
         createdAt: "2026-08-01T09:00:00Z",
         updatedAt: "2026-10-20T09:00:00Z",
@@ -44,7 +44,7 @@ const { fakeApi, calls, reset, refuseArchive, refuseUpdate } = vi.hoisted(() => 
       return {
         id: projectId,
         projectKey: "TAS",
-        name: "Taska Platform",
+        name: "Ladzu Platform",
         createdBy: "user-anna",
         createdAt: "2026-08-01T09:00:00Z",
         updatedAt: "2026-08-01T09:00:00Z",
@@ -63,7 +63,7 @@ const { fakeApi, calls, reset, refuseArchive, refuseUpdate } = vi.hoisted(() => 
         project: {
           id: projectId,
           projectKey: "TAS",
-          name: "Taska Platform",
+          name: "Ladzu Platform",
           createdBy: "user-anna",
           createdAt: "2026-08-01T09:00:00Z",
           updatedAt: "2026-08-01T09:00:00Z",
@@ -103,7 +103,7 @@ vi.mock("../api/client", () => ({ taskaApi: fakeApi }));
 const baseProject = (extra: Partial<Project> = {}): Project => ({
   id: "project-1",
   projectKey: "TAS",
-  name: "Taska Platform",
+  name: "Ladzu Platform",
   createdBy: "user-anna",
   createdAt: "2026-08-01T09:00:00Z",
   updatedAt: "2026-08-01T09:00:00Z",
@@ -380,7 +380,7 @@ describe("archiving a project from the dialog", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     // Cancel takes focus first (§4.22), and the sentence says the consequence.
     expect(within(dialog).getAllByRole("button", { name: "Cancel" }).at(-1)).toHaveFocus();
-    expect(within(dialog).getByText("TAS will be archived for everyone. Taska cannot restore it.")).toBeVisible();
+    expect(within(dialog).getByText("TAS will be archived for everyone. Ladzu cannot restore it.")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Archive TAS" }));
   };
 
@@ -407,7 +407,7 @@ describe("archiving a project from the dialog", () => {
     const context = queryClient.getQueryData<ProjectContext>(projectContextKey("project-1"));
     expect(context?.project.archivedAt).toBe("2026-10-20T10:00:00Z");
     expect(context?.project.currentUserRole).toBe("ADMIN");
-    expect(context?.project.name).toBe("Taska Platform");
+    expect(context?.project.name).toBe("Ladzu Platform");
   });
 
   it("drops the row and its counts from Projects, and keeps the board's own reads", async () => {

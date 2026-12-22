@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { apiErrorFacts, isTenancyUnavailable, isWorkspaceClosed, refusalCode, refusalDetailsCode, refusalRetryAfter } from "../api/errors";
 import type { WorkspaceClosedEvent } from "../api/TaskaApi";
 import { reasonedRefusal } from "../lib/companyRestrictions";
@@ -17,9 +18,9 @@ export const CONNECT_INVALID_TITLE = "This connection request isn’t valid";
 export const CONNECT_NO_ORIGIN_TITLE = "Apps can’t be connected here yet";
 
 export const CONNECT_INVALID_TEXT = "Go back to the app and start connecting again.";
-export const CONNECT_NO_ORIGIN_TEXT = "This version of Taska can’t connect apps to a company yet. Go back to the app.";
+export const CONNECT_NO_ORIGIN_TEXT = `This version of ${brand().name} can’t connect apps to a company yet. Go back to the app.`;
 export const CONNECT_NO_COMPANY_TEXT =
-  "An app can work in Taska only inside a company. Ask a company admin to invite you, or create a company, then connect the app again.";
+  `An app can work in ${brand().name} only inside a company. Ask a company admin to invite you, or create a company, then connect the app again.`;
 export const CONNECT_NONE_OPEN_TEXT = "None of your companies is open, so the app can’t be connected to one.";
 export const CONNECT_LOADING_TEXT = "Loading your companies";
 export const CONNECT_READ_FAILED_TEXT = "Your companies could not be loaded.";
@@ -32,7 +33,7 @@ export const ROW_CANT_OPEN_TEXT = "Can’t be opened";
 export const CONNECT_SPENT_TEXT =
   "This connection request can’t take a company any more: it expired, or a company was already chosen for it. Start connecting again from the app.";
 export const CONNECT_UNKNOWN_TEXT =
-  "Taska couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.";
+  `${brand().name} couldn’t confirm the company was chosen. Press Continue again — it won’t be chosen twice.`;
 
 /** «{Company}» at the start of a sentence. */
 const start = (company: string | null) => company ?? "This company";
@@ -46,7 +47,7 @@ const inside = (company: string | null) => company ?? "this company";
  * never named.
  */
 export function connectLead(host: string | null, write: boolean): { before: string; host: string | null; after: string } {
-  const after = write ? " is asking for read and write access to Taska." : " is asking for read access to Taska.";
+  const after = write ? ` is asking for read and write access to ${brand().name}.` : ` is asking for read access to ${brand().name}.`;
   return host === null ? { before: "An app", host: null, after } : { before: "The app at ", host, after };
 }
 
@@ -87,7 +88,7 @@ const tail = (another: boolean) => (another ? " Choose another company." : "");
 
 /** §4.51's row for 403 `ACCOUNT_MISMATCH` on the approval (TAS-556). */
 export const CONNECT_ACCOUNT_MISMATCH_TEXT =
-  "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.";
+  `You’re signed in to ${brand().name} as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.`;
 
 /** The one sentence of a row that can no longer be chosen. */
 function rowRefusal(effect: "inactive" | "cant-open", company: string | null, another: boolean, requestId: string | null): ConnectRefusal {
@@ -125,7 +126,7 @@ export function enterRefusal(error: unknown, company: string | null, another: bo
   // The company was not opened: no approval was asked for, so the choice stays
   // free and nothing is promised about an approval that never happened.
   if (isIndefinite(status)) {
-    const text = `Taska couldn’t open ${inside(company)} right now. Press Continue to try again.`;
+    const text = `${brand().name} couldn’t open ${inside(company)} right now. Press Continue to try again.`;
     return { text, serverWords: status === null ? null : message, requestId, effect: "none" };
   }
   return { ...other, requestId };
@@ -146,7 +147,7 @@ export function approveRefusal(
 ): ConnectRefusal {
   if (isMismatchedApproval(error)) {
     return {
-      text: `Taska’s answer didn’t match this connection request, so the app was not connected to ${inside(company)}. Start connecting again from the app.`,
+      text: `${brand().name}’s answer didn’t match this connection request, so the app was not connected to ${inside(company)}. Start connecting again from the app.`,
       serverWords: null,
       requestId: error.requestId,
       effect: "mismatch",

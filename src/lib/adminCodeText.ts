@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import {
   AdminMfaUnconfirmedError,
   adminMfaAttemptsRemaining,
@@ -25,7 +26,7 @@ export const ADMIN_CODE_EMPTY_TEXT = "Enter the code.";
 export const ADMIN_CODE_FORMAT_TEXT = "Enter the 8-digit code from the email.";
 /** D245: a mailbox the reader cannot open is nothing the server is told of — a standing line, not a state. */
 export const ADMIN_CODE_MAILBOX_HINT =
-  "No access to this mailbox? Another platform administrator or Taska’s operators can change your email. There’s no way to sign in without the code.";
+  `No access to this mailbox? Another platform administrator or ${brand().name}’s operators can change your email. There’s no way to sign in without the code.`;
 export const ADMIN_CODE_VERIFY_LABEL = "Verify";
 export const ADMIN_CODE_VERIFYING_LABEL = "Verifying";
 export const ADMIN_CODE_START_OVER_LABEL = "Start over";
@@ -46,7 +47,7 @@ export const ADMIN_CODE_CONSUMED_TEXT = "This code was already used. Start over 
 export const ADMIN_CODE_ALREADY_VERIFIED_TEXT =
   "This sign-in was already confirmed, but the answer didn’t reach this page. Start over to sign in again.";
 /** A 401 to the same code sent again after an answer that never came, naming no reason (`AdminMfaUnconfirmedError`, ask B4). */
-export const ADMIN_CODE_UNCONFIRMED_TEXT = "Taska couldn’t confirm this sign-in. Start over to get a new code.";
+export const ADMIN_CODE_UNCONFIRMED_TEXT = `${brand().name} couldn’t confirm this sign-in. Start over to get a new code.`;
 /** Verify got no answer, a 408 or a 5xx: the next Verify of the same code goes with the same key. */
 export const ADMIN_CODE_VERIFY_LOST_TEXT =
   "The server could not be reached, so you may or may not be signed in. Press Verify again to make sure.";
@@ -57,9 +58,9 @@ export const ADMIN_CODE_VERIFY_FAILED_TEXT = "Sign-in didn’t finish.";
 export const ADMIN_CODE_RESEND_DEAD_TEXT = "A new code wasn’t sent: this sign-in has expired or run out of attempts. Start over.";
 
 /** The first step's 429 `MFA_RETRY_LATER` with no wait named — none is made up. */
-export const ADMIN_CODE_RETRY_LATER_TEXT = "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again.";
+export const ADMIN_CODE_RETRY_LATER_TEXT = `${brand().name} can’t send another sign-in code yet. Wait a few minutes, then sign in again.`;
 /** The same 429 naming its wait (TAS-592, §4.59 R6): `details.retryAfterSeconds`, else `Retry-After` — §4.31's `{wait}`, static. */
-export const adminCodeRetryLaterText = (seconds: number) => `Taska can’t send another sign-in code yet. Try again in ${formatWait(seconds)}.`;
+export const adminCodeRetryLaterText = (seconds: number) => `${brand().name} can’t send another sign-in code yet. Try again in ${formatWait(seconds)}.`;
 
 /** TAS-592 (§4.59 R6): `resendsRemaining` 0, or a resend's 429 `RESEND_LIMIT` — in place of Send a new code. */
 export const ADMIN_CODE_NO_MORE_CODES_TEXT = "No more codes can be sent for this sign-in. Start over to get a new one.";
@@ -71,7 +72,7 @@ export const ADMIN_SIGN_IN_AGAIN_TEXT = "Sign-in didn’t finish. Sign in again.
 /** 403 `MFA_DESTINATION_UNVERIFIED` on any of the three routes (TAS-481). */
 export const ADMIN_CODE_UNVERIFIED_TITLE = "This account can’t get a sign-in code";
 export const ADMIN_CODE_UNVERIFIED_TEXT =
-  "Taska signs platform administrators in with a code sent by email, and this account’s email address isn’t confirmed. Taska’s operators confirm it for a new administrator. If you can’t use it, another platform administrator or the operators can change it.";
+  `${brand().name} signs platform administrators in with a code sent by email, and this account’s email address isn’t confirmed. ${brand().name}’s operators confirm it for a new administrator. If you can’t use it, another platform administrator or the operators can change it.`;
 export const ADMIN_CODE_BACK_LABEL = "Back to sign in";
 
 /** The wait §4.31 falls back on after a 429 that names none — which no MFA refusal does (ask B3). */

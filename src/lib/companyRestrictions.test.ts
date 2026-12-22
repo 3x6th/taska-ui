@@ -30,12 +30,12 @@ const refusal = (status: number, code: string, reasons: string[] = [], viaDetail
 
 describe("§4.35's reason phrase", () => {
   it("one per known reason, the first in §4.39's order — TAS-516: the dispute's no longer promises «until it’s settled»", () => {
-    expect(restrictionPhrase("PLATFORM_BLOCK", "Hooli")).toBe("Taska has blocked Hooli, so nothing in it can be changed.");
+    expect(restrictionPhrase("PLATFORM_BLOCK", "Hooli")).toBe("Ladzu has blocked Hooli, so nothing in it can be changed.");
     expect(restrictionPhrase("OWNER_PAUSE", "Initech")).toBe("Initech is paused, so nothing in it can be changed.");
     expect(restrictionPhrase("PAYMENT_DISPUTE", "Northwind")).toBe("A payment for Northwind is disputed, so nothing in it can be changed.");
     expect(restrictionPhrase("PAYMENT_EXPIRED", "Umbrella")).toBe("Umbrella’s paid period has ended, so nothing in it can be changed.");
     expect(restrictionPhrase("OVER_QUOTA", null)).toBe("This company is over its plan’s limits, so nothing in it can be changed.");
-    expect(restrictionPhrase("PLATFORM_BLOCK", null)).toBe("Taska has blocked this company, so nothing in it can be changed.");
+    expect(restrictionPhrase("PLATFORM_BLOCK", null)).toBe("Ladzu has blocked this company, so nothing in it can be changed.");
     expect(firstKnownRestriction(["OVER_QUOTA", "MYSTERY", "PAYMENT_EXPIRED"])).toBe("PAYMENT_EXPIRED");
     expect(firstKnownRestriction(["MYSTERY", "PENDING_FIRST_PAYMENT"])).toBeNull();
   });
@@ -68,7 +68,7 @@ describe("a write without a verified company context (TAS-592, §4.59 R4)", () =
   it("says R4's one sentence on every surface, never the server's words", () => {
     const issue = classic("Issue writes require verified tenant context");
     const project = classic("Project writes require verified tenant context");
-    expect(TENANT_REQUIRED_SENTENCE).toBe("This change wasn’t saved. Taska’s server now accepts changes only inside a company.");
+    expect(TENANT_REQUIRED_SENTENCE).toBe("This change wasn’t saved. Ladzu’s server now accepts changes only inside a company.");
     for (const error of [issue, project]) {
       expect(writeRefusalText(error, null)).toBe(TENANT_REQUIRED_SENTENCE);
       expect(refusalWords(error)).toBe(TENANT_REQUIRED_SENTENCE);

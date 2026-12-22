@@ -131,7 +131,7 @@ test("uploads a photo on My profile, then deletes it and gets the initials back"
   // what says the card's summary has loaded — so the change below can only
   // have come from the page writing into it, not from the card's own first
   // answer arriving late.
-  const card = page.locator(".project-card", { hasText: "Taska Platform" });
+  const card = page.locator(".project-card", { hasText: "Ladzu Platform" });
   await expect(card.locator(".avatar-stack img")).toHaveCount(1);
 
   await openMyProfile(page);
@@ -426,7 +426,7 @@ test("reports a blocked cross-origin PUT as the store leg it is", async ({ page 
   await expect(profile(page).getByText(/the browser could not reach the file store/)).toBeVisible();
   // The sentence names where the request was going, because "storage" being a
   // different server from Taska is the fact that makes it make sense.
-  await expect(profile(page).getByText(/straight to storage rather than through Taska/)).toBeVisible();
+  await expect(profile(page).getByText(/straight to storage rather than through Ladzu/)).toBeVisible();
   await expect(trigger(page).locator("img")).toHaveCount(0);
 });
 
@@ -435,7 +435,7 @@ test("draws a member's face from the member row, on the board and on the project
 
   // The project card's avatar stack, from `listMembers` and nothing else: one
   // read for four faces, never one request per person.
-  const card = page.locator(".project-card", { hasText: "Taska Platform" });
+  const card = page.locator(".project-card", { hasText: "Ladzu Platform" });
   await expect(card.locator(".avatar-stack img")).toHaveCount(1);
   await expect(card.locator(".avatar-stack .avatar", { hasText: "SR" })).toHaveCount(0);
 
@@ -460,7 +460,7 @@ test("comes back to initials when a link no longer loads", async ({ page }) => {
   // Anna has no avatar in the seed, so the person this case is asked about is
   // Sofia: her link is swapped for one the network refuses, which is what an
   // expired presigned GET looks like from the browser's side.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   const sofia = page.locator(".avatar-filter", { has: page.locator("[aria-label='Sofia Reyes']") });
   await expect(sofia.locator("img")).toHaveCount(1);

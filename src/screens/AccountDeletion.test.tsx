@@ -187,7 +187,7 @@ describe("the read (R3, R4, B7)", () => {
   it("allowed: R6's six lines, the mask from the read, Send code · Cancel, and the status says so — one read and no other (§4.55 R7, R10)", async () => {
     open();
     expect(await screen.findByText("We’ll send a code to a***@example.com.", SHOWN)).toBeInTheDocument();
-    expect(screen.getByText(/^You’re signed out of Taska everywhere at once/, SHOWN)).toBeInTheDocument();
+    expect(screen.getByText(/^You’re signed out of Ladzu everywhere at once/, SHOWN)).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: "What happens to your data" })).toBeInTheDocument();
     expect(screen.getByText(/^Backups|Backups that still contain it/, SHOWN)).toBeInTheDocument();
     expect(screen.getByText("Anything under a legal hold is also kept separately, until the hold ends.", SHOWN)).toBeInTheDocument();
@@ -208,14 +208,14 @@ describe("the read (R3, R4, B7)", () => {
     expect(await screen.findByText("Your account is already being deleted.", SHOWN)).toBeInTheDocument();
     expect(status()).toHaveTextContent("Your account is already being deleted.");
     expect(screen.queryByText("Companies you own", SHOWN)).toBeNull();
-    expect(screen.queryByText(/^You’re signed out of Taska everywhere/, SHOWN)).toBeNull();
+    expect(screen.queryByText(/^You’re signed out of Ladzu everywhere/, SHOWN)).toBeNull();
     expect(buttonNames()).toEqual(["Cancel"]);
   });
 
   it("no channel listed with policyReady true reads as not ready, failing closed (§4.57 R13); the reason never printed", async () => {
     queue("read", resolve(prerequisites({ channels: [], reason: "SOMETHING" })));
     open();
-    expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
     expect(screen.queryByText(/no verified email or connected Telegram/, SHOWN)).toBeNull();
     expect(document.body.textContent).not.toContain("SOMETHING");
   });
@@ -223,7 +223,7 @@ describe("the read (R3, R4, B7)", () => {
   it("not ready wins over the blockers: one sentence and Cancel only", async () => {
     queue("read", resolve(blocked({ policyReady: false })));
     open();
-    expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
     expect(screen.queryByText("Companies you own", SHOWN)).toBeNull();
     expect(buttonNames()).toEqual(["Cancel"]);
   });
@@ -253,16 +253,16 @@ describe("the read (R3, R4, B7)", () => {
   it("refused: the generic sentence with the server's words and id; no status: unreachable; 429: the wait; a 200 that does not narrow: no words", async () => {
     queue("read", reject(refusal(503, "DEPENDENCY_UNAVAILABLE")));
     open();
-    expect(await screen.findByText("Taska couldn’t check whether your account can be deleted.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu couldn’t check whether your account can be deleted.", SHOWN)).toBeInTheDocument();
     expect(screen.getByText("the server's words", SHOWN)).toBeInTheDocument();
     expect(screen.getByText("rid-1", SHOWN)).toBeInTheDocument();
     // Not live: the status says it.
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(status()).toHaveTextContent("Taska couldn’t check whether your account can be deleted.");
+    expect(status()).toHaveTextContent("Ladzu couldn’t check whether your account can be deleted.");
 
     queue("read", reject(refusal(null, null)));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("The server could not be reached, so Taska couldn’t check your companies.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("The server could not be reached, so Ladzu couldn’t check your companies.", SHOWN)).toBeInTheDocument();
     // Focus moves in a passive effect after the commit that draws the answer — under load `findBy*` can land in between.
     await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus());
 
@@ -273,7 +273,7 @@ describe("the read (R3, R4, B7)", () => {
     queue("read", reject(new MalformedAnswerError()));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(/^Too many attempts/, SHOWN)).toBeNull());
-    expect(screen.getByText("Taska couldn’t check whether your account can be deleted.", SHOWN)).toBeInTheDocument();
+    expect(screen.getByText("Ladzu couldn’t check whether your account can be deleted.", SHOWN)).toBeInTheDocument();
     expect(screen.queryByText("rid-1", SHOWN)).toBeNull();
 
     // A read that lands the state somewhere else: focus to the heading.
@@ -330,7 +330,7 @@ describe("blocked (R5; §4.55 R7–R9)", () => {
     expect(within(row("Bolt")).queryByRole("link")).toBeNull();
     expect(row("Bolt")).toHaveTextContent("It’s being deleted. Check again once it’s gone.");
     expect(within(row("Unnamed company")).queryByRole("link")).toBeNull();
-    expect(row("Unnamed company")).toHaveTextContent("It has to be deleted, and this version of Taska can’t delete companies yet.");
+    expect(row("Unnamed company")).toHaveTextContent("It has to be deleted, and this version of Ladzu can’t delete companies yet.");
     // An unknown resolution: the name alone, a link to Company › General.
     expect(within(row("Cobalt")).getByRole("link")).toHaveAttribute("href", "/c/t-5/company/general");
     expect(row("Cobalt").querySelector(".deletion-owned-guidance")).toBeNull();
@@ -475,7 +475,7 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.",
+      "Ladzu’s answer couldn’t be read, so no code it may have sent can be used here. Send code again to get a new one.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByLabelText("Code");
@@ -528,7 +528,7 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
     queue("read", resolve(blocked()));
-    const note = (await screen.findByText("No code was sent: something changed since Taska checked your companies.", SHOWN)).closest(".deletion-note");
+    const note = (await screen.findByText("No code was sent: something changed since Ladzu checked your companies.", SHOWN)).closest(".deletion-note");
     expect(note).toHaveFocus();
     expect(await screen.findByText("Your account can’t be deleted yet.", SHOWN)).toBeInTheDocument();
     expect(state.calls.filter((call) => call === "read")).toHaveLength(2);
@@ -548,8 +548,8 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED", notApplied)));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
-    expect(await screen.findByText("Taska can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
-    const note = screen.getByText("The code was not sent: Taska can’t send codes by email right now.", SHOWN).closest(".deletion-note");
+    expect(await screen.findByText("Ladzu can’t delete accounts yet.", SHOWN)).toBeInTheDocument();
+    const note = screen.getByText("The code was not sent: Ladzu can’t send codes by email right now.", SHOWN).closest(".deletion-note");
     expect(note).toHaveFocus();
     expect(within(note as HTMLElement).getByText("rid-1")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("the server's words");
@@ -562,7 +562,7 @@ describe("Send code (R7, R7 amended, R10 amended, B5b)", () => {
     queue("send", reject(refusal(503, "POLICY_NOT_CONFIGURED")), resolve({ challengeId: "d-1", expiresAt: null, delivery: "TELEGRAM" }));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Send code" }));
-    const note = await screen.findByText("The code was not sent: Taska can’t send codes by email right now.", SHOWN);
+    const note = await screen.findByText("The code was not sent: Ladzu can’t send codes by email right now.", SHOWN);
     await waitFor(() => expect(state.calls.filter((call) => call === "read")).toHaveLength(2));
     expect(note.closest(".deletion-note")).toHaveFocus();
     expect(await screen.findByRole("radio", { name: "Telegram" })).toBeChecked();
@@ -678,13 +678,13 @@ describe("the code step (R8, R9)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Your account was not deleted.");
   });
 
-  it("409 OWNER_MEMBERSHIP_PROTECTED: «something changed» on top, the code step gone, a fresh read; INVALID_STATE: «Taska didn't accept this request.»", async () => {
+  it("409 OWNER_MEMBERSHIP_PROTECTED: «something changed» on top, the code step gone, a fresh read; INVALID_STATE: «Ladzu didn't accept this request.»", async () => {
     queue("delete", reject(refusal(409, "OWNER_MEMBERSHIP_PROTECTED")));
     open();
     await toCodeStep();
     queue("read", resolve(blocked()));
     await pressDelete();
-    const note = (await screen.findByText("Your account was not deleted: something changed since Taska checked your companies.", SHOWN)).closest(".deletion-note");
+    const note = (await screen.findByText("Your account was not deleted: something changed since Ladzu checked your companies.", SHOWN)).closest(".deletion-note");
     expect(note).toHaveFocus();
     expect(screen.queryByLabelText("Code")).toBeNull();
     expect(await screen.findByText("Your account can’t be deleted yet.", SHOWN)).toBeInTheDocument();
@@ -694,7 +694,7 @@ describe("the code step (R8, R9)", () => {
     await toCodeStep();
     queue("delete", reject(refusal(409, "INVALID_STATE")));
     await pressDelete();
-    expect(await screen.findByText("Taska didn’t accept this request.", SHOWN)).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu didn’t accept this request.", SHOWN)).toBeInTheDocument();
     expect(screen.queryByText(/not deleted/, SHOWN)).toBeNull();
   });
 

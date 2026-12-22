@@ -131,7 +131,7 @@ function respond(path: string, search = new URLSearchParams()): unknown {
       items: projectIds.map((id, index) => ({
         id,
         projectKey: index === 0 ? "TAS" : `P${index}`,
-        name: index === 0 ? "Taska Platform" : `Project ${index}`,
+        name: index === 0 ? "Ladzu Platform" : `Project ${index}`,
         createdBy: ANNA,
         createdAt: NOW,
         updatedAt: NOW,
@@ -176,7 +176,7 @@ function respond(path: string, search = new URLSearchParams()): unknown {
   }
   if (path === `/projects/${PROJECT}/context`) {
     return {
-      project: { id: PROJECT, projectKey: "TAS", name: "Taska Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" },
+      project: { id: PROJECT, projectKey: "TAS", name: "Ladzu Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" },
       members: [
         { userId: ANNA, role: "ADMIN", displayName: "Anna Ivanova", email: "anna@example.com", avatar: null, addedAt: NOW },
         { userId: TOM, role: "MEMBER", displayName: "Tom Baker", email: "tom@example.com", avatar: null, addedAt: NOW },

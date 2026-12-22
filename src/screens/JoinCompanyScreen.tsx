@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
@@ -193,7 +194,7 @@ export function JoinCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   }, [held.preview]);
 
   const company = answer?.tenantName ?? held.joined?.tenantName ?? finalRefusal?.company ?? null;
-  useDocumentTitle(company !== null ? `${company} — Taska` : INVITATION_DOCUMENT_TITLE);
+  useDocumentTitle(company !== null ? `${company} — ${brand().name}` : INVITATION_DOCUMENT_TITLE);
 
   const view = held.joined
     ? "joined"

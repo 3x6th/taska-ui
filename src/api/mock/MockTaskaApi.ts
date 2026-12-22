@@ -1,4 +1,5 @@
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
+import { brand } from "../../lib/brand";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -2747,7 +2748,7 @@ export class MockTaskaStore {
       this.project(
         TASKA_PROJECT_ID,
         "TAS",
-        "Taska Platform",
+        `${brand().name} Platform`,
         "Core gateway, auth and issue services",
         "#0052cc",
         [ANNA_ID, MARK_ID, SOFIA_ID, TOM_ID],
@@ -3574,7 +3575,7 @@ export class MockTaskaStore {
       this.notification(
         "MEMBER_ADDED",
         "You were added to a project",
-        "You were added to Taska Platform",
+        `You were added to ${brand().name} Platform`,
         { id: null, projectId: TASKA_PROJECT_ID },
         ts(24, 50),
         ts(25, 8),

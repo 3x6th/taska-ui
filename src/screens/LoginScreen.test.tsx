@@ -323,7 +323,7 @@ describe("LoginScreen, accepting an invitation", () => {
     renderAuth();
 
     expect(screen.queryByLabelText("Invitation token")).not.toBeInTheDocument();
-    expect(screen.getByText("Confirm your name and choose a password to activate your Taska account.")).toBeVisible();
+    expect(screen.getByText("Confirm your name and choose a password to activate your Ladzu account.")).toBeVisible();
     await waitFor(() => expect(screen.getByLabelText("New password")).toHaveFocus());
     expect(screen.getByLabelText("New password")).toHaveAccessibleDescription(
       "At least 8 characters, with an uppercase letter, a digit and a symbol.",
@@ -331,7 +331,7 @@ describe("LoginScreen, accepting an invitation", () => {
     expect(screen.getByLabelText("New password")).not.toHaveAttribute("placeholder");
     expect(screen.getByText("Link expired? Ask the person who invited you to send a new one.")).toBeVisible();
     // The three sentences TAS-208 was filed about.
-    expect(document.body).not.toHaveTextContent("Taska Platform");
+    expect(document.body).not.toHaveTextContent("Ladzu Platform");
     expect(document.body).not.toHaveTextContent("12 characters");
     expect(document.body).not.toHaveTextContent("project admin");
   });
@@ -355,7 +355,7 @@ describe("LoginScreen, accepting an invitation", () => {
     expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
       "Password set. Sign in with your email and new password.",
     );
-    expect(screen.getByText("Forgot your password? Taska has no password reset yet.")).toBeVisible();
+    expect(screen.getByText("Forgot your password? Ladzu has no password reset yet.")).toBeVisible();
 
     // Read once and taken out of the history entry, so a reload of `/login`
     // does not say "Password set" again — while the notice stays up here.
@@ -512,7 +512,7 @@ describe("LoginScreen, accepting an invitation", () => {
 
     expect(field).not.toHaveAttribute("placeholder");
     expect(field).toHaveAccessibleDescription("Open the link in your invitation email — it fills this in.");
-    expect(screen.getByText("Confirm your name and choose a password to activate your Taska account.")).toBeVisible();
+    expect(screen.getByText("Confirm your name and choose a password to activate your Ladzu account.")).toBeVisible();
     // Nothing asked for until the link has said whose it is.
     expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
@@ -696,7 +696,7 @@ describe("LoginScreen, the invitation's preview", () => {
     expect(screen.getByRole("button", { name: "Copy request id req-dead" })).toBeVisible();
     for (const label of ["Email", "Name", "New password"]) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Activate account" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Confirm your name and choose a password to activate your Taska account.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Confirm your name and choose a password to activate your Ladzu account.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Link expired\?/)).not.toBeInTheDocument();
     expect(screen.queryByText(/signed in on this browser/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
@@ -1124,7 +1124,7 @@ describe("LoginScreen, a trusted-mode server refuses today's sign-in (TAS-592, �
     renderLogin();
     signIn();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This Taska server now signs in through companies. Reload the page to get the current version.");
+    expect(alert).toHaveTextContent("This Ladzu server now signs in through companies. Reload the page to get the current version.");
     expect(screen.queryByText("Web session required")).not.toBeInTheDocument();
     expect(screen.queryByText(/Account is locked/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy request id req-native" })).toBeVisible();
@@ -1134,7 +1134,7 @@ describe("LoginScreen, a trusted-mode server refuses today's sign-in (TAS-592, �
     refuseWith(new ApiError("Web session required", "SESSION_REQUIRED", 403, "req-problem"));
     renderLogin();
     signIn();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^This Taska server now signs in through companies\./);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^This Ladzu server now signs in through companies\./);
   });
 });
 
@@ -1233,7 +1233,7 @@ describe("LoginScreen, a provider's refusal on arrival", () => {
   it("draws it over the tabs with its request id, focused and not live, and takes it out of the history entry", async () => {
     renderEntry({ pathname: "/login", state: refusalState("ACCOUNT_BLOCKED", { requestId: "req-blocked" }) });
 
-    const sentence = screen.getByText("The Taska account for this email is blocked. Ask a Taska admin to unblock it.");
+    const sentence = screen.getByText("The Ladzu account for this email is blocked. Ask a Ladzu admin to unblock it.");
     const box = sentence.closest(".auth-refusal");
     expect(box).toHaveAttribute("tabindex", "-1");
     await waitFor(() => expect(box).toHaveFocus());
@@ -1380,7 +1380,7 @@ describe("LoginScreen, Create account", () => {
     await waitFor(() => expect(title).toHaveFocus());
     expect(
       screen.getByText(
-        "If rosa@example.com can be used for a new Taska account, we’ve sent a link there. Open it to choose your password.",
+        "If rosa@example.com can be used for a new Ladzu account, we’ve sent a link there. Open it to choose your password.",
       ),
     ).toBeVisible();
     const resend = screen.getByRole("button", { name: "Resend link" });
@@ -1434,7 +1434,7 @@ describe("LoginScreen, Create account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska isn’t open for new accounts right now. Ask a Taska admin to invite you.",
+      "Ladzu isn’t open for new accounts right now. Ask a Ladzu admin to invite you.",
     );
     await waitFor(() => expect(methodsState.calls).toBe(reads + 1));
   });
@@ -1453,7 +1453,7 @@ describe("LoginScreen, Create account", () => {
     await waitFor(() => expect(tabNames()).toEqual(["Sign in", "Accept invite"]));
     return screen.getByText(SIGNUP_CLOSED).closest(".auth-refusal");
   };
-  const SIGNUP_CLOSED = "Taska isn’t open for new accounts right now. Ask a Taska admin to invite you.";
+  const SIGNUP_CLOSED = "Ladzu isn’t open for new accounts right now. Ask a Ladzu admin to invite you.";
 
   it("moves that sentence and its id above the tabs when the methods it re-read take the tab away, and brings focus to it", async () => {
     const box = await closedByRefusal();
@@ -1658,7 +1658,7 @@ describe("LoginScreen, Resend link", () => {
     fireEvent.click(resend);
     await waitFor(() =>
       expect(status).toHaveTextContent(
-        "If rosa@example.com can be used for a new Taska account, we’ve sent another link there. Open it to choose your password.",
+        "If rosa@example.com can be used for a new Ladzu account, we’ve sent another link there. Open it to choose your password.",
       ),
     );
     expect(signupState.sent).toEqual([
@@ -1740,7 +1740,7 @@ describe("LoginScreen, a sign-up link", () => {
     renderAuth();
 
     expect(screen.getByRole("tab", { name: "Accept invite" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Confirm your name and choose a password to activate your Taska account.")).toBeVisible();
+    expect(screen.getByText("Confirm your name and choose a password to activate your Ladzu account.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Activate account" })).toBeVisible();
 
     await act(async () => previewState.release());
@@ -1751,7 +1751,7 @@ describe("LoginScreen, a sign-up link", () => {
     expect(screen.getByText("Confirm your name and choose a password.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Create account" })).toHaveAttribute("type", "submit");
     expect(screen.getByText("Link expired? Create your account again to get a new one.")).toBeVisible();
-    expect(screen.queryByText(/activate your Taska account/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/activate your Ladzu account/)).not.toBeInTheDocument();
   });
 
   it("says Creating account while the activation is out, and a sign-up link's own 401", async () => {
@@ -1780,7 +1780,7 @@ describe("LoginScreen, a sign-up link", () => {
     await previewed();
 
     expect(screen.getByRole("tab", { name: "Accept invite" })).toBeVisible();
-    expect(screen.getByText("Confirm your name and choose a password to activate your Taska account.")).toBeVisible();
+    expect(screen.getByText("Confirm your name and choose a password to activate your Ladzu account.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Activate account" })).toBeVisible();
     expect(screen.getByText("You’re signed in on this browser. Activating this invitation signs you out first.")).toBeVisible();
   });

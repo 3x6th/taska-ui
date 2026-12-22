@@ -20,7 +20,7 @@ const CURSOR_CONFIG = `{
     }
   }
 }`;
-const LEAD = "Applications connected to Taska can act with the access you gave them.";
+const LEAD = "Applications connected to Ladzu can act with the access you gave them.";
 /** The app's row, not the guide's "Claude" button below the list. */
 const ROW_NAME = { selector: ".token-name" };
 /** The guide's link to Access tokens is a router link, so the section needs a router round it. */
@@ -143,7 +143,7 @@ describe("Connect an AI app (TAS-414)", () => {
     const { unmount } = draw();
     await screen.findByText("claude.ai");
     expect(screen.getByRole("heading", { level: 2, name: "Connect an AI app" })).toBeVisible();
-    expect(within(guide()!).getByText("Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska and choose what to allow, and the app then appears in this list.")).toBeVisible();
+    expect(within(guide()!).getByText("Claude, ChatGPT and Cursor can work in Ladzu as you through Ladzu’s MCP server. You sign in to Ladzu and choose what to allow, and the app then appears in this list.")).toBeVisible();
     expect(steps()).toHaveLength(3);
     unmount();
 
@@ -204,8 +204,8 @@ describe("Connect an AI app (TAS-414)", () => {
     await screen.findByText("claude.ai");
     expect(steps()).toEqual([
       "In Claude, open Customize → Connectors, choose Add, then Add custom connector.How to add a custom connector",
-      expect.stringContaining("Name it Taska and paste this server address:"),
-      "Choose Connect, sign in to Taska and allow access.",
+      expect.stringContaining("Name it Ladzu and paste this server address:"),
+      "Choose Connect, sign in to Ladzu and allow access.",
     ]);
     expect(within(guide()!).getByText(MCP_URL)).toBeVisible();
     helpLink("How to add a custom connector", CLAUDE_HELP);
@@ -217,8 +217,8 @@ describe("Connect an AI app (TAS-414)", () => {
     choose("ChatGPT");
     expect(steps()).toEqual([
       "In ChatGPT, open Plugins, choose Add, then Add custom MCP server.How to add a custom MCP server",
-      expect.stringContaining("Name it Taska, choose Public endpoint and paste this server address:"),
-      "Set authentication to OAuth and create the plugin, then sign in to Taska and allow access.",
+      expect.stringContaining("Name it Ladzu, choose Public endpoint and paste this server address:"),
+      "Set authentication to OAuth and create the plugin, then sign in to Ladzu and allow access.",
     ]);
     expect(within(guide()!).getByText(MCP_URL)).toBeVisible();
     helpLink("How to add a custom MCP server", CHATGPT_HELP);
@@ -231,7 +231,7 @@ describe("Connect an AI app (TAS-414)", () => {
     choose("Cursor");
     expect(steps()).toEqual([
       expect.stringContaining("Add this to ~/.cursor/mcp.json:"),
-      "In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska and allow access.",
+      "In Cursor’s MCP settings, connect the server you added, then sign in to Ladzu and allow access.",
     ]);
     expect(guide()!.querySelector(".mcp-snippet-code")?.textContent).toBe(CURSOR_CONFIG);
     expect(guide()!.textContent).not.toContain("Bearer");

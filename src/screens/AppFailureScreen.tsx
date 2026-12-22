@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useRef } from "react";
 import { ApiNotice } from "../components/ApiNotice";
 import { appUrl, reloadAt } from "../lib/appLinks";
@@ -36,7 +37,7 @@ export function AppFailureScreen({ error }: { error: Error }) {
           This page could not be shown
         </h1>
         <ApiNotice error={error} live="polite">
-          Taska hit an error while drawing this page. Reloading usually clears it; if it comes back, the line below is
+          {brand().name} hit an error while drawing this page. Reloading usually clears it; if it comes back, the line below is
           what to report.
         </ApiNotice>
         <div className="issue-key-actions">

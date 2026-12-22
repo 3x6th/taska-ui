@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type { RouterMode } from "./appLinks";
 
 /**
@@ -36,7 +37,7 @@ import type { RouterMode } from "./appLinks";
 export const CONNECT_ROUTE = "/connect";
 
 /** `/connect`'s document title (§4.34, §4.51). */
-export const CONNECT_DOCUMENT_TITLE = "Connect an app — Taska";
+export const CONNECT_DOCUMENT_TITLE = `Connect an app — ${brand().name}`;
 
 /** The tab's `sessionStorage` key (§6 «connect request»). */
 export const CONNECT_REQUEST_KEY = "taska.connectRequest";

@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQueries, useQueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { Eye, EyeOff } from "lucide-react";
@@ -98,7 +99,7 @@ const ANY_LINK_DEAD =
   "This link no longer works — it expired, was used, or was replaced by a newer one. If you already set a password, sign in; otherwise ask for a new invitation or create your account again.";
 
 /** The invite tab's note, with a link caught and without one (§4.27, TAS-425). */
-const INVITE_NOTE = "Confirm your name and choose a password to activate your Taska account.";
+const INVITE_NOTE = `Confirm your name and choose a password to activate your ${brand().name} account.`;
 
 /**
  * Above the invite form while somebody else's session is open (§4.27), and the
@@ -924,7 +925,7 @@ export function LoginScreen({ theme, toggleTheme, initialMode }: LoginScreenProp
                     Forgot your password?
                   </Link>
                 ) : (
-                  <p className="auth-hint">Forgot your password? Taska has no password reset yet.</p>
+                  <p className="auth-hint">Forgot your password? {brand().name} has no password reset yet.</p>
                 )}
               </>
             ) : capturedToken === null ? (

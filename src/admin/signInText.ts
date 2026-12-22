@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { MalformedAnswerError } from "../api/accountCredentials";
 import { apiErrorFacts, isAccountLocked } from "../api/errors";
 import { lockedUntilOf } from "../lib/accountLock";
@@ -48,7 +49,7 @@ export function signInRefusal(error: unknown): SignInRefusal {
  * countdown — in seconds under a minute and a half, in whole minutes past it.
  */
 export function signInRefusalText(refusal: Exclude<SignInRefusal, { kind: "locked" }>): string {
-  if (refusal.kind === "unreachable") return "Couldn’t reach Taska. Check your connection and try again.";
+  if (refusal.kind === "unreachable") return `Couldn’t reach ${brand().name}. Check your connection and try again.`;
   if (refusal.kind === "refused") return refusal.message;
   if (refusal.kind === "code") return refusal.text;
   const { seconds } = refusal;

@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ApiNotice } from "../components/ApiNotice";
@@ -125,7 +126,7 @@ export function CompanyUnavailableScreen({
         <h1 className="notfound-title" ref={heading} tabIndex={-1}>
           {company} could not be opened
         </h1>
-        <ApiNotice error={error}>Taska could not open this company right now. Nothing in it is known yet.</ApiNotice>
+        <ApiNotice error={error}>{brand().name} could not open this company right now. Nothing in it is known yet.</ApiNotice>
         <div className="issue-key-actions">
           <button
             aria-disabled={retrying || undefined}

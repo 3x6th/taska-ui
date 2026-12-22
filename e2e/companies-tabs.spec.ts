@@ -35,14 +35,14 @@ test("AC1: two tabs keep their own companies; switching one leaves the other's c
   await globex.goto(companyPath(COMPANY.globex));
   await expect(keys(globex)).toHaveText(["OPS"]);
   await expect(subtitle(globex)).toHaveText("1 project · Globex");
-  await expect(globex).toHaveTitle("Globex — Taska");
+  await expect(globex).toHaveTitle("Globex — Ladzu");
 
   await switchCompany(globex, "Initech", isMobile);
   await expect(globex).toHaveURL(companyPath(COMPANY.initech));
   await expect(keys(globex)).toHaveText(["HLP"]);
 
   // The first tab: same company, same bar, same data — and it still works.
-  await expect(northwind).toHaveTitle("Northwind — Taska");
+  await expect(northwind).toHaveTitle("Northwind — Ladzu");
   await expect(subtitle(northwind)).toHaveText("3 projects · Northwind");
   await expect(keys(northwind)).toHaveText(["TAS", "WEB", "MOB"]);
   await northwind.locator(`button.project-card[data-project-id="${PROJECT.taska}"]`).click();
@@ -88,7 +88,7 @@ test("AC2: the late answer of the company left never appears under the next one;
   // Reload: the same company.
   await page.reload();
   await expect(keys(page)).toHaveText(["TAS", "WEB", "MOB"]);
-  await expect(page).toHaveTitle("Northwind — Taska");
+  await expect(page).toHaveTitle("Northwind — Ladzu");
 });
 
 test("AC3: a suspended membership closes the Globex tab with §4.35; the Northwind tab is untouched", async ({ context }) => {
@@ -349,7 +349,7 @@ test("TAS-592: a sign-out the server did not confirm still signs out, and says s
   await logOut(page);
   await expect(page).toHaveURL(`${B2B}/login`);
   const line = page.getByText(
-    "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+    "You’re signed out on this device. Ladzu couldn’t confirm the session ended on the server — it ends on its own when it expires.",
   );
   await expect(line).toBeVisible();
   // The request id on a line of its own: 8 under the sentence, 16 before the tabs.

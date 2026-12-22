@@ -19,7 +19,7 @@ const LNG = "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c07";
 const RND = "5a1e9c3d-7b2f-4d6a-8e0c-2f4b6d8a0c04";
 const READ = "getProjectTaskQuota";
 /** A create whose answer never came (art-director BLK-1), exactly. */
-const UNCONFIRMED = "Taska couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.";
+const UNCONFIRMED = "Ladzu couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.";
 
 const boardPath = (companyId: string, projectId: string) => companyPath(companyId, `/projects/${projectId}/board`);
 const storedHooks = (page: Page) => page.evaluate(() => JSON.parse(window.localStorage.getItem("taska.mockTenantHooks") ?? "{}") as Record<string, unknown>);
@@ -274,7 +274,7 @@ test("E9: today's build — no line in New issue, no «Issues» row in Edit proj
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
   await page.locator("form button[type=submit]").click();
   await expect(page).toHaveURL(/\/projects$/);
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   const dialog = await openNewIssue(page);
   await expect(dialog.getByLabel("Summary")).toBeFocused();

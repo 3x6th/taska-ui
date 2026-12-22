@@ -103,7 +103,7 @@ describe("an answer that leaves the create unconfirmed (art-director BLK-1)", ()
 
   it("is the exact sentence", () => {
     expect(ISSUE_CREATE_UNCONFIRMED).toBe(
-      "Taska couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.",
+      "Ladzu couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.",
     );
   });
 

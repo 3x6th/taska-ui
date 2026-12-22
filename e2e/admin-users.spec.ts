@@ -215,7 +215,7 @@ test("an expired invitation is re-issued; an account is refused with 409; a seco
 
   const taken = await invite(page, "anna@example.com");
   await expect(taken.getByRole("alert")).toHaveText(
-    "This email already belongs to a Taska account, so there is nothing to invite.",
+    "This email already belongs to a Ladzu account, so there is nothing to invite.",
   );
   await expect(taken.getByText("An account with this email already exists")).toBeVisible();
   await taken.getByRole("button", { name: "Cancel" }).click();

@@ -771,7 +771,7 @@ describe("RestTaskaApi project members", () => {
   const project = (extra: Record<string, unknown> = {}) => ({
     id: "project-1",
     projectKey: "TAS",
-    name: "Taska Platform",
+    name: "Ladzu Platform",
     createdBy: "user-anna",
     createdAt: "2026-08-01T09:00:00Z",
     updatedAt: "2026-08-01T09:00:00Z",
@@ -1250,7 +1250,7 @@ describe("RestTaskaApi project writes", () => {
   const project = (extra: Record<string, unknown> = {}) => ({
     id: "project-1",
     projectKey: "TAS",
-    name: "Taska Platform",
+    name: "Ladzu Platform",
     createdBy: "user-anna",
     createdAt: "2026-08-01T09:00:00Z",
     updatedAt: "2026-08-01T09:00:00Z",
@@ -1344,14 +1344,14 @@ describe("RestTaskaApi project writes", () => {
   });
 
   it("PATCHes the project path with only the fields it was given", async () => {
-    const { result, fetchStub } = await call(project({ name: "Taska Core" }), (api) =>
-      api.updateProject("project-1", { name: "Taska Core" }),
+    const { result, fetchStub } = await call(project({ name: "Ladzu Core" }), (api) =>
+      api.updateProject("project-1", { name: "Ladzu Core" }),
     );
 
     expect(fetchStub.mock.calls[0][0]).toBe("/api/v1/projects/project-1");
     expect((fetchStub.mock.calls[0][1] as RequestInit).method).toBe("PATCH");
-    expect(sentBody(fetchStub)).toEqual({ name: "Taska Core" });
-    expect(result.name).toBe("Taska Core");
+    expect(sentBody(fetchStub)).toEqual({ name: "Ladzu Core" });
+    expect(result.name).toBe("Ladzu Core");
   });
 
   it("sends an empty description as written", async () => {
@@ -1465,7 +1465,7 @@ describe("RestTaskaApi project writes", () => {
     // Both are `nullable: true` on `ProjectResponseDto`, and the api-gateway
     // sets no Jackson inclusion override — so a project with neither arrives
     // carrying both keys with `null` in them, not missing.
-    const { result } = await call(project(), (api) => api.updateProject("project-1", { name: "Taska" }));
+    const { result } = await call(project(), (api) => api.updateProject("project-1", { name: "Ladzu" }));
 
     expect(result.description).toBeNull();
     expect(result.color).toBeNull();

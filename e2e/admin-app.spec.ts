@@ -12,8 +12,8 @@ import { ADMIN, enterAdminCode, openConsole, signInToAdmin } from "./adminApp";
 test("asks for an email and a password, and draws nothing of the console", async ({ page }) => {
   await page.goto(ADMIN);
 
-  await expect(page).toHaveTitle("Taska Admin");
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page).toHaveTitle("Ladzu Admin");
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await expect(page.getByLabel("Email")).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   // Only the two fields: no account creation, invitation or provider here.
@@ -44,9 +44,9 @@ test("lets the platform administrator in, from the keyboard, at the first sectio
   // The app's own bar: who is signed in, the way out, the product — and none
   // of the product's controls, and no rail exit to projects there are none of.
   const bar = page.locator(".topbar");
-  await expect(bar.getByRole("link", { name: "Taska Admin" })).toBeVisible();
+  await expect(bar.getByRole("link", { name: "Ladzu Admin" })).toBeVisible();
   await expect(bar.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(bar.getByRole("link", { name: "Taska", exact: true })).toHaveAttribute("href", "/");
+  await expect(bar.getByRole("link", { name: "Ladzu", exact: true })).toHaveAttribute("href", "/");
   if (!isMobile) await expect(bar.getByText("Mark Lee")).toBeVisible();
   await expect(page.getByRole("button", { name: "Notifications" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Back to projects" })).toHaveCount(0);
@@ -55,7 +55,7 @@ test("lets the platform administrator in, from the keyboard, at the first sectio
 test("refuses an account that is not a platform administrator, and lets it sign out", async ({ page }) => {
   await signInToAdmin(page, "anna@example.com", "/users");
 
-  const heading = page.getByRole("heading", { name: "This account can’t open Taska Admin" });
+  const heading = page.getByRole("heading", { name: "This account can’t open Ladzu Admin" });
   await expect(heading).toBeVisible();
   await expect(heading).toBeFocused();
   await expect(page.getByText("You’re signed in as anna@example.com.")).toBeVisible();
@@ -64,7 +64,7 @@ test("refuses an account that is not a platform administrator, and lets it sign 
   await expect(page.locator(".admin-table")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
 });
 
 test("comes back to a deep link after signing in", async ({ page }) => {
@@ -84,13 +84,13 @@ test("keeps the session across a reload, and signs out to the form", async ({ pa
 
   await page.reload();
   await expect(page.getByRole("table", { name: "Audit entries" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toHaveCount(0);
 
   await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await expect(page).toHaveURL(/#\/$/);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
 });
 
 test("keeps its session under its own keys, apart from the product's on the same origin", async ({ page }) => {
@@ -108,7 +108,7 @@ test("keeps its session under its own keys, apart from the product's on the same
     for (const [key, value] of Object.entries(items)) window.localStorage.setItem(key, value);
   }, product);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
 
   await page.getByLabel("Email").fill("mark@example.com");
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
@@ -126,7 +126,7 @@ test("keeps its session under its own keys, apart from the product's on the same
   expect(keys).toEqual(["taska.admin.webSession", "taska.lastCompany", "taska.mockMailbox.v1", "taska.mockSession", "taska.webSession"]);
   // Signing out of the console leaves the product's sessions where they were.
   await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   for (const [key, value] of Object.entries(product)) {
     expect(await page.evaluate((name) => window.localStorage.getItem(name), key)).toBe(value);
   }
@@ -137,7 +137,7 @@ test("answers an address that is no section with its own not-found", async ({ pa
   await signInToAdmin(page, "mark@example.com", "/nowhere");
 
   await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
-  await expect(page.getByText("Taska Admin has no page at this address.")).toBeVisible();
+  await expect(page.getByText("Ladzu Admin has no page at this address.")).toBeVisible();
   await page.getByRole("link", { name: "Go to Data" }).click();
   await expect(page).toHaveURL(/#\/data\/[^/]+\/[^/]+$/);
   // The way out of the not-found leads into the app, not to the product.
@@ -153,7 +153,7 @@ test("signs out of the web session on the server: its record goes, and the ended
   const ended = await record();
   expect(ended).not.toBeNull();
   await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await expect(page.locator(".auth-notice")).toHaveCount(0);
   expect(await record()).toBeNull();
 
@@ -178,7 +178,7 @@ async function signingOut(page: Page) {
 test("the console reloaded while signing out opens signed out (TAS-592, §4.59 R1, R3)", async ({ page }) => {
   await signingOut(page);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   expect(await page.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 });
 
@@ -187,7 +187,7 @@ test("the console closed while signing out — the next tab opens signed out (TA
   await page.close();
   const next = await context.newPage();
   await next.goto(ADMIN);
-  await expect(next.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(next.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   expect(await next.evaluate(() => window.localStorage.getItem("taska.admin.webSession"))).toBeNull();
 });
 
@@ -201,10 +201,10 @@ test("an end the server did not confirm still signs out, and the card says so (T
     ),
   );
   await page.locator(".topbar").getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await expect(
     page.getByText(
-      "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+      "You’re signed out on this device. Ladzu couldn’t confirm the session ended on the server — it ends on its own when it expires.",
     ),
   ).toBeVisible();
   // The request id on a line of its own: 8 under the sentence, 16 before the form.

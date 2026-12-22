@@ -716,7 +716,7 @@ const {
       return {
         id: projectId,
         projectKey: "TAS",
-        name: "Taska Platform",
+        name: "Ladzu Platform",
         createdBy: "user-anna",
         createdAt: now,
         updatedAt: now,
@@ -742,7 +742,7 @@ const {
         project: {
           id: projectId,
           projectKey: "TAS",
-          name: "Taska Platform",
+          name: "Ladzu Platform",
           createdBy: "user-anna",
           createdAt: now,
           updatedAt: now,
@@ -2425,7 +2425,7 @@ describe("the board read", () => {
     holdBoard(true);
     renderBoard();
 
-    await screen.findByText("Taska Platform");
+    await screen.findByText("Ladzu Platform");
     await waitFor(() =>
       expect([...document.querySelectorAll(".columns-area .board-column strong")].map((node) => node.textContent)).toEqual([
         "To Do",
@@ -2459,7 +2459,7 @@ describe("the board read", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The issues on this board could not be loaded.");
-    expect(screen.getByText("Taska Platform")).toBeVisible();
+    expect(screen.getByText("Ladzu Platform")).toBeVisible();
     expect(screen.getByText("Not loaded")).toBeVisible();
   });
 
@@ -2757,7 +2757,7 @@ describe("the notifications popover", () => {
         id: "n1",
         notificationType: "MEMBER_ADDED",
         title: "Added to a project",
-        body: "Sofia added you to Taska Platform",
+        body: "Sofia added you to Ladzu Platform",
         issueId: null,
         issueKey: null,
         projectId: null,
@@ -2868,7 +2868,7 @@ describe("a notification that is pressed", () => {
   it.each([
     [
       "not about an issue",
-      { notificationType: "MEMBER_ADDED", title: "Added to a project", body: "Sofia added you to Taska Platform" },
+      { notificationType: "MEMBER_ADDED", title: "Added to a project", body: "Sofia added you to Ladzu Platform" },
     ],
     [
       // The ids arrived with a migration that did not backfill, and the body
@@ -6432,7 +6432,7 @@ describe("issue attachments", () => {
 
     await section();
     const message = await notes().findByText(/could not reach the file store/i);
-    expect(message).toHaveTextContent(/straight to storage rather than through Taska/i);
+    expect(message).toHaveTextContent(/straight to storage rather than through Ladzu/i);
     expect(confirmCalls()).toBe(0);
   });
 
@@ -8575,7 +8575,7 @@ describe("the Workflows trigger and the panel's moves", () => {
 
   it("carries the project's full name in a title, for the phone bar that cuts it short", async () => {
     renderBoard();
-    await waitFor(() => expect(document.querySelector(".board-project-name")).toHaveAttribute("title", "Taska Platform"));
+    await waitFor(() => expect(document.querySelector(".board-project-name")).toHaveAttribute("title", "Ladzu Platform"));
   });
 
   it("names each move by its target unless its name already says it, inside a group named Status", async () => {
@@ -9130,7 +9130,7 @@ describe("Create issue in flight and refused", () => {
     fireEvent.click(button);
     // Said as what it is, and what to do (art-director BLK-1) — never the browser's «Failed to fetch» alone.
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/^Taska couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.$/);
+    expect(alert).toHaveTextContent(/^Ladzu couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.$/);
     expect(alert.closest(".error-note")?.querySelector(".error-note-detail")).toBeNull();
     expect(button).toHaveFocus();
     await pressAgain(button, 2);
@@ -9171,7 +9171,7 @@ describe("Create issue in flight and refused", () => {
     failNextCreate(Object.assign(new Error("issue-service is unavailable"), { status: 503, code: "UNAVAILABLE", requestId: "req-503" }));
     fireEvent.click(button);
     const alert = await dialog.findByRole("alert");
-    expect(alert).toHaveTextContent(/^Taska couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.$/);
+    expect(alert).toHaveTextContent(/^Ladzu couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.$/);
     const detail = alert.closest(".error-note")?.querySelector(".error-note-detail") as HTMLElement;
     expect(detail).toHaveTextContent("issue-service is unavailable");
     expect(within(detail).getByRole("button", { name: "Copy request id req-503" })).toBeVisible();

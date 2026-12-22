@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -89,7 +90,7 @@ export function useSignup() {
       startCountdown(RESEND_COOLDOWN_SECONDS);
       setAnnouncement((last) => ({
         key: (last?.key ?? 0) + 1,
-        text: `If ${input.email} can be used for a new Taska account, we’ve sent another link there. Open it to choose your password.`,
+        text: `If ${input.email} can be used for a new ${brand().name} account, we’ve sent another link there. Open it to choose your password.`,
       }));
     },
     onError: (error) => {

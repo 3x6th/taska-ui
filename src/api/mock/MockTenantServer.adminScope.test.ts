@@ -103,7 +103,7 @@ describe("the platform scope on the mock server (TAS-592, §4.59 R12)", () => {
     }
   });
 
-  it("Taska Admin's mock names the scope as the REST client's header does, so every platform read answers", async () => {
+  it("Ladzu Admin's mock names the scope as the REST client's header does, so every platform read answers", async () => {
     const { api } = await console_();
     await expect(api.getAdminCatalog()).resolves.toMatchObject({ services: expect.any(Array) });
     await expect(api.listAdminRows({ service: "auth", table: "users" })).resolves.toMatchObject({ rows: expect.any(Array) });

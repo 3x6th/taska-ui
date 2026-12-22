@@ -70,7 +70,7 @@ describe("worklog drafts", () => {
     const server = { day: "2026-10-09", byServer: true };
     expect(worklogDraftProblems(draft("1h", "2026-10-09"), server)).toEqual({});
     expect(worklogDraftProblems(draft("1h", "2026-10-10"), server).workDate).toBe(
-      "Taska accepts work up to Oct 9 right now. Choose that day or an earlier one.",
+      "Ladzu accepts work up to Oct 9 right now. Choose that day or an earlier one.",
     );
   });
 

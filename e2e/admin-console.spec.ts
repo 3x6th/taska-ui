@@ -558,7 +558,7 @@ test("a plain user cannot reach the console at all", async ({ page }) => {
 
   // Taska Admin's own refusal (TAS-526), where the product's /admin answers
   // with its not-found screen.
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
   // No fragment of the console leaks through the refusal.
   await expect(page.locator(".admin-table")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("$2b$10$");

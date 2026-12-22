@@ -30,7 +30,7 @@ test("with no projects at all, Projects says «No projects yet.» once, and New 
   await expect(page.getByText("No projects yet.")).toHaveCount(0);
   await page.getByPlaceholder("Filter projects").fill("");
 
-  await archive(page, "Taska Platform", "TAS");
+  await archive(page, "Ladzu Platform", "TAS");
   await archive(page, "Web App", "WEB");
   await archive(page, "Infra and Ops", "OPS");
   await expect(page.locator("button.project-card")).toHaveCount(0);

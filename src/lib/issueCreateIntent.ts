@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import { apiErrorFacts } from "../api/errors";
 import type { CreateIssueInput } from "../api/TaskaApi";
 import { isIndefinite } from "./intentKey";
@@ -46,7 +47,7 @@ export function createLeftOpen(error: unknown): boolean {
  * change mints a new one, hence «without changing anything».
  */
 export const ISSUE_CREATE_UNCONFIRMED =
-  "Taska couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.";
+  `${brand().name} couldn’t confirm the issue was created. Press Create issue again without changing anything — it won’t create a second one.`;
 
 export function createUnconfirmed(error: unknown): boolean {
   return createLeftOpen(error) && apiErrorFacts(error).status !== 429;

@@ -30,10 +30,10 @@ test("renames a project and recolours it, and the list follows without a reload"
   await signIn(page);
   await expect(page.locator(".skeleton-card")).toHaveCount(0);
 
-  const badge = projectCard(page, "Taska Platform").locator(".key-badge");
+  const badge = projectCard(page, "Ladzu Platform").locator(".key-badge");
   const before = await badge.evaluate((node) => getComputedStyle(node).backgroundColor);
 
-  await page.getByRole("button", { name: "Edit Taska Platform" }).click();
+  await page.getByRole("button", { name: "Edit Ladzu Platform" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit project" });
   await expect(dialog).toBeVisible();
 
@@ -42,14 +42,14 @@ test("renames a project and recolours it, and the list follows without a reload"
   await expect(dialog.locator(".project-key-static .key-badge")).toHaveText("TAS");
   await expect(dialog.getByText(/Prefixes every issue key/)).toBeVisible();
 
-  await dialog.getByLabel("Name").fill("Taska Core");
+  await dialog.getByLabel("Name").fill("Ladzu Core");
   await dialog.getByLabel("Description").fill("Gateway, auth and issues");
   // A colour the seed does not already wear, so the badge has to change.
   await dialog.getByRole("button", { name: "Colour #3fa863" }).click();
   await dialog.getByRole("button", { name: "Save changes" }).click();
 
   await expect(dialog).toBeHidden();
-  const renamed = projectCard(page, "Taska Core");
+  const renamed = projectCard(page, "Ladzu Core");
   await expect(renamed).toBeVisible();
   await expect(renamed).toContainText("Gateway, auth and issues");
   await expect
@@ -60,7 +60,7 @@ test("renames a project and recolours it, and the list follows without a reload"
   // has to agree with the card that opened it.
   await renamed.click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
-  await expect(page.locator(".board-project-name")).toHaveText("Taska Core");
+  await expect(page.locator(".board-project-name")).toHaveText("Ladzu Core");
 });
 
 test("clears a description, and the card falls back to its placeholder rather than to nothing", async ({ page }) => {
@@ -88,10 +88,10 @@ test("puts a coloured project back on its automatic colour, and the badge follow
 
   // Taska Platform states #0052cc in the seed. An explicit `null` clears that
   // (backend PR #155), so Automatic is offered and works.
-  const badge = projectCard(page, "Taska Platform").locator(".key-badge");
+  const badge = projectCard(page, "Ladzu Platform").locator(".key-badge");
   const coloured = await badge.evaluate((node) => getComputedStyle(node).backgroundColor);
 
-  await page.getByRole("button", { name: "Edit Taska Platform" }).click();
+  await page.getByRole("button", { name: "Edit Ladzu Platform" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit project" });
   const automatic = dialog.getByRole("button", { name: /Automatic colour/ });
   await expect(automatic).toBeEnabled();
@@ -118,7 +118,7 @@ test("puts a coloured project back on its automatic colour, and the badge follow
   expect(computed).not.toBe(coloured);
 
   // And it is what the server now holds: reopened, the dialog sits on Automatic.
-  await page.getByRole("button", { name: "Edit Taska Platform" }).click();
+  await page.getByRole("button", { name: "Edit Ladzu Platform" }).click();
   await expect(dialog.getByRole("button", { name: /Automatic colour/ })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -168,11 +168,11 @@ test("shows no edit control to a reader who is not this project's admin", async 
 
   // Absent from the markup rather than hidden by a style — and the server
   // refuses the PATCH either way (DESIGN.md §5.7).
-  await expect(page.getByRole("button", { name: "Edit Taska Platform" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit Ladzu Platform" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Edit Mobile" })).toHaveCount(1);
 
   // Same rule on the board, read from the membership query that screen holds.
-  await projectCard(page, "Taska Platform").click();
+  await projectCard(page, "Ladzu Platform").click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await expect(page.getByRole("button", { name: "Edit project" })).toHaveCount(0);
 });

@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
 import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
@@ -935,7 +936,7 @@ export const MOCK_DISPUTE_IDS = {
  * check digits `00` never pass mod-97, so nothing can be paid to it. Neither
  * the BIC nor the bank is real.
  */
-export const MOCK_WIRE_BENEFICIARY = "Taska Mock S.L. (test only)";
+export const MOCK_WIRE_BENEFICIARY = `${brand().name} Mock S.L. (test only)`;
 export const MOCK_WIRE_IBAN = "XX00MOCK0000000000000000";
 export const MOCK_WIRE_BIC = "MOCKESM0XXX";
 export const MOCK_WIRE_BANK = "Mock Bank";
@@ -2561,7 +2562,7 @@ function buyerOf(tenant: Pick<StoredTenant, "id" | "name">): StoredBuyer {
 
 /** The seller every mock invoice names — invented, and marked as a test. */
 const MOCK_SELLER: StoredSeller = {
-  legalName: "Taska Mock S.L. (test only)",
+  legalName: `${brand().name} Mock S.L. (test only)`,
   registrationId: "MOCK-0000",
   taxId: "XX-MOCK-0000",
   address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2 Mock Street" },

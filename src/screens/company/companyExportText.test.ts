@@ -50,9 +50,9 @@ describe("the status line (§4.46 «Состояния»)", () => {
       "Being prepared. For a large company this can take a while. You can leave this page; the export carries on and shows here when it’s ready.",
     );
     expect(line(statusWords({ state: "READY", expiresAt: "2026-11-21T12:00:00Z" }))).toBe("Ready to download.");
-    expect(line(statusWords({ state: "FAILED", expiresAt: null }))).toBe("Failed. Taska couldn’t prepare this export.");
+    expect(line(statusWords({ state: "FAILED", expiresAt: null }))).toBe("Failed. Ladzu couldn’t prepare this export.");
     expect(line(statusWords({ state: "ARCHIVING", expiresAt: null }))).toBe("ARCHIVING");
-    expect(line(GONE_WORDS)).toBe("No longer available. Taska no longer has the last export you started here.");
+    expect(line(GONE_WORDS)).toBe("No longer available. Ladzu no longer has the last export you started here.");
   });
 
   it("EXPIRED names the date it could be downloaded until, as a §4.37 date — or nothing without one", () => {
@@ -91,7 +91,7 @@ describe("a start's refusal (§4.46 «Старт»)", () => {
       "Initech is paused, so its work can’t be exported right now.",
     );
     expect(startRefusal(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK", "OWNER_PAUSE"]), "Hooli", false)?.text).toBe(
-      "Taska has blocked Hooli, so its work can’t be exported right now.",
+      "Ladzu has blocked Hooli, so its work can’t be exported right now.",
     );
     expect(startRefusal(refusal(403, "CAPABILITY_DISABLED", ["PENDING_FIRST_PAYMENT"]), "Stark", false)?.text).toBe(
       "Stark hasn’t opened yet, so its work can’t be exported.",
@@ -160,7 +160,7 @@ describe("a start's refusal (§4.46 «Старт»)", () => {
   it("no answer keeps the key for the next press, with the server's words", () => {
     for (const error of [lost, refusal(503, "DEPENDENCY_UNAVAILABLE"), refusal(408, "UNKNOWN"), new ForeignCompanyAnswerError()]) {
       expect(startRefusal(error, null, false)).toMatchObject({
-        text: "Taska couldn’t confirm the export was started. Try again — it won’t start a second one.",
+        text: "Ladzu couldn’t confirm the export was started. Try again — it won’t start a second one.",
         keepKey: true,
       });
     }
@@ -219,7 +219,7 @@ describe("a download's refusal (§4.46 «Отказ скачивания»)", ()
   it("closed content says so at once, with no follow-up read", () => {
     expect(downloadRefusal(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK"]), "Hooli")).toEqual({
       kind: "note",
-      note: { text: "Taska has blocked Hooli, so this export can’t be downloaded right now.", words: null, requestId: "rid-CAPABILITY_DISABLED" },
+      note: { text: "Ladzu has blocked Hooli, so this export can’t be downloaded right now.", words: null, requestId: "rid-CAPABILITY_DISABLED" },
     });
   });
 
@@ -254,7 +254,7 @@ describe("a download's refusal (§4.46 «Отказ скачивания»)", ()
 describe("the saved file's name (ruling 4)", () => {
   it("«{Company} export {UTC date of createdAt}.zip»", () => {
     expect(exportFileName("Northwind", "2026-11-20T23:30:00-03:00")).toBe("Northwind export 2026-11-21.zip");
-    expect(exportFileName(null, "2026-11-20T21:04:00Z")).toBe("Taska export 2026-11-20.zip");
+    expect(exportFileName(null, "2026-11-20T21:04:00Z")).toBe("Ladzu export 2026-11-20.zip");
     expect(exportFileName("Northwind", null)).toBe("Northwind export.zip");
   });
 

@@ -24,8 +24,8 @@ interface ImportMetaEnv {
   /**
    * What the product is called, and the address the landing prints in an
    * example link. Build-time and public. Unset or empty: `Ladzu` and
-   * `ladzu.app`. Read only by `src/lib/brand.ts`; the landing alone says them
-   * so far (TAS-611).
+   * `ladzu.app`. Read only by `src/lib/brand.ts`; all three apps use them
+   * for their own copy and previews (TAS-613).
    */
   readonly VITE_PRODUCT_NAME?: string;
   readonly VITE_PRODUCT_HOST?: string;

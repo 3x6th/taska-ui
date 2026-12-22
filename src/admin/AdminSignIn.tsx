@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { AdminMfaChallenge } from "../api/adminMfa";
@@ -171,7 +172,7 @@ export function AdminSignIn({
           submit.mutate();
         }}
       >
-        <h1 className="auth-title">Sign in to Taska Admin</h1>
+        <h1 className="auth-title">Sign in to {brand().name} Admin</h1>
         <p className="auth-lead">For platform administrators.</p>
         <label className="field">
           <span>Email</span>

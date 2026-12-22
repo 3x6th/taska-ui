@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { legacyAdminRoute, taskaAdminHref, taskaAdminNavigation } from "../lib/taskaAdmin";
@@ -29,7 +30,7 @@ export function OpenTaskaAdminScreen() {
   return (
     <main aria-busy="true" className="page-shell">
       <p className="visually-hidden" role="status">
-        Opening Taska Admin
+        Opening {brand().name} Admin
       </p>
     </main>
   );
