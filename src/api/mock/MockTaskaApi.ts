@@ -1,3 +1,12 @@
+import type {
+  FinanceCollection,
+  FinanceCommand,
+  FinanceInvoice,
+  FinancePage,
+  FinanceQuery,
+  FinanceResult,
+  FinanceRows,
+} from "../adminFinance";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import { brand } from "../../lib/brand";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
@@ -10764,6 +10773,16 @@ export class MockTaskaApi implements TaskaApi {
   // TAS-514: the document, the refunds and the durations — `MockTenantServer`'s too.
   async getInvoiceDocument(_tenantId: string, _invoiceId: string): Promise<InvoiceDocument> {
     throw new TenancyUnavailableError("getInvoiceDocument");
+  }
+
+  async listAdminFinance<K extends FinanceCollection>(_query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+    throw new TenancyUnavailableError("adminFinance");
+  }
+  async getAdminFinanceInvoice(_tenantId: string, _invoiceId: string): Promise<FinanceInvoice> {
+    throw new TenancyUnavailableError("adminFinance");
+  }
+  async executeAdminFinance(_command: FinanceCommand): Promise<FinanceResult> {
+    throw new TenancyUnavailableError("adminFinance");
   }
 
   async listRefunds(_tenantId: string, _params?: ListCompanyPageParams): Promise<RefundPage> {

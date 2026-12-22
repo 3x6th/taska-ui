@@ -2622,7 +2622,7 @@ function businessDatesAfter(from: number, count: number): number {
 }
 
 /** The WIRE SLA set a refund gets once its evidence is complete — every field at once, frozen. */
-function wireSla(evidenceAt: number): Pick<
+export function wireSla(evidenceAt: number): Pick<
   StoredRefund,
   "evidenceCompletedAt" | "businessCalendarId" | "calendarVersion" | "slaPolicyVersion" | "slaSnapshot" | "decisionDueAt" | "sendDueAt"
 > {
@@ -4151,6 +4151,12 @@ export class MockTenantServer {
    * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
    * is `serve`'s, as the console's other routes.
    */
+  administrativeFinanceCompanies(): import("../adminFinance").FinanceCompany[] {
+    return this.read(state => state.tenants.filter(t => t.lifecycle !== "DELETED").map(t => ({
+      id: t.id, name: t.name, lifecycle: t.lifecycle, restrictions: [...t.restrictions],
+    })));
+  }
+
   getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
     const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
     if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
@@ -10524,15 +10530,14 @@ export class MockTenantServer {
   }
 
   /** `refuseNext[operation]`, taken once: the refusal it describes, or `null`. */
-  private takeRefusal(operation: string): MockProblemError | null {
+  takeRefusal(operation: string): MockProblemError | null {
     const hooks = this.hooks();
     const entry = hooks.refuseNext?.[operation];
     if (!entry || typeof entry.status !== "number" || typeof entry.code !== "string") return null;
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook",
-      entry.reasons ?? [], wait, toFieldViolations(entry.violations));
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

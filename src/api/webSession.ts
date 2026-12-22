@@ -2512,12 +2512,15 @@ export class WebSessionClient {
     options: RequestOptions,
     expectedSessionId?: string,
   ): Promise<T> {
-    const matchesExpected = (current = this.readAccount()) => {
-      if (options.expectedAccountId === undefined) return true;
-      return current?.userId === options.expectedAccountId && current.sessionId === expectedSessionId &&
-        this.accountUserId === current.userId && this.accountFamilyId === current.sessionId;
+    // Pin the account family across waits, responses and a single token rotation.
+    const ensureOwner = (current = this.readAccount()) => {
+      if (options.expectedAccountId === undefined) return;
+      if (!current || current.userId !== options.expectedAccountId || current.sessionId !== expectedSessionId ||
+          this.accountUserId !== current.userId || this.accountFamilyId !== current.sessionId) {
+        throw new WorkspaceClosedError();
+      }
     };
-    if (!matchesExpected()) throw new WorkspaceClosedError();
+    ensureOwner();
     const read = options.read === true;
     const owned = this.owned;
     if (owned) {
@@ -2525,13 +2528,13 @@ export class WebSessionClient {
       const number = ++this.sent;
       try {
         const answer = await this.answerFor(epoch, () => send(sent, epoch.controller.signal));
-        if (!matchesExpected()) throw new WorkspaceClosedError();
+        ensureOwner();
         if (this.lostLeaves.size > 0) this.answeredAfterLostLeave(owned, number);
         // The projects answered: whatever closed them is over (TAS-504).
         if (options.content === true && owned === this.owned) this.liftRestriction(owned.record.tenantId);
         return answer;
       } catch (error) {
-        if (!matchesExpected()) throw new WorkspaceClosedError();
+        ensureOwner();
         if (isWorkspaceClosed(error)) throw error;
         const { status, requestId, message } = apiErrorFacts(error);
         if (status === 401 && !isRetry) {
@@ -2572,16 +2575,17 @@ export class WebSessionClient {
     }
 
     const account = this.readAccount();
-    if (!matchesExpected(account)) throw new WorkspaceClosedError();
+    ensureOwner(account);
     try {
       const answer = await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
-      if (!matchesExpected()) throw new WorkspaceClosedError();
+      ensureOwner();
       return answer;
     } catch (error) {
-      if (!matchesExpected()) throw new WorkspaceClosedError();
+      ensureOwner();
       if (isWorkspaceClosed(error) || account === null || apiErrorFacts(error).status !== 401) throw error;
       const outcome: RotateOutcome = isRetry ? (this.holds(account) ? "refused" : "replaced") : await this.rotateAccount(account);
-      if (epoch !== this.epoch || !matchesExpected()) throw new WorkspaceClosedError();
+      ensureOwner();
+      if (epoch !== this.epoch) throw new WorkspaceClosedError();
       if (outcome === "rotated") return this.withCredential(epoch, send, true, options, expectedSessionId);
       if (outcome === "unreachable") throw error;
       if (outcome === "refused") this.expireAccount();
