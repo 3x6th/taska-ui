@@ -4,8 +4,16 @@ import { resolve } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 import { describe, expect, it, vi } from "vitest";
 import { shareImage } from "../scripts/publicFiles";
-import { escapeSvg, sharePreviewPng, sharePreviewSvg } from "../scripts/sharePreview";
+import { escapeSvg, font, sharePreviewPng, sharePreviewSvg } from "../scripts/sharePreview";
 import { brand } from "./lib/brand";
+
+/** The name alone, as the card draws it. */
+function titleOf(svg: string, fontFiles = font.fontFiles): Resvg {
+  const group = svg.match(/<g\s[^>]*>[\s\S]*?<\/g>/)![0];
+  return new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">${group}</svg>`, {
+    font: { ...font, fontFiles },
+  });
+}
 
 const screenshot = resolve("welcome/og-image.png");
 
@@ -71,14 +79,34 @@ describe("the build's branded share preview", () => {
     },
   );
 
+  it.each(["Ladzu", "Ладзу", "Ladzu Ладзу Λάδζου"])("draws the name in the bold faces, whatever the script: %s", (name) => {
+    const svg = sharePreviewSvg({ name, host: "example.test" });
+    const drawn = titleOf(svg).render().asPng();
+    const boldOnly = font.fontFiles.filter((file) => file.endsWith("-Bold.ttf"));
+    expect(boldOnly).toHaveLength(2);
+    expect(drawn.equals(titleOf(svg, boldOnly).render().asPng())).toBe(true);
+  });
+
+  it("has a bold that differs from the regular", () => {
+    const svg = sharePreviewSvg({ name: "Ladzu", host: "example.test" });
+    const regular = svg.replaceAll('font-weight="700"', 'font-weight="400"');
+    expect(regular).not.toBe(svg);
+    expect(titleOf(svg).render().asPng().equals(titleOf(regular).render().asPng())).toBe(false);
+  });
+
+  it("sets a name of three lines at 64px at most", () => {
+    const sizes = (name: string) =>
+      [...sharePreviewSvg({ name, host: "example.test" }).match(/<g\s[\s\S]*?<\/g>/)![0].matchAll(/font-size="(\d+)"/g)].map((match) => Number(match[1]));
+    expect(sizes("Ladzu")).toEqual([80]);
+    const three = sizes("Northern Harbour Ferries and Island Freight Operations Company Tracker");
+    expect(three).toHaveLength(3);
+    expect(Math.max(...three)).toBeLessThanOrEqual(64);
+  });
+
   it.each(["Ladzu", "A longer product name that uses several lines", "W".repeat(90)])(
     "fits and vertically centres the rendered name: %s", (name) => {
       const svg = sharePreviewSvg({ name, host: "example.test" });
-      const group = svg.match(/<g\s[^>]*>[\s\S]*?<\/g>/)![0];
-      const renderer = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">${group}</svg>`, {
-        font: { loadSystemFonts: false, fontDirs: [resolve("scripts/assets")] },
-      });
-      const box = renderer.getBBox()!;
+      const box = titleOf(svg).getBBox()!;
       expect(box.width).toBeGreaterThan(0);
       expect(box.x).toBeGreaterThanOrEqual(99);
       expect(box.x + box.width).toBeLessThanOrEqual(1101);

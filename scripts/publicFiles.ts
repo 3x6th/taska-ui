@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Plugin } from "vite";
-import { brand, type Brand } from "../src/lib/brand";
+import type { Brand } from "../src/lib/brand";
+import { isDefaultBrand } from "./pageBrand";
 import { sharePreviewPng } from "./sharePreview";
 
 /**
@@ -36,8 +37,7 @@ export function shareImage(product: Brand, { defaultImage, devWelcome }: {
   let image: Buffer | undefined;
   let welcomeImage: Buffer | undefined;
   let imagePath = "/og-image.png";
-  const defaults = brand({});
-  const isDefault = product.name === defaults.name && product.host === defaults.host;
+  const isDefault = isDefaultBrand(product);
   const png = () => image ??= defaultImage && isDefault
     ? readFileSync(defaultImage) : sharePreviewPng(product);
   return {

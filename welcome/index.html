@@ -34,8 +34,9 @@
     <meta name="robots" content="noindex" />
     <!--
       `%TASKA_PRODUCT_NAME%` is the product's name (src/lib/brand.ts, by
-      scripts/pageBrand.ts) and `%TASKA_WELCOME_URL%` this page's own public
-      address, filled by vite.welcome.config.ts.
+      scripts/pageBrand.ts), `%TASKA_WELCOME_IMAGE_ALT%` says which share image
+      the build ships (the same file), and `%TASKA_WELCOME_URL%` is this page's
+      own public address, filled by vite.welcome.config.ts.
     -->
     <link rel="canonical" href="%TASKA_WELCOME_URL%" />
     <meta property="og:site_name" content="%TASKA_PRODUCT_NAME%" />
@@ -52,7 +53,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="%TASKA_PRODUCT_NAME%: issue tracker preview"
+      content="%TASKA_WELCOME_IMAGE_ALT%"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="%TASKA_PRODUCT_NAME%: track work with less noise" />

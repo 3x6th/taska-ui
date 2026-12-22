@@ -88,7 +88,7 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
 
 | The page says | Waits for |
 |---|---|
-| The product is Ladzu, at ladzu.app | the product's own screens: TAS-613; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
+| The product is Ladzu, at ladzu.app | the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
 | Get started | activation mail: TAS-601 deployed (TAS-610) |
 | The people on an issue are told, in Ladzu, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
 | Invitations by email | a new company's mail without an operator: TAS-605 |

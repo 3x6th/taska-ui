@@ -57,6 +57,7 @@ describe("the name on the printed page", () => {
     const html = await printed({});
     expect(html.title).toBe("Ladzu: track work with less noise");
     expect(meta(html, "description")).toMatch(/^Ladzu is an issue tracker for software teams/);
+    expect(meta(html, "og:image:alt")).toBe("Ladzu: the headline “Track work with less noise” over a board of issues");
     expect(html.querySelector(".wl-address")!.textContent).toBe("ladzu.app/#/c/…/browse/HRB-42");
     expect(said(html)).not.toMatch(/taska/i);
     expect(said(html)).not.toContain("%");
@@ -85,5 +86,7 @@ describe("the name on the printed page", () => {
     for (const image of ["og:image", "twitter:image"]) {
       expect(meta(html, image)).toBe("https://site.example/welcome/og-image.png");
     }
+    // Another host alone already ships the generated card instead of the screenshot (sharePreview.test.ts).
+    expect(meta(html, "og:image:alt")).toBe("Ladzu: issue tracker preview");
   });
 });
