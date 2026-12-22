@@ -61,13 +61,13 @@ describe("a dispute row (T1)", () => {
     expect(disputeConsequenceText(withdrawn)).toBe(kept);
   });
 
-  it("lost, fully or in part: the whole period withdrawn, nothing more refunded — the bank's money, never Taska refunding", () => {
+  it("lost, fully or in part: the whole period withdrawn, nothing more refunded — the bank's money, never Ladzu refunding", () => {
     const full = dispute({ state: "LOST", finalOutcome: "LOST_FULL_REFUND", resolvedAt: "2026-11-08T09:00:00Z" });
     const part = dispute({ state: "LOST", finalOutcome: "LOST_PARTIAL_COVERAGE_REVOKED", resolvedAt: "2026-11-08T09:00:00Z" });
     expect([disputeMarker(full), disputeMarker(part)]).toEqual(["reversed", "part reversed"]);
     for (const row of [full, part]) {
       expect(disputeConsequenceText(row)).toBe("The whole period it paid for was withdrawn — no part of it is kept. Nothing more is refunded for it.");
-      expect(disputeConsequenceText(row)).not.toMatch(/Taska refund/i);
+      expect(disputeConsequenceText(row)).not.toMatch(/Ladzu refund/i);
     }
   });
 

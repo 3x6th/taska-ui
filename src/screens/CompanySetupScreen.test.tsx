@@ -156,15 +156,15 @@ describe("awaiting the first payment", () => {
     // TAS-513 (B2b): the owner's slot — the invoice the server issued, and Pay, the card's one accent.
     expect(await screen.findByRole("button", { name: "Pay €20.00" })).toHaveClass("primary-button");
     expect(screen.getByText("Invoice TSK-2026-01006 · €20.00")).toBeInTheDocument();
-    expect(screen.queryByText("This version of Taska can’t take payments yet.")).not.toBeInTheDocument();
+    expect(screen.queryByText("This version of Ladzu can’t take payments yet.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "All companies" })).toHaveAttribute("href", "/companies");
   });
 
-  it("TAS-513: before Taska issues the first invoice, the owner is told so — and nobody else is asked for one", async () => {
+  it("TAS-513: before Ladzu issues the first invoice, the owner is told so — and nobody else is asked for one", async () => {
     state.invoices = [];
     const first = renderCard();
-    expect(await screen.findByText("There’s no invoice to pay yet. It appears here once Taska issues it.")).toBeInTheDocument();
+    expect(await screen.findByText("There’s no invoice to pay yet. It appears here once Ladzu issues it.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Pay/ })).not.toBeInTheDocument();
     first.unmount();
     state.reads = [];
@@ -195,7 +195,7 @@ describe("awaiting the first payment", () => {
       });
       await waitFor(() =>
         expect(document.querySelector(".company-payment-state")).toHaveTextContent(
-          "Confirming the payment. Taska hasn’t heard back yet. Check again in a few minutes. Don’t pay again.",
+          "Confirming the payment. Ladzu hasn’t heard back yet. Check again in a few minutes. Don’t pay again.",
         ),
       );
       const stopped = state.reads.filter((read) => read === "tenant").length;
@@ -352,7 +352,7 @@ describe("being set up", () => {
     state.operation = { id: "op-1", type: "TENANT_PROVISION", state: "SUCCEEDED", createdAt: "x", updatedAt: "y", tenantId: ID };
     const { onOpened } = renderCard({ row: provisioning });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AcmeBeing set up");
-    expect(screen.getByRole("status")).toHaveTextContent("Taska is setting it up. This page opens it when it’s ready.");
+    expect(screen.getByRole("status")).toHaveTextContent("Ladzu is setting it up. This page opens it when it’s ready.");
     // Not before the first tick.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(state.reads.filter((read) => read === "operation")).toHaveLength(0);
@@ -372,7 +372,7 @@ describe("being set up", () => {
     state.operation = { id: "op-1", type: "TENANT_PROVISION", state: "FAILED", createdAt: "x", updatedAt: "y", failureCode: "DEPENDENCY_UNAVAILABLE" };
     const { onOpened } = renderCard({ row: provisioning });
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AcmeSetup failed"), { timeout: 3000 });
-    expect(screen.getByText("Taska couldn’t set up this company.")).toBeInTheDocument();
+    expect(screen.getByText("Ladzu couldn’t set up this company.")).toBeInTheDocument();
     expect(screen.getByText("DEPENDENCY_UNAVAILABLE · operation op-1")).toBeInTheDocument();
     expect(onOpened).not.toHaveBeenCalled();
   });
@@ -414,7 +414,7 @@ describe("a closed creation", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Stark IndustriesClosed");
     expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-06-05T09:00:00Z");
     expect(document.querySelector("time")?.parentElement?.textContent).toMatch(
-      /^Its first payment wasn’t confirmed by Jun \d, (2026, )?\d\d:\d\d, so it closed without opening\. If it was paid in time, it reopens once Taska confirms the payment\.$/,
+      /^Its first payment wasn’t confirmed by Jun \d, (2026, )?\d\d:\d\d, so it closed without opening\. If it was paid in time, it reopens once Ladzu confirms the payment\.$/,
     );
     expect(screen.queryByText(/can no longer/)).not.toBeInTheDocument();
     await waitFor(() => expect(state.reads).toContain("list"));

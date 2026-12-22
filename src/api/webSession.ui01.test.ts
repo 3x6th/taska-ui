@@ -194,7 +194,7 @@ describe("the account family: one rotation per wave, however late a refusal land
     expect(record(local)).toMatchObject({ userId: "user-b", sessionId: "other-session", accessToken: "b0-access" });
   });
 
-  it("Taska Admin's profile: two 401s together, and one landing after the rotation, cost one refresh", async () => {
+  it("Ladzu Admin's profile: two 401s together, and one landing after the rotation, cost one refresh", async () => {
     const local = new MemoryStorage();
     local.setItem(ADMIN_PROFILE.accountKey, JSON.stringify(accountRecord("g0")));
     const { client, routes, expired } = openTab(local, { profile: ADMIN_PROFILE });
@@ -323,7 +323,7 @@ describe("an answer that is not a whole session opens nothing and stores nothing
       expect(openTab(local).client.hasSession()).toBe(false);
     });
 
-    it(`Taska Admin's code answered with ${name}: rejected as unreadable, nothing stored under either app's keys`, async () => {
+    it(`Ladzu Admin's code answered with ${name}: rejected as unreadable, nothing stored under either app's keys`, async () => {
       const local = new MemoryStorage();
       const { client, routes } = openTab(local, { profile: ADMIN_PROFILE });
       routes.verifyAdminMfa.mockResolvedValueOnce(body);

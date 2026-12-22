@@ -735,7 +735,7 @@ describe("the admin Users section, inviting", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "This email already belongs to a Taska account, so there is nothing to invite.",
+      "This email already belongs to a Ladzu account, so there is nothing to invite.",
     );
     expect(within(dialog).getByText("An account with this email already exists")).toBeVisible();
     expect(screen.getByRole("dialog", { name: "Invite user" })).toBeVisible();

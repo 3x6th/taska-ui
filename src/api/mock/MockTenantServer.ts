@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
 import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
@@ -621,12 +622,12 @@ export interface MockMailboxEntry {
 }
 
 export interface MockRefusalHook {
-  violations?: FieldViolation[];
   status: number;
   code: string;
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -935,7 +936,7 @@ export const MOCK_DISPUTE_IDS = {
  * check digits `00` never pass mod-97, so nothing can be paid to it. Neither
  * the BIC nor the bank is real.
  */
-export const MOCK_WIRE_BENEFICIARY = "Taska Mock S.L. (test only)";
+export const MOCK_WIRE_BENEFICIARY = `${brand().name} Mock S.L. (test only)`;
 export const MOCK_WIRE_IBAN = "XX00MOCK0000000000000000";
 export const MOCK_WIRE_BIC = "MOCKESM0XXX";
 export const MOCK_WIRE_BANK = "Mock Bank";
@@ -2561,7 +2562,7 @@ function buyerOf(tenant: Pick<StoredTenant, "id" | "name">): StoredBuyer {
 
 /** The seller every mock invoice names — invented, and marked as a test. */
 const MOCK_SELLER: StoredSeller = {
-  legalName: "Taska Mock S.L. (test only)",
+  legalName: `${brand().name} Mock S.L. (test only)`,
   registrationId: "MOCK-0000",
   taxId: "XX-MOCK-0000",
   address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2 Mock Street" },
@@ -4205,6 +4206,20 @@ export class MockTenantServer {
    * `createProject` — 422 when `used + 1 > limit`; `createAttachmentUploadUrl`
    * — 422 when `used + reserved + size > limit`. `args` are the method's.
    */
+  /** TAS-511's company picker: metadata only, without fabricating membership. */
+  listAdministrativeTenants(store: MockTaskaStore, page: { cursor?: string; limit?: number } = {}) {
+    if (store.currentUser().globalRole !== "GLOBAL_ADMIN") throw problem(403, "SCOPE_DENIED", "Global administrator required");
+    const limit = page.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "Invalid page size");
+    return this.read(state => {
+      const rows = state.tenants.filter(t => t.lifecycle !== "DELETED").sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const previous = page.cursor === undefined ? -1 : rows.findIndex(t => t.id === page.cursor);
+      if (page.cursor !== undefined && previous < 0) throw problem(400, "VALIDATION_FAILED", "Invalid cursor");
+      const selected = rows.slice(previous + 1, previous + 1 + limit);
+      return { items: selected.map(t => this.wireTenant(t)), nextCursor: previous + 1 + limit < rows.length ? selected.at(-1)?.id : null };
+    });
+  }
+
   async serve<T>(
     bearer: string | null,
     kind: MockRouteKind,
@@ -4232,6 +4247,11 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
+    // The administrative role recheck can fail after session admission, just as a real profile read can.
+    if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
+      const refusal = this.takeRefusal(operation);
+      if (refusal) throw refusal;
+    }
     // TAS-509: the account's tokens and connections are the server's, shared
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {

@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useRef } from "react";
 import { apiErrorFacts } from "../api/errors";
 import { AuthShell, type AuthShellEntrance } from "../components/AuthShell";
@@ -55,10 +56,10 @@ export function AdminRefusal({
     <AuthShell entrance={entrance} theme={theme} toggleTheme={toggleTheme}>
       <div className="form-stack">
         <h1 className="auth-title" ref={heading} tabIndex={-1}>
-          This account can’t open Taska Admin
+          This account can’t open {brand().name} Admin
         </h1>
         <p className="auth-text">
-          Taska Admin is for platform administrators.
+          {brand().name} Admin is for platform administrators.
           {email ? <> You’re signed in as {email}.</> : null}
         </p>
         {/* `aria-disabled` does not enforce by itself: a second press while
@@ -74,7 +75,7 @@ export function AdminRefusal({
           {signingOut ? "Signing out" : "Sign out"}
         </button>
         <a className="auth-ghost" href={productUrl}>
-          Go to Taska
+          Go to {brand().name}
         </a>
       </div>
     </AuthShell>
@@ -119,7 +120,7 @@ export function AdminCheckFailed({
           Couldn’t check this account
         </h1>
         <p className="auth-text">
-          Taska Admin couldn’t read who is signed in, so it can’t tell whether this account may open it.
+          {brand().name} Admin couldn’t read who is signed in, so it can’t tell whether this account may open it.
         </p>
         <ErrorNote key={attempt} live="alert" requestId={requestId}>
           {message ?? "The request failed."}

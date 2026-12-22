@@ -145,7 +145,7 @@ test("at expiresAt the page reads once more: Expired, the date it could be downl
   expect(await record(page)).not.toBeNull();
 });
 
-test("an export Taska no longer has: «No longer available.», the record forgotten, a new start offered", async ({ page }) => {
+test("an export Ladzu no longer has: «No longer available.», the record forgotten, a new start offered", async ({ page }) => {
   await inCompany(page, "Northwind", COMPANY.northwind);
   await page.evaluate(
     ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
@@ -155,7 +155,7 @@ test("an export Taska no longer has: «No longer available.», the record forgot
     },
   );
   await page.goto(exportPath);
-  await expect(statusLine(page)).toHaveText("No longer available. Taska no longer has the last export you started here.");
+  await expect(statusLine(page)).toHaveText("No longer available. Ladzu no longer has the last export you started here.");
   expect(await record(page)).toBeNull();
   await expect(page.getByRole("button", { name: "Start a new export" })).toHaveClass(/primary-button/);
   // Gone with the section: the next arrival has nothing to remember.
@@ -185,7 +185,7 @@ test("a create whose answer was lost: «couldn't confirm», and the next press s
   await openExport(page, { exportStepMs: 0, loseAnswer: ["createTenantExport"] });
   const start = page.getByRole("button", { name: "Start export" });
   await start.click();
-  await expect(startNote(page)).toContainText("Taska couldn’t confirm the export was started. Try again — it won’t start a second one.");
+  await expect(startNote(page)).toContainText("Ladzu couldn’t confirm the export was started. Try again — it won’t start a second one.");
   await expect(start).toBeFocused();
   expect(await storedExports(page)).toHaveLength(1);
   expect(await record(page)).toBeNull();

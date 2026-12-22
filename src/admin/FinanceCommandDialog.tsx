@@ -14,6 +14,7 @@ import type {
 import { newIdempotencyKey } from "../api/tenantCreation";
 import { ErrorNote } from "../components/ErrorNote";
 import { Modal } from "../components/Modal";
+import { brand } from "../lib/brand";
 import { formatMoney } from "../lib/plans";
 import type { FinanceIntent, FinanceSelection } from "./AdminFinanceSection";
 import { FinanceError, FinanceFacts } from "./FinanceDetails";
@@ -87,7 +88,7 @@ export function FinanceCommandDialog(p: Props) {
     if (p.action === "submit" && sourceMethod === "PSP" && key === "externalReference")
       return "The server requires a reference here but does not use it as the provider’s refund ID. Enter your own reference for this operation.";
     if (p.action === "outcome" && key === "externalReference")
-      return "The dispute’s ID at the payment provider, not a Taska ID.";
+      return `The dispute’s ID at the payment provider, not a ${brand().name} ID.`;
     if (p.action === "outcome" && key === "evidenceReference")
       return "The ID of the provider event that reported this outcome and that the server has already verified.";
     return null;

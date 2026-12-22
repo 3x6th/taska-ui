@@ -67,7 +67,7 @@ async function openAccount(page: Page) {
 test.describe("the sign-in card's way to a reset (E1)", () => {
   test("the companies build: a ghost link in the hint's slot, to /forgot-password with the typed address", async ({ page }) => {
     await page.goto(`${B2B}/login`);
-    await expect(page.getByText("Taska has no password reset yet.", { exact: false })).toHaveCount(0);
+    await expect(page.getByText("Ladzu has no password reset yet.", { exact: false })).toHaveCount(0);
     await page.getByLabel("Email").fill("anna@example.com");
     const link = page.getByRole("link", { name: "Forgot your password?" });
     await expect(link).toHaveAttribute("href", "/forgot-password");
@@ -79,7 +79,7 @@ test.describe("the sign-in card's way to a reset (E1)", () => {
 
   test("today's build: /login as it was — the old hint, no link, and no reset route", async ({ page }) => {
     await page.goto("/login");
-    await expect(page.getByText("Forgot your password? Taska has no password reset yet.")).toBeVisible();
+    await expect(page.getByText("Forgot your password? Ladzu has no password reset yet.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Forgot your password?" })).toHaveCount(0);
     await page.goto("/forgot-password");
     await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
@@ -115,11 +115,11 @@ test.describe("the reset by an emailed link (AC: recovery never says whether an 
     await expect(page.getByRole("heading", { level: 1, name: "Choose a new password" })).toBeVisible();
     await expect(
       page.getByText(
-        "Setting a new password signs you out of Taska on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
+        "Setting a new password signs you out of Ladzu on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
       ),
     ).toBeVisible();
     // Signed in here, `/login` goes on into the app, and the ghost says so (N3).
-    await expect(page.getByRole("link", { name: "Back to Taska" })).toHaveAttribute("href", "/login");
+    await expect(page.getByRole("link", { name: "Back to Ladzu" })).toHaveAttribute("href", "/login");
     await expect(page.getByLabel("New password")).toBeFocused();
     // The invitation's capture never saw it: no invite form, no preview.
     await expect(page.getByRole("tab")).toHaveCount(0);
@@ -225,7 +225,7 @@ test.describe("the reset by an emailed link (AC: recovery never says whether an 
     await expect(resend).not.toHaveAttribute("aria-disabled");
     await resend.click();
     await expect(page.getByRole("status")).toHaveText(
-      "If anna@example.com belongs to a Taska account, we’ve sent another link there. Open it to choose a new password.",
+      "If anna@example.com belongs to a Ladzu account, we’ve sent another link there. Open it to choose a new password.",
     );
     await expect(resend).toBeFocused();
     await expect(page.locator(".auth-hint")).toContainText("You can resend in");
@@ -256,7 +256,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await a.getByLabel("Current password", { exact: true }).fill("anything");
     await a.getByRole("button", { name: "Send code" }).click();
     // An address in use (409 EMAIL_IN_USE, §4.55 R2): the client's sentence, on New email, no words.
-    await expect(a.getByRole("alert")).toHaveText("That email already belongs to a Taska account.");
+    await expect(a.getByRole("alert")).toHaveText("That email already belongs to a Ladzu account.");
     await expect(a.getByLabel("New email")).toHaveAttribute("aria-invalid", "true");
     await a.getByLabel("New email").fill("anna.new@example.com");
     await a.getByRole("button", { name: "Send code" }).click();
@@ -481,7 +481,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await expect(page.locator(".settings-account-email")).toHaveText("anna.new@example.com");
   });
 
-  test("R3/R4: a malformed address is the client's sentence on New email; a Taska administrator is told who can change it, nothing marked", async ({
+  test("R3/R4: a malformed address is the client's sentence on New email; a Ladzu administrator is told who can change it, nothing marked", async ({
     page,
   }) => {
     await inCompany(page, "Northwind", COMPANY.northwind);
@@ -498,7 +498,7 @@ test.describe("Settings › Account (AC: the profile is updated in every company
     await page.getByLabel("New email").fill("anna.new@example.com");
     await page.getByRole("button", { name: "Send code" }).click();
     await expect(page.getByRole("alert")).toHaveText(
-      "Your email was not changed. As a Taska administrator, your email can be changed only by Taska’s operators.",
+      "Your email was not changed. As a Ladzu administrator, your email can be changed only by Ladzu’s operators.",
     );
     await expect(page.getByLabel("New email")).not.toHaveAttribute("aria-invalid");
     await expect(page.getByLabel("Current password", { exact: true })).not.toHaveAttribute("aria-invalid");

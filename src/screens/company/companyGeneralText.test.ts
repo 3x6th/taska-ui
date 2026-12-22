@@ -32,7 +32,7 @@ describe("the page's words", () => {
 
   it("the state lines in the table's order, the owner's block line its own, unknown codes last as they came", () => {
     expect(stateLines(["OVER_QUOTA", "MYSTERY", "OWNER_PAUSE", "PLATFORM_BLOCK", "PAYMENT_EXPIRED", "PAYMENT_DISPUTE"], true)).toEqual([
-      { code: "PLATFORM_BLOCK", fact: "Blocked by Taska.", explanation: "No one can change anything in it, and only Taska can lift the block." },
+      { code: "PLATFORM_BLOCK", fact: "Blocked by Ladzu.", explanation: "No one can change anything in it, and only Ladzu can lift the block." },
       { code: "OWNER_PAUSE", fact: "Paused by its owner.", explanation: "No one can change anything in it while it’s paused." },
       // TAS-512: the three financial ones explained by role (§4.39).
       // TAS-516 (T6): never a promise that access comes back once a dispute is settled, nor that renewing restores it.
@@ -85,8 +85,8 @@ describe("the page's words", () => {
 describe("the rename table (§4.39 «Rename»)", () => {
   const words = (error: unknown) => renameRefusalWords(error, "Initech");
   it("by code, then the reasons — the block before the pause", () => {
-    expect(words(refusal(400, "VALIDATION_FAILED"))).toEqual({ text: "Taska didn’t accept this name.", words: null });
-    expect(words(refusal(403, "READ_ONLY", ["OWNER_PAUSE", "PLATFORM_BLOCK"])).text).toBe("Taska has blocked Initech, so it can’t be renamed.");
+    expect(words(refusal(400, "VALIDATION_FAILED"))).toEqual({ text: "Ladzu didn’t accept this name.", words: null });
+    expect(words(refusal(403, "READ_ONLY", ["OWNER_PAUSE", "PLATFORM_BLOCK"])).text).toBe("Ladzu has blocked Initech, so it can’t be renamed.");
     expect(words(refusal(403, "READ_ONLY", ["OWNER_PAUSE"])).text).toBe("Initech is paused. Resume it to rename it.");
     // TAS-512: another known reason names itself (§4.35's clause); none known — «right now».
     expect(words(refusal(403, "READ_ONLY", ["PAYMENT_EXPIRED"])).text).toBe("Initech’s paid period has ended, so it can’t be renamed.");
@@ -101,7 +101,7 @@ describe("the rename table (§4.39 «Rename»)", () => {
   });
 
   it("an answer that never came keeps the server's words; the rest is «was not renamed», words only for an unknown code", () => {
-    expect(words(lost())).toEqual({ text: "Taska couldn’t confirm the new name. Save again — it won’t be applied twice.", words: "Failed to fetch" });
+    expect(words(lost())).toEqual({ text: "Ladzu couldn’t confirm the new name. Save again — it won’t be applied twice.", words: "Failed to fetch" });
     expect(words(refusal(503, "DEPENDENCY_UNAVAILABLE")).words).toBe("server words");
     for (const error of [refusal(409, "INVALID_STATE"), refusal(428, "VERSION_CONFLICT"), refusal(409, "IDEMPOTENCY_CONFLICT")]) {
       expect(words(error)).toEqual({ text: "Initech was not renamed.", words: null });
@@ -113,19 +113,19 @@ describe("the rename table (§4.39 «Rename»)", () => {
 describe("the pause and resume table (§4.39)", () => {
   it("pause", () => {
     const words = (error: unknown) => zoneRefusalWords("pause", error, "Hooli");
-    expect(words(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"])).text).toBe("Taska has blocked Hooli, so it was not paused.");
+    expect(words(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"])).text).toBe("Ladzu has blocked Hooli, so it was not paused.");
     expect(words(refusal(403, "READ_ONLY", ["PAYMENT_DISPUTE"])).text).toBe("A payment for Hooli is disputed, so it was not paused.");
     expect(words(refusal(403, "READ_ONLY")).text).toBe("Hooli can’t be paused right now.");
     expect(words(refusal(403, "CAPABILITY_DISABLED")).text).toBe("Pausing companies isn’t available right now.");
     // Develop's refusal under a block or a dispute (`TenantRestrictionService`) reads as READ_ONLY with the same reason.
-    expect(words(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK"]))).toEqual({ text: "Taska has blocked Hooli, so it was not paused.", words: null });
+    expect(words(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK"]))).toEqual({ text: "Ladzu has blocked Hooli, so it was not paused.", words: null });
     expect(words(refusal(403, "CAPABILITY_DISABLED", ["PAYMENT_DISPUTE"])).text).toBe("A payment for Hooli is disputed, so it was not paused.");
     expect(words(refusal(403, "CAPABILITY_DISABLED", ["SOMETHING_NEW"])).text).toBe("Hooli can’t be paused right now.");
     expect(words(refusal(403, "OWNER_REQUIRED")).text).toBe("Only the owner of Hooli can pause it.");
     expect(words(refusal(412, "VERSION_CONFLICT")).text).toBe("Hooli changed while you were deciding, so it was not paused. Check it and try again.");
     expect(words(refusal(429, "RATE_LIMITED")).text).toBe("Too many attempts. Try again in a few minutes.");
     expect(words(refusal(408, "DEPENDENCY_UNAVAILABLE"))).toEqual({
-      text: "Taska couldn’t confirm that Hooli was paused. Press Pause company again to check.",
+      text: "Ladzu couldn’t confirm that Hooli was paused. Press Pause company again to check.",
       words: "server words",
     });
     expect(words(refusal(409, "INVALID_STATE"))).toEqual({ text: "Hooli was not paused.", words: null });
@@ -135,10 +135,10 @@ describe("the pause and resume table (§4.39)", () => {
   it("resume — never refused by a flag, so CAPABILITY_DISABLED without reasons has no row of its own", () => {
     const words = (error: unknown) => zoneRefusalWords("resume", error, null);
     expect(words(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK", "OWNER_PAUSE"])).text).toBe(
-      "Taska has blocked this company, so it can’t be resumed until Taska lifts the block.",
+      "Ladzu has blocked this company, so it can’t be resumed until Ladzu lifts the block.",
     );
     expect(words(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK"]))).toEqual({
-      text: "Taska has blocked this company, so it can’t be resumed until Taska lifts the block.",
+      text: "Ladzu has blocked this company, so it can’t be resumed until Ladzu lifts the block.",
       words: null,
     });
     expect(words(refusal(403, "CAPABILITY_DISABLED", ["PAYMENT_DISPUTE"])).text).toBe("A payment for this company is disputed, so it can’t be resumed.");
@@ -146,7 +146,7 @@ describe("the pause and resume table (§4.39)", () => {
     expect(words(refusal(403, "READ_ONLY")).text).toBe("This company can’t be resumed right now.");
     expect(words(refusal(403, "OWNER_REQUIRED")).text).toBe("Only the owner of this company can resume it.");
     expect(words(refusal(412, "VERSION_CONFLICT")).text).toBe("This company changed elsewhere, so it was not resumed. Check it and try again.");
-    expect(words(lost()).text).toBe("Taska couldn’t confirm that this company was resumed. Press Resume company again to check.");
+    expect(words(lost()).text).toBe("Ladzu couldn’t confirm that this company was resumed. Press Resume company again to check.");
     expect(words(refusal(403, "CAPABILITY_DISABLED"))).toEqual({ text: "This company was not resumed.", words: null });
   });
 });
@@ -162,7 +162,7 @@ describe("the transfer table (§4.39 «Transfer ownership»)", () => {
   const words = (value: TransferOutcome) => transferRefusalWords(value, "Priya Nair", "Umbrella");
 
   it("by code, the recipient's state from the re-read list for a 409", () => {
-    expect(words(outcome(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"]))).text).toBe("Taska has blocked Umbrella, so it was not transferred.");
+    expect(words(outcome(refusal(403, "READ_ONLY", ["PLATFORM_BLOCK"]))).text).toBe("Ladzu has blocked Umbrella, so it was not transferred.");
     expect(words(outcome(refusal(403, "READ_ONLY", ["PAYMENT_EXPIRED"]))).text).toBe("Umbrella’s paid period has ended, so it was not transferred.");
     expect(words(outcome(refusal(403, "READ_ONLY", ["OVER_QUOTA"]))).text).toBe("Umbrella is over its plan’s limits, so it was not transferred.");
     expect(words(outcome(refusal(403, "CAPABILITY_DISABLED"))).text).toBe("Transferring companies isn’t available right now.");
@@ -185,15 +185,15 @@ describe("the transfer table (§4.39 «Transfer ownership»)", () => {
 
   it("unconfirmed (lost twice, or lost and then OWNER_REQUIRED): still the reader's, or a re-read that failed too", () => {
     expect(words(outcome(lost(), { unconfirmed: true, stillMine: true }))).toEqual({
-      text: "Taska couldn’t confirm the transfer, and Umbrella is still yours. Try again.",
+      text: "Ladzu couldn’t confirm the transfer, and Umbrella is still yours. Try again.",
       words: "Failed to fetch",
     });
     expect(words(outcome(lost(), { unconfirmed: true, stillMine: null })).text).toBe(
-      "Taska couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
+      "Ladzu couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
     );
     // The retry's OWNER_REQUIRED is not «Only the owner…» after a lost answer.
     expect(words(outcome(refusal(403, "OWNER_REQUIRED"), { unconfirmed: true, stillMine: null })).text).toBe(
-      "Taska couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
+      "Ladzu couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
     );
   });
 

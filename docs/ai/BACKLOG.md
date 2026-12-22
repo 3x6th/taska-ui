@@ -16,6 +16,13 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - For D246, a late return reference may have no corresponding list entry. Preserve the reference. Expose the settlement state before promising a tracking link.
 - Bank receipts can lack invoice and company links. No single history endpoint returns all administrative decisions. See [the finance contract notes](API-DIVERGENCE.md).
 
+## Left by the review of #182 and #183 (TAS-511, TAS-517, 2026-12-22)
+
+- Grants: the focus ring is clipped at the edge of `.admin-grant-list` (`margin-inline: -4px; padding-inline: 4px`).
+- Grants: `denied()` in `AdminGrantsSection.tsx` says "Nothing was changed" even when the refused request was a retry of one whose outcome is unknown.
+- Finance: after a lost response the dialog says the same thing twice, in the paragraph and in the note.
+- Finance: the record card shows raw field names and times; loading is text and the empty queue says so twice.
+
 ## Conscious decisions to revisit
 
 - ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.
@@ -6028,6 +6035,9 @@ link on 2026-12-15.
 
 - **The landing's feature list does not fold on a phone held sideways** (art-director, PR #177): from 640 px wide it is all open,
   6.4 screens at 844×390 and 7.0 at 667×375. The owner asked about the upright phone.
+- **The landing's bar is taller at 320 px until the web font arrives** (release-reviewer, PR #177): it wraps in the fallback
+  font, 78 px instead of 52; layout shift 0.133 with fonts delayed by 700 ms, 0.0015 at 390. A tighter gap below 360 px
+  should do; not tried.
 - **The landing's folding rows have not been seen on a real phone** (art-director, PR #177): on a small iPhone Safari's bars may
   carry the window across the 576 px limit while scrolling, so the pinned stack could come and go.
 - **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client

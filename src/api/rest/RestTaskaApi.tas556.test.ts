@@ -177,7 +177,7 @@ describe("notification channels (TAS-325, Notifications «Сборка комп�
     telegramStatus: "NOT_CONNECTED",
   };
 
-  it("reads In Taska as on unless the answer says false, and each channel's availability only as a boolean", async () => {
+  it("reads In Ladzu as on unless the answer says false, and each channel's availability only as a boolean", async () => {
     stubFetch(row);
     await expect(new RestTaskaApi().getNotificationPreferences()).resolves.toMatchObject({
       inAppEnabled: true,

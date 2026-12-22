@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import { refusalCode, refusalReasons } from "../api/errors";
 
 /*
@@ -34,7 +35,7 @@ const inside = (company: string | null) => company ?? "this company";
 export function restrictionClause(reason: KnownRestriction, company: string | null): string {
   switch (reason) {
     case "PLATFORM_BLOCK":
-      return `Taska has blocked ${inside(company)}`;
+      return `${brand().name} has blocked ${inside(company)}`;
     case "OWNER_PAUSE":
       return `${start(company)} is paused`;
     case "PAYMENT_DISPUTE":
@@ -71,7 +72,7 @@ export function writeRefusalReason(error: unknown): KnownRestriction | null {
  * classic server at develop `38459ba2`, every such write. One sentence for
  * every surface, without the server's words; never retried.
  */
-export const TENANT_REQUIRED_SENTENCE = "This change wasn’t saved. Taska’s server now accepts changes only inside a company.";
+export const TENANT_REQUIRED_SENTENCE = `This change wasn’t saved. ${brand().name}’s server now accepts changes only inside a company.`;
 
 /**
  * §4.35: the sentence a refused write says instead of the server's words, or

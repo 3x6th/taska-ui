@@ -241,7 +241,7 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
 
   it("FAILED, EXPIRED and a state outside the dictionary: their line, a primary «Start a new export», no poll", async () => {
     for (const [answer, text] of [
-      [wire({ state: "FAILED" }), "Failed. Taska couldn’t prepare this export."],
+      [wire({ state: "FAILED" }), "Failed. Ladzu couldn’t prepare this export."],
       [wire({ state: "EXPIRED", expiresAt: "2026-11-21T21:04:02Z" }), /^Expired\. It could be downloaded until Nov 2[12], \d\d:\d\d\.$/],
       [wire({ state: "EXPIRED" }), /^Expired\.$/],
       [wire({ state: "ARCHIVING" }), /^ARCHIVING$/],
@@ -267,7 +267,7 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
       },
     ];
     renderExport();
-    await waitFor(() => expect(statusLine()).toHaveTextContent("No longer available. Taska no longer has the last export you started here."));
+    await waitFor(() => expect(statusLine()).toHaveTextContent("No longer available. Ladzu no longer has the last export you started here."));
     expect(stored()).toBeNull();
     expect(facts()).toEqual([]);
     expect(startButton()).toHaveClass("primary-button");
@@ -476,12 +476,12 @@ describe("Start (§4.46 «Старт», ruling 6)", () => {
     };
     renderExport();
     fireEvent.click(await screen.findByRole("button", { name: "Start export" }));
-    expect(await inStart().findByText("Taska couldn’t confirm the export was started. Try again — it won’t start a second one.")).toBeInTheDocument();
+    expect(await inStart().findByText("Ladzu couldn’t confirm the export was started. Try again — it won’t start a second one.")).toBeInTheDocument();
     expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
     await waitFor(() => expect(state.creates).toHaveLength(2));
     expect(state.creates[1].key).toBe(state.creates[0].key);
-    await inStart().findByText(/Taska couldn’t confirm/);
+    await inStart().findByText(/Ladzu couldn’t confirm/);
     fireEvent.click(screen.getByRole("checkbox", { name: "Include attachments" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Include attachments" }));
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
@@ -491,7 +491,7 @@ describe("Start (§4.46 «Старт», ruling 6)", () => {
     state.create = () => {
       throw refusal(409, "IDEMPOTENCY_CONFLICT");
     };
-    await inStart().findByText(/Taska couldn’t confirm/);
+    await inStart().findByText(/Ladzu couldn’t confirm/);
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
     expect(await inStart().findByText("The export was not started.")).toBeInTheDocument();
     state.create = () => wire();
@@ -907,7 +907,7 @@ describe("a 404 nobody pressed for is said (§4.46 «Больше нет», art-
   const gone = () => {
     throw refusal(404, "RESOURCE_NOT_FOUND");
   };
-  const GONE = "Taska no longer has this export.";
+  const GONE = "Ladzu no longer has this export.";
 
   it("in the poll and at the expiry boundary: «No longer available.», and the hidden status says so", async () => {
     vi.useFakeTimers();
@@ -1401,7 +1401,7 @@ describe("the download (§4.46 «Скачивание», B4)", () => {
     await act(async () => control.fail(refusal(404, "RESOURCE_NOT_FOUND")));
     await waitFor(() => expect(statusLine()).toHaveTextContent("No longer available."));
     expect(statusLine()).toHaveFocus();
-    expect(said()).toBe("Taska no longer has this export.");
+    expect(said()).toBe("Ladzu no longer has this export.");
     expect(stored()).toBeNull();
   });
 
@@ -1512,7 +1512,7 @@ describe("the download (§4.46 «Скачивание», B4)", () => {
     expect(stored()).toBeNull();
     renderExport();
     await waitFor(() => expect(statusLine()).toHaveTextContent("No longer available."));
-    expect(said()).toBe("Taska no longer has this export.");
+    expect(said()).toBe("Ladzu no longer has this export.");
     expect(startButton()).toHaveTextContent("Start a new export");
   });
 
@@ -1558,7 +1558,7 @@ describe("the download (§4.46 «Скачивание», B4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download archive" }));
     expect(inActions().queryByText(/didn’t finish/)).toBeNull();
     await act(async () => second.fail(refusal(403, "CAPABILITY_DISABLED", ["PLATFORM_BLOCK"])));
-    expect(await inActions().findByText("Taska has blocked Northwind, so this export can’t be downloaded right now.")).toBeInTheDocument();
+    expect(await inActions().findByText("Ladzu has blocked Northwind, so this export can’t be downloaded right now.")).toBeInTheDocument();
     expect(state.readCount).toBe(0);
   });
 });

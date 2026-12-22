@@ -24,7 +24,7 @@ const classic = () => createAdminApi("rest", "/api/v1", false);
 beforeEach(() => window.localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Taska Admin's classic session refuses an answer that is not a whole pair (TAS-590)", () => {
+describe("Ladzu Admin's classic session refuses an answer that is not a whole pair (TAS-590)", () => {
   for (const [name, body] of [
     ["an empty object", {}],
     ["no refresh token", { accessToken: "a", expiresIn: 3600 }],
@@ -73,7 +73,7 @@ describe("Taska Admin's classic session refuses an answer that is not a whole pa
     expect(classic().hasSession()).toBe(true);
   });
 
-  it("the sign-in card reads the unreadable answer as «Sign-in failed.», never as Taska out of reach", () => {
+  it("the sign-in card reads the unreadable answer as «Sign-in failed.», never as Ladzu out of reach", () => {
     const refusal = signInRefusal(new MalformedAnswerError());
     expect(refusal).toEqual({ kind: "refused", message: "Sign-in failed." });
     if (refusal.kind === "locked") throw new Error("not a lock");
@@ -81,7 +81,7 @@ describe("Taska Admin's classic session refuses an answer that is not a whole pa
   });
 });
 
-describe("Taska Admin's classic session: one refresh per wave of 401s (TAS-591)", () => {
+describe("Ladzu Admin's classic session: one refresh per wave of 401s (TAS-591)", () => {
   it("a 401 that lands after the pair was renewed is retried with the renewed token, with no second refresh", async () => {
     window.localStorage.setItem(ADMIN_TOKEN_KEYS.access, "old-access");
     window.localStorage.setItem(ADMIN_TOKEN_KEYS.refresh, "old-refresh");

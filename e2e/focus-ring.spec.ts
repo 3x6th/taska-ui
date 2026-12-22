@@ -23,11 +23,11 @@ async function signIn(page: Page, email: string) {
   await page.locator("form button[type=submit]").click();
   await expect(page).toHaveURL(/\/projects$/);
   // The cards, not their skeletons: a walk over a loading page measures less.
-  await expect(page.locator(".project-card", { hasText: "Taska Platform" })).toBeVisible();
+  await expect(page.locator(".project-card", { hasText: "Ladzu Platform" })).toBeVisible();
 }
 
 async function openBoard(page: Page) {
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   // Real cards, not `.skeleton-card`s, and the project's context answered —
   // the label picker is enabled once it has — so the walk meets the board as

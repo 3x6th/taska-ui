@@ -25,7 +25,7 @@ async function openBoard(page: Page) {
   // Addressed by class, not by role and name: since TAS-148 an ADMIN's card
   // carries an "Edit <name>" button of its own, and a loose match on the
   // project's name finds both.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await expect(page.getByText("TAS-102", { exact: true })).toBeVisible();
 }

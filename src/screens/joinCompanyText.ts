@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalReasons, refusalRetryAfter, refusalViolations } from "../api/errors";
 import {
   JOIN_PASSWORD_REASONS,
@@ -32,10 +33,10 @@ export const JOIN_HINT = "Not your email address? Ask the person who invited you
  * the server decides the rest. The 72-byte cap is not stated, as in recovery.
  */
 export const JOIN_PASSWORD_HINT = "At least 12 characters, with an uppercase letter, a digit and a symbol.";
-export const TERMS_LABEL = "I agree to Taska’s terms of service.";
+export const TERMS_LABEL = `I agree to ${brand().name}’s terms of service.`;
 export const TERMS_REQUIRED_TEXT = "Agree to the terms to create your account.";
 /** The document title until the preview has named the company. */
-export const INVITATION_DOCUMENT_TITLE = "Company invitation — Taska";
+export const INVITATION_DOCUMENT_TITLE = `Company invitation — ${brand().name}`;
 /** The heading of a refusal that names no company. */
 export const INVITATION_TITLE = "Company invitation";
 
@@ -329,19 +330,19 @@ export const JOIN_PASSWORD_REFUSED_TEXT = "That password doesn’t meet the rule
 export function acceptRefusalText(outcome: AcceptOutcome, company: string, kind: "existing" | "new"): string {
   switch (outcome.kind) {
     case "name":
-      return "Taska didn’t accept this name.";
+      return `${brand().name} didn’t accept this name.`;
     case "password":
       return JOIN_PASSWORD_REFUSED_TEXT;
     case "details":
-      return "Taska didn’t accept these details.";
+      return `${brand().name} didn’t accept these details.`;
     case "rate-limited":
       return tooManyAttemptsText(outcome.wait);
     case "unconfirmed":
       return kind === "existing"
-        ? `Taska couldn’t confirm that you joined ${company}. Try again — it won’t add you twice.`
-        : "Taska couldn’t confirm your account was created. Try again — it won’t create a second one.";
+        ? `${brand().name} couldn’t confirm that you joined ${company}. Try again — it won’t add you twice.`
+        : `${brand().name} couldn’t confirm your account was created. Try again — it won’t create a second one.`;
     case "account-exists":
-      return `A Taska account for this address already exists, so no new one was created. Sign in with it to join ${company}.`;
+      return `A ${brand().name} account for this address already exists, so no new one was created. Sign in with it to join ${company}.`;
     case "account-changed":
       return `Your account changed in another tab, so this tab can’t confirm you joined ${company}.`;
     case "suspended":
@@ -372,7 +373,7 @@ export function mismatchText(email: string | null, company: string): string {
 }
 
 export const notAllowedText = (company: string) =>
-  `Taska didn’t let this account accept the invitation, so you didn’t join ${company}. It may be for another email address.`;
+  `${brand().name} didn’t let this account accept the invitation, so you didn’t join ${company}. It may be for another email address.`;
 
 /** A company being deleted (develop `38459ba2`, the acceptance's `TENANT_DELETING`, §4.59 R7). */
 export const TENANT_DELETING_REASON = "TENANT_DELETING";
@@ -389,7 +390,7 @@ type ClosingReason = (typeof CLOSING_ORDER)[number];
 const closedReason = (reasons: readonly string[]): ClosingReason | null => CLOSING_ORDER.find((reason) => reasons.includes(reason)) ?? null;
 const closingClause = (reason: ClosingReason, company: string) =>
   reason === "PLATFORM_BLOCK"
-    ? `Taska has blocked ${company}`
+    ? `${brand().name} has blocked ${company}`
     : reason === "OWNER_PAUSE"
       ? `${company} is paused`
       : `A payment for ${company} is disputed`;
@@ -426,7 +427,7 @@ export const CLOSED_TAIL_BEFORE_DATE = "Your invitation isn’t used up — it s
  * accept: that is answered 200, whatever the key.
  */
 export const acceptedElsewhereText = (company: string) =>
-  `You didn’t join ${company}: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open ${company}.`;
+  `You didn’t join ${company}: this invitation was accepted from a different ${brand().name} account. If that account is yours, sign in with it to open ${company}.`;
 
 /**
  * §4.44 «Окончательный отказ на accept»: the preview's card for that answer,

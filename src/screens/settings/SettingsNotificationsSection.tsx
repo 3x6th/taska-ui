@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../../hooks/useMutation";
 import { ExternalLink } from "lucide-react";
@@ -37,10 +38,10 @@ type Notice = {
  * reader has no "below" (§5.9).
  */
 const WRITE_FAILURE_TEXT: Record<Action["type"], string> = {
-  patch: "Taska could not confirm the notification change. Check the current choices.",
-  link: "Taska could not confirm the new Telegram link. Check the current connection.",
-  confirm: "Taska could not confirm the Telegram connection. Check the current connection.",
-  disconnect: "Taska could not confirm the Telegram disconnection. Check the current connection.",
+  patch: `${brand().name} could not confirm the notification change. Check the current choices.`,
+  link: `${brand().name} could not confirm the new Telegram link. Check the current connection.`,
+  confirm: `${brand().name} could not confirm the Telegram connection. Check the current connection.`,
+  disconnect: `${brand().name} could not confirm the Telegram disconnection. Check the current connection.`,
 };
 
 /** A request that waits for Start in Telegram or for the reader's confirmation. */
@@ -50,7 +51,7 @@ const WAITING_STATUSES = ["PENDING", "AWAITING_CONFIRMATION"];
 const TELEGRAM_NOTE_ID = "notification-telegram-note";
 
 /** A channel the platform has off (the companies build, TAS-556): the row's description, its switch steadily unavailable. */
-const CHANNEL_OFF_TEXT = "Taska has turned these notifications off for now. Your choice is kept for when they’re back.";
+const CHANNEL_OFF_TEXT = `${brand().name} has turned these notifications off for now. Your choice is kept for when they’re back.`;
 
 /** Personal delivery choices. Inbox remains independent of both channels. */
 export function SettingsNotificationsSection({ userId }: { userId: string }) {
@@ -168,7 +169,7 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
     // In place of the binding's words; the connection block under the row stays.
     if (telegramOff) return CHANNEL_OFF_TEXT;
     if (bound) return `${account}${accountSuffix}`;
-    if (unknownStatus) return "Taska cannot read the state of this Telegram connection.";
+    if (unknownStatus) return `${brand().name} cannot read the state of this Telegram connection.`;
     if (!available) return "Telegram notifications are not available right now.";
     return "Connect your account before turning Telegram notifications on.";
   };
@@ -215,7 +216,7 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
         <>
           <p className="settings-telegram-note">
             {awaiting
-              ? "Check the account below before connecting it to Taska."
+              ? `Check the account below before connecting it to ${brand().name}.`
               : "Open the bot, press Start in Telegram, then return here. This page checks the connection automatically."}
           </p>
           {expiresAt ? (
@@ -280,10 +281,10 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
         <div className="settings-notification-row">
           <div>
             <h3 className="settings-row-title" id="notification-in-app-title">
-              In Taska
+              In {brand().name}
             </h3>
             <p className="settings-row-description" id="notification-in-app-description">
-              {inAppOff ? CHANNEL_OFF_TEXT : `Notifications in your Taska inbox for ${companyName ?? "this company"}.`}
+              {inAppOff ? CHANNEL_OFF_TEXT : `Notifications in your ${brand().name} inbox for ${companyName ?? "this company"}.`}
             </p>
           </div>
           <button
@@ -427,7 +428,7 @@ export function SettingsNotificationsSection({ userId }: { userId: string }) {
             inbox is not «always kept» — the lead names the tab's company instead. */}
         {companies
           ? `Choose where to receive updates about your work in ${companyName ?? "this company"}.`
-          : "Choose where to receive updates about your work. Notifications in Taska are always kept."}
+          : `Choose where to receive updates about your work. Notifications in ${brand().name} are always kept.`}
       </p>
       {data ? choices(data) : firstRead()}
       <div className={notice?.error ? "settings-notification-live admin-write-failure" : "settings-notification-live"}>

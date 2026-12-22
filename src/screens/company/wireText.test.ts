@@ -41,7 +41,7 @@ import {
  */
 
 const EUR = (amountMinor: string) => ({ amountMinor, currency: "EUR", exponent: 2 });
-const BANK = { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-00904" };
+const BANK = { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-00904" };
 const BEFORE = new Date("2026-11-20T09:00:00Z");
 const AFTER = new Date("2026-12-10T09:00:00Z");
 const DATE_TIME = "[A-Z][a-z]{2} \\d{1,2}, \\d\\d:\\d\\d";
@@ -72,7 +72,7 @@ describe("the wire state (B3, decision 3)", () => {
     expect(wireState(wire(), { now: BEFORE })).toMatchObject({
       kind: "wire",
       fact: "Waiting for the bank transfer.",
-      explanation: "If you’ve already sent it, there’s nothing more to do — this invoice shows it once Taska has matched it.",
+      explanation: "If you’ve already sent it, there’s nothing more to do — this invoice shows it once Ladzu has matched it.",
       action: null,
     });
   });
@@ -86,9 +86,9 @@ describe("the wire state (B3, decision 3)", () => {
   it("past its due date by the local clock — wording only: it may still count; the purpose's rule once", () => {
     const open = wireState(wire(), { now: AFTER, sentence3: "If it arrives after Dec 4, it still renews Cyberdyne." });
     expect(open?.fact).toBe("Its due date has passed.");
-    expect(open?.explanation).toMatch(new RegExp(`^If the money arrived by ${DATE_TIME}, it still counts once Taska matches it\\. If it arrives after Dec 4, it still renews Cyberdyne\\.$`));
+    expect(open?.explanation).toMatch(new RegExp(`^If the money arrived by ${DATE_TIME}, it still counts once Ladzu matches it\\. If it arrives after Dec 4, it still renews Cyberdyne\\.$`));
     const part = wireState(partial(), { now: AFTER });
-    expect(part?.explanation).toMatch(new RegExp(`^If the rest arrived by ${DATE_TIME}, it still counts once Taska matches it\\. If it didn’t, the €12\\.00 that arrived is refunded\\.$`));
+    expect(part?.explanation).toMatch(new RegExp(`^If the rest arrived by ${DATE_TIME}, it still counts once Ladzu matches it\\. If it didn’t, the €12\\.00 that arrived is refunded\\.$`));
   });
 
   it("no bank details: don't send money; all of it matched: confirming — and nothing for a PSP, PAID, EXPIRED or VOID one", () => {
@@ -98,7 +98,7 @@ describe("the wire state (B3, decision 3)", () => {
     });
     expect(wireState(wire({ matchedUnallocated: EUR("2000"), remaining: EUR("0") }), { now: BEFORE })).toMatchObject({
       fact: "All of the bank transfer has arrived.",
-      explanation: "Taska hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.",
+      explanation: "Ladzu hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.",
       action: null,
     });
     for (const invoice of [wire({ paymentMethod: "PSP" }), wire({ state: "PAID" }), wire({ state: "EXPIRED" }), wire({ state: "VOID" })]) {
@@ -125,7 +125,7 @@ describe("the Bank transfer group (B4)", () => {
     expect(ibanGroups("XX00 MOCK 0000 0")).toEqual(["XX00", "MOCK", "0000", "0"]);
     expect(amountRestNote(EUR("2000"), EUR("1200"))).toBe("The rest of €20.00 — €12.00 has already arrived.");
     expect(referenceNote("TASKA-TSK-2026-00904", "TSK-2026-00904")).toBe(
-      "Enter it exactly as shown in the transfer’s reference field — it’s how Taska knows the money is for this invoice. Use this, not the invoice number.",
+      "Enter it exactly as shown in the transfer’s reference field — it’s how Ladzu knows the money is for this invoice. Use this, not the invoice number.",
     );
     expect(referenceNote("TSK-2026-00904", "TSK-2026-00904")).not.toContain("Use this");
   });
@@ -147,19 +147,19 @@ describe("the reconciliation target (B6, decision 4)", () => {
 
   it("with the target, its sentence; without it, the same sentence with no number", () => {
     expect(reconciliationSentences(86400)[0]).toBe(
-      "Taska matches bank transfers to invoices by hand, and aims to do it within 24 hours of the money arriving. Until then this invoice shows as unpaid — don’t send it again.",
+      "Ladzu matches bank transfers to invoices by hand, and aims to do it within 24 hours of the money arriving. Until then this invoice shows as unpaid — don’t send it again.",
     );
     expect(reconciliationSentences(null)[0]).toBe(
-      "Taska matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.",
+      "Ladzu matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.",
     );
     expect(reconciliationSentences(null)[0]).not.toMatch(/\d/);
-    expect(reconciliationSentences(null)[1]).toBe("For the due date, what counts is when the money arrives, not when Taska matches it.");
+    expect(reconciliationSentences(null)[1]).toBe("For the due date, what counts is when the money arrives, not when Ladzu matches it.");
   });
 
   it("the third sentence by purpose: a renewal renews — not while blocked; a first payment while waiting; a plan change none", () => {
     const base = { company: "Cyberdyne Systems", restrictions: [] as string[], lifecycle: "ACTIVE", creationDeadline: null, now: BEFORE };
     expect(purposeSentence({ ...base, invoice: wire() })).toMatch(
-      new RegExp(`^If it arrives after ${DATE_TIME}, it still renews Cyberdyne Systems, but the new month starts when Taska matches it\\.$`),
+      new RegExp(`^If it arrives after ${DATE_TIME}, it still renews Cyberdyne Systems, but the new month starts when Ladzu matches it\\.$`),
     );
     expect(purposeSentence({ ...base, restrictions: ["PLATFORM_BLOCK"], invoice: wire() })).toBeNull();
     expect(purposeSentence({ ...base, invoice: wire({ purpose: "PLAN_CHANGE" }) })).toBeNull();
@@ -169,7 +169,7 @@ describe("the reconciliation target (B6, decision 4)", () => {
   it("a first payment (fix round decision 3): a new invoice and the deadline only when the deadline is later than the due date — as instants", () => {
     const awaiting = { company: "Cyberdyne Systems", restrictions: [] as string[], lifecycle: "AWAITING_PAYMENT", now: BEFORE, invoice: wire({ purpose: "INITIAL" }) };
     expect(purposeSentence({ ...awaiting, creationDeadline: "2026-12-11T09:00:00Z" })).toMatch(
-      new RegExp(`^If it arrives after ${DATE_TIME}, it’s refunded and Taska issues a new invoice\\. Cyberdyne Systems still closes if it isn’t paid by ${DATE_TIME}\\.$`),
+      new RegExp(`^If it arrives after ${DATE_TIME}, it’s refunded and Ladzu issues a new invoice\\. Cyberdyne Systems still closes if it isn’t paid by ${DATE_TIME}\\.$`),
     );
     // The same instant written another way is not later; an earlier deadline or none promises no new invoice.
     for (const deadline of ["2026-12-04T09:00:00.000Z", "2026-12-04T10:00:00+01:00", "2026-12-01T09:00:00Z", null]) {
@@ -221,7 +221,7 @@ describe("items and the snapshot (B8, B9)", () => {
     expect(
       buyerLines({ kind: "BUSINESS", name: "Cyberdyne Systems", email: "a@x.example", taxId: "XX-1", address: { country: "ES", postalCode: "28013", city: "Madrid", line1: "14 Mock Avenue", line2: null } }),
     ).toEqual(["Cyberdyne Systems", "Tax ID XX-1", "14 Mock Avenue", "28013 Madrid", "Spain", "a@x.example"]);
-    expect(sellerLines({ legalName: "Taska Mock S.L.", registrationId: "MOCK-0000", taxId: null, address: null })).toEqual(["Taska Mock S.L.", "Registration MOCK-0000"]);
+    expect(sellerLines({ legalName: "Ladzu Mock S.L.", registrationId: "MOCK-0000", taxId: null, address: null })).toEqual(["Ladzu Mock S.L.", "Registration MOCK-0000"]);
     expect(countryName("XX")).toBe("XX");
   });
 });
@@ -231,12 +231,12 @@ describe("the document (B10, decision 5)", () => {
 
   it("the refusals as the table says them", () => {
     expect(downloadRefusalWords(refused(403, "OWNER_REQUIRED"), "Cyberdyne")).toEqual({ text: "Only the owner of Cyberdyne can download its invoices.", words: null });
-    expect(downloadRefusalWords(refused(404, "RESOURCE_NOT_FOUND"), "Cyberdyne").text).toBe("Taska has no PDF for this invoice yet.");
+    expect(downloadRefusalWords(refused(404, "RESOURCE_NOT_FOUND"), "Cyberdyne").text).toBe("Ladzu has no PDF for this invoice yet.");
     expect(downloadRefusalWords(refused(503, "POLICY_NOT_CONFIGURED"), "Cyberdyne").text).toBe("Invoice PDFs aren’t available for Cyberdyne yet.");
-    expect(downloadRefusalWords(refused(503, "DEPENDENCY_UNAVAILABLE"), "Cyberdyne").text).toBe("Taska couldn’t get the PDF right now. Try again later.");
-    expect(downloadRefusalWords(refused(500, "INTERNAL"), "Cyberdyne")).toEqual({ text: "Taska couldn’t download the PDF. Try again.", words: "the server's words" });
-    expect(downloadRefusalWords(new UnreadableAnswerError(), "Cyberdyne")).toEqual({ text: "Taska couldn’t download the PDF. Try again.", words: null });
-    expect(downloadRefusalWords(new TypeError("Failed to fetch"), "Cyberdyne").text).toBe("Taska couldn’t download the PDF. Try again.");
+    expect(downloadRefusalWords(refused(503, "DEPENDENCY_UNAVAILABLE"), "Cyberdyne").text).toBe("Ladzu couldn’t get the PDF right now. Try again later.");
+    expect(downloadRefusalWords(refused(500, "INTERNAL"), "Cyberdyne")).toEqual({ text: "Ladzu couldn’t download the PDF. Try again.", words: "the server's words" });
+    expect(downloadRefusalWords(new UnreadableAnswerError(), "Cyberdyne")).toEqual({ text: "Ladzu couldn’t download the PDF. Try again.", words: null });
+    expect(downloadRefusalWords(new TypeError("Failed to fetch"), "Cyberdyne").text).toBe("Ladzu couldn’t download the PDF. Try again.");
     expect(downloadRefusalWords(refused(429, "RATE_LIMITED"), "Cyberdyne").text).toMatch(/^Too many attempts\. Try again in /);
     expect(downloadRefusalWords(refused(400, "SOMETHING_NEW"), "Cyberdyne")).toEqual({ text: "The PDF wasn’t downloaded.", words: "the server's words" });
   });
@@ -296,11 +296,11 @@ describe("refunds (B11, decision 6)", () => {
     ]);
     // TAS-516 (T3): the chain — requested, then the tail — where TAS-514 said the tail alone.
     expect(refundMetaText(refund(), BEFORE)).toBe("Bank transfer · Requested Nov 10");
-    expect(refundMetaText(refund({ state: "APPROVED", sendDueAt: "2026-11-17T09:00:00Z" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Taska aims to send it by Nov 17");
+    expect(refundMetaText(refund({ state: "APPROVED", sendDueAt: "2026-11-17T09:00:00Z" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Ladzu aims to send it by Nov 17");
     // Online, or past APPROVED, the operator's date is never said.
     expect(refundMetaText(refund({ sourceMethod: "PSP", sendDueAt: "2026-11-17T09:00:00Z" }), BEFORE)).toBe("Online payment · Requested Nov 10");
     expect(refundMetaText(refund({ state: "SUBMITTING", sendDueAt: "2026-11-17T09:00:00Z" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Being sent");
-    expect(refundMetaText(refund({ state: "UNKNOWN" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Taska is checking whether it went through");
+    expect(refundMetaText(refund({ state: "UNKNOWN" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Ladzu is checking whether it went through");
     expect(refundMetaText(refund({ state: "CONFIRMED", confirmedAt: "2026-11-18T09:00:00Z" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Refunded Nov 18");
     expect(refundMetaText(refund({ state: "FAILED" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · It didn’t go through");
     expect(refundMetaText(refund({ state: "REJECTED", decidedAt: "2026-11-12T09:00:00Z" }), BEFORE)).toBe("Bank transfer · Requested Nov 10 · Declined Nov 12");
@@ -322,7 +322,7 @@ describe("refunds (B11, decision 6)", () => {
     expect(full("REJECTED", { sourceMethod: "PSP", requestedAt: "2026-11-02T09:00:00Z", decidedAt: "2026-11-04T09:00:00Z" })).toBe("Online payment · Requested Nov 2 · Declined Nov 4");
     expect(full("APPROVED")).toBe("Bank transfer · Requested Oct 12 · Approved Oct 13");
     expect(full("SUBMITTING")).toBe("Bank transfer · Requested Oct 12 · Approved Oct 13 · Being sent");
-    expect(full("UNKNOWN")).toBe("Bank transfer · Requested Oct 12 · Approved Oct 13 · Taska is checking whether it went through");
+    expect(full("UNKNOWN")).toBe("Bank transfer · Requested Oct 12 · Approved Oct 13 · Ladzu is checking whether it went through");
     expect(full("FAILED")).toBe("Bank transfer · Requested Oct 12 · Approved Oct 13 · Sent Oct 14 · It didn’t go through");
     // «Approved» never on a declined one, «Sent» never before CONFIRMED or FAILED, a refund never «Refunded» before CONFIRMED.
     expect(full("REJECTED")).not.toMatch(/Approved|Sent|Refunded/);
@@ -347,7 +347,7 @@ describe("refunds (B11, decision 6)", () => {
 
   it("TAS-516 (T4): what a full refund of coverage does, before and after; a return of unallocated money never speaks of access; the fee only while it is on the way", () => {
     const ends = "If the refund goes through, the period this payment paid for ends and automatic payments turn off.";
-    const fee = "Taska pays the bank fee — it isn’t taken out of the refund.";
+    const fee = "Ladzu pays the bank fee — it isn’t taken out of the refund.";
     const full = (state: string, extra: Partial<Refund> = {}) => refundConsequenceText(refund({ kind: "SUBSCRIPTION_FULL", state, ...extra }));
     for (const state of ["REQUESTED", "APPROVED", "SUBMITTING", "UNKNOWN"]) {
       expect(full(state), state).toBe(`${ends} ${fee}`);
@@ -363,8 +363,8 @@ describe("refunds (B11, decision 6)", () => {
     for (const state of ["REQUESTED", "CONFIRMED"]) expect(refundConsequenceText(refund({ state })) ?? "", state).not.toMatch(/period|access|automatic/i);
   });
 
-  it("TAS-516 (T5): the lead says the dates are Taska’s and the crediting the banks’ — no number", () => {
-    expect(REFUNDS_LEAD).toBe("Refunds go back to the account the money came from. The dates below are Taska’s — when the money shows in that account depends on the banks.");
+  it("TAS-516 (T5): the lead says the dates are Ladzu’s and the crediting the banks’ — no number", () => {
+    expect(REFUNDS_LEAD).toBe("Refunds go back to the account the money came from. The dates below are Ladzu’s — when the money shows in that account depends on the banks.");
     expect(REFUNDS_LEAD).not.toMatch(/\d/);
   });
 
@@ -406,7 +406,7 @@ describe("fix round 1", () => {
     expect(wireMatchedState("Acme Wire", false)).toEqual({
       kind: "wire",
       fact: "Your bank transfer has been matched.",
-      explanation: "Taska is opening Acme Wire. This page opens it when it’s ready — don’t send the transfer again.",
+      explanation: "Ladzu is opening Acme Wire. This page opens it when it’s ready — don’t send the transfer again.",
       action: null,
     });
     expect(wireMatchedState("Acme Wire", true)).toEqual({
@@ -415,7 +415,7 @@ describe("fix round 1", () => {
       explanation: "Acme Wire hasn’t opened yet. Check again in a few minutes — don’t send the transfer again.",
       action: "check",
     });
-    expect(wireMatchedState(null, false).explanation).toBe("Taska is opening this company. This page opens it when it’s ready — don’t send the transfer again.");
+    expect(wireMatchedState(null, false).explanation).toBe("Ladzu is opening this company. This page opens it when it’s ready — don’t send the transfer again.");
     expect(wireMatchedState(null, true).explanation).toMatch(/^This company hasn’t opened yet\./);
     for (const stalled of [false, true]) expect(wireMatchedState("Acme", stalled).explanation).not.toContain("payment provider");
   });

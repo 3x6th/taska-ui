@@ -1,6 +1,16 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { adminUrl, signInToAdmin } from "./adminApp";
-import { FINANCE_IDS as ids } from "../src/api/mock/MockAdminFinance";
+import { COMPANY } from "./companiesFixtures";
+
+// `FINANCE_IDS` in src/api/mock/MockAdminFinance.ts, copied rather than imported: that module is written for the browser.
+const ids = {
+  company: COMPANY.northwind,
+  invoice: "51700000-0000-4000-8000-000000000001",
+  refund: "51700000-0000-4000-8000-000000000031",
+  pspRefund: "51700000-0000-4000-8000-000000000034",
+  dispute: "51700000-0000-4000-8000-000000000041",
+  moneyFact: "51700000-0000-4000-8000-000000000042",
+} as const;
 test.use({ screenshot: "off", trace: "off", video: "off" });
 async function finance(page: Page) {
   await signInToAdmin(page, "mark@example.com", "/finance");
@@ -199,7 +209,7 @@ test("refund approval, submission and confirmed movement are separate", async ({
   await nextActionFocus(page, "Confirm refund movement");
   await confirm(page, "Confirm refund movement", { "Verified external reference": "mock/send", "Verified evidence reference": "mock/statement", "Confirmed money movement time (ISO with timezone)": new Date().toISOString() });
   await expect(record(page)).toContainText("Confirmed");
-  await expect(record(page)).toContainText("Taska bears the outgoing bank fee");
+  await expect(record(page)).toContainText("Ladzu bears the outgoing bank fee");
 });
 test("an approved card refund is described as money the server sends now", async ({ page }) => {
   await finance(page);
@@ -243,10 +253,10 @@ test("partial dispute loss states server facts without inferring independent cov
 });
 test("owner cannot open Finance; unknown receipt linkage does not authorize actions", async ({ page }) => {
   await signInToAdmin(page, "anna@example.com", "/finance");
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconcile receipt" })).toHaveCount(0);
   await page.goto(adminUrl("/finance"));
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
 });
 test("DAY precision needs verified exact refinement without changing the original fact", async ({ page }) => {
   await finance(page);

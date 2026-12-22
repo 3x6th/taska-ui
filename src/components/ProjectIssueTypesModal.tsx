@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
@@ -1450,7 +1451,7 @@ function IssueTypeForm({
           />
           {cyrillic && code ? (
             <p className="workflow-field-note" id={`${ids}-cyrillic`}>
-              Names in Cyrillic are not shown in Taska, so this type will read as {issueTypeFallbackLabel(code)}.
+              Names in Cyrillic are not shown in {brand().name}, so this type will read as {issueTypeFallbackLabel(code)}.
             </p>
           ) : null}
         </div>

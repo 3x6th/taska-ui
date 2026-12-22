@@ -114,7 +114,7 @@ beforeEach(() => {
   state.preview = null;
   state.accepts = [];
   state.logouts = 0;
-  document.title = "Taska";
+  document.title = "Ladzu";
 });
 afterEach(() => resetCompanyInvite());
 
@@ -125,14 +125,14 @@ describe("arriving", () => {
     renderJoin();
     expect(wrap()).toHaveClass("is-held", "is-app-entrance");
     expect(screen.getByRole("status")).toHaveTextContent("Checking your invitation");
-    expect(document.title).toBe("Company invitation — Taska");
+    expect(document.title).toBe("Company invitation — Ladzu");
     await act(async () => resolve({ tenantName: "Northwind", invitedEmailMasked: "k•••@example.com", expiresAt: "2026-11-27T14:32:00Z", requiresAccount: true }));
     expect(wrap()).not.toHaveClass("is-held");
     expect(heading()).toHaveTextContent("You’re invited to join Northwind");
     expect(screen.getByText(/This invitation is for k•••@example\.com and expires/)).toBeInTheDocument();
     expect(document.querySelector("time")).toHaveAttribute("dateTime", "2026-11-27T14:32:00Z");
     expect(document.activeElement).toBe(document.body);
-    expect(document.title).toBe("Northwind — Taska");
+    expect(document.title).toBe("Northwind — Ladzu");
   });
 
   it("after 600 ms the card enters with «Checking your invitation», replaced in place by the answer", async () => {
@@ -279,7 +279,7 @@ describe("an existing account, signed in", () => {
     renderJoin();
     await screen.findByText("You’re signed in as anna@example.com.");
     press("Join company");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.");
     press("Join company");
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in 20 seconds."));
     press("Join company");
@@ -299,7 +299,7 @@ describe("an existing account, signed in", () => {
     renderJoin();
     await screen.findByText("You’re signed in as anna@example.com.");
     const join = press("Join company");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu couldn’t confirm that you joined Northwind. Try again — it won’t add you twice.");
     expect(screen.getByText("Invalid session")).toBeInTheDocument();
     expect(join).toHaveFocus();
     press("Join company");
@@ -371,7 +371,7 @@ describe("an existing account, signed in", () => {
     await waitFor(() => expect(heading()).toHaveTextContent("This invitation was already accepted"));
     expect(
       screen.getByText(
-        "You didn’t join Northwind: this invitation was accepted from a different Taska account. If that account is yours, sign in with it to open Northwind.",
+        "You didn’t join Northwind: this invitation was accepted from a different Ladzu account. If that account is yours, sign in with it to open Northwind.",
       ),
     ).toBeInTheDocument();
     expect(heldCompanyInvite().token).toBeNull();
@@ -424,7 +424,7 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("That password doesn’t meet the rule under New password.");
@@ -444,9 +444,9 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska didn’t accept these details.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu didn’t accept these details.");
     expect(screen.getByLabelText("New password")).not.toHaveAttribute("aria-invalid");
   });
 
@@ -456,7 +456,7 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     await waitFor(() => expect(heading()).toHaveTextContent("Your membership in Northwind isn’t active"));
     expect(screen.getByText("This invitation is now used up. Ask one of the company’s admins about your membership.")).toBeInTheDocument();
@@ -480,7 +480,7 @@ describe("a new account", () => {
     expect(screen.getByLabelText("New password")).toHaveAttribute("aria-invalid", "true");
     fill("Kai", "twelve chars");
     press("Create account and join");
-    const terms = screen.getByLabelText("I agree to Taska’s terms of service.");
+    const terms = screen.getByLabelText("I agree to Ladzu’s terms of service.");
     await waitFor(() => expect(terms).toHaveFocus());
     expect(terms).toHaveAttribute("aria-invalid", "true");
     expect(terms).toHaveAccessibleDescription("Agree to the terms to create your account.");
@@ -493,13 +493,13 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("  Kai Lindqvist ", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Taska couldn’t confirm your account was created. Try again — it won’t create a second one.",
+      "Ladzu couldn’t confirm your account was created. Try again — it won’t create a second one.",
     );
     expect(screen.getByLabelText("Name")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("I agree to Taska’s terms of service.")).toBeDisabled();
+    expect(screen.getByLabelText("I agree to Ladzu’s terms of service.")).toBeDisabled();
     press("Create account and join");
     await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
     expect(state.accepts.map((item) => item.input)).toEqual([
@@ -518,7 +518,7 @@ describe("a new account", () => {
       await screen.findByText("You’re signed in as anna@example.com. The new account will be separate — you’ll sign in to it next."),
     ).toBeInTheDocument();
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     await waitFor(() => expect(heading()).toHaveTextContent("You joined Northwind"));
     expect(state.logouts).toBe(0);
@@ -536,17 +536,17 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A Taska account for this address already exists, so no new one was created. Sign in with it to join Northwind.",
+      "A Ladzu account for this address already exists, so no new one was created. Sign in with it to join Northwind.",
     );
     const primary = screen.getByRole("button", { name: "Sign in to join" });
     await waitFor(() => expect(primary).toHaveFocus());
     // «Аккаунт есть, входа нет»: no fields, no session line, the hint stays.
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("New password")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("I agree to Taska’s terms of service.")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("I agree to Ladzu’s terms of service.")).not.toBeInTheDocument();
     expect(document.querySelector(".join-session")).toBeNull();
     expect(screen.getByText("Not your email address? Ask the person who invited you to invite the right one.")).toBeInTheDocument();
     expect(heldCompanyInvite().accountExists).toBe(true);
@@ -567,7 +567,7 @@ describe("a new account", () => {
     renderJoin();
     await screen.findByRole("button", { name: "Create account and join" });
     fill("Kai", "a long enough password");
-    fireEvent.click(screen.getByLabelText("I agree to Taska’s terms of service."));
+    fireEvent.click(screen.getByLabelText("I agree to Ladzu’s terms of service."));
     press("Create account and join");
     await screen.findByRole("alert");
     expect(document.querySelector(".join-session")).toHaveTextContent(/^You’re signed in as anna@example\.com\.$/);

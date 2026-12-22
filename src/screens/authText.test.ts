@@ -166,14 +166,14 @@ describe("the refusal a provider sign-in met (§4.31's table)", () => {
       providerRefusalText({ reason, provider, retryAfterSeconds });
     expect(text("PROVIDER_CANCELLED", "GOOGLE")).toBeNull();
     expect(text("EMAIL_NOT_VERIFIED", "GITHUB")).toBe(
-      "Your GitHub account has no verified email address, so Taska can’t use it. Verify an email with GitHub, or sign in another way.",
+      "Your GitHub account has no verified email address, so Ladzu can’t use it. Verify an email with GitHub, or sign in another way.",
     );
     expect(text("EMAIL_NOT_VERIFIED", null)).toBe(
-      "The account you chose has no verified email address, so Taska can’t use it. Verify an email there, or sign in another way.",
+      "The account you chose has no verified email address, so Ladzu can’t use it. Verify an email there, or sign in another way.",
     );
-    expect(text("ACCOUNT_BLOCKED", "GOOGLE")).toBe("The Taska account for this email is blocked. Ask a Taska admin to unblock it.");
+    expect(text("ACCOUNT_BLOCKED", "GOOGLE")).toBe("The Ladzu account for this email is blocked. Ask a Ladzu admin to unblock it.");
     expect(text("SIGNUP_DISABLED", "GOOGLE")).toBe(
-      "No Taska account uses this email, and new accounts need an invitation. Ask a Taska admin to invite you.",
+      "No Ladzu account uses this email, and new accounts need an invitation. Ask a Ladzu admin to invite you.",
     );
     expect(text("PROVIDER_UNAVAILABLE", "APPLE")).toBe(
       "Apple sign-in isn’t available right now. Try again in a moment, or sign in another way.",

@@ -72,7 +72,7 @@ describe("/account", () => {
     const { wrapper } = companiesHarness({ path: "/account" });
     render(<AccountScreen {...props} />, { wrapper });
     expect(screen.getByRole("heading", { level: 1, name: "Account" })).not.toHaveFocus();
-    expect(document.title).toBe("Account — Taska");
+    expect(document.title).toBe("Account — Ladzu");
     expect(
       screen.getByText(
         "Your email, and your access tokens and connected apps in every company. You can revoke and disconnect them here; to create a token, open a company.",
@@ -117,7 +117,7 @@ describe("/account", () => {
   });
 
   describe("how to confirm the address (§4.59 R8)", () => {
-    const HINT = "To confirm this address, choose Change email and enter it again. Taska sends a code to it.";
+    const HINT = "To confirm this address, choose Change email and enter it again. Ladzu sends a code to it.";
     const createLink = () => screen.queryByRole("link", { name: "Create a company" });
     function Where() {
       return <output data-testid="state">{JSON.stringify(useLocation().state)}</output>;

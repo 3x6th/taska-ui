@@ -111,6 +111,7 @@ export default defineConfig({
       url: `http://localhost:${HASH_PORT}${HASH_BASE}`,
       reuseExistingServer: false,
       env: {
+        ...HERMETIC_ENV,
         VITE_TASKA_API_MODE: "mock",
         VITE_TASKA_API_PROXY_TARGET: "",
         VITE_BASE_PATH: HASH_BASE,
@@ -124,6 +125,7 @@ export default defineConfig({
       url: `http://localhost:${B2B_PORT}`,
       reuseExistingServer: false,
       env: {
+        ...HERMETIC_ENV,
         VITE_TASKA_API_MODE: "mock",
         VITE_TASKA_API_PROXY_TARGET: "",
         VITE_BASE_PATH: "/",

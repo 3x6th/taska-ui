@@ -13,6 +13,7 @@ import type {
   FinanceRows,
 } from "../api/adminFinance";
 import { financeUuid } from "../api/adminFinance";
+import { brand } from "../lib/brand";
 import { formatMoney } from "../lib/plans";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import { useAdminApi } from "./adminHost";
@@ -309,15 +310,17 @@ function FinanceWorkspace({ api, actor, family, onDenied }: {
     {companies.error ? <FinanceError error={companies.error} onRetry={() => void companies.refetch()} /> : null}
     {intent && !denied ? <div className="admin-note" role="status">
       <p>The previous command has not been resolved. Other financial actions are paused. {intent.unknown ? "Its response was lost; only the unchanged request may be retried." : "Review the original request."}</p>
-      <button
-        className="secondary-button"
-        onClick={() => setDialog({ action: intent.command.action })}
-        ref={resume}
-        type="button">Resume original request</button>
-      <button
-        className="secondary-button"
-        onClick={() => setDiscard(true)}
-        type="button">Forget this request</button>
+      <div className="finance-note-actions">
+        <button
+          className="secondary-button"
+          onClick={() => setDialog({ action: intent.command.action })}
+          ref={resume}
+          type="button">Resume original request</button>
+        <button
+          className="secondary-button"
+          onClick={() => setDiscard(true)}
+          type="button">Forget this request</button>
+      </div>
     </div> : null}
     {denied ? <FinanceError error={deniedError} ref={deniedNote} /> : <>
       {!globalView(view) && !tenantId ? <p className="admin-note">Choose a company to read its {view}. No company is selected automatically.</p> : rows.error ? <FinanceError error={rows.error} onRetry={() => void rows.refetch()} /> : rows.isPending ? <p role="status">Loading financial records…</p> : <>
@@ -441,7 +444,7 @@ function RefundNotice({ refund: r, actor }: {
 }) {
   return <div className="admin-note">
     <p>Principal: {formatMoney(r.amount)}. No arbitrary partial refund is available.</p>
-    {r.sourceMethod === "WIRE" ? <p>{r.feeBearer === "TASKA" ? "Taska bears the outgoing bank fee; it is not deducted from the principal. The fee amount is not supplied." : `Fee bearer: ${r.feeBearer ?? "not supplied"}.`} {r.awaitingEvidence ? "The bank details are not yet complete; no deadline is calculated here." : "Decision and sending deadlines are supplied by the server."} {r.overdue ? "The server marks this return as overdue." : "The server does not mark this return as overdue."}</p> : null}
+    {r.sourceMethod === "WIRE" ? <p>{r.feeBearer === "TASKA" ? `${brand().name} bears the outgoing bank fee; it is not deducted from the principal. The fee amount is not supplied.` : `Fee bearer: ${r.feeBearer ?? "not supplied"}.`} {r.awaitingEvidence ? "The bank details are not yet complete; no deadline is calculated here." : "Decision and sending deadlines are supplied by the server."} {r.overdue ? "The server marks this return as overdue." : "The server does not mark this return as overdue."}</p> : null}
     <p>Submission is separate from confirmed money movement. The time for the receiving bank to credit the account is not specified.</p>
     {r.kind === "SUBSCRIPTION_FULL" && r.requestedBy === actor ? <p>The requester cannot decide, submit or confirm their own full refund.</p> : null}
     {r.state === "UNKNOWN" ? <p>Verify the original external refund. A new submission is not allowed.</p> : null}

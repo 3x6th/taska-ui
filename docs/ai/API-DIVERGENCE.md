@@ -67,6 +67,34 @@ is cheaper than splitting an entry and the reader has to be told which.
   TAS-602, including after refresh. Check a regular owner separately. This
   observation covers one account and does not complete the two-company probe.
 
+### TAS-511 · Replacing an OAuth grant (2026-12-21)
+
+- **Source check only.** At backend `a5afe23b`, `AdminGrantStore.java:246–249` requires the original
+  type and exact OAuth client ID for a replacement. The list exposes neither a client ID nor a secret.
+  `AdminGrantRequestDto` carries the ID on input. The output chain omits it in
+  `AdminGrantStore.grant`, `tenant-context.proto` (`AdminGrant`), `AdminIntegrationGrantsController.grant`
+  and `AdminGrantDto`. The client ID is distinct from a client secret.
+- **UI.** Keep the type fixed. Require the original client ID again for OAuth, explain that a successful
+  replacement invalidates the connection and let the server check the ID. Never guess or recover it
+  from local history. A future prefilled value would require the server to return the client ID.
+- **Version zero.** The published DTO allows `"0"`, and the two OpenAPI `If-Match` parameters allow
+  quoted digits. At `a5afe23b`, [AdminIntegrationGrantsController.mutation](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/api-gateway/src/main/java/ru/taska/controller/AdminIntegrationGrantsController.java#L102-L109)
+  requires 1–19 decimal digits starting with 1–9 for both replacement and revocation. Read a zero
+  version as supplied and withhold these actions. Do not increment it locally. Recheck when the
+  gateway and published header schema agree. No zero-valued grant was observed on the stand.
+- **Refusals differ from the yml** (source at `a5afe23b`, not measured). `/admin/integration-grants` is missing from
+  `RestErrorContract.COMPANY_PATHS`, so it answers in the legacy envelope: a stale version is 409 `ABORTED` with
+  `details.code=VERSION_CONFLICT` (yml: 412), a missing `If-Match` is 400 `FAILED_PRECONDITION` (yml: 428), a
+  non-admin is 403 `PERMISSION_DENIED`, and `violations` never come, so a wrong client ID marks no field. The
+  screen accepts both conflict forms. **Compensation: none.**
+- **An «Active» grant may be dead.** `AdminGrantAuthority.java:40` accepts a grant only while its
+  `issued_auth_version` equals the user's; a change of the administrator's email, or a block and unblock, raises
+  that. The list does not say so. The UI shows what the list says; Replace then gets 403, Revoke still works.
+  Removed by TAS-617, with the refusal format above.
+  **Compensation: none.**
+- **Scope.** This updates the TAS-592 inventory for integration grants in the web-session build of
+  Taska Admin. No new runtime measurement or deployment is claimed.
+
 ### TAS-611 · Native mode sends no issue or project notifications; what the landing waits for (2026-12-15)
 
 - **Read in code at backend develop `56bf9a9d`, not measured on the stand** (`api-contract-guard`, re-read by the
@@ -88,7 +116,7 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
 
 | The page says | Waits for |
 |---|---|
-| The product is Ladzu, at ladzu.app | the product's own screens: TAS-613; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
+| The product is Ladzu, at ladzu.app | the name in the backend's mail, notifications, Telegram, OAuth and MCP texts, still Taska: TAS-615; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
 | Get started | activation mail: TAS-601 deployed (TAS-610) |
 | The people on an issue are told, in Ladzu, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
 | Invitations by email | a new company's mail without an operator: TAS-605 |

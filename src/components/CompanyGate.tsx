@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
@@ -395,7 +396,7 @@ export function CompanyGate({
       return (
         <main className="company-pending">
           <p className="visually-hidden" role="status">
-            Opening Taska
+            Opening {brand().name}
           </p>
         </main>
       );
@@ -416,7 +417,7 @@ export function CompanyGate({
     return (
       <main className="company-pending">
         <p className="visually-hidden" role="status">
-          Opening Taska
+          Opening {brand().name}
         </p>
       </main>
     );
@@ -481,7 +482,7 @@ export function ResolveCompanyAddress() {
   return (
     <main className="company-pending">
       <p className="visually-hidden" role="status">
-        Opening Taska
+        Opening {brand().name}
       </p>
     </main>
   );

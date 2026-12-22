@@ -23,7 +23,7 @@ async function signIn(page: Page) {
 async function openBoard(page: Page) {
   // By class, not by role and name: an ADMIN's project card carries an
   // "Edit <name>" button of its own (TAS-148), and a loose name match finds both.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
 }
 
