@@ -126,9 +126,12 @@ describe("Integration grants UI", () => {
     const input = await screen.findByLabelText("Integration token") as HTMLInputElement;
     fireEvent.click(screen.getByRole("button", { name: "Copy token" }));
     await screen.findByText("Couldn’t copy automatically. Copy the selected token manually.");
-    expect(input).toHaveFocus();
-    expect(input.selectionStart).toBe(0);
-    expect(input.selectionEnd).toBe(input.value.length);
+    // The words are drawn one step before the effect that takes focus and selects.
+    await waitFor(() => {
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(input.value.length);
+    });
   });
   it("OAuth replace fixes kind, requires the original client again, and repeats the connection warning on confirmation", async () => {
     state.grants[0].kind = "OAUTH";

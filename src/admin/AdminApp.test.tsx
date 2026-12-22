@@ -160,6 +160,12 @@ function slowLogout(api: TaskaApi) {
 
 const cardWrap = () => document.querySelector(".auth-card-wrap");
 
+/** The heading once it has focus: the card is drawn one step before the effect that hands focus to its heading. */
+async function headingWithFocus(name: string) {
+  const heading = await screen.findByRole("heading", { name });
+  await waitFor(() => expect(heading).toHaveFocus());
+}
+
 beforeEach(() => {
   window.localStorage.clear();
 });
@@ -214,7 +220,7 @@ describe("Ladzu Admin's gate", () => {
     renderApp(api, "/users");
     await signIn("anna@example.com");
 
-    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toHaveFocus();
+    await headingWithFocus("This account can’t open Ladzu Admin");
     expect(screen.getByText(/You’re signed in as anna@example.com\./)).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Administration" })).toBeNull();
     expect(calls.filter((call) => ADMIN_READS.includes(call))).toEqual([]);
@@ -241,7 +247,7 @@ describe("Ladzu Admin's gate", () => {
     await withSession(api, "mark@example.com");
     renderApp(api, "/users");
 
-    expect(await screen.findByRole("heading", { name: "Couldn’t check this account" })).toHaveFocus();
+    await headingWithFocus("Couldn’t check this account");
     expect(screen.getByText("Service unavailable")).toBeInTheDocument();
     expect(calls.filter((call) => ADMIN_READS.includes(call))).toEqual([]);
 
@@ -324,7 +330,7 @@ describe("Ladzu Admin's hand-over from the sign-in card", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     answer.resolve();
-    expect(await screen.findByRole("heading", { name: "This account can’t open Ladzu Admin" })).toHaveFocus();
+    await headingWithFocus("This account can’t open Ladzu Admin");
     expect(cardWrap()).toHaveClass("is-continued");
     expect(planeSeen()).toBe(false);
   });
@@ -335,7 +341,7 @@ describe("Ladzu Admin's hand-over from the sign-in card", () => {
     const planeSeen = watchForPlane();
     await signIn("mark@example.com");
 
-    expect(await screen.findByRole("heading", { name: "Couldn’t check this account" })).toHaveFocus();
+    await headingWithFocus("Couldn’t check this account");
     expect(cardWrap()).toHaveClass("is-continued");
     expect(screen.getByRole("alert")).toHaveTextContent("Service unavailable");
     // The sign-in's read is the answer; arriving does not ask again.
@@ -358,7 +364,7 @@ describe("Ladzu Admin's hand-over from the sign-in card", () => {
     await signIn("mark@example.com");
 
     await waitFor(() => expect(where()).toMatch(/^\/data\/[^/]+\/[^/]+$/));
-    expect(screen.getByRole("heading", { level: 1, name: /Data$/ })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: /Data$/ })).toHaveFocus());
   });
 
   it("leaves focus alone on a load with a stored session", async () => {
@@ -474,7 +480,7 @@ describe("Ladzu Admin's session", () => {
 
     expire();
     const notice = await screen.findByText("Your session expired. Sign in to continue.");
-    expect(notice).toHaveFocus();
+    await waitFor(() => expect(notice).toHaveFocus());
     expect(where()).toBe("/audit");
     expect(queryClient.getQueryCache().find({ queryKey: ["me"] })).toBeUndefined();
 
