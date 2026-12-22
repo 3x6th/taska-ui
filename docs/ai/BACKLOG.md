@@ -6022,6 +6022,9 @@ link on 2026-12-15.
 
 - **The landing's feature list does not fold on a phone held sideways** (art-director, PR #177): from 640 px wide it is all open,
   6.4 screens at 844×390 and 7.0 at 667×375. The owner asked about the upright phone.
+- **The landing's bar is taller at 320 px until the web font arrives** (release-reviewer, PR #177): it wraps in the fallback
+  font, 78 px instead of 52; layout shift 0.133 with fonts delayed by 700 ms, 0.0015 at 390. A tighter gap below 360 px
+  should do; not tried.
 - **The landing's folding rows have not been seen on a real phone** (art-director, PR #177): on a small iPhone Safari's bars may
   carry the window across the 576 px limit while scrolling, so the pinned stack could come and go.
 - **ChatGPT cannot be connected yet** (api-contract-guard): `OAuthClients.java:115-116` refuses `jwks_uri` and any client

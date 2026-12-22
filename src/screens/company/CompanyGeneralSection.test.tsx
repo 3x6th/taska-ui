@@ -528,7 +528,7 @@ describe("pause and resume (§4.39, B5, G7)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Pause company|Resume company/ })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("heading", { name: "General" })).toHaveFocus());
     expect(status()).toBe("Only the owner of Umbrella can pause it.");
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
   });
 });
 
@@ -595,7 +595,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     expect(screen.getByRole("heading", { name: "General" })).toHaveFocus();
     expect(status()).toBe("Priya Nair now owns Umbrella. You’re still an admin.");
     // The entry is replaced: a reload would not say it again. And nothing of the owner's was read after the 200.
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
     expect(state.calls.filter((call) => call === "subscription")).toHaveLength(1);
   });
 
@@ -630,7 +630,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     expect(dd("Owner")).toHaveTextContent("Priya Nair");
     expect(screen.getByRole("heading", { name: "General" })).toHaveFocus();
     expect(status()).toBe("Priya Nair now owns Umbrella. You’re still an admin.");
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
     expect(state.calls).not.toContain("subscription");
   });
 
@@ -778,7 +778,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "General" })).toHaveFocus());
     expect(status()).toBe("");
     expect(screen.queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
   });
 
   it("Cancel closes and hands focus back to Transfer ownership; nothing is sent", async () => {
