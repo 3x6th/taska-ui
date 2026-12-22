@@ -291,7 +291,7 @@ test("a channel that stops being ready after the read (§4.56 S6, §4.57 R13): t
   await setHooks(page, { accountDeletionChannels: ["EMAIL", "TELEGRAM"], accountDeletionChannelsNotReady: ["EMAIL"] });
   await page.getByRole("button", { name: "Send code" }).click();
   const note = page.locator(".deletion-note");
-  await expect(note).toContainText("The code was not sent: Taska can’t send codes by email right now.");
+  await expect(note).toContainText("The code was not sent: Ladzu can’t send codes by email right now.");
   await expect(note).toBeFocused();
   // The read again lists only the ready channel: no choice left, the code goes to Telegram.
   await expect(page.getByText("We’ll send a code to your Telegram.")).toBeVisible();
@@ -305,7 +305,7 @@ test("a channel that stops being ready after the read (§4.56 S6, §4.57 R13): t
 test.describe("an account the server will not send a code for (§4.55 R9, R10): the reason, and only the way back", () => {
   for (const [title, hooks, lead] of [
     // No channel ready is the server's «not ready» since develop 13e240d2 (TAS-564 B10): «no channel» is gone (§4.57 R13).
-    ["no verified email and no Telegram", { accountDeletionChannels: [] }, "Taska can’t delete accounts yet."],
+    ["no verified email and no Telegram", { accountDeletionChannels: [] }, "Ladzu can’t delete accounts yet."],
     ["already being deleted", { accountDeletionAllowed: false }, "Your account is already being deleted."],
   ] as const) {
     test(title, async ({ page }) => {

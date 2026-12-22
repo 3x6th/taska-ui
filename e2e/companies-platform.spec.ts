@@ -21,11 +21,11 @@ async function openDirectory(page: Page) {
 
 test("platform catalog opens a non-member company without adding membership; personal refusal leaves the board usable", async ({ page }) => {
   await signInAdmin(page);
-  await expect(page).toHaveTitle("Pied Piper (platform access) — Taska");
+  await expect(page).toHaveTitle("Pied Piper (platform access) — Ladzu");
   await openDirectory(page);
   await expect(page.locator(".auth-card-wrap.is-app-entrance")).toHaveCount(1);
   await page.getByRole("list", { name: "Platform companies" }).getByRole("link", { name: "Northwind", exact: true }).click();
-  await expect(page).toHaveTitle("Northwind (platform access) — Taska");
+  await expect(page).toHaveTitle("Northwind (platform access) — Ladzu");
   await expect(page.locator("button.project-card")).toHaveCount(3);
   await page.getByRole("button", { name: /^Notifications/ }).click();
   await expect(page.locator(".notifications-popover")).toBeVisible();
@@ -43,15 +43,15 @@ test("platform catalog opens a non-member company without adding membership; per
 test("direct link, reload and a duplicated tab preserve verified mode with distinct company families", async ({ page, context }) => {
   await signInAdmin(page);
   await page.goto(companyPath(COMPANY.globex));
-  await expect(page).toHaveTitle("Globex (platform access) — Taska");
+  await expect(page).toHaveTitle("Globex (platform access) — Ladzu");
   await expect(page.locator("button.project-card")).toHaveCount(3);
   await page.reload();
-  await expect(page).toHaveTitle("Globex (platform access) — Taska");
+  await expect(page).toHaveTitle("Globex (platform access) — Ladzu");
   const original = await page.evaluate(() => JSON.parse(sessionStorage.getItem("taska.tab")!).tenantSessionId as string);
   const opened = context.waitForEvent("page");
   await page.evaluate(() => { window.open(window.location.href, "_blank"); });
   const duplicate = await opened;
-  await expect(duplicate).toHaveTitle("Globex (platform access) — Taska");
+  await expect(duplicate).toHaveTitle("Globex (platform access) — Ladzu");
   await expect(duplicate.locator("button.project-card")).toHaveCount(3);
   expect(await duplicate.evaluate(() => JSON.parse(sessionStorage.getItem("taska.tab")!).tenantSessionId as string)).not.toBe(original);
   await duplicate.close();
@@ -79,7 +79,7 @@ for (const theme of ["light", "dark"]) {
     await signInAdmin(page);
     await page.evaluate((value) => localStorage.setItem("taska.theme", value), theme);
     await page.goto(companyPath(COMPANY.longName));
-    await expect(page).toHaveTitle(`${LONG_NAME} (platform access) — Taska`);
+    await expect(page).toHaveTitle(`${LONG_NAME} (platform access) — Ladzu`);
     for (const width of [320, 390, 768]) {
       await page.setViewportSize({ width, height: 900 });
       await page.getByRole("button", { name: /Open profile/ }).click();
@@ -161,7 +161,7 @@ test("paging moves focus to the first new row, in view: a middle page, then a la
 test("Members under platform access: no Leave for an administrator who is no member; their own company keeps its owner's line", async ({ page }) => {
   await signInAdmin(page);
   await page.goto(companyPath(COMPANY.northwind));
-  await expect(page).toHaveTitle("Northwind (platform access) — Taska");
+  await expect(page).toHaveTitle("Northwind (platform access) — Ladzu");
   await openCompanyZone(page, COMPANY.northwind, "Members");
   await expect(page.getByText("You’re here with platform access, not as a member.")).toBeVisible();
   await expect(page.locator(".company-member-row").filter({ hasText: "Anna Ivanova" })).toBeVisible();

@@ -298,7 +298,7 @@ describe("gating by the reader's own row (B8)", () => {
   it("without the reader's own row nothing is offered, and one line says why", async () => {
     state.me = "stranger";
     renderSection();
-    expect(await screen.findByText("Taska couldn’t check what you can change here, so changes aren’t offered.")).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu couldn’t check what you can change here, so changes aren’t offered.")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(state.calls).toEqual(["members"]);
   });
@@ -425,7 +425,7 @@ describe("no optimism (B2): the row changes only after the server and the re-rea
     fireEvent.change(sofia, { target: { value: "TENANT_ADMIN" } });
     await waitFor(() =>
       expect(rowOf("Sofia Reyes").querySelector(".error-note")).toHaveTextContent(
-        "Taska couldn’t confirm the change. The list shows what Taska has now.",
+        "Ladzu couldn’t confirm the change. The list shows what Ladzu has now.",
       ),
     );
     await waitFor(() => expect(sofia).not.toHaveAttribute("aria-disabled"));
@@ -517,7 +517,7 @@ describe("leaving (api-contract-guard B-1, B6)", () => {
     fireEvent.click(within(strip).getByRole("button", { name: "Leave company" }));
     await waitFor(() =>
       expect(document.querySelector(".company-leave .error-note")).toHaveTextContent(
-        "Taska couldn’t confirm that you left Umbrella. Press Leave company again to check.",
+        "Ladzu couldn’t confirm that you left Umbrella. Press Leave company again to check.",
       ),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -545,7 +545,7 @@ describe("leaving (api-contract-guard B-1, B6)", () => {
     fireEvent.click(within(document.querySelector(".company-leave-confirm") as HTMLElement).getByRole("button", { name: "Leave company" }));
     await waitFor(() =>
       expect(document.querySelector(".company-leave .error-note")).toHaveTextContent(
-        "Taska couldn’t confirm that you left Umbrella. Press Leave company again to check.",
+        "Ladzu couldn’t confirm that you left Umbrella. Press Leave company again to check.",
       ),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -967,7 +967,7 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     expect(state.calls.length).toBe(reads);
     await waitFor(() => expect(resend).not.toHaveAttribute("aria-disabled"));
     fireEvent.click(resend);
-    await within(pendingRow()).findByText(/^Taska couldn’t confirm the change\./);
+    await within(pendingRow()).findByText(/^Ladzu couldn’t confirm the change\./);
     await waitFor(() => expect(state.calls.length).toBe(reads + 3));
     await settle();
     reads = state.calls.length;
@@ -1001,7 +1001,7 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     select.mockClear();
     fireEvent.submit(email.closest("form") as HTMLFormElement);
     const alert = await within(dialog).findByRole("alert");
-    expect(alert).toHaveTextContent("Taska didn’t accept this email address.");
+    expect(alert).toHaveTextContent("Ladzu didn’t accept this email address.");
     expect(email).toHaveAttribute("aria-invalid", "true");
     expect(email.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
     expect(select).toHaveBeenCalled();
@@ -1086,7 +1086,7 @@ describe("TAS-564 · DESIGN.md §4.57 R1–R5", () => {
     const email = within(dialog).getByLabelText("Email");
     fireEvent.change(email, { target: { value: "lin@example.com" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Taska didn’t accept this email or one of the chosen projects.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Ladzu didn’t accept this email or one of the chosen projects.");
     expect(email).not.toHaveAttribute("aria-invalid");
   });
 

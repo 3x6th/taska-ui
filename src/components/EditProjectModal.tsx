@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -640,7 +641,7 @@ export function EditProjectModal({
                       archive preconditions exist only in the native tenant
                       profile»), and the sentence changes when a restore is offered. */}
                   <p className="member-confirm-sentence" id={`${archiveConfirmId}-sentence`}>
-                    {project.projectKey} will be archived for everyone. Taska cannot restore it.
+                    {project.projectKey} will be archived for everyone. {brand().name} cannot restore it.
                   </p>
                   <div className="member-confirm-actions">
                     {/* Both `aria-disabled` while the request is out (§4.1's

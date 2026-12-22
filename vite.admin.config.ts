@@ -2,6 +2,8 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { pageIcons } from "./scripts/publicFiles";
+import { pageBrand } from "./scripts/pageBrand";
+import { brand } from "./src/lib/brand";
 import { adminBase } from "./src/lib/basePaths";
 import { apiProxy, assertApiMode, worktreeWatchIgnore } from "./vite.config";
 
@@ -62,7 +64,7 @@ export default defineConfig(({ mode }) => {
       // `VITE_` name, so no env file can set it apart from that flag.
       "import.meta.env.TASKA_ADMIN_WEB_SESSION": JSON.stringify(env.VITE_TASKA_TENANTS === "true"),
     },
-    plugins: [react(), pageIcons(`${repoRoot}public/`)],
+    plugins: [react(), pageIcons(`${repoRoot}public/`), pageBrand(brand(env))],
     build: {
       outDir: `${repoRoot}dist/admin`,
       // Outside this build's root, so Vite would only warn: stated, and only

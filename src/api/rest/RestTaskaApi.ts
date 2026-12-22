@@ -1,3 +1,20 @@
+import {
+  financeCommandPath,
+  financeHeaders,
+  financeReadPath,
+  parseFinancePage,
+  parseFinanceResult,
+  parseFinanceRow,
+  type FinanceCollection,
+  type FinanceCommand,
+  type FinanceInvoice,
+  type FinancePage,
+  type FinanceQuery,
+  type FinanceResult,
+  type FinanceRows,
+} from "../adminFinance";
+import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -103,6 +120,7 @@ import { newIdempotencyKey } from "../tenantCreation";
 import {
   IssueVersionConflictError,
   TenancyUnavailableError,
+  WorkspaceClosedError,
   errorDetails,
   toFieldViolations,
   toReasons,
@@ -1671,13 +1689,15 @@ export class RestTaskaApi implements TaskaApi {
   accountContextVersion(): number { return this.web?.accountContextVersion() ?? 0; }
 
   currentAccountSessionId(): string | null {
-    return this.web?.currentAccountSessionId() ?? null;
+    return this.webSession?.currentAccountSessionId() ?? null;
   }
 
   accountMfaVerified(): boolean { return this.web?.accountMfaVerified() ?? false; }
 
   async listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage> {
-    return this.companies("listAdministrativeTenants").listAdministrativeTenants(params);
+    // Both web sessions have it: the product's account and Taska Admin's own (TAS-511).
+    if (this.webSession === null) throw new TenancyUnavailableError("listAdministrativeTenants");
+    return this.webSession.listAdministrativeTenants(params);
   }
 
   async enterCompany(tenantId: string): Promise<Workspace> {
@@ -1697,7 +1717,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   onWorkspaceChange(listener: () => void): () => void {
-    return this.web ? this.web.onWorkspaceChange(listener) : () => {};
+    return this.webSession ? this.webSession.onWorkspaceChange(listener) : () => {};
   }
 
   onWorkspaceClosed(listener: (event: WorkspaceClosedEvent) => void): () => void {
@@ -1721,7 +1741,7 @@ export class RestTaskaApi implements TaskaApi {
   }
 
   currentAccountId(): string | null {
-    return this.web?.currentAccountId() ?? null;
+    return this.webSession?.currentAccountId() ?? null;
   }
 
   /*
@@ -1866,6 +1886,33 @@ export class RestTaskaApi implements TaskaApi {
 
   async getInvoiceDocument(tenantId: string, invoiceId: string): Promise<InvoiceDocument> {
     return this.companies("getInvoiceDocument").getInvoiceDocument(tenantId, invoiceId);
+  }
+
+  private financeActor(): string {
+    const actor = this.webSession?.currentAccountId();
+    if (!actor || this.web !== null) throw new TenancyUnavailableError("adminFinance");
+    return actor;
+  }
+
+  async listAdminFinance<K extends FinanceCollection>(query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+    const actor = this.financeActor();
+    return parseFinancePage(query.collection, await this.request(financeReadPath(query), { expectedAccountId: actor }), query.tenantId);
+  }
+
+  async getAdminFinanceInvoice(tenantId: string, invoiceId: string): Promise<FinanceInvoice> {
+    const actor = this.financeActor();
+    // The parser verifies both the selected company and the requested invoice.
+    const path = financeReadPath({ collection: "invoices", tenantId }).split("?")[0];
+    const row = parseFinanceRow("invoices", await this.request(`${path}/${encodeURIComponent(invoiceId)}`, { expectedAccountId: actor }), tenantId);
+    if (row.id !== invoiceId) throw new Error("The requested invoice could not be verified.");
+    return row;
+  }
+
+  async executeAdminFinance(command: FinanceCommand): Promise<FinanceResult> {
+    if (this.financeActor() !== command.actorId) throw new TenancyUnavailableError("adminFinance");
+    return parseFinanceResult(command, await this.request(financeCommandPath(command), {
+      method: "POST", body: command.body, headers: financeHeaders(command), expectedAccountId: command.actorId,
+    }));
   }
 
   async listRefunds(tenantId: string, params?: ListCompanyPageParams): Promise<RefundPage> {
@@ -3981,6 +4028,52 @@ export class RestTaskaApi implements TaskaApi {
     }));
   }
 
+  private administrativeGrantSession(operation: string): string {
+    if (this.webSession === null || this.web !== null) throw new TenancyUnavailableError(operation);
+    const actor = this.webSession.currentAccountId();
+    if (actor === null) throw new WorkspaceClosedError();
+    return actor;
+  }
+
+  private administrativePage(page: AdminCursorPage): string {
+    const search = new URLSearchParams();
+    if (page.cursor) search.set("cursor", page.cursor);
+    if (page.limit !== undefined) search.set("limit", String(page.limit));
+    return this.query(search);
+  }
+
+  async listAdminIntegrationGrants(page: AdminCursorPage = {}): Promise<AdminGrantPage> {
+    const expectedAccountId = this.administrativeGrantSession("listAdminIntegrationGrants");
+    return toAdminGrantPage(await this.request<unknown>(`/admin/integration-grants${this.administrativePage(page)}`, { expectedAccountId }));
+  }
+
+  async createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated> {
+    const expectedAccountId = this.administrativeGrantSession("createAdminIntegrationGrant");
+    const result = toAdminGrantCreated(await this.request<unknown>("/admin/integration-grants", {
+      method: "POST", body: adminGrantBody(body), headers: { "Idempotency-Key": key }, expectedAccountId,
+    }));
+    if (result.grant.actorUserId !== expectedAccountId || result.grant.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant> {
+    const expectedAccountId = this.administrativeGrantSession("replaceAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    const result = toAdminGrant(await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "PUT", body: adminGrantBody(body), headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    }));
+    if (result.id !== id || result.actorUserId !== expectedAccountId || result.kind !== body.kind) throw new MalformedAnswerError();
+    return result;
+  }
+
+  async revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void> {
+    const expectedAccountId = this.administrativeGrantSession("revokeAdminIntegrationGrant");
+    if (!grantVersion(version)) throw new MalformedAnswerError();
+    await this.request<unknown>(`/admin/integration-grants/${this.segment(id)}`, {
+      method: "DELETE", headers: { "Idempotency-Key": key, "If-Match": `"${version}"` }, expectedAccountId,
+    });
+  }
+
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {
     if (this.web) return Promise.reject(new TenancyUnavailableError("listAuditEntries"));
     const search = new URLSearchParams();
@@ -4844,7 +4937,12 @@ export class RestTaskaApi implements TaskaApi {
         // A read: a refusal of the company's content is an answer about the
         // company (§4.35); a read of its content that answers lifts a pause's
         // or a block's mark (TAS-504).
-        { read, content: read && isContentPath(path), membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences" },
+        {
+          read,
+          content: read && isContentPath(path),
+          membershipBound: path.startsWith("/notifications") || path.startsWith("/users/me/telegram") || path === "/users/me/notification-preferences",
+          expectedAccountId: options.expectedAccountId,
+        },
       );
     }
     // Captured before the request leaves: whatever comes back answers *this*
@@ -5065,6 +5163,7 @@ function subresourceHeaders(idempotencyKey: string, expectedVersion: number | nu
 }
 
 interface RequestOptions {
+  expectedAccountId?: string;
   method?: string;
   body?: unknown;
   skipAuth?: boolean;

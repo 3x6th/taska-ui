@@ -31,7 +31,7 @@ async function openIssuePanel(page: Page, issueKey: string): Promise<Locator> {
   // Addressed by class, not by role and name: since TAS-148 an ADMIN's card
   // carries an "Edit <name>" button of its own, and a loose match on the
   // project's name finds both.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
 
   await page.locator(".issue-card", { hasText: issueKey }).click();
@@ -155,7 +155,7 @@ test("names a blocked cross-origin upload as a network or CORS problem", async (
 
   const message = attachments.locator(".attachment-note.is-error");
   await expect(message).toContainText("could not reach the file store");
-  await expect(message).toContainText("straight to storage rather than through Taska");
+  await expect(message).toContainText("straight to storage rather than through Ladzu");
   await expect(attachments.getByText("No attachments yet")).toBeVisible();
 });
 

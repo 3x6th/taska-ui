@@ -201,10 +201,10 @@ describe("signing in to the companies build", () => {
   });
 
   it.each([
-    [refusal(429, "MFA_RETRY_LATER"), "Taska can’t send another sign-in code yet. Wait a few minutes, then sign in again."],
+    [refusal(429, "MFA_RETRY_LATER"), "Ladzu can’t send another sign-in code yet. Wait a few minutes, then sign in again."],
     // TAS-592 (§4.59 R6): the wait the 429 names, §4.31's {wait}.
-    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "45" }), "Taska can’t send another sign-in code yet. Try again in 45 seconds."],
-    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "540" }), "Taska can’t send another sign-in code yet. Try again in 9 minutes."],
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "45" }), "Ladzu can’t send another sign-in code yet. Try again in 45 seconds."],
+    [refusal(429, "MFA_RETRY_LATER", { code: "MFA_RETRY_LATER", retryAfterSeconds: "540" }), "Ladzu can’t send another sign-in code yet. Try again in 9 minutes."],
     [refusal(401, "INVALID_MFA_CHALLENGE"), "Sign-in didn’t finish. Sign in again."],
     [refusal(403, "MFA_REQUIRED"), "Sign-in didn’t finish. Sign in again."],
   ])("words a web sign-in's own refusal of the password (%s)", async (error, sentence) => {
@@ -292,7 +292,7 @@ describe("the way to a password reset (TAS-527, art-director B2)", () => {
       { wrapper },
     );
     await waitFor(() => expect(screen.getByLabelText("Email")).toBeInTheDocument());
-    expect(screen.queryByText(/Taska has no password reset yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ladzu has no password reset yet/)).not.toBeInTheDocument();
     const link = screen.getByRole("link", { name: "Forgot your password?" });
     expect(link).toHaveAttribute("href", "/forgot-password");
     expect(link).toHaveClass("auth-ghost");

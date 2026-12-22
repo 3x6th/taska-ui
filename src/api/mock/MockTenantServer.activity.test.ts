@@ -351,7 +351,7 @@ describe("a record for each write that takes effect (B8)", () => {
     ]);
   });
 
-  it("the platform's block and its lifting, by a nameless administrator of Taska; a hook that changes nothing writes nothing", async () => {
+  it("the platform's block and its lifting, by a nameless administrator of Ladzu; a hook that changes nothing writes nothing", async () => {
     const { api, hooks } = await inCompany("anna@example.com", NW);
     hooks({ platformBlock: { [NW]: true } });
     hooks({ platformBlock: { [NW]: true } });

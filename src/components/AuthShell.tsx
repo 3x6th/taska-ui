@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { ShellEntranceHoldContext, type ShellEntranceHold } from "./shellEntrance";
 import { Outlet, useLocation } from "react-router-dom";
@@ -76,7 +77,7 @@ function AuthShellBox({
       <div className={held ? `${entranceClass} is-held` : entranceClass}>
         <TaskaLogo />
         <section className="auth-card">{children}</section>
-        <div className="auth-footnote">Taska — issue tracking, minus the clutter.</div>
+        <div className="auth-footnote">{brand().name} — issue tracking, minus the clutter.</div>
       </div>
       <div className="auth-theme">
         <ThemeToggle theme={theme} onToggle={toggleTheme} />

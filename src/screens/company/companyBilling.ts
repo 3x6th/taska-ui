@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { taskaApi } from "../../api/client";
@@ -483,7 +484,7 @@ export function usePayInvoice(options: {
     reread(invoice.id);
     if (checkout.redirect === null && (checkout.state === "CREATED" || checkout.state === "PENDING")) {
       refusals.current += 1;
-      setRefusal({ invoiceId: invoice.id, words: { text: "Taska couldn’t open the payment page.", words: null }, requestId: null, key: refusals.current });
+      setRefusal({ invoiceId: invoice.id, words: { text: `${brand().name} couldn’t open the payment page.`, words: null }, requestId: null, key: refusals.current });
     }
   };
 

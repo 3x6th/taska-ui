@@ -25,7 +25,7 @@ async function signIn(page: Page) {
 async function openIssue(page: Page, issueKey: string): Promise<Locator> {
   // By class, not by role and name: an ADMIN's project card also carries an
   // "Edit <name>" button, and a loose match on the name finds both.
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await page.locator(".issue-card", { hasText: issueKey }).click();
   const panel = page.getByRole("dialog", { name: `${issueKey} issue` });

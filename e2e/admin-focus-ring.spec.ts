@@ -15,7 +15,7 @@ import { expectFocusBack, firstIn, lastIn, pressOpen, walkBoth, type Theme } fro
  */
 
 for (const theme of ["light", "dark"] as Theme[]) {
-  test.describe(`Taska Admin's focus ring, ${theme}`, () => {
+  test.describe(`Ladzu Admin's focus ring, ${theme}`, () => {
     test.beforeEach(async ({ page }, testInfo) => {
       test.skip(testInfo.project.name !== "laptop", "the ruling's 1440; the ring does not depend on the viewport");
       await page.addInitScript((value) => window.localStorage.setItem("taska.theme", value), theme);
@@ -35,14 +35,14 @@ for (const theme of ["light", "dark"] as Theme[]) {
         await expect(page.getByRole("heading", { level: 1, name: new RegExp(name === "Outbox" ? "Events" : name) })).toBeVisible();
         // Every read of the section answered, so the walk meets what stays.
         await expect(page.locator(".area-section")).not.toContainText(/Loading|Reading/);
-        await walkBoth(page, `Taska Admin, ${name}`);
+        await walkBoth(page, `Ladzu Admin, ${name}`);
       }
     });
 
     test("Users and its dialogs", async ({ page }) => {
       await signInToAdmin(page, "mark@example.com", "/users");
       await expect(page.getByRole("button", { name: "Invite user" })).toBeVisible();
-      await walkBoth(page, "Taska Admin, Users");
+      await walkBoth(page, "Ladzu Admin, Users");
 
       for (const [name, trigger] of [
         ["Invite", page.getByRole("button", { name: "Invite user" })],

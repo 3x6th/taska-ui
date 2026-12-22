@@ -88,7 +88,7 @@ describe("mode and membership stay independent", () => {
     expect(trigger.querySelector(".company-marker")).toHaveTextContent("platform access");
     fireEvent.click(trigger);
     expect(within(screen.getByRole("dialog", { name: "Companies" })).queryByRole("link", { name: /Northwind/ })).not.toBeInTheDocument();
-    expect(documentTitleFor({ companyName: "Northwind", inCompany: true, picker: false, administrative: true })).toBe("Northwind (platform access) — Taska");
+    expect(documentTitleFor({ companyName: "Northwind", inCompany: true, picker: false, administrative: true })).toBe("Northwind (platform access) — Ladzu");
   });
 
   it("cannot insert a non-member admin read into memberships, while actual member updates remain", () => {

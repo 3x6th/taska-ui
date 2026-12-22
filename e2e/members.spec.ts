@@ -25,7 +25,7 @@ import { adminUrl } from "./adminApp";
 // dialog — search only finds accounts — and how one is drawn and removed is
 // pinned in src/components/ProjectMembersModal.test.tsx.
 
-async function openMembers(page: Page, email = "anna@example.com", project = "Taska Platform"): Promise<Locator> {
+async function openMembers(page: Page, email = "anna@example.com", project = "Ladzu Platform"): Promise<Locator> {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
@@ -134,24 +134,24 @@ test("a search that finds nobody tells a global admin where to invite them, and 
   await expect(asAdmin.getByText("No one matches “zoe”.")).toBeVisible();
   // Taska Admin's Users, the console's own app since TAS-526: a page load into
   // another app, which asks for its own sign-in.
-  const way = asAdmin.getByRole("link", { name: "Taska Admin › Users" });
+  const way = asAdmin.getByRole("link", { name: "Ladzu Admin › Users" });
   await expect(way).toBeVisible();
   await expect(way).toHaveAttribute("href", adminUrl("/users"));
 
   await way.click();
   await expect(page).toHaveURL(adminUrl("/users"));
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
 });
 
 // The way out is kept whole (§4.22, §4.31's inline `.admin-note-link`): free to
 // wrap, «Taska Admin › Users» broke inside itself between 384 and 458 —
 // the app's name split over two lines and the focus ring drawn in two pieces
 // (art-director, TAS-526 PR 2). Whole, it never leaves the results box either.
-test("the way to Taska Admin › Users stays one piece inside the results at phone widths", async ({ page }, testInfo) => {
+test("the way to Ladzu Admin › Users stays one piece inside the results at phone widths", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile", "phone widths, set below; one project is enough");
   const dialog = await openMembers(page, "mark@example.com", "Mobile");
   await search(dialog).fill("zoe");
-  await expect(dialog.getByRole("link", { name: "Taska Admin › Users" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Ladzu Admin › Users" })).toBeVisible();
 
   for (const width of [320, 384, 390, 393, 412, 414, 430, 458]) {
     await page.setViewportSize({ width, height: 844 });
@@ -161,7 +161,7 @@ test("the way to Taska Admin › Users stays one piece inside the results at pho
       await document.fonts.ready;
       const box = document.querySelector(".member-search.is-open")!.getBoundingClientRect();
       const link = [...document.querySelectorAll<HTMLAnchorElement>(".member-search-way a")].find(
-        (anchor) => anchor.textContent === "Taska Admin › Users",
+        (anchor) => anchor.textContent === "Ladzu Admin › Users",
       )!;
       const pieces = [...link.getClientRects()].map(({ left, right }) => ({ left, right }));
       return { box: { left: box.left, right: box.right }, pieces };
@@ -177,7 +177,7 @@ test("a project admin who is not a global admin is told a global admin can invit
   const dialog = await openMembers(page);
   await search(dialog).fill("zoe");
   await expect(dialog.getByText("No one matches “zoe”.")).toBeVisible();
-  await expect(dialog.getByText("People need a Taska account first — a global admin can invite them.")).toBeVisible();
+  await expect(dialog.getByText("People need a Ladzu account first — a global admin can invite them.")).toBeVisible();
   await expect(dialog.getByRole("link")).toHaveCount(0);
 });
 
@@ -279,7 +279,7 @@ test("an admin who removes themselves is taken to their projects, where this one
   // the reader is not left on it.
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.locator(".project-card", { hasText: "Web App" })).toBeVisible();
-  await expect(page.locator(".project-card", { hasText: "Taska Platform" })).toHaveCount(0);
+  await expect(page.locator(".project-card", { hasText: "Ladzu Platform" })).toHaveCount(0);
 });
 
 test("the whole path works from the keyboard, and closing gives focus back to the Members button", async ({ page }) => {

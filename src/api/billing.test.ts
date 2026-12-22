@@ -38,7 +38,7 @@ const wireInvoice = {
   state: "OPEN",
   planVersionId: "plan-team",
   buyer: { kind: "BUSINESS", name: "Umbrella", email: "billing@example.com", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "1 Mock Street" }, taxId: "ESX1234567X" },
-  seller: { legalName: "Taska S.L.", registrationId: "B-1", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2" } },
+  seller: { legalName: "Ladzu S.L.", registrationId: "B-1", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2" } },
   lines: [{ description: "Team plan", quantity: 1, net: { amountMinor: "2000", currency: "EUR", exponent: 2 }, taxes: [], total: { amountMinor: "2000", currency: "EUR", exponent: 2 } }],
   total: { amountMinor: "2000", currency: "EUR", exponent: 2 },
   allocated: { amountMinor: "0", currency: "EUR", exponent: 2 },
@@ -47,7 +47,7 @@ const wireInvoice = {
   dueAt: "2027-01-02T09:00:00Z",
   fxQuote: { rate: "1.08" },
   paymentMethod: "PSP",
-  wireInstructions: { beneficiaryName: "Taska", iban: "ES9121000418450200051332", bic: "CAIXESBBXXX", bankName: "Bank", reference: "TSK" },
+  wireInstructions: { beneficiaryName: "Ladzu", iban: "ES9121000418450200051332", bic: "CAIXESBBXXX", bankName: "Bank", reference: "TSK" },
   version: "1",
   matchedUnallocated: { amountMinor: "0", currency: "EUR", exponent: 2 },
 };
@@ -75,7 +75,7 @@ describe("an invoice (§1)", () => {
       wireInstructions: null,
     });
     const serialised = JSON.stringify(invoice);
-    for (const unread of ["billing@example.com", "ES9121000418450200051332", "Team plan", "Taska S.L.", "1.08", "ESX1234567X"]) {
+    for (const unread of ["billing@example.com", "ES9121000418450200051332", "Team plan", "Ladzu S.L.", "1.08", "ESX1234567X"]) {
       expect(serialised).not.toContain(unread);
     }
   });
@@ -173,7 +173,7 @@ describe("a plan change and a mandate (TAS-515, §1)", () => {
 
 /* ------------------------------------------------------------------ TAS-514 */
 
-const BANK = { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-00904" };
+const BANK = { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-00904" };
 const wire = (overrides: Record<string, unknown> = {}) => ({ ...wireInvoice, paymentMethod: "WIRE", wireInstructions: { ...BANK }, ...overrides });
 
 describe("a wire invoice's bank details (TAS-514 §2, F4)", () => {
@@ -219,7 +219,7 @@ describe("the whole invoice (TAS-514 §2)", () => {
       address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "1 Mock Street", line2: null },
       taxId: "ESX1234567X",
     });
-    expect(detail?.seller).toEqual({ legalName: "Taska S.L.", registrationId: "B-1", taxId: null, address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2", line2: null } });
+    expect(detail?.seller).toEqual({ legalName: "Ladzu S.L.", registrationId: "B-1", taxId: null, address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2", line2: null } });
     expect(detail?.lines).toEqual([
       {
         description: "Business plan",

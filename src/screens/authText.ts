@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import {
   ACCOUNT_BLOCKED_REASON,
   ACCOUNT_LOCKED_REASON,
@@ -32,7 +33,7 @@ export const NAME_HINT = "Shown to the people you work with. You can change it l
  * Create account's 403 `SIGNUP_DISABLED` (§4.31) — under Continue as an alert,
  * and above the tabs once the methods it re-read have taken the tab away.
  */
-export const SIGNUP_CLOSED_TEXT = "Taska isn’t open for new accounts right now. Ask a Taska admin to invite you.";
+export const SIGNUP_CLOSED_TEXT = `${brand().name} isn’t open for new accounts right now. Ask a ${brand().name} admin to invite you.`;
 
 /**
  * Today's build signing in against a server in the trusted mode (TAS-592,
@@ -40,7 +41,7 @@ export const SIGNUP_CLOSED_TEXT = "Taska isn’t open for new accounts right now
  * — as the Problem's code, or as `details.code` / `details.reason` — before it
  * looks at the account. The companies build is the one that signs in there.
  */
-export const SESSION_REQUIRED_SIGN_IN_TEXT = "This Taska server now signs in through companies. Reload the page to get the current version.";
+export const SESSION_REQUIRED_SIGN_IN_TEXT = `This ${brand().name} server now signs in through companies. Reload the page to get the current version.`;
 
 /** Whether a classic sign-in was refused for that reason — by the code, never the words. */
 export function isClassicSignInRetired(error: unknown): boolean {
@@ -230,14 +231,14 @@ export function providerRefusalText(refusal: Pick<ProviderRefusal, "reason" | "p
       return "That sign-in attempt is no longer valid: it expired, a newer one replaced it, or it began in another browser. Try again from this page.";
     case EMAIL_NOT_VERIFIED_REASON:
       return name
-        ? `Your ${name} account has no verified email address, so Taska can’t use it. Verify an email with ${name}, or sign in another way.`
-        : "The account you chose has no verified email address, so Taska can’t use it. Verify an email there, or sign in another way.";
+        ? `Your ${name} account has no verified email address, so ${brand().name} can’t use it. Verify an email with ${name}, or sign in another way.`
+        : `The account you chose has no verified email address, so ${brand().name} can’t use it. Verify an email there, or sign in another way.`;
     case ACCOUNT_BLOCKED_REASON:
-      return "The Taska account for this email is blocked. Ask a Taska admin to unblock it.";
+      return `The ${brand().name} account for this email is blocked. Ask a ${brand().name} admin to unblock it.`;
     case ACCOUNT_LOCKED_REASON:
       return "Account is locked after too many failed sign-ins. Try again later.";
     case SIGNUP_DISABLED_REASON:
-      return "No Taska account uses this email, and new accounts need an invitation. Ask a Taska admin to invite you.";
+      return `No ${brand().name} account uses this email, and new accounts need an invitation. Ask a ${brand().name} admin to invite you.`;
     case PROVIDER_UNAVAILABLE_REASON:
       return name
         ? `${name} sign-in isn’t available right now. Try again in a moment, or sign in another way.`

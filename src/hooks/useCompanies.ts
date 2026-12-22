@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { taskaApi } from "../api/client";
@@ -107,7 +108,7 @@ export function useDocumentTitle(title: string | null): void {
     if (title === null) return;
     document.title = title;
     return () => {
-      document.title = "Taska";
+      document.title = brand().name;
     };
   }, [title]);
 }

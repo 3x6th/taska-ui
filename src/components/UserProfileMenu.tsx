@@ -1,4 +1,5 @@
 import { usePlatformAccount } from "../hooks/usePlatformAccount";
+import { brand } from "../lib/brand";
 import { useId, useRef, useState, type MouseEvent } from "react";
 import { ArrowLeftRight, Building2, LogOut, Settings, Settings2 } from "lucide-react";
 import { COMPANIES_ROUTE, PLATFORM_COMPANIES_ROUTE } from "../lib/companies";
@@ -156,7 +157,7 @@ export function UserProfileMenu({ user, loading = false, loggingOut = false, onL
                     about the response. */}
                 {person.globalRole ? (
                   <div>
-                    <dt>{companies ? "Taska role" : "Role"}</dt>
+                    <dt>{companies ? `${brand().name} role` : "Role"}</dt>
                     <dd>{globalRoleLabel(person.globalRole)}</dd>
                   </div>
                 ) : null}

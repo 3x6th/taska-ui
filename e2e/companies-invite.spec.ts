@@ -45,7 +45,7 @@ async function signInHere(page: Page, email: string) {
 async function fillNewAccount(page: Page, name: string) {
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("New password").fill(STRONG);
-  await page.getByLabel("I agree to Taska’s terms of service.").check();
+  await page.getByLabel("I agree to Ladzu’s terms of service.").check();
 }
 
 test("a signed-in account joins: the granted projects by name, the skipped ones by reason, then the company", async ({ page }) => {
@@ -55,7 +55,7 @@ test("a signed-in account joins: the granted projects by name, the skipped ones 
   // The token never stays in the address.
   await expect(page).toHaveURL(`${B2B}/join`);
   await expect(heading(page)).toHaveText("You’re invited to join Globex");
-  await expect(page).toHaveTitle("Globex — Taska");
+  await expect(page).toHaveTitle("Globex — Ladzu");
   await expect(page.getByText(/^This invitation is for n\*\*\*@example\.com and expires [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}\.$/)).toBeVisible();
   await expect(page.locator(".join-session")).toHaveText("You’re signed in as nina@example.com.");
   await expect(page.getByText("Not your email address? Ask the person who invited you to invite the right one.")).toBeVisible();
@@ -123,7 +123,7 @@ test("a new identity: the form's checks, Create account and join, then Sign in l
   await expect(page.getByLabel("New password")).toHaveAttribute("aria-invalid", "true");
   await page.getByLabel("New password").fill(STRONG);
   await create.click();
-  const terms = page.getByLabel("I agree to Taska’s terms of service.");
+  const terms = page.getByLabel("I agree to Ladzu’s terms of service.");
   await expect(terms).toBeFocused();
   await expect(page.getByText("Agree to the terms to create your account.")).toBeVisible();
   await terms.check();
@@ -207,7 +207,7 @@ test("an account already has the address (401): the fields leave, Log out and sw
   await fillNewAccount(page, "Lena Petrova");
   await page.getByRole("button", { name: "Create account and join" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "A Taska account for this address already exists, so no new one was created. Sign in with it to join Umbrella.",
+    "A Ladzu account for this address already exists, so no new one was created. Sign in with it to join Umbrella.",
   );
   await expect(page.getByLabel("Name")).toHaveCount(0);
   await expect(page.getByLabel("New password")).toHaveCount(0);
@@ -277,7 +277,7 @@ test("dead links: expired, revoked, unknown, already accepted, incomplete, and n
     await expect(page.locator(".auth-text")).toHaveText(text);
     await expect(page.getByRole("button", { name: /Join|Create account/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-    await expect(page).toHaveTitle("Company invitation — Taska");
+    await expect(page).toHaveTitle("Company invitation — Ladzu");
   }
   await page.goto(`${B2B}/join`);
   await expect(heading(page)).toHaveText("Open your invitation link");
@@ -289,7 +289,7 @@ test("dead links: expired, revoked, unknown, already accepted, incomplete, and n
 test("a paused and a blocked company: the preview names why before any form (§4.57 R6, §4.59 R7); the invitation is not used up", async ({ page }) => {
   for (const [token, company, masked, clause] of [
     [TOKEN.ines, "Initech", "i", "Initech is paused"],
-    [TOKEN.hana, "Hooli", "h", "Taska has blocked Hooli"],
+    [TOKEN.hana, "Hooli", "h", "Ladzu has blocked Hooli"],
   ] as const) {
     await page.goto(joinUrl(token));
     await expect(heading(page)).toHaveText(`You’re invited to join ${company}`);
@@ -326,7 +326,7 @@ test("the password policy's 400 names its rule: the rule under New password, the
   await page.getByLabel("Name").fill("Lena Petrova");
   // Past the client's 12, short of the policy: the server's refusal, `password` with PASSWORD_UPPER_REQUIRED.
   await page.getByLabel("New password").fill("a long enough password");
-  await page.getByLabel("I agree to Taska’s terms of service.").check();
+  await page.getByLabel("I agree to Ladzu’s terms of service.").check();
   await page.getByRole("button", { name: "Create account and join" }).click();
   await expect(page.getByRole("alert")).toHaveText("That password doesn’t meet the rule under New password.");
   await expect(page.locator(".join-company .error-note .error-note-detail")).toBeVisible();
@@ -355,10 +355,10 @@ test("a lost answer: Try again confirms it once; the link reopened is «already 
   await fillNewAccount(page, "Kai Lindqvist");
   const create = page.getByRole("button", { name: "Create account and join" });
   await create.click();
-  await expect(page.getByRole("alert")).toHaveText("Taska couldn’t confirm your account was created. Try again — it won’t create a second one.");
+  await expect(page.getByRole("alert")).toHaveText("Ladzu couldn’t confirm your account was created. Try again — it won’t create a second one.");
   // Until a definite answer the fields are read-only and the checkbox disabled (§4.44).
   await expect(page.getByLabel("Name")).toHaveAttribute("readonly", "");
-  await expect(page.getByLabel("I agree to Taska’s terms of service.")).toBeDisabled();
+  await expect(page.getByLabel("I agree to Ladzu’s terms of service.")).toBeDisabled();
   await create.click();
   await expect(heading(page)).toHaveText("You joined Northwind");
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);

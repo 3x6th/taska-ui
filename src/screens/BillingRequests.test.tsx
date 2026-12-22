@@ -76,7 +76,7 @@ const invoice = () => ({
   dueAt: "2099-01-02T09:00:00Z",
   paymentMethod: server.method,
   ...(server.method === "WIRE"
-    ? { wireInstructions: { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" } }
+    ? { wireInstructions: { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" } }
     : {}),
   version: "1",
   matchedUnallocated: EUR("0"),

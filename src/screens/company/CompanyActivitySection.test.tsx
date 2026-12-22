@@ -131,7 +131,7 @@ describe("the list (§4.41 «Форма», «Строка»)", () => {
     expect(await screen.findByText("Who changed what in Northwind, newest first.")).toBeInTheDocument();
     await waitFor(() => expect(rows()).toHaveLength(5));
     expect(rows().map((row) => row.querySelector(".company-activity-sentence")?.textContent)).toEqual([
-      "A Taska administrator resent the invitation to kai@example.com.",
+      "A Ladzu administrator resent the invitation to kai@example.com.",
       "Anna Ivanova invited kai@example.com as a Member.",
       "Tom Becker suspended Omar Haddad.",
       "Other action by Anna Ivanova on the company.",
@@ -152,7 +152,7 @@ describe("the list (§4.41 «Форма», «Строка»)", () => {
     expect(time?.getAttribute("title")).toMatch(/2026/);
     // A nameless administrator is named by the sentence, not the mark.
     expect(nameless.querySelector(".company-activity-mark")).toBeNull();
-    expect(named.querySelector(".company-activity-mark")).toHaveTextContent("Taska administrator");
+    expect(named.querySelector(".company-activity-mark")).toHaveTextContent("Ladzu administrator");
     expect(named.querySelector('.company-activity-meta [aria-hidden="true"]')).toHaveTextContent("·");
     expect(unknown.querySelector(".company-activity-code")).toHaveTextContent("TENANT_EXPORTED");
     expect(unknown.querySelector(".company-activity-meta")).toHaveTextContent(/^Time unknown/);
@@ -176,7 +176,7 @@ describe("the list (§4.41 «Форма», «Строка»)", () => {
     expect(link).toHaveAttribute("href", `/company/activity?actorUserId=${ANNA}`);
     expect(link).toHaveAttribute("title", "Shows only this person’s actions.");
     expect(link).toHaveAccessibleDescription("Shows only this person’s actions.");
-    expect(within(rows()[0]).getByRole("link", { name: "A Taska administrator" })).toHaveAttribute("href", `/company/activity?actorUserId=${MARK}`);
+    expect(within(rows()[0]).getByRole("link", { name: "A Ladzu administrator" })).toHaveAttribute("href", `/company/activity?actorUserId=${MARK}`);
     expect(within(rows()[4]).queryByRole("link")).toBeNull();
     // One description node for the section.
     expect(document.querySelectorAll("[hidden]")).toHaveLength(1);
@@ -285,10 +285,10 @@ describe("the states (§4.41 «Состояния»)", () => {
     expect(screen.getByText("rid-RATE_LIMITED")).toBeInTheDocument();
   });
 
-  it("a 400 on the first page with filters: «Taska didn’t accept these filters.» and «Clear filters»; without filters, the plain refusal", async () => {
+  it("a 400 on the first page with filters: «Ladzu didn’t accept these filters.» and «Clear filters»; without filters, the plain refusal", async () => {
     state.answer = () => refusal(400, "VALIDATION_FAILED");
     const filtered = renderActivity("/company/activity?kind=TENANT_EXPORTED");
-    expect(await notice("Taska didn’t accept these filters.")).toBeInTheDocument();
+    expect(await notice("Ladzu didn’t accept these filters.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     // The address's kinds are sent as they stand: the server validates them.
@@ -397,9 +397,9 @@ describe("«Show more» and the end (§4.41 «Подвал»)", () => {
     renderActivity();
     fireEvent.click(await screen.findByRole("button", { name: "Show more activity" }));
     const again = await screen.findByRole("button", { name: "Start again from the newest" });
-    expect(await note("Taska couldn’t continue the list from here.")).toBeInTheDocument();
+    expect(await note("Ladzu couldn’t continue the list from here.")).toBeInTheDocument();
     await waitFor(() => expect(again).toHaveFocus());
-    expect(status()).toHaveTextContent("Taska couldn’t continue the list from here.");
+    expect(status()).toHaveTextContent("Ladzu couldn’t continue the list from here.");
     expect(screen.queryByRole("button", { name: "Show more activity" })).not.toBeInTheDocument();
     let release = () => {};
     state.gate = new Promise<void>((resolve) => {

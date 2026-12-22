@@ -279,7 +279,8 @@ describe("what a search engine is told", () => {
     const head = headOf("admin/index.html");
     expect(head).toContain('<meta name="robots" content="noindex" />');
     expect(head).not.toMatch(/og:|twitter:/);
-    expect(head).toContain("<title>Taska Admin</title>");
+    // Vite supplies the configured name; brandSurface.test.tsx checks the transformed head.
+    expect(head).toContain("<title>%TASKA_PRODUCT_NAME% Admin</title>");
   });
 
   // For as long as docs/ai/API-DIVERGENCE.md «TAS-611» is open; the rest of

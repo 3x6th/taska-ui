@@ -913,7 +913,7 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
       expect(expired).not.toHaveBeenCalled();
     });
 
-    it("Taska Admin's session goes the same way, and nothing of the product's", async () => {
+    it("Ladzu Admin's session goes the same way, and nothing of the product's", async () => {
       const key = "taska.admin.webSession";
       const local = new MemoryStorage();
       local.setItem(key, JSON.stringify(accountRecord()));

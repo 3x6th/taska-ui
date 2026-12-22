@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -106,7 +107,7 @@ export function PlatformCompaniesScreen({ theme, toggleTheme }: ScreenProps) {
       heading.current?.focus();
     }
   });
-  useDocumentTitle("Platform companies — Taska");
+  useDocumentTitle(`Platform companies — ${brand().name}`);
   useEffect(() => {
     if ((location.state as { focusHeading?: boolean } | null)?.focusHeading) heading.current?.focus();
   }, [location.state]);

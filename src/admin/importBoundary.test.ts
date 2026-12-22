@@ -138,7 +138,7 @@ const isLanding = (file: string) => relative(repoRoot, file).startsWith("src/wel
 const isServerOrScreen = (file: string) =>
   /^src\/(screens\/|admin\/|api\/client\.ts$|api\/rest\/|api\/mock\/)/.test(relative(repoRoot, file));
 
-describe("Taska Admin's import graph", () => {
+describe("Ladzu Admin's import graph", () => {
   const reachedFrom = walk(resolve(repoRoot, ENTRY));
 
   it("reaches the console and the shared layers from its entry", () => {
@@ -191,7 +191,7 @@ describe("the product's import graph", () => {
     );
   });
 
-  it("reaches nothing of Taska Admin's", () => {
+  it("reaches nothing of Ladzu Admin's", () => {
     const offenders = [...reachedFrom.keys()].filter(isConsole).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);
   });
@@ -232,7 +232,7 @@ describe.each(WELCOME_ENTRIES)("the landing's import graph from %s", (entry) => 
     expect(offenders).toEqual([]);
   });
 
-  it("reaches no screen, nothing of Taska Admin's, no client and no server implementation", () => {
+  it("reaches no screen, nothing of Ladzu Admin's, no client and no server implementation", () => {
     const offenders = [...reachedFrom.keys()].filter(isServerOrScreen).map((file) => chain(reachedFrom, file));
     expect(offenders).toEqual([]);
   });

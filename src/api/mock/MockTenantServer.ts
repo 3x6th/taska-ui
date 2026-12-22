@@ -1,6 +1,7 @@
+import { brand } from "../../lib/brand";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -626,6 +627,7 @@ export interface MockRefusalHook {
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -934,7 +936,7 @@ export const MOCK_DISPUTE_IDS = {
  * check digits `00` never pass mod-97, so nothing can be paid to it. Neither
  * the BIC nor the bank is real.
  */
-export const MOCK_WIRE_BENEFICIARY = "Taska Mock S.L. (test only)";
+export const MOCK_WIRE_BENEFICIARY = `${brand().name} Mock S.L. (test only)`;
 export const MOCK_WIRE_IBAN = "XX00MOCK0000000000000000";
 export const MOCK_WIRE_BIC = "MOCKESM0XXX";
 export const MOCK_WIRE_BANK = "Mock Bank";
@@ -2562,7 +2564,7 @@ function buyerOf(tenant: Pick<StoredTenant, "id" | "name">): StoredBuyer {
 
 /** The seller every mock invoice names — invented, and marked as a test. */
 const MOCK_SELLER: StoredSeller = {
-  legalName: "Taska Mock S.L. (test only)",
+  legalName: `${brand().name} Mock S.L. (test only)`,
   registrationId: "MOCK-0000",
   taxId: "XX-MOCK-0000",
   address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2 Mock Street" },
@@ -2622,7 +2624,7 @@ function businessDatesAfter(from: number, count: number): number {
 }
 
 /** The WIRE SLA set a refund gets once its evidence is complete — every field at once, frozen. */
-function wireSla(evidenceAt: number): Pick<
+export function wireSla(evidenceAt: number): Pick<
   StoredRefund,
   "evidenceCompletedAt" | "businessCalendarId" | "calendarVersion" | "slaPolicyVersion" | "slaSnapshot" | "decisionDueAt" | "sendDueAt"
 > {
@@ -4152,6 +4154,12 @@ export class MockTenantServer {
    * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
    * is `serve`'s, as the console's other routes.
    */
+  administrativeFinanceCompanies(): import("../adminFinance").FinanceCompany[] {
+    return this.read(state => state.tenants.filter(t => t.lifecycle !== "DELETED").map(t => ({
+      id: t.id, name: t.name, lifecycle: t.lifecycle, restrictions: [...t.restrictions],
+    })));
+  }
+
   getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
     const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
     if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
@@ -4228,7 +4236,7 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
-    // Profile failures are admitted only after the account session was checked.
+    // The administrative role recheck can fail after session admission, just as a real profile read can.
     if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
       const refusal = this.takeRefusal(operation);
       if (refusal) throw refusal;
@@ -10587,14 +10595,14 @@ export class MockTenantServer {
   }
 
   /** `refuseNext[operation]`, taken once: the refusal it describes, or `null`. */
-  private takeRefusal(operation: string): MockProblemError | null {
+  takeRefusal(operation: string): MockProblemError | null {
     const hooks = this.hooks();
     const entry = hooks.refuseNext?.[operation];
     if (!entry || typeof entry.status !== "number" || typeof entry.code !== "string") return null;
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

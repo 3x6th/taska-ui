@@ -145,7 +145,7 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     expect(document.querySelector(".admin-readonly")).toBeNull();
     // Settings' insets are the zone's: the same class (§5.10 «Шапка»).
     expect(heading.closest(".area")).toHaveClass("settings-area");
-    await waitFor(() => expect(document.title).toBe("Northwind — Taska"));
+    await waitFor(() => expect(document.title).toBe("Northwind — Ladzu"));
   });
 
   it("names Members, Plan and Export by their own addresses, the rail marking each", async () => {

@@ -1,8 +1,7 @@
 /**
  * What the product is called and the address it prints for itself (TAS-611):
  * `VITE_PRODUCT_NAME` and `VITE_PRODUCT_HOST`, Ladzu at ladzu.app when unset
- * or empty. The landing says both from here; the product and Taska Admin still
- * write "Taska" themselves.
+ * or empty. All three apps use this name for their own copy and metadata.
  *
  * In the browser nothing is handed over and each variable is read by name, so
  * that a public bundle gets these two and not the whole environment

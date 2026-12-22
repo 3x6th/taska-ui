@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useMutation } from "./useMutation";
 import { useState } from "react";
@@ -607,7 +608,7 @@ function uploadFailureText(error: unknown) {
     return "Your photo was not uploaded: the upload link that came back was unusable, so nothing was sent. Choose the photo again to retry.";
   }
   if (failure.kind === "blocked") {
-    return "Your photo was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through Taska, so a network problem or the storage server's cross-origin rules can stop it before it starts.";
+    return `Your photo was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through ${brand().name}, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
   }
   if (failure.kind === "expired") {
     return "Your photo was not uploaded: the file store would not accept the upload link. A link lasts 15 minutes from the moment the photo is chosen — choose it again to retry.";

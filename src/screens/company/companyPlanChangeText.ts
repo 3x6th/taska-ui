@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { ForeignCompanyAnswerError, type PlanVersion } from "../../api/tenants";
 import { UnreadableAnswerError } from "../../api/billing";
 import { apiErrorFacts, isB2bErrorCode, refusalCode, refusalReasons, refusalRetryAfter } from "../../api/errors";
@@ -98,8 +99,8 @@ export const SCHEDULED_UNPAID_TEXT = "Its start date passed before it was paid f
  */
 export const newTermsNote = (dated: boolean) =>
   dated
-    ? "Taska is changing the terms of this plan. They apply on their own from that date."
-    : "Taska is changing the terms of this plan. They apply on their own once the date is set.";
+    ? `${brand().name} is changing the terms of this plan. They apply on their own from that date.`
+    : `${brand().name} is changing the terms of this plan. They apply on their own once the date is set.`;
 
 /** «New terms»'s second line without a date: «The start date isn’t set yet · {limits}». */
 export const UNDATED_TERMS_HEAD = "The start date isn’t set yet";
@@ -192,7 +193,7 @@ export function planChangeConsequences(input: ConsequenceInput): string[] {
       "Nothing is charged when you confirm.",
     ];
   }
-  return [`Taska shows when ${name} starts, and what there is to pay, once you confirm.`, "Nothing is charged when you confirm."];
+  return [`${brand().name} shows when ${name} starts, and what there is to pay, once you confirm.`, "Nothing is charged when you confirm."];
 }
 
 /* ------------------------------------------------- after the answer (B5) */
@@ -264,11 +265,11 @@ export const billingAutopayLeadText = (company: string | null) => `Automatic pay
 export function autopayLineText(state: string, company: string | null): string | null {
   switch (state) {
     case "CONSENTED":
-      return `Taska takes ${ownInside(company)} payments automatically. You can still pay any invoice here yourself.`;
+      return `${brand().name} takes ${ownInside(company)} payments automatically. You can still pay any invoice here yourself.`;
     case "DISABLED":
-      return `You pay ${ownInside(company)} invoices here yourself. Automatic payments stay off until you set them up, which this version of Taska can’t do yet.`;
+      return `You pay ${ownInside(company)} invoices here yourself. Automatic payments stay off until you set them up, which this version of ${brand().name} can’t do yet.`;
     case "SUSPENDED":
-      return `Taska isn’t taking automatic payments for ${companyInside(company)} right now. You can pay its invoices here yourself.`;
+      return `${brand().name} isn’t taking automatic payments for ${companyInside(company)} right now. You can pay its invoices here yourself.`;
     default:
       return null;
   }
@@ -281,7 +282,7 @@ export const canTurnOff = (state: string | null) => state === "CONSENTED" || sta
 export function turnOffQuestion(company: string | null, paidThrough: string | null): string {
   const head = `Automatic payments stop for ${companyInside(company)}, and you pay its invoices here yourself.`;
   const middle = paidThrough === null ? "" : ` If ${companyInside(company)} isn’t paid for by ${formatPaidUntil(paidThrough)}, it becomes read-only.`;
-  return `${head}${middle} This version of Taska can’t turn them back on.`;
+  return `${head}${middle} This version of ${brand().name} can’t turn them back on.`;
 }
 
 export const autopayOffStatus = (company: string | null) => `Automatic payments are off for ${companyInside(company)}.`;
@@ -339,13 +340,13 @@ export function subscriptionRefusalWords(
     const words = isUnreadAnswer(error) ? null : message;
     switch (command) {
       case "changePlan":
-        return { text: "Taska couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.", words };
+        return { text: `${brand().name} couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.`, words };
       case "cancelRenewal":
-        return { text: "Taska couldn’t confirm that renewal was cancelled. Press Cancel renewal again to check.", words };
+        return { text: `${brand().name} couldn’t confirm that renewal was cancelled. Press Cancel renewal again to check.`, words };
       case "resumeRenewal":
-        return { text: "Taska couldn’t confirm that renewal was resumed. Press Resume renewal again to check.", words };
+        return { text: `${brand().name} couldn’t confirm that renewal was resumed. Press Resume renewal again to check.`, words };
       case "autopayOff":
-        return { text: "Taska couldn’t confirm automatic payments were turned off. Press Turn off again to check.", words };
+        return { text: `${brand().name} couldn’t confirm automatic payments were turned off. Press Turn off again to check.`, words };
     }
   }
   if (status === 412) {
@@ -390,7 +391,7 @@ export function subscriptionRefusalWords(
   if (plan && code === "FREE_ELIGIBILITY_USED") {
     return { text: `You’ve used your one free company, so ${companyInside(company)} can’t move to ${target === null ? "Free" : planName(target)}.`, words: null };
   }
-  if (plan && code === "VALIDATION_FAILED") return { text: "Taska didn’t accept this plan. Choose it again.", words: null };
+  if (plan && code === "VALIDATION_FAILED") return { text: `${brand().name} didn’t accept this plan. Choose it again.`, words: null };
   if (plan && (code === "RESOURCE_NOT_FOUND" || status === 404)) {
     return { text: `${target === null ? "This plan" : planName(target)} can no longer be chosen. Choose another plan.`, words: null };
   }

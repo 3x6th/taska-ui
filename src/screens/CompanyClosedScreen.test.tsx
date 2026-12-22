@@ -85,7 +85,7 @@ describe("the closed company", () => {
     const error = Object.assign(new Error("Gateway timeout"), { status: 504, code: "UNAVAILABLE", requestId: "rid-504" });
     const { rerender } = render(<CompanyUnavailableScreen error={error} name="Globex" onRetry={onRetry} retrying={false} />, { wrapper });
     expect(screen.getByRole("heading", { name: "Globex could not be opened" })).toHaveFocus();
-    expect(screen.getByText("Taska could not open this company right now. Nothing in it is known yet.")).toBeInTheDocument();
+    expect(screen.getByText("Ladzu could not open this company right now. Nothing in it is known yet.")).toBeInTheDocument();
     expect(screen.getByText("Gateway timeout")).toBeInTheDocument();
     expect(screen.getByText("rid-504")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

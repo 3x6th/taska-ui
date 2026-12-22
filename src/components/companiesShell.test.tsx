@@ -205,7 +205,7 @@ describe("a company that has never opened (TAS-501, DESIGN.md §4.37)", () => {
       render(gate(), { wrapper });
       await act(async () => {});
       expect(screen.queryByText("page")).not.toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Opening Taska");
+      expect(screen.getByRole("status")).toHaveTextContent("Opening Ladzu");
       await act(async () => answer({ items: [tenant("p", "Pending Co", "PROVISIONING")], nextCursor: null }));
       expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Pending CoBeing set up");
       expect(screen.queryByText("page")).not.toBeInTheDocument();
@@ -283,7 +283,7 @@ describe("a paused or blocked company keeps its session (TAS-504, api-contract-g
     restrict(["OWNER_PAUSE", "PLATFORM_BLOCK"]);
     expect(await screen.findByRole("heading", { level: 1, name: "Northwind is blocked" })).toBeInTheDocument();
     expect(
-      screen.getByText("Taska has blocked this company, so its projects can’t be opened right now. Only Taska can lift the block."),
+      screen.getByText("Ladzu has blocked this company, so its projects can’t be opened right now. Only Ladzu can lift the block."),
     ).toBeInTheDocument();
   });
 
@@ -307,12 +307,12 @@ describe("a paused or blocked company keeps its session (TAS-504, api-contract-g
 });
 
 describe("the profile menu in the companies build", () => {
-  it("names the tab's company first, calls the account's role «Taska role», offers Switch company and no Administration", async () => {
+  it("names the tab's company first, calls the account's role «Ladzu role», offers Switch company and no Administration", async () => {
     const { wrapper, go } = companiesHarness({ companyId: "n", path: "/projects" });
     render(<UserProfileMenu onLogout={() => {}} user={mark} />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: "Open profile for Mark Lee" }));
     const terms = screen.getAllByRole("term").map((node) => node.textContent);
-    expect(terms).toEqual(["Company", "Status", "Taska role"]);
+    expect(terms).toEqual(["Company", "Status", "Ladzu role"]);
     expect(await screen.findByText("Northwind")).toHaveClass("user-profile-company");
     // «Manage company» is in the DOM at every width — the CSS takes it out at 768 and wider, which jsdom does not apply.
     const actions = screen.getAllByRole("link").map((node) => node.textContent);

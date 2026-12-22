@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../../hooks/useMutation";
 import { Check, Copy } from "lucide-react";
@@ -138,7 +139,7 @@ export function SettingsTokensSection() {
             <p className="settings-lead">{companyTokensLead(companyName)}</p>
           ) : (
             <p className="settings-lead">
-              Tokens let an AI agent or a script work in Taska as you. A token never has more access than you do and
+              Tokens let an AI agent or a script work in {brand().name} as you. A token never has more access than you do and
               cannot open the admin console.
             </p>
           )}
@@ -976,7 +977,7 @@ function TokenSecret({ issued, company }: { issued: IssuedAccessToken; company: 
     // and the token exists, so the way out is to revoke it.
     return (
       <p className="token-secret-warning">
-        Taska created “{name}” but did not send its value. Revoke it and create another.
+        {brand().name} created “{name}” but did not send its value. Revoke it and create another.
       </p>
     );
   }
@@ -988,7 +989,7 @@ function TokenSecret({ issued, company }: { issued: IssuedAccessToken; company: 
 
   return (
     <div className="token-secret">
-      <p className="token-secret-warning">Copy this token now. Taska shows it only once.</p>
+      <p className="token-secret-warning">Copy this token now. {brand().name} shows it only once.</p>
       <div className="token-secret-field">
         <label htmlFor={fieldId}>{name}</label>
         <div className="token-secret-row">

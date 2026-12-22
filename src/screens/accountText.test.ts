@@ -118,7 +118,7 @@ describe("the violations' lines (B6; DESIGN.md §4.55 R3)", () => {
       { field: null, text: null },
     ]);
     expect([...violatedFields(error, fields)]).toEqual(["newEmail"]);
-    expect(SIGN_IN_CHANGED_TEXT).toBe("Your sign-in changed while Taska was checking this. Sign out and sign in again, then try once more.");
+    expect(SIGN_IN_CHANGED_TEXT).toBe("Your sign-in changed while Ladzu was checking this. Sign out and sign in again, then try once more.");
   });
 
   it("several: in the form's order, one line per field; any field outside the form or the map is one general line, unmarked, last", () => {
@@ -221,7 +221,7 @@ describe("the email change at 270ac16d (DESIGN.md §4.55 A)", () => {
     for (const status of [null, 408, 500, 503, 504]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(true);
     for (const status of [400, 403, 404, 409, 422, 429]) expect(resendOutcomeUnknown(problem(status, null)), String(status)).toBe(false);
     expect(resendOutcomeUnknown(new MalformedAnswerError())).toBe(false);
-    expect(RESEND_UNREADABLE_TEXT).toBe("Taska’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.");
+    expect(RESEND_UNREADABLE_TEXT).toBe("Ladzu’s answer couldn’t be read, so any new code it sent can’t be used here. Start over to get a new one.");
   });
 
   it("EMAIL_IN_USE is a 409 and OPERATOR_REQUIRED a 403 — by status and code both", () => {
@@ -239,7 +239,7 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
     expect(ownedResolution(["CANCEL_CREATION"])).toEqual({ text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" });
     expect(ownedResolution(["WAIT_FOR_DELETION"])).toEqual({ text: "It’s being deleted. Check again once it’s gone.", to: null });
     expect(ownedResolution(["DELETE"])).toEqual({
-      text: "It has to be deleted, and this version of Taska can’t delete companies yet.",
+      text: "It has to be deleted, and this version of Ladzu can’t delete companies yet.",
       to: null,
     });
     expect(ownedResolution([])).toEqual({ text: null, to: "/company/general" });
@@ -252,8 +252,8 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
   });
 
   it("a channel that can't carry a code yet is named in the note (§4.56 S6)", () => {
-    expect(deletionChannelNotReadyText("EMAIL")).toBe("The code was not sent: Taska can’t send codes by email right now.");
-    expect(deletionChannelNotReadyText("TELEGRAM")).toBe("The code was not sent: Taska can’t send codes to Telegram right now.");
+    expect(deletionChannelNotReadyText("EMAIL")).toBe("The code was not sent: Ladzu can’t send codes by email right now.");
+    expect(deletionChannelNotReadyText("TELEGRAM")).toBe("The code was not sent: Ladzu can’t send codes to Telegram right now.");
   });
 
   it("where the code goes with one channel, never Telegram's mask; a count with nobody named", () => {
@@ -268,22 +268,22 @@ describe("the deletion at 270ac16d (DESIGN.md §4.55 B)", () => {
 describe("the reset's words", () => {
   it("the sent sentence names only the typed address, and «another link» after a resend", () => {
     expect(recoverySentText("x@example.com", false)).toBe(
-      "If x@example.com belongs to a Taska account, we’ve sent a link there. Open it to choose a new password.",
+      "If x@example.com belongs to a Ladzu account, we’ve sent a link there. Open it to choose a new password.",
     );
     expect(recoverySentText("x@example.com", true)).toContain("we’ve sent another link there");
   });
 
   it("the lead says this browser is one of them when it holds a session, in Settings' verbs (decision 4, build review B2)", () => {
     expect(recoveryLead(false)).toBe(
-      "Setting a new password signs you out of Taska on every device. It also revokes your access tokens and disconnects your connected apps.",
+      "Setting a new password signs you out of Ladzu on every device. It also revokes your access tokens and disconnects your connected apps.",
     );
     expect(recoveryLead(true)).toBe(
-      "Setting a new password signs you out of Taska on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
+      "Setting a new password signs you out of Ladzu on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
     );
   });
 
   it("the ghost says where `/login` goes: into the app with a session, to sign in without (N3)", () => {
-    expect(backLabel(true)).toBe("Back to Taska");
+    expect(backLabel(true)).toBe("Back to Ladzu");
     expect(backLabel(false)).toBe("Back to sign in");
   });
 

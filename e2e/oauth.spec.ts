@@ -105,7 +105,7 @@ for (const routing of ROUTINGS) {
 
       await expect(page).toHaveURL(routing.at("/login"));
       const refusal = page.locator(".auth-refusal");
-      await expect(refusal).toHaveText("The Taska account for this email is blocked. Ask a Taska admin to unblock it.");
+      await expect(refusal).toHaveText("The Ladzu account for this email is blocked. Ask a Ladzu admin to unblock it.");
       await expect(refusal).toBeFocused();
       await expect(page.getByRole("alert")).toHaveCount(0);
       expect(page.url()).not.toContain("error=");
@@ -178,7 +178,7 @@ test.describe("refusals of a provider sign-in", () => {
     await page.getByRole("link", { name: "Continue with Google" }).click();
 
     await expect(page.locator(".auth-refusal")).toHaveText(
-      "No Taska account uses this email, and new accounts need an invitation. Ask a Taska admin to invite you.",
+      "No Ladzu account uses this email, and new accounts need an invitation. Ask a Ladzu admin to invite you.",
     );
   });
 
@@ -242,7 +242,7 @@ test.describe("refusals of a provider sign-in", () => {
     await expect(page).toHaveURL(/\/login$/);
     await page.getByRole("link", { name: "Continue with Apple" }).click();
     await expect(page.locator(".auth-refusal")).toHaveText(
-      "The Taska account for this email is blocked. Ask a Taska admin to unblock it.",
+      "The Ladzu account for this email is blocked. Ask a Ladzu admin to unblock it.",
     );
 
     await page.getByLabel("Email").fill("anna@example.com");

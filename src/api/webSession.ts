@@ -776,6 +776,9 @@ const closesContentOnly = (reasons: readonly string[]) => reasons.some((reason) 
  * routes content; the mock, its `tenant-read` routes both.
  */
 export interface RequestOptions {
+  /** Frozen actor of an administrative command, checked at bearer selection and retry. */
+  expectedAccountId?: string;
+  /** An account's own route inside a company: a refusal for want of membership does not close an administrator's company. */
   membershipBound?: boolean;
   read?: boolean;
   content?: boolean;
@@ -937,9 +940,10 @@ export class WebSessionClient {
     this.ownershipWaitMs = deps.ownershipWaitMs ?? OWNERSHIP_WAIT_MS;
     this.signOutBoundMs = deps.signOutBoundMs ?? SIGN_OUT_BOUND_MS;
     this.documentTabId = this.newKey();
-    this.accountUserId = this.readAccount()?.userId ?? null;
-    this.accountFamilyId = this.readAccount()?.sessionId ?? null;
-    this.accountAssurance = this.readAccount()?.mfaVerified;
+    const initialAccount = this.readAccount();
+    this.accountUserId = initialAccount?.userId ?? null;
+    this.accountFamilyId = initialAccount?.sessionId ?? null;
+    this.accountAssurance = initialAccount?.mfaVerified;
     deps.events?.addEventListener("storage", this.onStorage);
     deps.events?.addEventListener("pagehide", this.onPageHide);
     deps.events?.addEventListener("pageshow", this.onPageShow);
@@ -1237,19 +1241,20 @@ export class WebSessionClient {
     return account ? readLastCompany(this.local, account.userId) : null;
   }
 
-  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
+  /** The held family, only while the browser still holds that same account and family. */
+  currentAccountSessionId(): string | null {
+    const account = this.readAccount();
+    return account?.userId === this.accountUserId && account.sessionId === this.accountFamilyId ? this.accountFamilyId : null;
+  }
+
   observedAccountId(): string | null { return this.readAccount()?.userId ?? null; }
 
+  /** The account this tab holds a session for — moved by sign-in, sign-out, expiry and another tab's account (`notifyChange`). */
   currentAccountId(): string | null {
     return this.accountUserId;
   }
 
   accountContextVersion(): number { return this.contextVersion; }
-
-  currentAccountSessionId(): string | null {
-    const record = this.readAccount();
-    return record?.userId === this.accountUserId && record.sessionId === this.accountFamilyId ? record.sessionId : null;
-  }
 
   accountMfaVerified(): boolean {
     const record = this.readAccount();
@@ -2587,10 +2592,11 @@ export class WebSessionClient {
     options: RequestOptions = {},
   ): Promise<T> {
     const epoch = this.epoch;
+    const expectedSessionId = options.expectedAccountId === undefined ? undefined : this.accountFamilyId ?? undefined;
     await this.settled();
     if (epoch !== this.epoch) throw new WorkspaceClosedError();
     if (credential === "none") return this.answerFor(epoch, () => send(null, epoch.controller.signal));
-    return this.withCredential(epoch, send, false, options);
+    return this.withCredential(epoch, send, false, options, expectedSessionId);
   }
 
   private async withCredential<T>(
@@ -2598,7 +2604,22 @@ export class WebSessionClient {
     send: (bearer: string | null, signal: AbortSignal) => Promise<T>,
     isRetry: boolean,
     options: RequestOptions,
+    expectedSessionId?: string,
   ): Promise<T> {
+    // Pin the account family across waits, responses and a single token rotation.
+    const ensureOwner = (current = this.readAccount()) => {
+      if (options.expectedAccountId === undefined) return;
+      if (!current || current.userId !== options.expectedAccountId || current.sessionId !== expectedSessionId ||
+          this.accountUserId !== current.userId || this.accountFamilyId !== current.sessionId) {
+        throw new WorkspaceClosedError();
+      }
+    };
+    // The account the request left under must still be the browser's, pinned or not.
+    const ensureSender = (sent: AccountRecord | null) => {
+      ensureOwner();
+      if (!this.sameAccountFamily(sent)) throw new WorkspaceClosedError();
+    };
+    ensureOwner();
     const read = options.read === true;
     const owned = this.owned;
     if (owned) {
@@ -2608,19 +2629,19 @@ export class WebSessionClient {
       const number = ++this.sent;
       try {
         const answer = await this.answerFor(epoch, () => send(sent, epoch.controller.signal));
-        if (!this.sameAccountFamily(account)) throw new WorkspaceClosedError();
+        ensureSender(account);
         if (this.lostLeaves.size > 0) this.answeredAfterLostLeave(owned, number);
         // The projects answered: whatever closed them is over (TAS-504).
         if (options.content === true && owned === this.owned) this.liftRestriction(owned.record.tenantId);
         return answer;
       } catch (error) {
-        if (!this.sameAccountFamily(account)) throw new WorkspaceClosedError();
+        ensureSender(account);
         if (isWorkspaceClosed(error)) throw error;
         const { status, requestId, message } = apiErrorFacts(error);
         if (status === 401 && !isRetry) {
           const outcome = await this.renewCompany(owned, sent);
           if (epoch !== this.epoch) throw new WorkspaceClosedError();
-          if (outcome === "renewed") return this.withCredential(epoch, send, true, options);
+          if (outcome === "renewed") return this.withCredential(epoch, send, true, options, expectedSessionId);
           throw error;
         }
         const code = refusalCode(error);
@@ -2670,16 +2691,18 @@ export class WebSessionClient {
       }
       throw error;
     }
+    ensureOwner(account);
     try {
       const answer = await this.answerFor(epoch, () => send(account?.accessToken ?? null, epoch.controller.signal));
-      if (!this.sameAccountFamily(account)) throw new WorkspaceClosedError();
+      ensureSender(account);
       return answer;
     } catch (error) {
-      if (!this.sameAccountFamily(account)) throw new WorkspaceClosedError();
+      ensureSender(account);
       if (isWorkspaceClosed(error) || account === null || apiErrorFacts(error).status !== 401) throw error;
       const outcome: RotateOutcome = isRetry ? (this.holds(account) ? "refused" : "replaced") : await this.rotateAccount(account);
+      ensureOwner();
       if (epoch !== this.epoch) throw new WorkspaceClosedError();
-      if (outcome === "rotated") return this.withCredential(epoch, send, true, options);
+      if (outcome === "rotated") return this.withCredential(epoch, send, true, options, expectedSessionId);
       if (outcome === "unreachable") throw error;
       if (outcome === "refused") this.expireAccount();
       throw new WorkspaceClosedError();
@@ -3150,7 +3173,7 @@ export class WebSessionClient {
   }
 
   /**
-   * Another tab changed the account record. Its own rotation (same account) is
+   * Another tab changed the account record. Its token rotation within the family is
    * nothing to this tab. The record gone means that tab signed out — which
    * ended this tab's company session on the server too (TAS-592) — or found
    * the family dead: this one drops its company and signs out too, without a
@@ -3268,6 +3291,9 @@ export class WebSessionClient {
   }
 
   private notifyChange(): void {
+    const account = this.readAccount();
+    // Never adopts a family: one that replaced this tab's is its `storage` event's to take, with the epoch.
+    if (account?.userId !== this.accountUserId || account?.sessionId !== this.accountFamilyId) this.accountFamilyId = null;
     for (const listener of [...this.changeListeners]) listener();
   }
 

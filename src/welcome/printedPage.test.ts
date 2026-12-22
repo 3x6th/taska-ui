@@ -57,6 +57,7 @@ describe("the name on the printed page", () => {
     const html = await printed({});
     expect(html.title).toBe("Ladzu: track work with less noise");
     expect(meta(html, "description")).toMatch(/^Ladzu is an issue tracker for software teams/);
+    expect(meta(html, "og:image:alt")).toBe("Ladzu: the headline “Track work with less noise” over a board of issues");
     expect(html.querySelector(".wl-address")!.textContent).toBe("ladzu.app/#/c/…/browse/HRB-42");
     expect(said(html)).not.toMatch(/taska/i);
     expect(said(html)).not.toContain("%");
@@ -69,7 +70,7 @@ describe("the name on the printed page", () => {
     expect(meta(html, "description")!.startsWith(`${name} is an issue tracker`)).toBe(true);
     expect(meta(html, "og:site_name")).toBe(name);
     for (const title of ["og:title", "twitter:title"]) expect(meta(html, title)).toBe(html.title);
-    expect(meta(html, "og:image:alt")!.startsWith(`${name}:`)).toBe(true);
+    expect(meta(html, "og:image:alt")).toBe(`${name}: issue tracker preview`);
 
     expect([...html.querySelectorAll(".logo-text")].map((logo) => logo.textContent)).toEqual([name, name]);
     expect(html.querySelector('a[href="#top"]')!.getAttribute("aria-label")).toBe(`${name}, top of the page`);
@@ -85,5 +86,7 @@ describe("the name on the printed page", () => {
     for (const image of ["og:image", "twitter:image"]) {
       expect(meta(html, image)).toBe("https://site.example/welcome/og-image.png");
     }
+    // Another host alone already ships the generated card instead of the screenshot (sharePreview.test.ts).
+    expect(meta(html, "og:image:alt")).toBe("Ladzu: issue tracker preview");
   });
 });

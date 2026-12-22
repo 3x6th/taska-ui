@@ -353,7 +353,7 @@ describe("the email change (requestAccountEmailChange, confirmAccountEmailChange
     await expect(api.confirmAccountEmailChange(next.challengeId, mailbox(local)[1].code ?? "", "key-4")).resolves.toBeUndefined();
   });
 
-  it("a Taska administrator is 403 OPERATOR_REQUIRED on all three (reachable by refuseNext — the GLOBAL_ADMIN never gets a session here)", async () => {
+  it("a Ladzu administrator is 403 OPERATOR_REQUIRED on all three (reachable by refuseNext — the GLOBAL_ADMIN never gets a session here)", async () => {
     const { local, open } = browser();
     const api = open();
     await signedIn(api);

@@ -708,7 +708,7 @@ test("companies switch-over window (TAS-537)", async ({ browser }) => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(new RegExp(`invited to join ${esc(B.name)}`));
     await page.getByLabel("Name").fill(`Invitee ${env.tag}`);
     await page.getByLabel("New password").fill(env.invitee.password);
-    await page.getByLabel(/I agree to Taska.s terms of service/).check();
+    await page.getByLabel(/I agree to Ladzu.s terms of service/).check();
     const accepted = answerOf(w, page, "POST", "/tenant-invitations/accept");
     await page.getByRole("button", { name: "Create account and join" }).click();
     s.check((await accepted)?.ok() ?? false, `INVITEE: POST /tenant-invitations/accept (new identity) → ${await w.gw.saidOf(await accepted)}`);
@@ -936,7 +936,7 @@ test("companies switch-over window (TAS-537)", async ({ browser }) => {
     }
   });
 
-  await results.step("S13", "Taska Admin: GLOBAL_ADMIN with password and emailed code; a non-admin is refused", async (s) => {
+  await results.step("S13", "Ladzu Admin: GLOBAL_ADMIN with password and emailed code; a non-admin is refused", async (s) => {
     const adminUrl = s.need(env.adminUrl, "TASKA_REHEARSAL_ADMIN_URL");
     const admin = s.need(env.admin, "TASKA_REHEARSAL_ADMIN_EMAIL/PASSWORD");
     const { page } = await open(w);
@@ -949,7 +949,7 @@ test("companies switch-over window (TAS-537)", async ({ browser }) => {
       );
     });
     await page.goto(adminUrl);
-    await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
     await page.getByLabel("Email").fill(admin.email);
     await page.getByLabel("Password", { exact: true }).fill(admin.password);
     const before = await w.mail.mark();
@@ -1000,18 +1000,18 @@ test("companies switch-over window (TAS-537)", async ({ browser }) => {
 
     const other = await open(w);
     await other.page.goto(adminUrl);
-    await expect(other.page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+    await expect(other.page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
     await other.page.getByLabel("Email").fill(env.member.email);
     await other.page.getByLabel("Password", { exact: true }).fill(env.member.password);
     const beforeMember = await w.mail.mark();
     await other.page.locator("form button[type=submit]").click();
-    const refusal = other.page.getByRole("heading", { name: /can.t open Taska Admin/ });
+    const refusal = other.page.getByRole("heading", { name: /can.t open Ladzu Admin/ });
     const refusedShown = await expect(refusal)
       .toBeVisible({ timeout: 30_000 })
       .then(() => true)
       .catch(() => false);
     const shell = await other.page.getByRole("navigation", { name: "Administration" }).count();
-    s.check(refusedShown && shell === 0, `MEMBER at Taska Admin: «${await h1(other.page)}», console shell ${shell ? "DRAWN" : "absent"}`);
+    s.check(refusedShown && shell === 0, `MEMBER at Ladzu Admin: «${await h1(other.page)}», console shell ${shell ? "DRAWN" : "absent"}`);
     if (w.mail.harness) {
       await other.page.waitForTimeout(5000);
       const codes = (await w.mail.poll()).filter(

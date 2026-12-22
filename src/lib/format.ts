@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type {
   ActionVia,
   DictionaryEntry,
@@ -707,7 +708,7 @@ export const keyBadgeStyle = (projectKey: string, color?: string | null) => {
 export function telegramDeliveryErrorText(code: string): string {
   switch (code) {
     case "BOT_CHANGED":
-      return "Taska uses a different bot now. Disconnect the old account before connecting the new bot.";
+      return `${brand().name} uses a different bot now. Disconnect the old account before connecting the new bot.`;
     case "TELEGRAM_DELIVERY_UNAVAILABLE":
       return "The bot cannot reach your Telegram account. Check that the bot is not blocked, then disconnect and connect your account again.";
     default:

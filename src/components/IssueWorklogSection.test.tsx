@@ -241,9 +241,9 @@ describe("the work log section", () => {
     fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "1h" } });
     fireEvent.change(date, { target: { value: today } });
     fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
-    expect(await within(form).findByText(`Taska accepts work up to ${formatWorkDate(yesterday)} right now. Choose that day or an earlier one.`)).toBeVisible();
+    expect(await within(form).findByText(`Ladzu accepts work up to ${formatWorkDate(yesterday)} right now. Choose that day or an earlier one.`)).toBeVisible();
     fireEvent.change(date, { target: { value: yesterday } });
-    expect(within(form).queryByText(/Taska accepts work up to/)).toBeNull();
+    expect(within(form).queryByText(/Ladzu accepts work up to/)).toBeNull();
   });
 
   it("a refused day reads the list again, and the cap follows the server's latestWorkDate (§4.57 R14)", async () => {
@@ -268,7 +268,7 @@ describe("the work log section", () => {
     state.latestWorkDate = yesterday;
     fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
     fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
-    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Ladzu didn’t accept this date. Choose an earlier day."));
     expect(date).toHaveValue(today);
     release();
     await waitFor(() => expect(date).toHaveAttribute("max", yesterday));
@@ -300,12 +300,12 @@ describe("the work log section", () => {
     fireEvent.change(within(form).getByLabelText("Time spent"), { target: { value: "2h" } });
     fireEvent.change(date, { target: { value: "2026-06-01" } });
     fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
-    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Ladzu didn’t accept this date. Choose an earlier day."));
     release();
     await waitFor(() => expect(date).toHaveAttribute("max", addDays(today, -1)));
     expect(date).toHaveValue("2026-06-01");
     expect(date).toHaveAttribute("aria-invalid", "true");
-    expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day.");
+    expect(date).toHaveAccessibleDescription("Ladzu didn’t accept this date. Choose an earlier day.");
   });
 
   it("a refused day is the date box's: its sentence under Date, focused, and no notice (§4.54, TAS-556)", async () => {
@@ -322,7 +322,7 @@ describe("the work log section", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Log work" }));
 
     const date = within(form).getByLabelText("Date");
-    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Ladzu didn’t accept this date. Choose an earlier day."));
     expect(date).toHaveAttribute("aria-invalid", "true");
     await waitFor(() => expect(date).toHaveFocus());
     expect(screen.queryByText(/was not saved/)).toBeNull();
@@ -341,7 +341,7 @@ describe("the work log section", () => {
     fireEvent.change(within(editor).getByLabelText("Time spent"), { target: { value: "1h" } });
     fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
     const date = await waitFor(() => within(screen.getByRole("form", { name: /^Edit 45m logged/ })).getByLabelText("Date"));
-    await waitFor(() => expect(date).toHaveAccessibleDescription("Taska didn’t accept this date. Choose an earlier day."));
+    await waitFor(() => expect(date).toHaveAccessibleDescription("Ladzu didn’t accept this date. Choose an earlier day."));
     await waitFor(() => expect(date).toHaveFocus());
     expect(screen.queryByText(/was not saved/)).toBeNull();
   });

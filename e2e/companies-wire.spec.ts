@@ -63,11 +63,11 @@ test("a wire invoice: its bank details verbatim, Copy copies the server's exact 
   await expect(page.getByRole("heading", { level: 1, name: /Invoice TSK-2026-00904/ })).toBeFocused();
 
   await expect(stateBlock(page)).toHaveText(
-    "Waiting for the bank transfer. If you’ve already sent it, there’s nothing more to do — this invoice shows it once Taska has matched it.",
+    "Waiting for the bank transfer. If you’ve already sent it, there’s nothing more to do — this invoice shows it once Ladzu has matched it.",
   );
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
   await expect(bank(page).locator(".company-bank-lead")).toHaveText(/^Send €20\.00 to this account\. It has to arrive by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\.$/);
-  await expect(bankValue(page, "Beneficiary")).toHaveText("Taska Mock S.L. (test only)");
+  await expect(bankValue(page, "Beneficiary")).toHaveText("Ladzu Mock S.L. (test only)");
   await expect(bankValue(page, "IBAN")).toHaveText("XX00 MOCK 0000 0000 0000 0000");
   await expect(bankValue(page, "BIC")).toHaveText("MOCKESM0XXX");
   await expect(bankValue(page, "Bank")).toHaveText("Mock Bank");
@@ -77,10 +77,10 @@ test("a wire invoice: its bank details verbatim, Copy copies the server's exact 
   await expect(bankValue(page, "Reference")).toContainText("Use this, not the invoice number.");
   // The target from the company's capabilities (86 400 s), never a countdown, a start or an end.
   await expect(bank(page).locator(".company-bank-note")).toContainText(
-    "Taska matches bank transfers to invoices by hand, and aims to do it within 24 hours of the money arriving. Until then this invoice shows as unpaid — don’t send it again.",
+    "Ladzu matches bank transfers to invoices by hand, and aims to do it within 24 hours of the money arriving. Until then this invoice shows as unpaid — don’t send it again.",
   );
-  await expect(bank(page).locator(".company-bank-note")).toContainText("For the due date, what counts is when the money arrives, not when Taska matches it.");
-  await expect(bank(page).locator(".company-bank-note")).toContainText(/it still renews Cyberdyne Systems, but the new month starts when Taska matches it\./);
+  await expect(bank(page).locator(".company-bank-note")).toContainText("For the due date, what counts is when the money arrives, not when Ladzu matches it.");
+  await expect(bank(page).locator(".company-bank-note")).toContainText(/it still renews Cyberdyne Systems, but the new month starts when Ladzu matches it\./);
   await expect(page.locator(".company-invoice")).not.toContainText(/remaining|left to match|since/i);
 
   // The keyboard path (B15): Download PDF, then the four Copy controls in SEPA order.
@@ -107,7 +107,7 @@ test("a wire invoice: its bank details verbatim, Copy copies the server's exact 
 test("the reconciliation target omitted by the server: the sentence says no number — never a 24-hour default", async ({ page }) => {
   await onRenewal(page, { reconciliationTargetSeconds: null });
   await expect(bank(page).locator(".company-bank-note")).toContainText(
-    "Taska matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.",
+    "Ladzu matches bank transfers to invoices by hand once the money arrives. Until then this invoice shows as unpaid — don’t send it again.",
   );
   await expect(bank(page).locator(".company-bank-note")).not.toContainText(/hour|minute|day/);
   // Another target is said as it came.
@@ -144,7 +144,7 @@ test("12 of 20: Received and what is left, the rule; past the due date it is to 
   await page.goto(companyPath(CY, "/company/billing"));
   await expect(page.getByRole("heading", { name: /^Refunds/ })).toHaveText("Refunds 2");
   await expect(
-    page.getByText("Refunds go back to the account the money came from. The dates below are Taska’s — when the money shows in that account depends on the banks."),
+    page.getByText("Refunds go back to the account the money came from. The dates below are Ladzu’s — when the money shows in that account depends on the banks."),
   ).toBeVisible();
   const row = refundRow(page, "Bank transfer not completed in time");
   await expect(row).toContainText("€12.00");
@@ -157,7 +157,7 @@ test("12 of 20: Received and what is left, the rule; past the due date it is to 
   await page.reload();
   // TAS-516 (T3): the history, each step from its own field — requested, approved, then the server's send date.
   await expect(refundRow(page, "Bank transfer not completed in time")).toContainText(
-    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Approved [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Taska aims to send it by [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/,
+    /Bank transfer · Requested [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Approved [A-Z][a-z]{2} \d{1,2}(?:, \d{4})? · Ladzu aims to send it by [A-Z][a-z]{2} \d{1,2}(?:, \d{4})?/,
   );
   await setHooks(page, { ...expired, returnUnallocated: ["r-partial"], evidenceComplete: ["r-partial"], refundProgress: { "r-partial": "CONFIRMED" } });
   await page.reload();
@@ -262,7 +262,7 @@ test("Items and the billing details as issued — a rename leaves an old invoice
     "Spain",
     "accounts@cyberdyne.example",
   ]);
-  await expect(details.locator("dd").nth(1)).toContainText("Taska Mock S.L. (test only)Registration MOCK-0000");
+  await expect(details.locator("dd").nth(1)).toContainText("Ladzu Mock S.L. (test only)Registration MOCK-0000");
 
   await openCompanyZone(page, CY, "General");
   await page.getByRole("button", { name: "Rename company" }).click();
@@ -297,7 +297,7 @@ test("Download PDF saves the invoice's PDF; a refusal is said with its id and fo
   await expect(button).toBeFocused();
   await setHooks(page, { documentType: "text/html" });
   await button.click();
-  await expect(note.locator(".error-note-sentence")).toHaveText("Taska couldn’t download the PDF. Try again.");
+  await expect(note.locator(".error-note-sentence")).toHaveText("Ladzu couldn’t download the PDF. Try again.");
 
   // Priya administers Cyberdyne but does not own it: no Billing, no button — and no request (the hooks stay untaken).
   const other = await browser.newContext({ viewport: page.viewportSize() });
@@ -340,7 +340,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   await expect(bank(page).locator(".company-bank-note")).toContainText(
     // The creation deadline is 30 days out, so from December on it carries the next year (`formatDeadline`);
     // the 7-day due date does from about Dec 25. Every date in this spec allows for one.
-    /If it arrives after [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d, it’s refunded and Taska issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\./,
+    /If it arrives after [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d, it’s refunded and Ladzu issues a new invoice\. Acme Wire still closes if it isn’t paid by [A-Z][a-z]{2} \d{1,2}, (?:\d{4}, )?\d\d:\d\d\./,
   );
   await expect(page.getByRole("button", { name: "Download PDF of invoice TSK-2026-01009" })).toBeVisible();
 
@@ -368,7 +368,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   await expect(bankValue(page, "Reference").locator(".company-bank-value")).toHaveText("TASKA-TSK-2026-01010");
 });
 
-test("a first transfer matched while the company's own read lags: «matched», Taska is opening it — no slot line, amount, PDF or bank details", async ({ page }) => {
+test("a first transfer matched while the company's own read lags: «matched», Ladzu is opening it — no slot line, amount, PDF or bank details", async ({ page }) => {
   await signIn(page, "nina@example.com");
   await expect(page).toHaveURL(`${B2B}/companies`);
   await setHooks(page, { issueMethod: { "*": "WIRE" } });
@@ -395,7 +395,7 @@ test("a first transfer matched while the company's own read lags: «matched», T
   });
   await comeBack(page);
   await expect(stateBlock(page)).toHaveText(
-    "Your bank transfer has been matched. Taska is opening Acme Matched. This page opens it when it’s ready — don’t send the transfer again.",
+    "Your bank transfer has been matched. Ladzu is opening Acme Matched. This page opens it when it’s ready — don’t send the transfer again.",
   );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Acme MatchedAwaiting first payment");
   await expect(page.getByText(/· Bank transfer$/)).toHaveCount(0);

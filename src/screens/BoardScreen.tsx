@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import {
   DndContext,
   DragOverlay,
@@ -6268,7 +6269,7 @@ function uploadFailureText(error: unknown, fileName: string, expiresInSeconds: n
     return `${fileName} was not uploaded: the upload link that came back was unusable, so nothing was sent. Choose the file again to retry.`;
   }
   if (failure.kind === "blocked") {
-    return `${fileName} was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through Taska, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
+    return `${fileName} was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through ${brand().name}, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
   }
   if (failure.kind === "expired") {
     const minutes = expiresInSeconds !== null && expiresInSeconds % 60 === 0 ? expiresInSeconds / 60 : null;

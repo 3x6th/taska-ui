@@ -1,3 +1,14 @@
+import type {
+  FinanceCollection,
+  FinanceCommand,
+  FinanceInvoice,
+  FinancePage,
+  FinanceQuery,
+  FinanceResult,
+  FinanceRows,
+} from "../adminFinance";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
+import { brand } from "../../lib/brand";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
 import type {
   AcceptInvitationInput,
@@ -2746,7 +2757,7 @@ export class MockTaskaStore {
       this.project(
         TASKA_PROJECT_ID,
         "TAS",
-        "Taska Platform",
+        `${brand().name} Platform`,
         "Core gateway, auth and issue services",
         "#0052cc",
         [ANNA_ID, MARK_ID, SOFIA_ID, TOM_ID],
@@ -3573,7 +3584,7 @@ export class MockTaskaStore {
       this.notification(
         "MEMBER_ADDED",
         "You were added to a project",
-        "You were added to Taska Platform",
+        `You were added to ${brand().name} Platform`,
         { id: null, projectId: TASKA_PROJECT_ID },
         ts(24, 50),
         ts(25, 8),
@@ -10784,6 +10795,16 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("getInvoiceDocument");
   }
 
+  async listAdminFinance<K extends FinanceCollection>(_query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>> {
+    throw new TenancyUnavailableError("adminFinance");
+  }
+  async getAdminFinanceInvoice(_tenantId: string, _invoiceId: string): Promise<FinanceInvoice> {
+    throw new TenancyUnavailableError("adminFinance");
+  }
+  async executeAdminFinance(_command: FinanceCommand): Promise<FinanceResult> {
+    throw new TenancyUnavailableError("adminFinance");
+  }
+
   async listRefunds(_tenantId: string, _params?: ListCompanyPageParams): Promise<RefundPage> {
     throw new TenancyUnavailableError("listRefunds");
   }
@@ -11378,6 +11399,19 @@ export class MockTaskaApi implements TaskaApi {
 
   async getProblematicOutboxSummary(): Promise<ProblematicOutboxSummary> {
     return wait(this.store.problematicOutboxSummary());
+  }
+
+  async listAdminIntegrationGrants(_page?: AdminCursorPage): Promise<AdminGrantPage> {
+    throw new TenancyUnavailableError("listAdminIntegrationGrants");
+  }
+  async createAdminIntegrationGrant(_body: AdminGrantRequest, _key: string): Promise<AdminGrantCreated> {
+    throw new TenancyUnavailableError("createAdminIntegrationGrant");
+  }
+  async replaceAdminIntegrationGrant(_id: string, _body: AdminGrantRequest, _version: string, _key: string): Promise<AdminGrant> {
+    throw new TenancyUnavailableError("replaceAdminIntegrationGrant");
+  }
+  async revokeAdminIntegrationGrant(_id: string, _version: string, _key: string): Promise<void> {
+    throw new TenancyUnavailableError("revokeAdminIntegrationGrant");
   }
 
   async listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries> {

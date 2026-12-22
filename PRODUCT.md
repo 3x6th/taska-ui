@@ -22,10 +22,11 @@ web
 
 ## Name
 
-The product will be called **Ladzu** and live at **ladzu.app** (the owner,
-2026-12-15). The landing already says so, from `src/lib/brand.ts`; the product
-and Taska Admin still say Taska until TAS-613. This file and the code keep the
-working name.
+The product is called **Ladzu** and will live at **ladzu.app** (the owner,
+2026-12-15). The product, the admin console and the landing all take the name
+from `src/lib/brand.ts` (TAS-613). Mail, Telegram, the OAuth pages and the MCP
+server's name come from the backend and may still say Taska. This file,
+`DESIGN.md` and the code keep the working name.
 
 ## Product Purpose
 
@@ -71,7 +72,7 @@ there are no external customers yet.
 
 ## Brand Commitments
 
-- The name «Taska», the rounded-square mark (`src/components/TaskaLogo.tsx`,
+- The name «Ladzu», the rounded-square mark (`src/components/TaskaLogo.tsx`,
   `public/favicon.svg`) and the Taska cube mascot (`src/components/TaskaMascot.tsx`).
 - The line already used on the link preview: “Track work with less noise.”
 - The design system in `DESIGN.md`: indigo accent, Hanken Grotesk, IBM Plex Mono

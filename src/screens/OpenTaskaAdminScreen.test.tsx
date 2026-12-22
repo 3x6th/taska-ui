@@ -77,14 +77,14 @@ function renderToday(path: string) {
 }
 
 describe("the console's old address (today's build)", () => {
-  it("replaces the page with the same table in Taska Admin, its query kept", async () => {
+  it("replaces the page with the same table in Ladzu Admin, its query kept", async () => {
     renderToday("/admin/data/auth/users?filter=email%3Acontains%3Aanna&page=2");
 
     await waitFor(() => expect(replaced).toHaveBeenCalled());
     expect(replaced).toHaveBeenLastCalledWith("/admin/#/data/auth/users?filter=email%3Acontains%3Aanna&page=2");
   });
 
-  it("sends the old area's own address to Taska Admin's root, with or without its slash", async () => {
+  it("sends the old area's own address to Ladzu Admin's root, with or without its slash", async () => {
     const { unmount } = renderToday("/admin");
     await waitFor(() => expect(replaced).toHaveBeenLastCalledWith("/admin/#/"));
     unmount();
@@ -98,7 +98,7 @@ describe("the console's old address (today's build)", () => {
     await waitFor(() => expect(replaced).toHaveBeenCalledWith("/admin/#/users"));
 
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Opening Taska Admin");
+    expect(status).toHaveTextContent("Opening Ladzu Admin");
     expect(status).toHaveClass("visually-hidden");
     // The plane and nothing on it: no bar, no heading, no link, no button.
     expect(screen.queryByRole("banner")).toBeNull();
@@ -131,7 +131,7 @@ describe("the console's old address (the companies build)", () => {
     render(<App />, { wrapper: harness.wrapper });
 
     await waitFor(() => expect(replaced).toHaveBeenCalledWith("/admin/#/events/outbox/auth?filter=status%3Aequals%3AFAILED"));
-    expect(screen.getByRole("status")).toHaveTextContent("Opening Taska Admin");
+    expect(screen.getByRole("status")).toHaveTextContent("Opening Ladzu Admin");
     expect(calls).toEqual([]);
   });
 
