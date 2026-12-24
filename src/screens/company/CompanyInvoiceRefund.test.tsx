@@ -359,3 +359,60 @@ describe("TAS-620 r2 focus and command-error regressions", () => {
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe("TAS-620 r3 focused recovery and acknowledged retry", () => {
+  it.each([
+    { retrying: false, moved: false }, { retrying: true, moved: false },
+    { retrying: false, moved: true }, { retrying: true, moved: true },
+  ])("scrolls only the already focused recovery control when the final error appears: %j", async ({ retrying, moved }) => {
+    let historyPending = false;
+    let rejectHistory: (error: unknown) => void = () => {};
+    api.listRefunds.mockImplementation(() => historyPending
+      ? new Promise((_resolve, reject) => { rejectHistory = reject; })
+      : Promise.resolve({ items: rows, nextCursor: null }));
+    if (retrying) api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response"));
+    api.requestFullSubscriptionRefund.mockImplementationOnce(async () => { historyPending = true; throw denied(409, "INVALID_STATE"); });
+    mount(); await openForm(); submit();
+    if (retrying) {
+      const retry = await screen.findByRole("button", { name: "Retry same request" });
+      await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
+    }
+    const check = await screen.findByRole("button", { name: "Check request status" });
+    await waitFor(() => expect(check).toHaveFocus());
+    const scroll = vi.spyOn(check, "scrollIntoView").mockImplementation(() => {});
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    if (moved) cancel.focus();
+    await act(async () => { rejectHistory(Object.assign(denied(503, "DEPENDENCY_UNAVAILABLE"), { requestId: "final-history-503-id" })); });
+    await screen.findByText("final-history-503-id");
+    await waitFor(() => expect(check).not.toHaveAttribute("aria-disabled"));
+    if (moved) {
+      expect(cancel).toHaveFocus();
+      expect(scroll).not.toHaveBeenCalled();
+    } else {
+      expect(check).toHaveFocus();
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    }
+  });
+  it("a valid retry receipt clears the earlier POST error before reconciling empty history", async () => {
+    const postError = Object.assign(denied(503, "DEPENDENCY_UNAVAILABLE"), { requestId: "old-post-503-id" });
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(postError).mockResolvedValueOnce(row());
+    mount(); await openForm(); submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByText("old-post-503-id")).toBeInTheDocument();
+    const original = api.requestFullSubscriptionRefund.mock.calls[0]!;
+    activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("old-post-503-id")).not.toBeInTheDocument());
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByText(/No matching result has been confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText("Server refusal")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    expect(api.requestFullSubscriptionRefund.mock.calls[1]).toEqual(original);
+    activate(screen.getByRole("button", { name: "Check request status" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByText("old-post-503-id")).not.toBeInTheDocument();
+    expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2);
+  });
+});

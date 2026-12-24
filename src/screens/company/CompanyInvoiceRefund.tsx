@@ -85,6 +85,10 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     if (open) recovery.current?.focus();
     else if (blocker) (notice.current ?? result.current)?.focus();
   });
+  useLayoutEffect(() => {
+    const button = recovery.current;
+    if (open && button !== null && document.activeElement === button) button.scrollIntoView({ block: "nearest" });
+  }, [open, failure?.seq, history.errorUpdatedAt]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; operation.current = null; }; }, []);
   useEffect(() => onlineManager.subscribe(online => {
     const pending = operation.current;
@@ -229,7 +233,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       issued = true;
       const receipt = await taskaApi.requestFullSubscriptionRefund(companyId, command.input, command.key);
       if (!active(pending)) return;
-      command = { ...command, receiptId: receipt.id, receiptReason: receipt.reasonCode };
+      command = { ...command, postError: undefined, receiptId: receipt.id, receiptReason: receipt.reasonCode };
       setSent(command);
       await reconcile(command, pending);
     } catch (error) {
