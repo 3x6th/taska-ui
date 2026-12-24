@@ -110,7 +110,7 @@ test("paid → cheaper paid: an invoice, Pay through the mock's checkout, and th
   await change.getByRole("radio", { name: /^Starter/ }).check();
   // paid → paid is neutral before the answer (guard B2).
   await expect(change.locator(".company-plan-change-consequences p")).toHaveText([
-    "Taska shows when Starter starts, and what there is to pay, once you confirm.",
+    "Ladzu shows when Starter starts, and what there is to pay, once you confirm.",
     "Nothing is charged when you confirm.",
   ]);
   await answer(page).click();
@@ -277,16 +277,16 @@ test("Turn off asks first, then the group says Off — and nothing anywhere turn
   await openCompanyZone(page, COMPANY.umbrella, "Billing");
   await expect(page.getByText("Automatic payments and invoices for Umbrella.")).toBeVisible();
   const group = page.getByRole("region", { name: "Automatic payments" });
-  await expect(group).toContainText("OnTaska takes Umbrella’s payments automatically. You can still pay any invoice here yourself.");
+  await expect(group).toContainText("OnLadzu takes Umbrella’s payments automatically. You can still pay any invoice here yourself.");
   await group.getByRole("button", { name: "Turn off automatic payments" }).click();
   const band = page.locator(".company-autopay-band");
   await expect(band.getByRole("button", { name: "Keep them on" })).toBeFocused();
-  await expect(band).toContainText(new RegExp(`If Umbrella isn’t paid for by ${DATE.source}, it becomes read-only\\. This version of Taska can’t turn them back on\\.`));
+  await expect(band).toContainText(new RegExp(`If Umbrella isn’t paid for by ${DATE.source}, it becomes read-only\\. This version of Ladzu can’t turn them back on\\.`));
   await band.getByRole("button", { name: "Turn off", exact: true }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Automatic payments" })).toBeFocused();
   await expect(said(page)).toHaveText("Automatic payments are off for Umbrella.");
   await expect(group).toContainText(
-    "OffYou pay Umbrella’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Taska can’t do yet.",
+    "OffYou pay Umbrella’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Ladzu can’t do yet.",
   );
   await expect(page.getByRole("button", { name: /Turn on/ })).toHaveCount(0);
   await expect(page.getByText(/Turn on/)).toHaveCount(0);
@@ -381,7 +381,7 @@ test("an answer that never came: the next press sends the same key, and the serv
   const change = await openChange(page);
   await change.getByRole("radio", { name: /^Starter/ }).check();
   await answer(page).click();
-  await expect(change.getByRole("alert")).toContainText("Taska couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.");
+  await expect(change.getByRole("alert")).toContainText("Ladzu couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.");
   await expect(answer(page)).toBeFocused();
   await answer(page).click();
   await expect(dialog(page)).toHaveCount(0);
@@ -489,7 +489,7 @@ test("closed after an answer that never came, «Change plan» reopens on it — 
   let change = await openChange(page);
   await change.getByRole("radio", { name: /^Starter/ }).check();
   await answer(page).click();
-  await expect(change.getByRole("alert")).toContainText("Taska couldn’t confirm the plan change.");
+  await expect(change.getByRole("alert")).toContainText("Ladzu couldn’t confirm the plan change.");
   await change.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog(page)).toHaveCount(0);
 
@@ -498,7 +498,7 @@ test("closed after an answer that never came, «Change plan» reopens on it — 
   await expect(change.getByRole("radio", { name: /^Starter/ })).toBeChecked();
   await expect(change.getByRole("radio", { name: /^Starter/ })).toBeFocused();
   // Drawn again, not announced again.
-  await expect(change.locator(".error-note")).toContainText("Taska couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.");
+  await expect(change.locator(".error-note")).toContainText("Ladzu couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.");
   await expect(change.getByRole("alert")).toHaveCount(0);
   await answer(page).click();
   await expect(dialog(page)).toHaveCount(0);

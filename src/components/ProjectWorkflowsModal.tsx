@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { Pencil, Plus, Trash2 } from "lucide-react";
@@ -1046,7 +1047,7 @@ function WorkflowCard({
 
       {entry.shared ? (
         <p className="workflows-note">
-          Shared by every Taska project, so it cannot be changed here.
+          Shared by every {brand().name} project, so it cannot be changed here.
           {isAdmin && issueTypes.length ? " A new workflow starts as a copy of it." : null}
         </p>
       ) : null}

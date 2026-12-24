@@ -51,6 +51,7 @@ const accountRecord = (tag = "g0") => ({
   v: 1,
   userId: USER,
   sessionId: "account-session",
+  mfaVerified: false,
   accessToken: `${tag}-access`,
   refreshToken: `${tag}-refresh-0123456789abcdef0123456789`,
 });
@@ -83,6 +84,7 @@ function fakeTransport() {
       const sessionId = `ts-${refreshToken.slice(1, refreshToken.indexOf("-"))}`;
       return accessSession(sessionId, `r${sessionId}`, NORTHWIND);
     }),
+    listAdministrativeTenants: vi.fn<B2bTransport["listAdministrativeTenants"]>(async () => ({ items: [] })),
     listTenants: vi.fn<B2bTransport["listTenants"]>(async () => ({
       items: [
         { id: NORTHWIND, name: "Northwind", ownerId: USER, lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "3" },
@@ -412,7 +414,7 @@ describe("a company session is the tab's own (B2)", () => {
     expect(b.client.currentWorkspace()).toBeNull();
 
     const own = await b.client.enterCompany(NORTHWIND);
-    expect(own).toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-dup" });
+    expect(own).toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-dup", administrative: false, mfaVerified: false });
     expect(transport.createTenantSession).toHaveBeenCalledTimes(1);
     expect(transport.createTenantSession.mock.calls[0][0]).toBe("g0-access");
     expect(transport.refreshWebSession).not.toHaveBeenCalled();
@@ -605,7 +607,9 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
     const transport = fakeTransport();
     transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
     const { client, local } = await inNorthwind({ transport });
+    const version = client.accountContextVersion();
     const out = client.signOut();
+    expect(client.accountContextVersion()).toBe(version);
     await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
     expect(local.getItem(WEB_SESSION_KEY)).not.toBeNull();
     // Asked while it is out: refused unsent once the sign-out is done.
@@ -615,6 +619,42 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
     await expect(out).resolves.toEqual({ unconfirmed: null });
     await expect(asked).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(sent).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    // The tab's own sign-out is no other account: the screen that asked for it stays (TAS-521, B1).
+    expect(client.accountContextVersion()).toBe(version);
+  });
+
+  it("moves the account version when another account's session is in the record by the time the sign-out is answered", async () => {
+    const answered = gate<void>();
+    const transport = fakeTransport();
+    transport.revokeWebSession.mockImplementationOnce(() => answered.promise);
+    const { client, local } = await inNorthwind({ transport });
+    const version = client.accountContextVersion();
+    const out = client.signOut();
+    await vi.waitFor(() => expect(transport.revokeWebSession).toHaveBeenCalledTimes(1));
+    const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    answered.resolve();
+    await out;
+    expect(client.accountContextVersion()).toBeGreaterThan(version);
+    expect(client.currentAccountId()).toBe("user-b");
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  });
+
+  it("does not send an explicit sign-out under a replacement family before storage delivery", async () => {
+    const { client, local, transport } = await inNorthwind();
+    const replacement = JSON.stringify({ ...accountRecord(), sessionId: "replacement-family", accessToken: "replacement-access" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    await expect(client.signOut(USER)).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession).not.toHaveBeenCalled();
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  });
+
+  it("an explicit sign-out uses the rotated token of the same original family", async () => {
+    const { client, local, transport } = await inNorthwind();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify(accountRecord("g1")));
+    await expect(client.signOut(USER)).resolves.toEqual({ unconfirmed: null });
+    expect(transport.revokeWebSession.mock.calls.map(call => call[0])).toEqual(["g1-access"]);
     expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
   });
 
@@ -873,7 +913,7 @@ describe("signing out ends the account session on the server (TAS-592, DESIGN.md
       expect(expired).not.toHaveBeenCalled();
     });
 
-    it("Taska Admin's session goes the same way, and nothing of the product's", async () => {
+    it("Ladzu Admin's session goes the same way, and nothing of the product's", async () => {
       const key = "taska.admin.webSession";
       const local = new MemoryStorage();
       local.setItem(key, JSON.stringify(accountRecord()));
@@ -1050,7 +1090,7 @@ describe("credentials per route (§2)", () => {
     expect(bearers).toEqual(["g0-access", null, "t1-access"]);
     expect(transport.listTenants).toHaveBeenCalledWith("g0-access", { limit: 100 }, expect.any(AbortSignal));
     // The list taught the tab its company's name.
-    expect(client.currentWorkspace()).toEqual({ tenantId: NORTHWIND, tenantName: "Northwind", tenantSessionId: "ts-1" });
+    expect(client.currentWorkspace()).toEqual({ tenantId: NORTHWIND, tenantName: "Northwind", tenantSessionId: "ts-1", administrative: false, mfaVerified: false });
   });
 });
 
@@ -1151,7 +1191,7 @@ describe("refusals (§5)", () => {
         throw refusal(401, "AUTHENTICATION_REQUIRED");
       }),
     ).rejects.toBeInstanceOf(WorkspaceClosedError);
-    expect(client.currentWorkspace()).toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-2" });
+    expect(client.currentWorkspace()).toEqual({ tenantId: NORTHWIND, tenantName: null, tenantSessionId: "ts-2", administrative: false, mfaVerified: false });
     expect(changes).toHaveBeenCalled();
     expect(closed).toEqual([]);
   });
@@ -2836,4 +2876,272 @@ describe("a company invitation's answers that are not one (TAS-503, api-contract
     expect(unconfirmed).toBeInstanceOf(UnconfirmedInvitationAnswerError);
     expect(apiErrorFacts(unconfirmed).requestId).toBe("rid-202");
   });
+});
+
+
+describe("server-selected platform access (TAS-521)", () => {
+  const adminSession = (id = "ts-admin", tag = "admin", tenant = NORTHWIND) => ({
+    ...accessSession(id, tag, tenant), administrative: true, mfaVerified: true,
+  });
+  function adminTab(events: EventTarget | null = null) {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord(), mfaVerified: true }));
+    const transport = fakeTransport();
+    transport.createTenantSession.mockImplementation(async (_bearer, tenant) => adminSession("ts-admin", "admin", tenant));
+    transport.refreshWebSession.mockImplementation(async () => adminSession());
+    return { local, ...openTab({ local, transport, events }) };
+  }
+
+  it("keeps proof through selection and renewal, uses global bearer for catalog, and never overwrites the last ordinary company", async () => {
+    const { client, local, transport } = adminTab();
+    const before = local.getItem(LAST_COMPANY_KEY);
+    await client.enterCompany(NORTHWIND);
+    expect(client.currentWorkspace()).toMatchObject({ administrative: true, mfaVerified: true });
+    expect(local.getItem(LAST_COMPANY_KEY)).toBe(before);
+    await client.listAdministrativeTenants({ limit: 50, cursor: "opaque" });
+    expect(transport.listAdministrativeTenants).toHaveBeenCalledWith("g0-access", { limit: 50, cursor: "opaque" }, expect.any(AbortSignal));
+    let first = true;
+    await client.call("session", async () => { if (first) { first = false; throw refusal(401, "TOKEN_REVOKED"); } return "ok"; });
+    expect(client.currentWorkspace()).toMatchObject({ administrative: true, mfaVerified: true, tenantSessionId: "ts-admin" });
+  });
+
+  it("remembers an administrative session's company when the reader's own list names it, never the directory's (N1)", async () => {
+    const { client, local, transport } = adminTab();
+    transport.listAdministrativeTenants.mockResolvedValue({
+      items: [{ id: GLOBEX, name: "Globex", ownerId: "x", lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "1" }],
+    });
+    transport.listTenants.mockResolvedValue({
+      items: [{ id: NORTHWIND, name: "Northwind", ownerId: USER, lifecycle: "ACTIVE", restrictions: [], createdAt: "2026-05-01T09:00:00Z", version: "3" }],
+    });
+    await client.listTenants();
+    await client.listAdministrativeTenants();
+    await client.enterCompany(NORTHWIND);
+    expect(client.currentWorkspace()).toMatchObject({ administrative: true });
+    expect(client.lastCompanyHint()).toBe(NORTHWIND);
+    await client.enterCompany(GLOBEX);
+    expect(client.currentWorkspace()).toMatchObject({ tenantId: GLOBEX, administrative: true });
+    expect(client.lastCompanyHint()).toBe(NORTHWIND);
+    expect(transport.listTenants).toHaveBeenCalledTimes(1);
+    expect(stored(local, LAST_COMPANY_KEY)).toEqual({ userId: USER, companyId: NORTHWIND });
+  });
+
+  it("one administrator's list says nothing about the next: no last company for B from A's memberships", async () => {
+    const { client, local, transport } = adminTab();
+    await client.listTenants();
+    await client.signOut();
+    transport.startWebSession.mockResolvedValueOnce({ ...accessSession("b-session", "b"), userId: "admin-b", mfaVerified: true });
+    await client.signIn({ email: "b@example.com", password: "x" });
+    transport.createTenantSession.mockResolvedValueOnce({ ...adminSession("ts-b", "tb"), userId: "admin-b" });
+    await client.enterCompany(NORTHWIND);
+    expect(client.currentWorkspace()).toMatchObject({ tenantId: NORTHWIND, administrative: true });
+    expect(client.lastCompanyHint()).toBeNull();
+    expect(local.getItem(LAST_COMPANY_KEY)).toBeNull();
+  });
+
+  it("MFA_REQUIRED on opening a company ends the account session, as on a re-selection", async () => {
+    const { client, local, transport } = adminTab();
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    transport.createTenantSession.mockRejectedValueOnce(refusal(403, "MFA_REQUIRED"));
+    await expect(client.enterCompany(NORTHWIND)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(client.hasSession()).toBe(false);
+    expect(local.getItem(WEB_SESSION_KEY)).toBeNull();
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("MFA_REQUIRED for an account another tab has replaced leaves the newer session alone", async () => {
+    const { client, local, transport } = adminTab();
+    const answer = gate<unknown>();
+    transport.createTenantSession.mockImplementationOnce(() => answer.promise);
+    const entering = client.enterCompany(NORTHWIND).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(transport.createTenantSession).toHaveBeenCalledTimes(1));
+    const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    answer.reject(refusal(403, "MFA_REQUIRED"));
+    expect(await entering).toBeInstanceOf(Error);
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  });
+
+  it.each([{ administrative: true, mfaVerified: false }, { administrative: "true", mfaVerified: true }, { administrative: true, mfaVerified: "true" }])("rejects contradictory proof %j", async (flags) => {
+    const { client, transport } = adminTab();
+    transport.createTenantSession.mockResolvedValue({ ...adminSession(), ...flags });
+    await expect(client.enterCompany(NORTHWIND)).rejects.toThrow();
+    expect(client.currentWorkspace()).toBeNull();
+  });
+
+  it("a member-only refusal leaves the board and mode open, while MFA loss closes the family", async () => {
+    const { client } = adminTab();
+    await client.enterCompany(NORTHWIND);
+    await expect(client.call("session", async () => { throw refusal(403, "MEMBERSHIP_INACTIVE"); }, { membershipBound: true })).rejects.toMatchObject({ code: "MEMBERSHIP_INACTIVE" });
+    await expect(client.call("session", async () => "board")).resolves.toBe("board");
+    expect(client.currentWorkspace()?.administrative).toBe(true);
+    await expect(client.call("session", async () => { throw refusal(403, "MFA_REQUIRED"); })).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it("reload confirms mode with the original pending rotation key before publishing it", async () => {
+    const { client, session, local, transport } = adminTab();
+    await client.enterCompany(NORTHWIND);
+    const record = stored(session, TAB_KEY)!;
+    session.setItem(TAB_KEY, JSON.stringify({ ...record, pending: { key: "original-refresh-key" } }));
+    const pending = gate<unknown>();
+    transport.refreshWebSession.mockImplementation(async () => pending.promise);
+    const next = openTab({ local, session, transport }).client;
+    expect(next.currentWorkspace()).toBeNull();
+    await vi.waitFor(() => expect(transport.refreshWebSession).toHaveBeenCalledWith(record.refreshToken, "original-refresh-key"));
+    pending.resolve(adminSession("ts-admin", "new"));
+    await expect(next.settleWorkspace()).resolves.toMatchObject({ administrative: true, mfaVerified: true });
+    expect(stored(session, TAB_KEY)?.pending).toBeUndefined();
+  });
+
+  it("legacy tab records reselect before publishing and duplicate tabs get their own session", async () => {
+    const { client, session, local, transport } = adminTab();
+    await client.enterCompany(NORTHWIND);
+    const record = stored(session, TAB_KEY)!;
+    delete record.administrative; delete record.mfaVerified;
+    session.setItem(TAB_KEY, JSON.stringify(record));
+    transport.createTenantSession.mockResolvedValue(adminSession("ts-fresh", "fresh"));
+    const next = openTab({ local, session, transport }).client;
+    expect(next.currentWorkspace()).toBeNull();
+    await expect(next.settleWorkspace()).resolves.toMatchObject({ tenantSessionId: "ts-fresh", administrative: true });
+    expect(transport.createTenantSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("same-user replacement family invalidates the old workspace and never replays a 401 with the new bearer", async () => {
+    const events = new EventTarget();
+    const { client, local } = adminTab(events);
+    await client.enterCompany(NORTHWIND);
+    const result = gate<unknown>();
+    const request = client.call("session", async () => result.promise);
+    await Promise.resolve();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("new"), sessionId: "new-family", mfaVerified: false }));
+    events.dispatchEvent(Object.assign(new Event("storage"), { key: WEB_SESSION_KEY }));
+    result.resolve("old answer");
+    await expect(request).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(client.currentWorkspace()).toBeNull();
+    expect(client.accountMfaVerified()).toBe(false);
+  });
+});
+
+describe("platform session families and delayed ownership (TAS-521)", () => {
+  it.each(["restore", "selection"] as const)("never installs account A after replacement by B while %s waits for its lock", async (path) => {
+    const local = new MemoryStorage();
+    signedIn(local);
+    const first = openTab({ local });
+    await first.client.enterCompany(NORTHWIND);
+    const entered = gate<void>();
+    const release = gate<void>();
+    const base = createLocalLockManager();
+    const locks: LockManagerLike = {
+      async request(name, options, run) {
+        if (name.startsWith("taska.tenant-session.")) { entered.resolve(); await release.promise; }
+        return base.request(name, options, run);
+      },
+    };
+    const events = new EventTarget();
+    const tab = openTab({ local, locks, events, ...(path === "restore" ? { session: first.session.copy() } : {}) });
+    const result = path === "restore" ? tab.client.settleWorkspace() : tab.client.enterCompany(NORTHWIND).catch(() => null);
+    await entered.promise;
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "family-b" }));
+    events.dispatchEvent(Object.assign(new Event("storage"), { key: WEB_SESSION_KEY }));
+    release.resolve();
+    await result;
+    expect(tab.client.currentAccountId()).toBe("user-b");
+    expect(tab.client.currentWorkspace()).toBeNull();
+    expect(stored(tab.session, TAB_KEY)).toBeNull();
+    const sent = vi.fn(async (_bearer: string | null) => "global B");
+    await expect(tab.client.call("session", sent)).resolves.toBe("global B");
+    expect(sent.mock.calls[0][0]).toBe("b-access");
+  });
+
+  it("reload under a new global family of the same actor reselects instead of restoring the former child", async () => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord(), mfaVerified: true }));
+    const first = openTab({ local });
+    await first.client.enterCompany(NORTHWIND);
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("new"), sessionId: "another-family", mfaVerified: true }));
+    const transport = fakeTransport();
+    transport.createTenantSession.mockResolvedValue({ ...accessSession("new-child", "child", NORTHWIND), administrative: true, mfaVerified: true });
+    const restored = openTab({ local, session: first.session.copy(), transport });
+    await expect(restored.client.settleWorkspace()).resolves.toMatchObject({ tenantSessionId: "new-child", administrative: true });
+    expect(transport.createTenantSession.mock.calls[0][0]).toBe("new-access");
+    expect(transport.refreshWebSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("late assurance refusal before a storage event (TAS-521)", () => {
+  it.each(["catalog", "company"] as const)("an MFA refusal from A cannot erase B's family on %s", async (path) => {
+    const local = new MemoryStorage();
+    local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord(), mfaVerified: true }));
+    const transport = fakeTransport();
+    transport.createTenantSession.mockResolvedValue({ ...accessSession("admin", "a", NORTHWIND), administrative: true, mfaVerified: true });
+    const { client } = openTab({ local, transport });
+    await client.enterCompany(NORTHWIND);
+    const answer = gate<unknown>();
+    const sent = vi.fn(async () => answer.promise);
+    transport.listAdministrativeTenants.mockImplementation(sent);
+    const expired = vi.fn();
+    client.onSessionExpired(expired);
+    const request = path === "catalog" ? client.listAdministrativeTenants() : client.call("session", sent);
+    const result = request.catch((error: unknown) => error);
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family", mfaVerified: false });
+    local.setItem(WEB_SESSION_KEY, replacement);
+    answer.reject(refusal(403, "MFA_REQUIRED"));
+    expect(await result).toBeInstanceOf(WorkspaceClosedError);
+    expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+    expect(expired).not.toHaveBeenCalled();
+  });
+});
+
+it("local sign-in retains its continuation generation; a sibling's initial sign-in resets readers", async () => {
+  const local = new MemoryStorage();
+  const events = new EventTarget();
+  const { client } = openTab({ local, events });
+  const before = client.accountContextVersion();
+  await client.signIn({ email: "user@example.com", password: "x" });
+  expect(client.accountContextVersion()).toBe(before);
+  local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord(), sessionId: "sibling-family" }));
+  events.dispatchEvent(Object.assign(new Event("storage"), { key: WEB_SESSION_KEY }));
+  expect(client.accountContextVersion()).toBeGreaterThan(before);
+});
+
+it("a sibling's explicit loss of MFA in the same family removes the administrative mode without treating token rotation as a new account", async () => {
+  const local = new MemoryStorage();
+  local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord(), mfaVerified: true }));
+  const events = new EventTarget();
+  const transport = fakeTransport();
+  transport.createTenantSession.mockResolvedValue({ ...accessSession("admin", "a", NORTHWIND), administrative: true, mfaVerified: true });
+  const { client } = openTab({ local, transport, events });
+  await client.enterCompany(NORTHWIND);
+  const version = client.accountContextVersion();
+  local.setItem(WEB_SESSION_KEY, JSON.stringify({ ...accountRecord("rotated"), mfaVerified: false }));
+  events.dispatchEvent(Object.assign(new Event("storage"), { key: WEB_SESSION_KEY }));
+  expect(client.currentWorkspace()).toBeNull();
+  expect(client.accountMfaVerified()).toBe(false);
+  expect(client.accountContextVersion()).toBe(version);
+  expect(client.currentAccountSessionId()).toBe("account-session");
+});
+
+it("an outcome-bound sign-out for A cannot revoke or clear the current B family", async () => {
+  const local = new MemoryStorage();
+  signedIn(local);
+  const { client, transport } = openTab({ local });
+  const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+  local.setItem(WEB_SESSION_KEY, replacement);
+  await client.signOut(USER);
+  expect(transport.revokeWebSession).not.toHaveBeenCalled();
+  expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
+  expect(client.observedAccountId()).toBe("user-b");
+});
+
+it("does not send an account deletion if storage was replaced before its event", async () => {
+  const local = new MemoryStorage();
+  signedIn(local);
+  const { client, transport } = openTab({ local });
+  const replacement = JSON.stringify({ ...accountRecord("b"), userId: "user-b", sessionId: "b-family" });
+  local.setItem(WEB_SESSION_KEY, replacement);
+  await expect(client.deleteAccount("challenge-a", "12345678", "key-a")).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(transport.deleteAccount).not.toHaveBeenCalled();
+  expect(local.getItem(WEB_SESSION_KEY)).toBe(replacement);
 });

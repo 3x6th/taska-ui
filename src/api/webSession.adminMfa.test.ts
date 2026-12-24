@@ -208,7 +208,7 @@ describe("the three routes' 401s are their own", () => {
   });
 });
 
-describe("Taska Admin's profile (§5.8 R8)", () => {
+describe("Ladzu Admin's profile (§5.8 R8)", () => {
   it("keeps its record under its own key and touches none of the product's", async () => {
     const local = new MemoryStorage();
     const tab = new MemoryStorage();

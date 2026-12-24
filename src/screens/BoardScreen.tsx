@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import {
   DndContext,
   DragOverlay,
@@ -12,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, replaceEqualDeep, useInfiniteQuery, usePrefetchInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
-import { useAddressedCompanyName, useCompanyMarker, useCompanyName } from "../hooks/useCompanies";
+import { useAddressedCompanyName, useCompanyMarker, useCompanyName, usePlatformWorkspace } from "../hooks/useCompanies";
 import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress";
 import { companyWriteRefusalText, quotaRefusalText } from "../lib/companyRestrictions";
 import { CompanyMarkerWord } from "../components/CompanyMarkerWord";
@@ -432,6 +433,7 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
   const boardCompanyId = useCompanyAddress()?.companyId ?? null;
   const boardCompany = useCompanyName(boardCompanyId);
   const boardMarker = useCompanyMarker(boardCompanyId);
+  const platform = usePlatformWorkspace();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
@@ -1227,6 +1229,7 @@ export function BoardScreen({ theme, toggleTheme, onLogout, logoutPending }: Scr
           {project?.name ?? "Project"}
         </strong>
         <span className="muted-label">Board</span>
+        {platform ? <CompanyMarkerWord company={boardCompany} marker="platform access" /> : null}
         {boardMarker ? <CompanyMarkerWord company={boardCompany} marker={boardMarker} /> : null}
         {/* Beside the key and the name it edits, and before the spacer so it
             stays with them on the row they wrap onto below 820 (§4.13). Not in
@@ -6266,7 +6269,7 @@ function uploadFailureText(error: unknown, fileName: string, expiresInSeconds: n
     return `${fileName} was not uploaded: the upload link that came back was unusable, so nothing was sent. Choose the file again to retry.`;
   }
   if (failure.kind === "blocked") {
-    return `${fileName} was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through Taska, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
+    return `${fileName} was not uploaded: the browser could not reach the file store. This upload goes straight to storage rather than through ${brand().name}, so a network problem or the storage server's cross-origin rules can stop it before it starts.`;
   }
   if (failure.kind === "expired") {
     const minutes = expiresInSeconds !== null && expiresInSeconds % 60 === 0 ? expiresInSeconds / 60 : null;

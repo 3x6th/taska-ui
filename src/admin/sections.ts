@@ -1,4 +1,4 @@
-import { Database, Radio, ScrollText, Users, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
+import { Database, KeyRound, Landmark, Radio, ScrollText, Users, Shield, Building2, Flag, Layers, type LucideIcon } from "lucide-react";
 
 /**
  * The sections of the administration area (DESIGN.md §5.8). All four are drawn,
@@ -65,6 +65,23 @@ export const adminSections: AdminSection[] = [
   { id: "audit", label: "Audit", path: "/audit", icon: ScrollText, stories: [], readOnly: true },
 ];
 
+export const managementSections: AdminSection[] = [
+  { id: "accounts", label: "Accounts", path: "/accounts", icon: Shield, stories: [], readOnly: false },
+  { id: "companies", label: "Companies", path: "/companies", icon: Building2, stories: [], readOnly: false },
+  { id: "flags", label: "Flags", path: "/flags", icon: Flag, stories: [], readOnly: false },
+  { id: "plans", label: "Plans", path: "/plans", icon: Layers, stories: [], readOnly: false },
+];
+
+/** The two areas that write under the account's web session, so only the console's web-session build has them. */
+const webSessionSections: AdminSection[] = [
+  { id: "finance", label: "Finance", path: "/finance", icon: Landmark, stories: [], readOnly: false },
+  { id: "integration-grants", label: "Integration grants", path: "/integration-grants", icon: KeyRound, stories: [], readOnly: false },
+];
+const webSections = [...adminSections.slice(0, -1), ...webSessionSections, adminSections.at(-1)!];
+export const webAdminSections = [...adminSections.slice(0, -1), ...webSessionSections, ...managementSections, adminSections.at(-1)!];
+export const availableAdminSections = (webSession = import.meta.env.TASKA_ADMIN_WEB_SESSION === true, management = false): AdminSection[] =>
+  webSession ? management ? webAdminSections : webSections : adminSections;
+
 /**
  * The section a path belongs to, or `undefined` for the area's own root and
  * for an address that is no section at all.
@@ -80,11 +97,3 @@ export function sectionForPath(
 export function jiraUrl(key: string): string {
   return `https://jira.ozero.dev/browse/${key}`;
 }
-
-export const managementSections: AdminSection[] = [
-  { id: "accounts", label: "Accounts", path: "/accounts", icon: Shield, stories: [], readOnly: false },
-  { id: "companies", label: "Companies", path: "/companies", icon: Building2, stories: [], readOnly: false },
-  { id: "flags", label: "Flags", path: "/flags", icon: Flag, stories: [], readOnly: false },
-  { id: "plans", label: "Plans", path: "/plans", icon: Layers, stories: [], readOnly: false },
-];
-export const webAdminSections = [...adminSections.slice(0, -1), ...managementSections, adminSections[adminSections.length - 1]];

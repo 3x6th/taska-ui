@@ -43,16 +43,16 @@ describe("the never-opened card's words", () => {
       "Its projects and invitations open once the first payment is confirmed. If it isn’t paid in time, it closes automatically.",
     );
     expect(read(awaitingPaymentText("2026-11-01T09:00:00", now))).toBe(
-      "Its payment deadline, Nov 1, 09:00, has passed. If it was paid in time, it opens once Taska confirms the payment.",
+      "Its payment deadline, Nov 1, 09:00, has passed. If it was paid in time, it opens once Ladzu confirms the payment.",
     );
   });
 
   it("closed: never «can no longer be opened» — a late confirmation reopens it (D216)", () => {
     expect(read(autoClosedText("2026-06-05T09:00:00", now))).toBe(
-      "Its first payment wasn’t confirmed by Jun 5, 09:00, so it closed without opening. If it was paid in time, it reopens once Taska confirms the payment.",
+      "Its first payment wasn’t confirmed by Jun 5, 09:00, so it closed without opening. If it was paid in time, it reopens once Ladzu confirms the payment.",
     );
     expect(read(autoClosedText(null, now))).toBe(
-      "Its first payment wasn’t confirmed in time, so it closed without opening. If it was paid in time, it reopens once Taska confirms the payment.",
+      "Its first payment wasn’t confirmed in time, so it closed without opening. If it was paid in time, it reopens once Ladzu confirms the payment.",
     );
     expect(read(autoClosedText(null, now))).not.toMatch(/can no longer/);
   });

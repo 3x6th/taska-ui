@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { isKnownTenantLifecycle } from "../api/tenants";
 
 /*
@@ -57,13 +58,13 @@ export interface DeadlineSentence {
   after: string;
 }
 
-export const PROVISIONING_TEXT = "Taska is setting it up. This page opens it when it’s ready.";
+export const PROVISIONING_TEXT = `${brand().name} is setting it up. This page opens it when it’s ready.`;
 export const PROVISIONING_SLOW_TEXT =
   "It’s taking a while. You can leave this page — the company will be in your list when it’s ready.";
 export const MANUAL_REVIEW_TEXT =
-  "Taska is checking this company’s setup, which can take a while. It will be in your list when it’s ready.";
-export const SETUP_FAILED_TEXT = "Taska couldn’t set up this company.";
-export const PAY_SLOT_TEXT = "This version of Taska can’t take payments yet.";
+  `${brand().name} is checking this company’s setup, which can take a while. It will be in your list when it’s ready.`;
+export const SETUP_FAILED_TEXT = `${brand().name} couldn’t set up this company.`;
+export const PAY_SLOT_TEXT = `This version of ${brand().name} can’t take payments yet.`;
 export const CANCEL_ZONE_TEXT = "Cancelling closes this company before it opens.";
 export const CANCEL_QUESTION = "This company will be cancelled and can’t be reopened.";
 export const CANCELLED_TEXT = "It was cancelled before its first payment, so it never opened.";
@@ -71,7 +72,7 @@ export const CANCEL_REFUSED_TEXT = "This company was not cancelled.";
 export const CANCEL_PAYMENT_PENDING_TEXT = "This company can’t be cancelled while a payment is being processed.";
 export const CANCEL_STALE_TEXT = "This company changed while you were deciding, so it was not cancelled. Check it and try again.";
 /** Not in DESIGN.md §4.37 — the card's own read refused (builder's proposal, TAS-501). */
-export const SETUP_READ_FAILED_TEXT = "Taska could not read this company’s state.";
+export const SETUP_READ_FAILED_TEXT = `${brand().name} could not read this company’s state.`;
 
 const OPENS = "Its projects and invitations open once the first payment is confirmed.";
 
@@ -85,7 +86,7 @@ export function awaitingPaymentText(deadlineIso: string | null, now: Date = new 
     return {
       before: "Its payment deadline, ",
       deadline,
-      after: ", has passed. If it was paid in time, it opens once Taska confirms the payment.",
+      after: `, has passed. If it was paid in time, it opens once ${brand().name} confirms the payment.`,
     };
   }
   return { before: `${OPENS} If it isn’t paid by `, deadline, after: ", it closes automatically." };
@@ -93,7 +94,7 @@ export function awaitingPaymentText(deadlineIso: string | null, now: Date = new 
 
 /** Closed without its first payment (§4.37) — never «can no longer be opened»: a late confirmation reopens it (D216). */
 export function autoClosedText(deadlineIso: string | null, now: Date = new Date()): DeadlineSentence {
-  const tail = ", so it closed without opening. If it was paid in time, it reopens once Taska confirms the payment.";
+  const tail = `, so it closed without opening. If it was paid in time, it reopens once ${brand().name} confirms the payment.`;
   if (deadlineIso === null || Number.isNaN(Date.parse(deadlineIso))) {
     return { before: `Its first payment wasn’t confirmed in time${tail}`, deadline: null, after: "" };
   }

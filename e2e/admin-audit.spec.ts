@@ -129,7 +129,7 @@ test("opens an entry from the keyboard and shows the old and new values", async 
 test("is not there at all for an account that is not a global admin", async ({ page }) => {
   await signInToAdmin(page, "anna@example.com", "/audit");
   // Taska Admin's refusal, where the product's /admin answers not-found.
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Audit entries" })).toHaveCount(0);
 });
 

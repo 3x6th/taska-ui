@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { MockTaskaStore } from "../api/mock/MockTaskaApi";
@@ -30,7 +31,7 @@ const OUTCOMES: ReadonlyArray<{ outcome: MockCheckoutOutcome; label: string }> =
   { outcome: "succeedsLater", label: "Succeeds after 20 seconds" },
 ];
 
-export const MOCK_CHECKOUT_TITLE = "Test checkout — Taska mock";
+export const MOCK_CHECKOUT_TITLE = `Test checkout — ${brand().name} mock`;
 
 /** The provider's side of the mock: the same shared storage the mock server keeps its state in. */
 function desk(): MockTenantServer {
@@ -47,7 +48,7 @@ export default function MockCheckoutScreen() {
     document.title = MOCK_CHECKOUT_TITLE;
     heading.current?.focus();
     return () => {
-      document.title = "Taska";
+      document.title = brand().name;
     };
   }, []);
 
@@ -105,7 +106,7 @@ export default function MockCheckoutScreen() {
         ) : (
           <div className="mock-checkout-outcomes">
             <a className="secondary-button mock-checkout-outcome" href={appUrl(BILLING_RETURN_ROUTE)}>
-              Back to Taska
+              Back to {brand().name}
             </a>
           </div>
         )}

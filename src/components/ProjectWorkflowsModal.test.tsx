@@ -222,7 +222,7 @@ describe("the Workflows dialog's states", () => {
     expect(headings.map((heading) => heading.textContent)).toEqual(["Development", "Default workflow"]);
     const shared = card("Default workflow");
     expect(within(shared).getByText("shared")).toHaveClass("workflow-marker");
-    expect(within(shared).getByText(/Shared by every Taska project, so it cannot be changed here\. A new workflow starts/)).toBeVisible();
+    expect(within(shared).getByText(/Shared by every Ladzu project, so it cannot be changed here\. A new workflow starts/)).toBeVisible();
     expect(within(shared).getByText("Task")).toBeVisible();
     expect(within(shared).getByText("Bug")).toBeVisible();
 
@@ -273,7 +273,7 @@ describe("what each role is offered", () => {
 
       expect(screen.getByText("Only a project admin can change workflows.")).toBeVisible();
       // The list answered, with no "A new workflow starts as a copy" for a reader who cannot make one.
-      expect(await screen.findByText(/Shared by every Taska project, so it cannot be changed here\.$/)).toBeVisible();
+      expect(await screen.findByText(/Shared by every Ladzu project, so it cannot be changed here\.$/)).toBeVisible();
       expect(screen.queryByRole("button", { name: /New workflow|Add status|Add transition/ })).toBeNull();
       expect(screen.getByRole("region", { name: "Workflows" })).toHaveAttribute("tabindex", "0");
     });
@@ -284,7 +284,7 @@ describe("what each role is offered", () => {
     renderDialog("ADMIN", true);
 
     expect(screen.getByText("This project is archived, so its workflows cannot be changed.")).toBeVisible();
-    expect(await screen.findByText(/Shared by every Taska project, so it cannot be changed here\.$/)).toBeVisible();
+    expect(await screen.findByText(/Shared by every Ladzu project, so it cannot be changed here\.$/)).toBeVisible();
     expect(screen.queryByText("Only a project admin can change workflows.")).toBeNull();
     expect(screen.queryByRole("button", { name: /New workflow|Add status|Add transition/ })).toBeNull();
   });

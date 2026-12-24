@@ -67,6 +67,34 @@ is cheaper than splitting an entry and the reader has to be told which.
   TAS-602, including after refresh. Check a regular owner separately. This
   observation covers one account and does not complete the two-company probe.
 
+### TAS-511 · Replacing an OAuth grant (2026-12-21)
+
+- **Source check only.** At backend `a5afe23b`, `AdminGrantStore.java:246–249` requires the original
+  type and exact OAuth client ID for a replacement. The list exposes neither a client ID nor a secret.
+  `AdminGrantRequestDto` carries the ID on input. The output chain omits it in
+  `AdminGrantStore.grant`, `tenant-context.proto` (`AdminGrant`), `AdminIntegrationGrantsController.grant`
+  and `AdminGrantDto`. The client ID is distinct from a client secret.
+- **UI.** Keep the type fixed. Require the original client ID again for OAuth, explain that a successful
+  replacement invalidates the connection and let the server check the ID. Never guess or recover it
+  from local history. A future prefilled value would require the server to return the client ID.
+- **Version zero.** The published DTO allows `"0"`, and the two OpenAPI `If-Match` parameters allow
+  quoted digits. At `a5afe23b`, [AdminIntegrationGrantsController.mutation](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/api-gateway/src/main/java/ru/taska/controller/AdminIntegrationGrantsController.java#L102-L109)
+  requires 1–19 decimal digits starting with 1–9 for both replacement and revocation. Read a zero
+  version as supplied and withhold these actions. Do not increment it locally. Recheck when the
+  gateway and published header schema agree. No zero-valued grant was observed on the stand.
+- **Refusals differ from the yml** (source at `a5afe23b`, not measured). `/admin/integration-grants` is missing from
+  `RestErrorContract.COMPANY_PATHS`, so it answers in the legacy envelope: a stale version is 409 `ABORTED` with
+  `details.code=VERSION_CONFLICT` (yml: 412), a missing `If-Match` is 400 `FAILED_PRECONDITION` (yml: 428), a
+  non-admin is 403 `PERMISSION_DENIED`, and `violations` never come, so a wrong client ID marks no field. The
+  screen accepts both conflict forms. **Compensation: none.**
+- **An «Active» grant may be dead.** `AdminGrantAuthority.java:40` accepts a grant only while its
+  `issued_auth_version` equals the user's; a change of the administrator's email, or a block and unblock, raises
+  that. The list does not say so. The UI shows what the list says; Replace then gets 403, Revoke still works.
+  Removed by TAS-617, with the refusal format above.
+  **Compensation: none.**
+- **Scope.** This updates the TAS-592 inventory for integration grants in the web-session build of
+  Taska Admin. No new runtime measurement or deployment is claimed.
+
 ### TAS-611 · Native mode sends no issue or project notifications; what the landing waits for (2026-12-15)
 
 - **Read in code at backend develop `56bf9a9d`, not measured on the stand** (`api-contract-guard`, re-read by the
@@ -88,7 +116,7 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
 
 | The page says | Waits for |
 |---|---|
-| The product is Ladzu, at ladzu.app | the product's own screens: TAS-613; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
+| The product is Ladzu, at ladzu.app | the name in the backend's mail, notifications, Telegram, OAuth and MCP texts, still Taska: TAS-615; the domain (no DNS record on 2026-12-15): Pages, the gateway's CORS, the OAuth return addresses, the links in mail; then `VITE_SITE_URL` |
 | Get started | activation mail: TAS-601 deployed (TAS-610) |
 | The people on an issue are told, in Ladzu, by email or in Telegram | TAS-612, Telegram's text in English included; TAS-605 (email and Telegram go only to listed companies) |
 | Invitations by email | a new company's mail without an operator: TAS-605 |
@@ -113,6 +141,35 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
 - **Compensation: none.** The UI keeps the uniform “Check your email” response.
   Resume TAS-537 after private signup delivery works. Confirm the link,
   activation and web sign-in for both owners before testing company isolation.
+
+### TAS-517 · Available bank and refund evidence (2026-12-21)
+
+- **Source check at backend `a5afe23b`.** This qualifies the historical TAS-592 inventory for Taska
+  Admin. It does not establish a deployed revision. No live financial operation was attempted.
+- **Receipt links.** `PaymentFactDto` has no tenant ID. Its invoice ID is optional. Its source reference
+  identifies the financial fact. It cannot fill in an absent evidence reference. Show the links that
+  exist, including the assigned tenant on `UnmatchedWireReceiptDto`, without looking up every company.
+  The available timestamps, actors, evidence and outcomes give a partial history. There is no single
+  payment timeline resource. The audit log is a separate view.
+- **Late returns.** `WireExceptions.reserve` records a `LATE` settlement case and can return a refund
+  ID. `RefundHistory.get` and the page query in `SubscriptionRefunds` use invoice refund requests and
+  `excess_return_details`. That view in `0021-excess-return.sql` is limited to applied initial
+  overpayments. A returned reference cannot guarantee a row in either read, a completed transfer
+  or a date for the bank to credit the account. Keep the reference and the server's outcome visible.
+- **Independent paid coverage (D251).** After a partial loss, the outcome records the revocation
+  of the linked period. In `PaymentDisputes`, `affectsCurrentCoverage` applies only to an open dispute.
+  It cannot answer whether another paid period is active after a final decision. The separate check
+  in `RefundPrincipal` is internal. The UI can state the condition for a new full payment. To state
+  a company's actual need for a new payment, the server must return that result with the outcome
+  or an authorized summary. Do not scan payment periods or compare them to the browser clock.
+- **Excess returns answer in the legacy envelope.** `/admin/billing/unallocated-returns` is missing from
+  `RestErrorContract.COMPANY_PATHS`, so the top-level code is the gRPC name and the domain code is in `details.code`,
+  without `violations`. The screen reads both forms.
+- **Removal:** [TAS-616](https://jira.ozero.dev/browse/TAS-616) for late returns, the coverage flag, the dispute's
+  provider references and this envelope. **Compensation: none.**
+- **Limits.** No inferred links, proportional coverage, locally computed SLA or made-up fees. Use the
+  server's dates, amounts and fee bearer when present. Showing a decision does not certify its audit
+  entry. End-to-end audit and settlement still require backend acceptance.
 
 ### Closed by TAS-154: `GET /projects/{projectId}` answers 200
 
@@ -197,6 +254,20 @@ linked or indexed, confirm each line on the stand, or take the sentence off the 
   [TAS-162](https://jira.ozero.dev/browse/TAS-162) is answered, and the
   non-member case this entry used to wait on is the bullet directly above.
 
+### TAS-521 · Directory access and session authority (2026-12-21)
+
+- **Source check only.** At gateway `a5afe23b`, `GET /admin/tenants` lists companies without
+  assuming membership. Its 200 response description still says “Current active memberships”.
+  The operation's detailed description and server implementation define an audited platform
+  directory. Its pages cannot be used to populate the member list.
+- **Session mode.** `WebSessionStore.openTenant` chooses an administrative tenant session for a
+  current GLOBAL_ADMIN with the required assurance, even if a normal membership also exists.
+  The request contains only the tenant ID. Use the actual `AccessSessionDto.administrative` flag,
+  keep ordinary membership rows from `GET /tenants` and never grant project permissions from a label.
+- **Limit.** The TAS-602 observations above describe an earlier deployment. This UI change covers
+  opening, isolation and labelling. It cannot certify which project, board or member-only reads
+  a particular deployment allows. No client-side substitute for a refused operation.
+
 ### Closed by TAS-263: a failed workflow read was silently replaced by the mock's workflow
 
 **Closed on 2026-10-17. The compensation went in three steps, and this entry
@@ -260,6 +331,17 @@ The entry as it stood:
   so a failed workflow is a failed context — said in the board's one banner — and
   the fallback columns are also what a project that allows no issue type gets.
   Neither case offers a move.
+
+### TAS-530 · Administrative account deletion after reload (2026-12-24)
+
+- **Source.** In [the gateway contract](../contract/openapi.yml#L6510) at `a5afe23b`,
+  `POST /api/v1/admin/accounts/{userId}/deletion` accepts a command and returns an operation.
+  There is no administrative read by operation ID to recover its state after reload.
+- **Impact.** Show acceptance and the supplied operation details in the current view.
+  Losing the view leaves completion unverified. A blocked login or a missing account cannot
+  establish that cleanup finished. The self-service deletion endpoint belongs to another actor.
+- **Compensation: none.** Do not resubmit a deletion or infer its result. Remove this entry
+  when administrators can read the operation and a reload test verifies the final state.
 
 ### TAS-530 · Business flags in Taska Admin (2026-12-21)
 

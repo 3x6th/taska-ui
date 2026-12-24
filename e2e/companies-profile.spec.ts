@@ -73,7 +73,7 @@ test("a rename and a photo made in Northwind are what both companies' boards and
   // Northwind's board: every card of Anna's, and the filter row, by the new name and face.
   await zoneRail(page).getByRole("link", { name: "Back to projects" }).click();
   await expect(page).toHaveURL(companyPath(COMPANY.northwind));
-  await page.locator("button.project-card", { hasText: "Taska Platform" }).click();
+  await page.locator("button.project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await expect(page.locator(".issue-card").first()).toBeVisible();
   await expect.poll(async () => (await faces(page, ".issue-card", RENAMED)).count).toBeGreaterThan(0);

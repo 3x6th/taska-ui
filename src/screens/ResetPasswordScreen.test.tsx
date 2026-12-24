@@ -88,7 +88,7 @@ describe("with a link", () => {
     open();
     expect(screen.getByRole("heading", { level: 1, name: "Choose a new password" })).toBeInTheDocument();
     expect(
-      screen.getByText("Setting a new password signs you out of Taska on every device. It also revokes your access tokens and disconnects your connected apps."),
+      screen.getByText("Setting a new password signs you out of Ladzu on every device. It also revokes your access tokens and disconnects your connected apps."),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", "/login");
     const field = screen.getByLabelText("New password");
@@ -105,10 +105,10 @@ describe("with a link", () => {
     open();
     expect(
       screen.getByText(
-        "Setting a new password signs you out of Taska on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
+        "Setting a new password signs you out of Ladzu on every device, this browser included. It also revokes your access tokens and disconnects your connected apps.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to Taska" })).toHaveAttribute("href", "/login");
+    expect(screen.getByRole("link", { name: "Back to Ladzu" })).toHaveAttribute("href", "/login");
   });
 
   it("after the 204, in flight to /login through the sign-out's round trip: the no-link view is never drawn (B1)", async () => {

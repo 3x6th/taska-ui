@@ -125,9 +125,9 @@ describe("the account's lists, shared by every tab", () => {
   it("revokes any id with 204, in every tab", async () => {
     const { open } = browser();
     const first = open();
-    const second = open();
     await signedIn(first);
-    await signedIn(second, NW);
+    const second = open();
+    await second.enterCompany(NW);
     await second.revokeAccessToken(MOCK_TOKEN_IDS.northwind);
     await second.revokeAccessToken(MOCK_TOKEN_IDS.northwind);
     await second.revokeAccessToken("not-a-token");
@@ -137,9 +137,8 @@ describe("the account's lists, shared by every tab", () => {
   it("lists one row per app and company, and Disconnect ends every company's connection of the app", async () => {
     const { open } = browser();
     const first = open();
-    const second = open();
     await signedIn(first, NW);
-    await signedIn(second);
+    const second = open();
     const before = await first.listConnectedApps();
     expect(before.items.map((item) => [item.name, item.tenantId])).toEqual([
       ["ChatGPT", null],

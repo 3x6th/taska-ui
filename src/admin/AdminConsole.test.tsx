@@ -598,9 +598,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const admin: User = { ...anna, globalRole: "GLOBAL_ADMIN" };
 
 /** Taska Admin's answer to an account that is not a platform administrator (§5.8 R3 (b)). */
-const REFUSAL = "This account can’t open Taska Admin";
+const REFUSAL = "This account can’t open Ladzu Admin";
 
-describe("Taska Admin's console", () => {
+describe("Ladzu Admin's console", () => {
   beforeEach(() => {
     releaseMe();
     releaseCatalog();
@@ -627,7 +627,7 @@ describe("Taska Admin's console", () => {
     expect(currentLocation()).toBe("/data/auth/users");
     // Taska Admin's own bar, with the way to the product in it — and no exit
     // in the rail, which has no projects to go back to (§5.8 R4, R5).
-    expect(screen.getByRole("link", { name: "Taska" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Ladzu" })).toHaveAttribute("href", "/");
     const rail = screen.getByRole("navigation", { name: "Administration" });
     expect(within(rail).queryByRole("link", { name: "Back to projects" })).toBeNull();
   });
@@ -1010,7 +1010,7 @@ describe("the Data section", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be reached|would not serve/i);
     // The area still frames itself, and the bar still offers the way out.
     expect(screen.getByRole("heading", { level: 1, name: /Administration.*Data/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Taska" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Ladzu" })).toBeVisible();
   });
 });
 
@@ -1564,7 +1564,7 @@ describe("the Data section, when the catalog and the rows disagree", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     // The area still frames itself, and the bar still offers the way out.
     expect(screen.getByRole("heading", { level: 1, name: /Administration.*Data/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Taska" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Ladzu" })).toBeVisible();
   });
 });
 

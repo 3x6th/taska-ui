@@ -14,7 +14,7 @@ async function openIssue(page: Page, issueKey: string) {
   await page.getByLabel("Password", { exact: true }).fill("mock-accepts-anything");
   await page.locator("form button[type=submit]").click();
   await expect(page).toHaveURL(/\/projects$/);
-  await page.locator(".project-card", { hasText: "Taska Platform" }).click();
+  await page.locator(".project-card", { hasText: "Ladzu Platform" }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await page.locator(".issue-card", { hasText: issueKey }).click();
   const panel = page.getByRole("dialog", { name: `${issueKey} issue` });

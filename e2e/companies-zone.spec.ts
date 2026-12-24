@@ -35,7 +35,7 @@ test("AC2: «Manage company» opens the tab's company's General with focus on it
   const heading = page.getByRole("heading", { level: 1, name: /General/ });
   await expect(heading).toBeFocused();
   await expect(heading.locator(".area-crumb")).toHaveText("Company ›");
-  await expect(page).toHaveTitle("Globex — Taska");
+  await expect(page).toHaveTitle("Globex — Ladzu");
   const rail = page.getByRole("navigation", { name: "Company" });
   await expect(rail.getByRole("link")).toHaveText(["General", "Members", "Plan", "Export", "Back to projects"]);
   await expect(rail.getByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");

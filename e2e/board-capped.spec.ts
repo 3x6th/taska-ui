@@ -274,7 +274,7 @@ test("a done column the window leaves empty says so, and «All» brings back wha
 // at once, and first again once the board has been read after the move.
 test("an issue moved into Done is first in that column at once and after the board is read again", async ({ page, isMobile }) => {
   test.skip(isMobile, "the drag below needs two columns on screen");
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const todo = column(page, "To Do");
   const done = column(page, "Done");
   await expect(done.locator(".issue-card")).toHaveCount(2);

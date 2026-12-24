@@ -92,7 +92,7 @@ describe("the reader's list (§4.33)", () => {
     // TAS-501: a cancelled creation is not a closed company (§4.33).
     expect(line(tenant("a", "A", "OWNER_CANCELLED"))).toBe("Cancelled");
     expect(line(tenant("a", "A", "PROVISIONING"))).toBe("Being set up");
-    expect(line(tenant("a", "A", "ACTIVE", ["OWNER_PAUSE", "PLATFORM_BLOCK"]))).toBe("Blocked by Taska");
+    expect(line(tenant("a", "A", "ACTIVE", ["OWNER_PAUSE", "PLATFORM_BLOCK"]))).toBe("Blocked by Ladzu");
     expect(line(tenant("a", "A", "ACTIVE", ["OWNER_PAUSE"]))).toBe("Paused by its owner");
     // TAS-512: the three financial ones, «Read-only» first; several — the first in the table's order.
     expect(line(tenant("a", "A", "ACTIVE", ["OVER_QUOTA", "PAYMENT_DISPUTE"]))).toBe("Read-only · payment disputed");
@@ -239,9 +239,9 @@ describe("the closed company's words (§4.35)", () => {
     const both = { code: "CAPABILITY_DISABLED", reasons: ["OWNER_PAUSE", "PLATFORM_BLOCK"] };
     expect(closedCompanyWords("Hooli", both, null, true)).toEqual({
       title: "Hooli is blocked",
-      text: "Taska has blocked this company, so its projects can’t be opened right now. Only Taska can lift the block.",
+      text: "Ladzu has blocked this company, so its projects can’t be opened right now. Only Ladzu can lift the block.",
     });
-    expect(closedCompanyWords("Hooli", both, null).text).toBe("Taska has blocked this company, so its projects can’t be opened right now.");
+    expect(closedCompanyWords("Hooli", both, null).text).toBe("Ladzu has blocked this company, so its projects can’t be opened right now.");
     expect(closedCompanyReason(both, null)).toBe("PLATFORM_BLOCK");
     expect(closedCompanyReason({ code: "MEMBERSHIP_INACTIVE", reasons: ["OWNER_PAUSE"] }, null)).toBe("MEMBERSHIP_INACTIVE");
     expect(closedCompanyReason({ code: "INVALID_STATE", reasons: [] }, tenant("i", "Initech", "ACTIVE", ["OWNER_PAUSE"]))).toBe("OWNER_PAUSE");
@@ -262,10 +262,10 @@ describe("the closed company's words (§4.35)", () => {
   });
 
   it("titles the document by the company, the picker or nothing", () => {
-    expect(documentTitleFor({ companyName: "Globex", inCompany: true, picker: false })).toBe("Globex — Taska");
-    expect(documentTitleFor({ companyName: null, inCompany: true, picker: false })).toBe("Taska");
-    expect(documentTitleFor({ companyName: null, inCompany: false, picker: true })).toBe("Choose a company — Taska");
-    expect(documentTitleFor({ companyName: null, inCompany: false, picker: false })).toBe("Taska");
+    expect(documentTitleFor({ companyName: "Globex", inCompany: true, picker: false })).toBe("Globex — Ladzu");
+    expect(documentTitleFor({ companyName: null, inCompany: true, picker: false })).toBe("Ladzu");
+    expect(documentTitleFor({ companyName: null, inCompany: false, picker: true })).toBe("Choose a company — Ladzu");
+    expect(documentTitleFor({ companyName: null, inCompany: false, picker: false })).toBe("Ladzu");
   });
 });
 
@@ -303,4 +303,9 @@ describe("the account's confirmed Free binding", () => {
     expect(freeUsedKnown("a")).toBe(false);
     expect(freeUsedKnown("b", "second")).toBe(false);
   });
+});
+
+it("preserves a platform-catalog link across sign-in rather than opening the sole membership", () => {
+  expect(chooseCompanyRoute({ remembered: "/companies/platform", hint: "n", tenants: [], refusedThisVisit: new Set() }))
+    .toEqual({ route: "/companies/platform" });
 });

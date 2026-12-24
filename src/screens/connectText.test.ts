@@ -38,9 +38,9 @@ describe("the lead", () => {
     expect(connectLead("claude.ai", true)).toEqual({
       before: "The app at ",
       host: "claude.ai",
-      after: " is asking for read and write access to Taska.",
+      after: " is asking for read and write access to Ladzu.",
     });
-    expect(connectLead(null, false)).toEqual({ before: "An app", host: null, after: " is asking for read access to Taska." });
+    expect(connectLead(null, false)).toEqual({ before: "An app", host: null, after: " is asking for read access to Ladzu." });
   });
 
   it("says the chosen company once an approval may exist", () => {
@@ -89,14 +89,14 @@ describe("entering the company refused — nothing is locked", () => {
       effect: "none",
     });
     expect(enterRefusal(network(), "A", true)).toEqual({
-      text: "Taska couldn’t open A right now. Press Continue to try again.",
+      text: "Ladzu couldn’t open A right now. Press Continue to try again.",
       serverWords: null,
       requestId: null,
       effect: "none",
     });
-    expect(enterRefusal(network(), null, false).text).toBe("Taska couldn’t open this company right now. Press Continue to try again.");
+    expect(enterRefusal(network(), null, false).text).toBe("Ladzu couldn’t open this company right now. Press Continue to try again.");
     expect(enterRefusal(problem(503, "DEPENDENCY_UNAVAILABLE"), "A", true)).toMatchObject({
-      text: "Taska couldn’t open A right now. Press Continue to try again.",
+      text: "Ladzu couldn’t open A right now. Press Continue to try again.",
       serverWords: "server words for DEPENDENCY_UNAVAILABLE",
       effect: "none",
     });
@@ -150,7 +150,7 @@ describe("the approval refused", () => {
       approveRefusal(problem(403, "PERMISSION_DENIED", { requestId: "rid-ACCOUNT_MISMATCH", details: { code: "ACCOUNT_MISMATCH" } }), null, "Initech", true),
     ).toEqual(expected);
     expect(CONNECT_ACCOUNT_MISMATCH_TEXT).toBe(
-      "You’re signed in to Taska as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
+      "You’re signed in to Ladzu as a different account than the one connecting this app. Sign in as that account, then start connecting again from the app.",
     );
   });
 
@@ -187,7 +187,7 @@ describe("the approval refused", () => {
 
   it("a 201 that failed the check: no navigation, locked, its id if the transport had one", () => {
     expect(approveRefusal(new MismatchedApprovalError("rid-201"), null, "Initech", true)).toEqual({
-      text: "Taska’s answer didn’t match this connection request, so the app was not connected to Initech. Start connecting again from the app.",
+      text: "Ladzu’s answer didn’t match this connection request, so the app was not connected to Initech. Start connecting again from the app.",
       serverWords: null,
       requestId: "rid-201",
       effect: "mismatch",

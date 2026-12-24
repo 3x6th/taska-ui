@@ -24,12 +24,12 @@ const HASH_ROOT = `http://localhost:${PORT + 1}/`;
 
 /** Signs in on Taska Admin's own form, which is drawn in place of the address and leaves it as it is. */
 async function signInToTaskaAdmin(page: Page) {
-  await expect(page.getByRole("heading", { name: "Sign in to Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to Ladzu Admin" })).toBeVisible();
   await enterAdminPassword(page);
   await enterAdminCode(page);
 }
 
-test("an old hash address opens the same table in Taska Admin, its filter kept", async ({ page }) => {
+test("an old hash address opens the same table in Ladzu Admin, its filter kept", async ({ page }) => {
   const route = "/data/auth/users?filter=email%3Acontains%3Aanna";
   await page.goto(`${HASH_ROOT}#/admin${route}`);
 
@@ -41,7 +41,7 @@ test("an old hash address opens the same table in Taska Admin, its filter kept",
   await expect(page).toHaveURL(adminUrl(route));
 });
 
-test("the old area's own address opens Taska Admin's root, which goes on into Data", async ({ page }) => {
+test("the old area's own address opens Ladzu Admin's root, which goes on into Data", async ({ page }) => {
   await page.goto(`${HASH_ROOT}#/admin`);
 
   await expect(page).toHaveURL(adminUrl("/"));
@@ -73,7 +73,7 @@ test("the product's browser-routed address forwards the same way", async ({ page
   await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 });
 
-test("a global admin signed in to the product has no Administration in the menu, and /admin asks Taska Admin's own sign-in", async ({
+test("a global admin signed in to the product has no Administration in the menu, and /admin asks Ladzu Admin's own sign-in", async ({
   page,
 }) => {
   await page.goto("/login");

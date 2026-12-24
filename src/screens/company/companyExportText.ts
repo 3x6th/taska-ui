@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { apiErrorFacts, isB2bErrorCode, isWorkspaceClosed, refusalCode, refusalReasons, refusalRetryAfter } from "../../api/errors";
 import type { Export } from "../../api/tenantExports";
 import { CLOSING_CODES } from "../../api/webSession";
@@ -57,7 +58,7 @@ export function statusWords(item: Pick<Export, "state" | "expiresAt">, now: Date
     case "READY":
       return plain("Ready to download.");
     case "FAILED":
-      return plain("Failed.", " Taska couldn’t prepare this export.");
+      return plain("Failed.", ` ${brand().name} couldn’t prepare this export.`);
     case "EXPIRED":
       return item.expiresAt === null
         ? plain("Expired.")
@@ -70,7 +71,7 @@ export function statusWords(item: Pick<Export, "state" | "expiresAt">, now: Date
 /** A 404 on arrival or after a refused download: the record is already forgotten, the line stays until the reader leaves. */
 export const GONE_WORDS: StatusWords = {
   fact: "No longer available.",
-  before: " Taska no longer has the last export you started here.",
+  before: ` ${brand().name} no longer has the last export you started here.`,
   deadline: null,
   after: "",
 };
@@ -97,7 +98,7 @@ export function outcomeStatus(item: Pick<Export, "state" | "expiresAt">, now: Da
 }
 
 export const EXPIRED_STATUS = "The export has expired.";
-export const GONE_STATUS = "Taska no longer has this export.";
+export const GONE_STATUS = `${brand().name} no longer has this export.`;
 export const DOWNLOADED_STATUS = "The archive was downloaded.";
 export const CANCELLED_STATUS = "The download was cancelled.";
 
@@ -217,7 +218,7 @@ export function startRefusal(error: unknown, company: string | null, readyShown:
   }
   if (isUnanswered(error)) {
     return {
-      ...plain("Taska couldn’t confirm the export was started. Try again — it won’t start a second one.", apiErrorFacts(error).message),
+      ...plain(`${brand().name} couldn’t confirm the export was started. Try again — it won’t start a second one.`, apiErrorFacts(error).message),
       keepKey: true,
     };
   }
@@ -325,7 +326,7 @@ export function exportFileName(company: string | null, createdAt: string | null)
   const time = createdAt === null ? Number.NaN : Date.parse(createdAt);
   const date = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : null;
   const tail = `export${date === null ? "" : ` ${date}`}.zip`;
-  const head = (company ?? "").replace(UNSAFE, "-").trim() || "Taska";
+  const head = ((company ?? "").trim() || brand().name).replace(UNSAFE, "-").trim() || "export";
   const room = NAME_MAX - tail.length - 1;
   const kept = [...head].slice(0, room).join("").trimEnd();
   return `${kept} ${tail}`;

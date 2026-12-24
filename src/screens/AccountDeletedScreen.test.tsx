@@ -19,6 +19,7 @@ import { App } from "./App";
 const { fakeApi, state } = vi.hoisted(() => {
   const state = {
     session: true,
+    owner: "anna",
     expired: [] as Array<() => void>,
     logouts: 0,
     deletion: null as null | (() => Promise<unknown>),
@@ -33,7 +34,9 @@ const { fakeApi, state } = vi.hoisted(() => {
     },
     onAccountChanged: () => () => {},
     currentAccountId: () => (state.session ? "anna" : null),
+    observedAccountId: () => (state.session ? state.owner : null),
     onWorkspaceChange: () => () => {},
+    currentWorkspace: () => null,
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     getMeta: () => new Promise(() => {}),
     getCurrentUser: () => new Promise(() => {}),
@@ -105,6 +108,7 @@ async function deleted(answer: () => Promise<unknown>) {
 
 beforeEach(() => {
   state.session = true;
+  state.owner = "anna";
   state.expired = [];
   state.logouts = 0;
   state.deletion = null;
@@ -129,10 +133,10 @@ describe("/account-deleted (R11, R12)", () => {
     expect(title).toHaveFocus();
     expect(
       screen.getByText(
-        "You’re signed out. Taska is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.",
+        "You’re signed out. Ladzu is signing you out everywhere else, turning off your access tokens and connected apps, and removing you from every company.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/^Your profile is removed from Taska’s active systems within 30 days\./)).toBeInTheDocument();
+    expect(screen.getByText(/^Your profile is removed from Ladzu’s active systems within 30 days\./)).toBeInTheDocument();
     expect(screen.getByText("Anything under a legal hold is also kept separately, until the hold ends.")).toBeInTheDocument();
     expect(screen.getByText("Reference op-1")).toBeInTheDocument();
     expect(screen.queryByText(/needs to check this deletion/)).toBeNull();
@@ -145,7 +149,7 @@ describe("/account-deleted (R11, R12)", () => {
   it("MANUAL_REVIEW adds its line; an unreadable 202 has the same page with no reference and nothing in its place", async () => {
     await deleted(async () => operation("MANUAL_REVIEW"));
     const first = openAt("/account-deleted");
-    expect(await screen.findByText("Taska needs to check this deletion first, which can take a while.")).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu needs to check this deletion first, which can take a while.")).toBeInTheDocument();
     first.unmount();
 
     await deleted(async () => null);
@@ -159,7 +163,7 @@ describe("/account-deleted (R11, R12)", () => {
     const { DeletionUnconfirmedError } = await import("../api/accountDeletion");
     await deleted(() => Promise.reject(new DeletionUnconfirmedError()));
     openAt("/account-deleted");
-    expect(await screen.findByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ladzu couldn’t confirm whether your account was deleted" })).toHaveFocus();
     expect(screen.getByText("You’re signed out in this browser. Your account may or may not have been deleted.")).toBeInTheDocument();
     expect(screen.queryByText(/active systems within 30 days/)).toBeNull();
     expect(screen.queryByText(/^Reference/)).toBeNull();
@@ -175,7 +179,7 @@ describe("the expiry while a deletion is open (B4, R12 amended)", () => {
       for (const listener of state.expired) listener();
     });
     await waitFor(() => expect(where()).toHaveTextContent("/account-deleted"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Taska couldn’t confirm whether your account was deleted" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Ladzu couldn’t confirm whether your account was deleted" })).toBeInTheDocument();
   });
 
   it("with no deletion open, the expiry is the session's as ever", async () => {
@@ -275,4 +279,22 @@ describe("today's build (no VITE_TASKA_TENANTS)", () => {
       view.unmount();
     }
   });
+});
+
+
+it.each(["started", "unconfirmed", "already deleting"] as const)("does not show or sign out a different stored account for %s", async (kind) => {
+  const { DeletionUnconfirmedError } = await import("../api/accountDeletion");
+  await deleted(async () => {
+    if (kind === "unconfirmed") throw new DeletionUnconfirmedError();
+    if (kind === "already deleting") throw Object.assign(new Error("deleting"), { status: 409, code: "ACCOUNT_DELETING" });
+    return operation("PENDING");
+  });
+  expect(heldDeletionOutcome()).not.toBeNull();
+  state.owner = "sofia"; // Storage changed before the notification updates the tab's account.
+  openAt("/account-deleted");
+  await waitFor(() => expect(where()).toHaveTextContent("/companies"));
+  expect(screen.queryByRole("heading", { name: /Your account is being deleted|couldn.t confirm/ })).not.toBeInTheDocument();
+  expect(state.logouts).toBe(0);
+  expect(state.session).toBe(true);
+  expect(heldDeletionOutcome()).toBeNull();
 });

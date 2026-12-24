@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useMutation } from "../hooks/useMutation";
 import { useEffect, useId, useRef, useState } from "react";
 import { apiErrorFacts } from "../api/errors";
@@ -156,7 +157,7 @@ export function AdminInviteUserModal({
         }}
       >
         <p className="admin-write-note">
-          This creates a Taska account and emails a link to set a password. It doesn’t add them to any project — do
+          This creates a {brand().name} account and emails a link to set a password. It doesn’t add them to any project — do
           that from a project’s Members dialog, where invited people show up straight away.
         </p>
         <div className="field">
@@ -208,7 +209,7 @@ export function AdminInviteUserModal({
           <InviteRefusal
             email={run.variables?.address ?? address}
             error={run.error}
-            existsText="This email already belongs to a Taska account, so there is nothing to invite."
+            existsText={`This email already belongs to a ${brand().name} account, so there is nothing to invite.`}
           />
         ) : null}
 
