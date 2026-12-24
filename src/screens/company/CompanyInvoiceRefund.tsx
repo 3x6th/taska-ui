@@ -7,6 +7,7 @@ import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors"
 import { ErrorNote } from "../../components/ErrorNote";
 import { Modal } from "../../components/Modal";
 import { useAccountQueryClient } from "../../lib/companyAddress";
+import { focusLost } from "../../lib/focusTrap";
 import { denyBillingAccess } from "./billingAccess";
 import { COMPANY_REFUNDS_KEY } from "./companyBilling";
 import { companyTenantKey, companyTenantOptions } from "./companyGeneral";
@@ -17,7 +18,7 @@ import { blocksFullRefund, FULL_REFUND_REASONS, readInvoiceRefunds, unansweredRe
 import "./invoiceRefund.css";
 
 interface Failure { error: unknown; text: string; seq: number }
-interface Sent { key: string; input: FullRefundInput; prior: Set<string>; receiptId?: string; receiptReason?: string | null; refusal?: Failure }
+interface Sent { key: string; input: FullRefundInput; prior: Set<string>; receiptId?: string; receiptReason?: string | null; postError?: unknown; refusal?: Failure }
 interface Operation { phase: "preflight" | "post" | "history"; unresolved: boolean }
 const requireOnline = () => { if (!onlineManager.isOnline()) throw new Error(""); };
 const EXISTING_REQUEST = "This invoice already has a refund request. Your details are kept. Its current status is shown below.";
@@ -54,17 +55,36 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   const [failure, setFailure] = useState<Failure | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const notice = useRef<HTMLParagraphElement>(null);
+  const result = useRef<HTMLElement>(null);
+  const recovery = useRef<HTMLButtonElement>(null);
+  const lastFocused = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const track = (event: FocusEvent) => {
+      const target = event.target;
+      if (target === document.body) return;
+      lastFocused.current = target instanceof HTMLElement && result.current?.contains(target) ? target : null;
+    };
+    document.addEventListener("focusin", track);
+    return () => document.removeEventListener("focusin", track);
+  }, []);
   useLayoutEffect(() => {
-    if (status !== null && !open) notice.current?.focus();
+    if (status !== null && !open && focusLost()) notice.current?.focus();
   }, [status, open]);
   useLayoutEffect(() => {
-    if (focusReason > 0) reasonSelect.current?.focus();
+    if (focusReason > 0 && focusLost()) reasonSelect.current?.focus();
   }, [focusReason]);
   const seq = useRef(0);
   const id = useId();
   const formId = `${id}-form`;
   const rows = history.data ?? [];
   const blocker = rows.find(blocksFullRefund);
+  useLayoutEffect(() => {
+    const previous = lastFocused.current;
+    if (!focusLost() || previous === null || previous.isConnected) return;
+    // Restore only focus lost with our removed control. A reader who moved elsewhere keeps it.
+    if (open) recovery.current?.focus();
+    else if (blocker) (notice.current ?? result.current)?.focus();
+  });
   useEffect(() => { alive.current = true; return () => { alive.current = false; operation.current = null; }; }, []);
   useEffect(() => onlineManager.subscribe(online => {
     const pending = operation.current;
@@ -153,7 +173,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       }
       const match = command.receiptId ? current.find(row => row.id === command.receiptId) : current.find(row => !command.prior.has(row.id) || blocksFullRefund(row));
       if (match) found(command, match);
-      else fail(null, "No matching result has been confirmed. You can check again or retry the same request safely.");
+      else fail(command.postError ?? null, "No matching result has been confirmed. You can check again or retry the same request safely.");
     } catch (error) {
       if (active(pending) && !denied(error)) fail(error, command.refusal
         ? "The command was refused, but its history could not be checked. Check its status before starting a new request."
@@ -227,6 +247,8 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
         setUncertain(true);
         await reconcile(command, pending);
       } else if (command !== null && (issued || uncertain)) {
+        if (issued) command = { ...command, postError: error };
+        setSent(command);
         setUncertain(true);
         fail(error, "The result could not be confirmed. The request may have been received. Check its status or retry the same request.");
         await reconcile(command, pending);
@@ -240,7 +262,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     setBusy(false); setPosting(false); setPreparing(false); setOpen(false);
     if (!uncertain) setConfirmed(false);
   };
-  return <section className="company-invoice-refund" aria-label="Subscription refund">
+  return <section className="company-invoice-refund" aria-label="Subscription refund" ref={result} tabIndex={-1}>
     {!blocker || uncertain ? <button className="secondary-button compact-button" type="button" onClick={() => {
       setOpen(true); setStatus(null); if (!uncertain) void readForForm();
     }}>{uncertain ? "Continue refund request" : "Request full refund"}</button> : null}
@@ -269,7 +291,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
         {failure !== null && (!history.isError || failure.error !== history.error) ? <ErrorNote key={failure.seq} live="alert" requestId={apiErrorFacts(failure.error).requestId} serverWords={apiErrorFacts(failure.error).status !== null ? apiErrorFacts(failure.error).message : null}>{failure.text}</ErrorNote> : null}
         <div className="company-refund-buttons">
           <button type="button" className="secondary-button" aria-disabled={posting || undefined} onClick={close}>Cancel</button>
-          {uncertain ? <button className="secondary-button" type="button" aria-disabled={busy || undefined} onClick={() => void check()}>Check request status</button> : null}
+          {uncertain ? <button ref={recovery} className="secondary-button" type="button" aria-disabled={busy || undefined} onClick={() => void check()}>Check request status</button> : null}
           {!sent?.refusal ? <button type="submit" className="primary-button" aria-disabled={busy || (!uncertain && (history.isError || history.isFetching)) || undefined} onClick={event => { if (busy || (!uncertain && (history.isError || history.isFetching))) event.preventDefault(); }}>{uncertain ? "Retry same request" : "Submit refund request"}</button> : null}
         </div>
       </form>

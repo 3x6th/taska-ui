@@ -25,7 +25,8 @@ async function openForm() {
   fireEvent.change(screen.getByLabelText("Details"), { target: { value: "Private detail held in memory" } });
   fireEvent.click(screen.getByRole("checkbox"));
 }
-const submit = () => fireEvent.click(screen.getByRole("button", { name: "Submit refund request" }));
+const activate = (element: HTMLElement) => { element.focus(); fireEvent.click(element); };
+const submit = () => activate(screen.getByRole("button", { name: "Submit refund request" }));
 beforeEach(() => {
   rows = [];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -180,11 +181,13 @@ describe("TAS-620 review regressions", () => {
     mount(); await openForm(); submit();
     const retry = await screen.findByRole("button", { name: "Retry same request" });
     await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
-    fireEvent.click(retry);
+    activate(retry);
     await waitFor(() => expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly"));
     expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
     expect(screen.getByRole("checkbox")).not.toBeChecked();
-    expect(screen.getByLabelText("Reason", { exact: true })).toHaveFocus();
+    // Fast answers can preserve the original primary DOM node. Keep that valid focus;
+    // if it was removed during reconciliation, focus returns to Reason instead.
+    expect([screen.getByLabelText("Reason", { exact: true }), screen.getByRole("button", { name: "Submit refund request" })]).toContain(document.activeElement);
     const first = api.requestFullSubscriptionRefund.mock.calls[0]!;
     expect(api.requestFullSubscriptionRefund.mock.calls[1]).toEqual(first);
     fireEvent.click(screen.getByRole("checkbox")); submit();
@@ -199,7 +202,7 @@ describe("TAS-620 review regressions", () => {
     api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response")).mockImplementationOnce(async () => { unreadable = true; throw denied(409, "IDEMPOTENCY_CONFLICT"); });
     mount(); await openForm(); submit();
     const retry = await screen.findByRole("button", { name: "Retry same request" });
-    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
     await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
     expect(screen.queryByRole("button", { name: "Retry same request" })).not.toBeInTheDocument();
@@ -266,7 +269,7 @@ describe("TAS-620 review regressions", () => {
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(dialog).toContainElement(retry);
     expect(dialog).toHaveTextContent("Refunds for this invoice could not be loaded.");
-    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument());
     expect(screen.getByLabelText("Reason", { exact: true })).toHaveFocus();
     expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
@@ -279,5 +282,80 @@ describe("TAS-620 review regressions", () => {
     expect(notice).toHaveFocus();
     expect(document.activeElement).not.toBe(document.body);
     expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("TAS-620 r2 focus and command-error regressions", () => {
+  it.each([false, true])("keeps focus and Tab/Shift+Tab inside the live dialog after 409 → 503, retry=%s", async retrying => {
+    let historyFails = false;
+    api.listRefunds.mockImplementation(async () => { if (historyFails) throw denied(503, "DEPENDENCY_UNAVAILABLE"); return { items: rows, nextCursor: null }; });
+    if (retrying) api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response"));
+    api.requestFullSubscriptionRefund.mockImplementationOnce(async () => { historyFails = true; throw denied(409, "INVALID_STATE"); });
+    mount(); await openForm(); submit();
+    if (retrying) {
+      const retry = await screen.findByRole("button", { name: "Retry same request" });
+      await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
+    }
+    const check = await screen.findByRole("button", { name: "Check request status" });
+    await waitFor(() => expect(check).not.toHaveAttribute("aria-disabled"));
+    expect(check).toHaveFocus();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(check, { key: "Tab" });
+    const close = screen.getByRole("button", { name: "Close", hidden: false });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(check).toHaveFocus();
+    expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(retrying ? 2 : 1);
+  });
+  it.each([false, true])("does not steal focus already moved to Cancel before 409 → 503, retry=%s", async retrying => {
+    let historyFails = false;
+    let rejectPost: (error: unknown) => void = () => {};
+    api.listRefunds.mockImplementation(async () => { if (historyFails) throw denied(503, "DEPENDENCY_UNAVAILABLE"); return { items: rows, nextCursor: null }; });
+    if (retrying) api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response"));
+    api.requestFullSubscriptionRefund.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject; }));
+    mount(); await openForm(); submit();
+    if (retrying) {
+      const retry = await screen.findByRole("button", { name: "Retry same request" });
+      await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
+    }
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(retrying ? 2 : 1));
+    const cancel = screen.getByRole("button", { name: "Cancel" }); cancel.focus();
+    await act(async () => { historyFails = true; rejectPost(denied(409, "INVALID_STATE")); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
+    expect(cancel).toHaveFocus();
+  });
+  it.each([false, true])("a late blocking GET after Cancel restores only lost trigger focus, moved=%s", async moved => {
+    let resolve: (value: { items: Refund[]; nextCursor: null }) => void = () => {};
+    const view = mount();
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    api.listRefunds.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const trigger = screen.getByRole("button", { name: "Request full refund" }); activate(trigger);
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(2));
+    activate(screen.getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+    const pdf = document.createElement("button"); pdf.textContent = "Download PDF"; view.container.append(pdf);
+    if (moved) pdf.focus();
+    await act(async () => { resolve({ items: [row()], nextCursor: null }); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Request full refund" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    if (moved) expect(pdf).toHaveFocus();
+    else expect(screen.getByRole("region", { name: "Subscription refund" })).toHaveFocus();
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
+  it("retains the financial POST request id through empty history and a later explicit status check", async () => {
+    const postError = Object.assign(denied(503, "DEPENDENCY_UNAVAILABLE"), { requestId: "post-503-support-id" });
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(postError);
+    mount(); await openForm(); submit();
+    const check = await screen.findByRole("button", { name: "Check request status" });
+    await waitFor(() => expect(check).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByText(/No matching result has been confirmed/)).toBeInTheDocument();
+    expect(screen.getByText("post-503-support-id")).toBeInTheDocument();
+    activate(check);
+    await waitFor(() => expect(check).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByText("post-503-support-id")).toBeInTheDocument();
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
   });
 });
