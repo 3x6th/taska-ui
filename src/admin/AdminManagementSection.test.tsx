@@ -516,3 +516,44 @@ it("does not give a raw suffix path the ID of another reason violation", async (
   expect(reason).toHaveAttribute("aria-describedby", lines[0].id);
   expect(reason).toHaveAccessibleDescription("Reason: First reason error.");
 });
+it("keeps unknown paths visible without falsely marking a control", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "reason.field", code: "INVALID", message: "Nested field error." },
+    { field: "constructor", code: "INVALID", message: "Unknown field error." },
+  ] }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const reason = await screen.findByLabelText("Reason");
+  await screen.findByText("Other field: Nested field error.");
+  expect(reason).not.toHaveAttribute("aria-invalid");
+  expect(reason).not.toHaveAttribute("aria-describedby");
+  expect(screen.getByRole("alert")).toHaveTextContent("Check the details below.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Other field: Unknown field error.");
+  expect(screen.getByRole("heading", { name: "Block account" })).toHaveFocus();
+});
+it("keeps quota error IDs and labels stable when the lifetime input becomes visible", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "limits[3].limit", code: "INVALID", message: "Check the lifetime limit." },
+    { field: "limits[3].unlimited", code: "INVALID", message: "Check unlimited lifetime." },
+  ] }));
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Plan kind", "PAID"); field("Plan code", "PILOT"); field("Plan name", "Pilot"); field("Price in EUR minor units", "4000");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Unlimited task lifetime" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /I checked the target/ }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create draft" }));
+  const unlimited = await screen.findByRole("checkbox", { name: "Unlimited task lifetime" });
+  await waitFor(() => expect(unlimited).toHaveAttribute("aria-invalid", "true"));
+  expect(screen.queryByLabelText("Lifetime tasks limit")).not.toBeInTheDocument();
+  const unlimitedId = unlimited.getAttribute("aria-describedby");
+  expect(unlimited).toHaveAccessibleDescription("Unlimited task lifetime: Check unlimited lifetime.");
+  const hiddenLimitLine = screen.getByText("Lifetime tasks limit: Check the lifetime limit.");
+  const lifetimeId = hiddenLimitLine.id;
+  expect(unlimited).toHaveFocus();
+  fireEvent.click(unlimited);
+  expect(screen.getByLabelText("Lifetime tasks limit")).toHaveAttribute("aria-describedby", lifetimeId);
+  expect(screen.getByLabelText("Lifetime tasks limit")).toHaveAccessibleDescription("Lifetime tasks limit: Check the lifetime limit.");
+  expect(unlimited).toHaveAttribute("aria-describedby", unlimitedId);
+  expect(new Set([...document.querySelectorAll("[id]")].map(element => element.id)).size).toBe(document.querySelectorAll("[id]").length);
+});

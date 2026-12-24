@@ -103,7 +103,7 @@ function Failure({ error, resource, ref, violationId, fieldLabel, violations = r
     INVALID_STATE: "The current state does not allow this action.",
     IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
-  const explanation = violations.length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
+  const explanation = violations.length ? "Check the details below." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
     {explanation}{violations.map((violation, index) => <span className="management-error-field" id={violationId?.(index)} key={`${violation.field}:${index}`}>
       {violations.length > 1 ? `${fieldLabel?.(violation.field) ?? "Other field"}: ` : ""}{violation.message}
@@ -338,8 +338,8 @@ function ManagementDialog(p: DialogProps) {
   // The original row index makes IDs independent of raw field paths and aliases.
   const violationId = (index: number) => `${id}-violation-${violations[index].sourceIndex}`;
   const fieldLabel = (name: string) => {
-    const key = fieldKey(name);
-    return key === null ? "Other field" : formFieldLabels[key];
+    const key = wireFieldKeys[name];
+    return typeof key === "string" ? formFieldLabels[key] : "Other field";
   };
   const fieldProps = (key: string) => {
     const first = violations.findIndex(violation => violation.inputKey === key);
