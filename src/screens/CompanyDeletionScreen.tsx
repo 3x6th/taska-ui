@@ -73,9 +73,9 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
     const timer = window.setTimeout(() => {
       if (taskaApi.currentAccountId() !== userId) return;
       setCompleted(record);
-      // Stop an older list response before removing the completed company. Do not
-      // roll back fresher cache entries which arrived while that read was pending.
-      void accountClient?.cancelQueries({ queryKey: TENANTS_QUERY_KEY, exact: true }, { revert: false });
+      // Standard cancellation preserves manual cache updates and a successful
+      // query state while preventing an older list response from restoring A.
+      void accountClient?.cancelQueries({ queryKey: TENANTS_QUERY_KEY, exact: true });
       accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, rows => rows?.filter(row => row.id !== tenantId));
       void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
       try { completeDeletion(localStorage, record); } catch { /* Keep recovery available if storage is unavailable. */ }
