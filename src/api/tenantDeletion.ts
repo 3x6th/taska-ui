@@ -52,10 +52,17 @@ export function tenantDeletionOperation(wire: unknown, tenantId: string, operati
   return op;
 }
 
+/** Map the server lease onto receipt time once, never onto a render's time. */
+export function deletionCapabilityExpiry(capabilities: CompanyDurations, receivedAt: number): number {
+  if (!capabilities.evaluatedAt || !capabilities.expiresAt) return 0;
+  const lease = Date.parse(capabilities.expiresAt) - Date.parse(capabilities.evaluatedAt);
+  return Number.isFinite(lease) && lease > 0 ? receivedAt + Math.min(lease, 30_000) : 0;
+}
+
 /** Fail closed on missing, stale, or foreign authority; no GLOBAL_ADMIN inference. */
-export function mayDeleteTenant(tenant: Tenant, capabilities: CompanyDurations, userId: string, now = Date.now()): boolean {
+export function mayDeleteTenant(tenant: Tenant, capabilities: CompanyDurations, userId: string, now = Date.now(), receivedAt = now): boolean {
   return tenant.ownerId === userId && tenant.lifecycle === "ACTIVE" && isDeletionVersion(tenant.version) &&
     capabilities.tenantId === tenant.id && capabilities.actorUserId === userId &&
-    capabilities.expiresAt !== null && Date.parse(capabilities.expiresAt) > now &&
+    deletionCapabilityExpiry(capabilities, receivedAt) > now &&
     capabilityOf(capabilities, "tenant.delete")?.allowed === true;
 }

@@ -1800,6 +1800,8 @@ export interface TaskaApi {
   getTenant(tenantId: string): Promise<Tenant>;
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
   getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
+  /** Validate the frozen owner session before refreshing destructive confirmation reads. No HTTP. */
+  assertTenantDeletionContext(): void;
   /** TAS-506: company owner, WEB_TENANT, distinct challenge and deletion keys. */
   createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, idempotencyKey: string): Promise<TenantDeletionChallenge>;
   deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, idempotencyKey: string, options?: DeleteTenantOptions): Promise<TenantOperation>;

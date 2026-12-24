@@ -240,3 +240,42 @@ test.describe("company deletion family boundary", () => {
   });
 
 });
+
+test("a command lost before acceptance can explicitly restart with a fresh code after reload", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], refuseNext: { deleteTenant: { status: 502, code: "UPSTREAM_UNAVAILABLE" } } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("outcome is unknown");
+  await page.goto(statusPath);
+  await page.reload();
+  await page.getByRole("button", { name: "Check company", exact: true }).click();
+  await page.getByRole("button", { name: "Start again", exact: true }).click();
+  await expect(page.getByLabel("Company name", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(key => localStorage.getItem(key), deletionKey)).toBeNull();
+  expect(await count(page)).toBe(1);
+  // The mock server's resend gate needs a minute before issuing a new code.
+  await setHooks(page, { clockOffsetMs: 61_000, count: ["createTenantDeletionChallenge", "deleteTenant"] });
+  const freshCode = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(freshCode);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page).toHaveURL(statusPath);
+  await expect(page.getByRole("status")).toContainText("Company deletion is in progress");
+});
+
+test("a saved request can restart on the original company form after reload", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], refuseNext: { deleteTenant: { status: 502, code: "UPSTREAM_UNAVAILABLE" } } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("outcome is unknown");
+  await page.reload();
+  await expect(page.getByText("A deletion request is already saved for this company.")).toBeVisible();
+  await page.getByRole("button", { name: "Check company", exact: true }).click();
+  await page.getByRole("button", { name: "Start again", exact: true }).click();
+  await expect(page.getByLabel("Company name", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Send code", exact: true })).toBeVisible();
+  expect(await count(page)).toBe(1);
+});

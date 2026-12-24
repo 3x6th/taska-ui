@@ -1,3 +1,5 @@
+import { useDeletionRevision } from "../../hooks/useDeletionRevision";
+import { RestartCompanyDeletion } from "../CompanyDeletionScreen";
 import { normalizeCode } from "../../lib/codeText";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
@@ -6,7 +8,7 @@ import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors"
 import { isUnknownAnswer } from "../../api/accountDeletion";
 import { MalformedAnswerError } from "../../api/accountCredentials";
 import type { DeletionChannelName } from "../../api/accountDeletion";
-import { TenantDeletionContextChangedError, mayDeleteTenant, type TenantDeletionChallenge } from "../../api/tenantDeletion";
+import { TenantDeletionContextChangedError, deletionCapabilityExpiry, mayDeleteTenant, type TenantDeletionChallenge } from "../../api/tenantDeletion";
 import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
@@ -30,8 +32,10 @@ export function CompanyDeletionSection() {
 }
 
 function CompanyDeletion({ companyId }: { companyId: string }) {
+  useDeletionRevision();
   const address = useCompanyAddress();
   const accountClient = useAccountQueryClient();
+  const [formContext] = useState(() => taskaApi.accountContextVersion());
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: () => taskaApi.getCurrentUser() });
   const tenant = useQuery(companyTenantOptions(companyId));
   const caps = useQuery(companyDurationsOptions(companyId));
@@ -67,16 +71,15 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const ids = useId();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    const expiresAt = caps.data?.expiresAt;
-    if (!expiresAt) return;
-    const delay = Math.max(0, Date.parse(expiresAt) - Date.now());
-    const timer = window.setTimeout(() => { setNow(Date.now()); void refetchCapabilities(); }, Math.min(delay + 1, 2_147_483_647));
+    if (!caps.data || caps.isError) return;
+    const remaining = deletionCapabilityExpiry(caps.data, caps.dataUpdatedAt) - Date.now();
+    const timer = window.setTimeout(() => { setNow(Date.now()); void refetchCapabilities(); }, Math.max(5000, remaining + 1));
     return () => clearTimeout(timer);
-  }, [caps.data, refetchCapabilities]);
+  }, [caps.data, caps.dataUpdatedAt, caps.isError, refetchCapabilities]);
 
   const userId = me.data?.id;
   const current = tenant.data;
-  const allowed = !!userId && !tenant.isError && !caps.isError && !!current && !!caps.data && mayDeleteTenant(current, caps.data, userId, now);
+  const allowed = !!userId && !tenant.isError && !caps.isError && !!current && !!caps.data && mayDeleteTenant(current, caps.data, userId, now, caps.dataUpdatedAt);
   const saved = userId ? readDeletion(localStorage, userId, companyId) : null;
   const canConfirm = (allowed || !!intent) && name === (frozen?.name ?? current?.name) && ack;
 
@@ -95,18 +98,20 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   }
 
   async function fresh() {
+    taskaApi.assertTenantDeletionContext();
     const [company, authority] = await Promise.all([tenant.refetch(), caps.refetch()]);
+    if (taskaApi.accountContextVersion() !== formContext || taskaApi.currentAccountId() !== userId) throw new TenantDeletionContextChangedError(false);
     if (company.isError) throw company.error;
     if (authority.isError) throw authority.error;
     if (!company.data || !authority.data || !userId ||
-      taskaApi.currentAccountId() !== userId || !mayDeleteTenant(company.data, authority.data, userId)) {
+      taskaApi.currentAccountId() !== userId || !mayDeleteTenant(company.data, authority.data, userId, Date.now(), authority.dataUpdatedAt)) {
       throw new Error("authority");
     }
     return company.data;
   }
 
   async function sendCode() {
-    if (sending.current || !canConfirm || !current || saved) return;
+    if (sending.current || !canConfirm || !current || saved || taskaApi.currentWorkspace()?.administrative) return;
     sending.current = true; setPending(true); setNote(null);
     try {
       const company = await fresh();
@@ -126,12 +131,16 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
         return;
       }
       if (!isUnknownAnswer(error)) challengePress.current = null;
-      if (mounted.current) setNote({ text: "A deletion code couldn’t be confirmed. The server must verify that the chosen channel is available. Try again.", error });
+      if (mounted.current) setNote({ text: apiErrorFacts(error).status === 429
+        ? "Too many code requests. Wait before requesting another code."
+        : ["INVALID_STATE", "POLICY_NOT_CONFIGURED", "TELEGRAM_DELIVERY_UNAVAILABLE", "EMAIL_DELIVERY_UNAVAILABLE"].includes(refusalCode(error) ?? "")
+          ? "This channel can’t deliver a deletion code right now. Choose another channel or try again later."
+          : "A deletion code couldn’t be confirmed. Check your chosen channel and try again.", error });
     } finally { sending.current = false; if (mounted.current) setPending(false); }
   }
 
   async function deleteCompany() {
-    if (sending.current || !canConfirm || !challenge || !frozen || !userId) return;
+    if (sending.current || !canConfirm || !challenge || !frozen || !userId || taskaApi.currentWorkspace()?.administrative) return;
     if (!/^[0-9]{8}$/.test(code)) { setNote({ text: "Enter the eight-digit code." }); codeRef.current?.focus(); return; }
     if (intent && unknownCode !== code) { setNote({ text: "The previous request’s outcome is unknown. Retry with the same code, or check its saved status." }); return; }
     if (!intent && Date.parse(challenge.expiresAt) <= Date.now()) { setNote({ text: "This code has expired. Cancel and send a new code." }); return; }
@@ -206,6 +215,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       onClick={() => window.location.reload()} type="button">Reload company</button>
   </div>;
 
+  if (taskaApi.currentWorkspace()?.administrative === true) {
+    return <p className="deletion-lead">Company deletion is unavailable in a platform administration session.</p>;
+  }
   if (!intent && (me.isPending || tenant.isPending || caps.isPending)) {
     return <p className="deletion-lead" role="status">Checking company deletion…</p>;
   }
@@ -224,10 +236,17 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   if (!intent && (!userId || current?.ownerId !== userId)) {
     return <p className="deletion-lead">Only the company’s owner can delete it.</p>;
   }
+  function restarted() {
+    setIntent(null); setUnknownCode(null); setChallenge(null); setFrozen(null); setCode(""); setAck(false); setName(""); setNote(null);
+    challengePress.current = null;
+    focusAfterCommit.current = "name";
+  }
+
   if (saved && !intent) {
     return (
       <div className="deletion-body">
         <p className="deletion-lead">A deletion request is already saved for this company.</p>
+        {!saved.operationId ? <RestartCompanyDeletion record={saved} onRestart={restarted} /> : null}
         <a className="company-deletion-recovery-link" href={address?.href(companyDeletionRoute(companyId))}>Check deletion status</a>
       </div>
     );
@@ -241,7 +260,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       </div>
       {!allowed && !intent ? (
         <p className="deletion-lead" role="status">
-          {caps.isFetching || !caps.data?.expiresAt || Date.parse(caps.data.expiresAt) <= now
+          {caps.isFetching || !caps.data || deletionCapabilityExpiry(caps.data, caps.dataUpdatedAt) <= now
             ? "Current deletion permission is being checked."
             : "Deletion is not allowed by the company’s current permissions. A platform block, payment dispute or pending first payment must be resolved first."}
         </p>
@@ -334,6 +353,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
           </div>
         </>
       )}
+      {intent && !intent.operationId ? <RestartCompanyDeletion record={intent} onRestart={restarted} /> : null}
       {note ? (
         <ErrorNote id={`${ids}-error`} live="alert" requestId={apiErrorFacts(note.error).requestId}>
           {note.text}

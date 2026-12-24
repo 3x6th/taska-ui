@@ -1519,6 +1519,11 @@ export class WebSessionClient {
   }
 
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
+  assertTenantDeletionContext(): void {
+    if (this.owned?.record.administrative === true) throw new TenancyUnavailableError("company deletion in an administrative session");
+    this.deletionAccount();
+  }
+
   async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
     if (this.owned?.record.administrative === true) throw new TenancyUnavailableError("company deletion in an administrative session");
     const account = this.deletionAccount();

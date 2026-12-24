@@ -43,9 +43,9 @@ export const companySections: readonly AreaSection[] = [
  * owner — not in the DOM for anybody else (B1, §5.7) — and «Activity» only
  * when `activity` (§4.41 «Где»). Not disabled — absent.
  */
-export const railSections = ({ owner, activity }: { owner: boolean; activity: boolean }): readonly AreaSection[] =>
+export const railSections = ({ owner, activity, administrative = false }: { owner: boolean; activity: boolean; administrative?: boolean }): readonly AreaSection[] =>
   companySections.filter(
-    (section) => (owner || (section.id !== BILLING_SECTION.id && section.id !== "delete")) && (activity || section.id !== ACTIVITY_SECTION.id),
+    (section) => (!administrative || section.id !== "delete") && (owner || (section.id !== BILLING_SECTION.id && section.id !== "delete")) && (activity || section.id !== ACTIVITY_SECTION.id),
   );
 
 /**

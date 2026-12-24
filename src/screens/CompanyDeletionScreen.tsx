@@ -1,4 +1,6 @@
-import { useAccountQueryClient } from "../lib/companyAddress";
+import { useDeletionRevision } from "../hooks/useDeletionRevision";
+import { AddressLink } from "../components/CompanyRouter";
+import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress";
 import { TENANTS_QUERY_KEY } from "../lib/companies";
 import type { Tenant } from "../api/tenants";
 import { useQuery } from "@tanstack/react-query";
@@ -9,7 +11,7 @@ import { apiErrorFacts } from "../api/errors";
 import { isDeletionId } from "../api/tenantDeletion";
 import { AuthShell } from "../components/AuthShell";
 import { ErrorNote } from "../components/ErrorNote";
-import { companyDeletionRoute, deletionCompanies, deletionIsMemoryOnly, readDeletion, TENANT_DELETION_CHANGED, TENANT_DELETION_PREFIX } from "../lib/tenantDeletion";
+import { companyDeletionRoute, completeDeletion, forgetDeletion, withDeletionLock, type TenantDeletionRecord, deletionCompanies, deletionIsMemoryOnly, readDeletion } from "../lib/tenantDeletion";
 import { POLL_LIMIT_MS, pollDelay } from "./companySetupText";
 import type { ScreenProps } from "./App";
 
@@ -19,21 +21,6 @@ const subscribeAccount = (listener: () => void) => {
   return () => { account(); workspace(); };
 };
 const accountSnapshot = () => taskaApi.currentAccountId();
-
-function useDeletionRevision() {
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const changed = (event: StorageEvent) => { if (event.key === null || event.key.startsWith(TENANT_DELETION_PREFIX)) setRevision(value => value + 1); };
-    const sameTab = () => setRevision(value => value + 1);
-    window.addEventListener("storage", changed);
-    window.addEventListener(TENANT_DELETION_CHANGED, sameTab);
-    return () => {
-      window.removeEventListener("storage", changed);
-      window.removeEventListener(TENANT_DELETION_CHANGED, sameTab);
-    };
-  }, []);
-  return revision;
-}
 
 /** Recovery lives outside CompanyGate, including after A's membership is gone. */
 export function CompanyDeletionScreen({ theme, toggleTheme }: Pick<ScreenProps, "theme" | "toggleTheme">) {
@@ -55,7 +42,9 @@ export function CompanyDeletionScreen({ theme, toggleTheme }: Pick<ScreenProps, 
 
 function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string }) {
   useDeletionRevision();
-  const record = readDeletion(localStorage, userId, tenantId);
+  const [completed, setCompleted] = useState<TenantDeletionRecord | null>(null);
+  const record = readDeletion(localStorage, userId, tenantId) ?? completed;
+  const address = useCompanyAddress();
   const accountClient = useAccountQueryClient();
   const operationId = record?.operationId;
   useEffect(() => {
@@ -79,6 +68,15 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
     refetchInterval: query => !query.state.error && ["PENDING", "RUNNING"].includes(query.state.data?.state ?? "") && Date.now() - started.current < POLL_LIMIT_MS && !document.hidden ? pollDelay(Math.max(0, reads.current - 1)) : false,
   });
   const op = operation.data;
+  useEffect(() => {
+    if (op?.state !== "SUCCEEDED" || !record?.operationId || taskaApi.currentAccountId() !== userId) return;
+    const timer = window.setTimeout(() => {
+      if (taskaApi.currentAccountId() !== userId) return;
+      setCompleted(record);
+      try { completeDeletion(localStorage, record); } catch { /* Keep recovery available if storage is unavailable. */ }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [op?.state, record, userId]);
   if (!record) {
     return <p className="auth-text">No deletion request is saved for this company and account. Losing access alone does not confirm deletion.</p>;
   }
@@ -90,9 +88,10 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
           Reloading does not send another deletion request.
         </p>
         <p className="auth-text">
-          Check with an operator using the request reference. Do not start another deletion to guess its outcome.
+          Check the company before starting again. If it is being deleted or cannot be read, keep this reference and contact an operator.
         </p>
         <p className="account-deleted-reference">{record.key}</p>
+        <RestartCompanyDeletion record={record} onRestart={() => address?.go(`/c/${tenantId}/company/delete`)} />
       </div>
     );
   }
@@ -157,4 +156,56 @@ function statusText(state: string | null, pending: boolean): string {
     default:
       return "The server returned an unrecognized operation state. Deletion is not confirmed.";
   }
+}
+
+/** No stored code is reused: a fresh ACTIVE read permits a new confirmation. */
+export function RestartCompanyDeletion({ record, onRestart }: { record: TenantDeletionRecord; onRestart: () => void }) {
+  const [active, setActive] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
+  const mounted = useRef(true);
+  const sending = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  async function check(restart: boolean) {
+    if (sending.current) return;
+    sending.current = true; setPending(true); setNote(null); setActive(false);
+    try {
+      await withDeletionLock(record.userId, record.tenantId, async () => {
+        const workspace = taskaApi.currentWorkspace();
+        const context = taskaApi.accountContextVersion();
+        const isCurrent = () => mounted.current && taskaApi.currentAccountId() === record.userId &&
+          taskaApi.accountContextVersion() === context && taskaApi.currentWorkspace()?.tenantSessionId === workspace?.tenantSessionId;
+        if (!isCurrent()) return;
+        if (workspace?.tenantId !== record.tenantId || workspace.administrative === true) {
+          setNote({ text: "Open the company in its ordinary owner session to check it before starting again." }); return;
+        }
+        const company = await taskaApi.getTenant(record.tenantId);
+        if (!isCurrent()) return;
+        const saved = readDeletion(localStorage, record.userId, record.tenantId);
+        if (saved?.key !== record.key || saved.operationId !== null) {
+          setNote({ text: "The saved request changed. Check its deletion status." }); return;
+        }
+        if (company.ownerId !== record.userId) {
+          setNote({ text: "Only the current company owner can start again. Keep the saved request." }); return;
+        }
+        if (company.id !== record.tenantId || company.lifecycle !== "ACTIVE") {
+          setNote({ text: "The company is not active. Keep the saved request and check its deletion status." }); return;
+        }
+        if (restart) {
+          forgetDeletion(localStorage, record);
+          onRestart();
+        } else setActive(true);
+      });
+    } catch (error) {
+      if (mounted.current) setNote({ text: "The company couldn’t be checked. Keep the saved request and try again later.", error });
+    } finally { sending.current = false; if (mounted.current) setPending(false); }
+  }
+  return <div className="company-deletion-recovery">
+    {active ? <>
+      <p className="deletion-lead">The company is still active. Starting again requires its name, a new code and a new confirmation.</p>
+      <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending} onClick={() => void check(true)}>Start again</button>
+    </> : <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending} onClick={() => void check(false)}>{pending ? "Checking company…" : "Check company"}</button>}
+    <AddressLink className="company-deletion-recovery-link" path={`/c/${record.tenantId}/company/delete`}>Open company to check deletion</AddressLink>
+    {note ? <ErrorNote live="alert" requestId={apiErrorFacts(note.error).requestId}>{note.text}</ErrorNote> : null}
+  </div>;
 }

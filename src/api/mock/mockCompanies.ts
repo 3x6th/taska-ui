@@ -125,6 +125,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getTenant: "session",
   getTenantOperation: "session",
   getTenantDeletionOperation: "session",
+  assertTenantDeletionContext: "session",
   createTenantDeletionChallenge: "session",
   deleteTenant: "session",
   cancelTenantCreation: "session",
@@ -345,6 +346,7 @@ type SessionMethods = Pick<
   | "getTenant"
   | "getTenantOperation"
   | "getTenantDeletionOperation"
+  | "assertTenantDeletionContext"
   | "createTenantDeletionChallenge"
   | "deleteTenant"
   | "cancelTenantCreation"
@@ -471,6 +473,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     getTenant: (tenantId) => web.getTenant(tenantId),
     getTenantOperation: (tenantId, operationId) => web.getTenantOperation(tenantId, operationId),
     getTenantDeletionOperation: (tenantId, operationId) => web.getTenantDeletionOperation(tenantId, operationId),
+    assertTenantDeletionContext: () => web.assertTenantDeletionContext(),
     createTenantDeletionChallenge: (tenantId, channel, key) => web.createTenantDeletionChallenge(tenantId, channel, key),
     deleteTenant: (tenantId, body, version, key, options) => web.deleteTenant(tenantId, body, version, key, options),
     cancelTenantCreation: (tenantId, version, key) => web.cancelTenantCreation(tenantId, version, key),

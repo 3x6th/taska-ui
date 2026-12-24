@@ -1763,6 +1763,8 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getTenant").getTenant(tenantId);
   }
 
+  assertTenantDeletionContext(): void { this.companies("assertTenantDeletionContext").assertTenantDeletionContext(); }
+
   async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
     return this.companies("createTenantDeletionChallenge").createTenantDeletionChallenge(tenantId, channel, key);
   }

@@ -10690,6 +10690,8 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("getTenant");
   }
 
+  assertTenantDeletionContext(): void { throw new TenancyUnavailableError("assertTenantDeletionContext"); }
+
   async createTenantDeletionChallenge(_tenantId: string, _channel: DeletionChannelName, _key: string): Promise<TenantDeletionChallenge> {
     throw new TenancyUnavailableError("createTenantDeletionChallenge");
   }

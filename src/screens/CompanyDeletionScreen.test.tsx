@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { createLocalLockManager } from "../api/webSession";
+import { act, fireEvent, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { AuthShellFrame } from "../components/AuthShell";
@@ -10,9 +11,12 @@ const { api, state, listeners } = vi.hoisted(() => {
   const state = { user: "6d774efa-57d8-4ae0-a27e-2984d1dfbbf6", status: "RUNNING" };
   const listeners = new Set<() => void>();
   return { state, listeners, api: {
+    accountContextVersion: () => 1,
     currentAccountId: () => state.user,
     onAccountChanged: () => () => {},
     onWorkspaceChange: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+    currentWorkspace: () => ({ tenantId: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01", tenantSessionId: "source-a", administrative: false }),
+    getTenant: vi.fn(async () => ({ ownerId: state.user, id: "0b6f3c1e-4a2d-4e8b-9c7f-1d2e3f4a5b01", lifecycle: "ACTIVE" })),
     getTenantDeletionOperation: vi.fn(async (tenantId: string, id: string) => ({ id, tenantId, type: "DELETE_TENANT", state: state.status })),
   } };
 });
@@ -25,8 +29,8 @@ function open() {
   const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
   return render(<CompanyDeletionScreen theme="light" toggleTheme={() => {}} />, { wrapper: harness.wrapper });
 }
-beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); state.user = USER; state.status = "RUNNING"; });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
+beforeEach(() => { vi.stubGlobal("navigator", { ...navigator, locks: createLocalLockManager() }); localStorage.clear(); vi.clearAllMocks(); state.user = USER; state.status = "RUNNING"; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("account-bound company deletion recovery", () => {
   it("reload with no operation ID is unknown and makes no request", async () => {
@@ -121,4 +125,32 @@ it("recovery labels identify each company without an extra API read", () => {
     expect(link).toHaveTextContent(id.slice(-4));
   }
   expect(api.getTenantDeletionOperation).not.toHaveBeenCalled();
+});
+
+it("success removes the recovery link while leaving the completed result visible", async () => {
+  state.status = "SUCCEEDED"; rememberDeletion(localStorage, { ...record, operationId: ID });
+  const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
+  render(<><CompanyDeletionLinks /><CompanyDeletionScreen theme="light" toggleTheme={() => {}} /></>, { wrapper: harness.wrapper });
+  await screen.findByText(/Company deletion completed/);
+  await waitFor(() => expect(readDeletion(localStorage, USER, A)).toBeNull());
+  expect(screen.queryByRole("link", { name: `Check company deletion for company ${A}` })).toBeNull();
+});
+it.each(["DELETING", "read failure"])("keeps the unknown receipt when company check returns %s", async state => {
+  rememberDeletion(localStorage, record); open();
+  if (state === "read failure") api.getTenant.mockRejectedValueOnce(new Error("unavailable"));
+  else api.getTenant.mockResolvedValueOnce({ ownerId: USER, id: A, lifecycle: state });
+  fireEvent.click(await screen.findByRole("button", { name: "Check company" }));
+  await screen.findByText(state === "read failure" ? /company couldn’t be checked/ : /company is not active/);
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(readDeletion(localStorage, USER, A)).toEqual(record);
+});
+it("rechecks before restart and preserves a concurrently accepted operation", async () => {
+  rememberDeletion(localStorage, record); open();
+  fireEvent.click(await screen.findByRole("button", { name: "Check company" }));
+  const restart = await screen.findByRole("button", { name: "Start again" });
+  // Simulate an acceptance saved by another tab while this check was visible.
+  localStorage.setItem(deletionRecordKey(USER, A), JSON.stringify({ ...record, operationId: ID }));
+  fireEvent.click(restart);
+  await screen.findByText(/saved request changed/);
+  expect(readDeletion(localStorage, USER, A)?.operationId).toBe(ID);
 });

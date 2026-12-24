@@ -12,14 +12,16 @@ const { api, state } = vi.hoisted(() => {
   const challengeId = "7a2c9d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
   const state = {
     user, tenantId, challengeId,
-    workspace: { tenantId, tenantSessionId: "source-a", tenantName: "Northwind" } as { tenantId: string; tenantSessionId: string; tenantName: string } | null,
+    workspace: { tenantId, tenantSessionId: "source-a", tenantName: "Northwind" } as { tenantId: string; tenantSessionId: string; tenantName: string; administrative?: boolean } | null,
     company: { id: tenantId, ownerId: user, name: "Northwind", lifecycle: "ACTIVE", restrictions: [] as string[], version: "2" },
     actor: user, allowed: true, expiresMs: 30_000,
   };
   const api = {
     getCurrentUser: vi.fn(async () => ({ id: state.user })),
     getTenant: vi.fn(async () => ({ ...state.company })),
-    getTenantCapabilities: vi.fn(async () => ({ tenantId, actorUserId: state.actor, expiresAt: new Date(Date.now() + state.expiresMs).toISOString(), capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }], wireReconciliationTargetSeconds: null })),
+    getTenantCapabilities: vi.fn(async () => ({ tenantId, actorUserId: state.actor, evaluatedAt: new Date(Date.now()).toISOString(), expiresAt: new Date(Date.now() + state.expiresMs).toISOString(), capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }], wireReconciliationTargetSeconds: null })),
+    assertTenantDeletionContext: vi.fn(() => {}),
+    accountContextVersion: () => 1,
     currentAccountId: () => state.user,
     currentWorkspace: () => state.workspace,
     createTenantDeletionChallenge: vi.fn(async () => ({ challengeId, expiresAt: new Date(Date.now() + 600_000).toISOString(), delivery: "EMAIL", maskedDestination: "a***@example.com" })),
@@ -54,7 +56,7 @@ beforeEach(() => {
   api.getTenantCapabilities.mockReset().mockImplementation(async () => ({
     tenantId: A,
     actorUserId: state.actor,
-    expiresAt: new Date(Date.now() + state.expiresMs).toISOString(),
+    evaluatedAt: new Date(Date.now()).toISOString(), expiresAt: new Date(Date.now() + state.expiresMs).toISOString(),
     capabilities: [{ action: "tenant.delete", allowed: state.allowed, denialCodes: [], restrictions: [], disabledFlags: [] }],
     wireReconciliationTargetSeconds: null,
   }));
@@ -65,7 +67,7 @@ beforeEach(() => {
   api.deleteTenant.mockResolvedValue({ id: state.challengeId, tenantId: A, type: "DELETE_TENANT", state: "RUNNING" });
   vi.stubGlobal("navigator", { ...navigator, locks: createLocalLockManager() });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Company deletion form", () => {
   it.each(["owner", "capability", "actor"])("does not send for invalid %s authority", async guard => {
@@ -108,13 +110,27 @@ describe("Company deletion form", () => {
     expect(api.deleteTenant).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Code")).toBeNull();
   });
-  it("refreshes expiring permissions without losing an unchanged confirmation", async () => {
-    state.expiresMs = 90;
-    await codeStep();
-    await waitFor(() => expect(api.getTenantCapabilities.mock.calls.length).toBeGreaterThanOrEqual(3));
-    expect(screen.getByLabelText("Company name")).toHaveValue("Northwind");
-    expect(screen.getByLabelText("Code")).toHaveValue("00123456");
-    expect(screen.getByRole("checkbox")).toBeChecked();
+  it("rate limits already expired server answers without extending their permission", async () => {
+    vi.useFakeTimers(); state.expiresMs = -5000;
+    open();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(api.getTenantCapabilities).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Send code" })).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+    expect(api.getTenantCapabilities).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(api.getTenantCapabilities).toHaveBeenCalledTimes(2);
+    expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+  });
+  it("uses server lease at receipt when the browser clock is ahead", async () => {
+    const received = Date.now();
+    api.getTenantCapabilities.mockImplementation(async () => ({ tenantId: A, actorUserId: state.user,
+      evaluatedAt: new Date(received - 60_000).toISOString(), expiresAt: new Date(received - 30_000).toISOString(),
+      capabilities: [{ action: "tenant.delete", allowed: true, denialCodes: [], restrictions: [], disabledFlags: [] }], wireReconciliationTargetSeconds: null }));
+    open(); await confirmName();
+    expect(screen.getByRole("button", { name: "Send code" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Code");
   });
   it("422 may mean a wrong code: keeps input and offers another attempt", async () => {
     await codeStep();
@@ -267,4 +283,54 @@ it("does not expose a late challenge to the stale form", async () => {
   expect(screen.queryByLabelText("Code")).toBeNull();
   expect(api.deleteTenant).not.toHaveBeenCalled();
   expect(readDeletion(localStorage, state.user, A)).toBeNull();
+});
+
+it("an administrative session never offers deletion even to its owner", async () => {
+  state.workspace!.administrative = true; open();
+  await screen.findByText(/unavailable in a platform administration session/);
+  expect(screen.queryByRole("button", { name: "Send code" })).toBeNull();
+  expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+});
+it("after lost response and expired retry, an explicit ACTIVE check restarts with a new code", async () => {
+  await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  await screen.findByText(/The request’s outcome is unknown/);
+  api.deleteTenant.mockRejectedValueOnce(Object.assign(new Error(), { status: 422, code: "CONFIRMATION_EXPIRED" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+  await waitFor(() => expect(api.deleteTenant).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: "Check company" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
+  await screen.findByRole("button", { name: "Send code" });
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(screen.getByLabelText("Company name")).toHaveValue("");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+});
+it.each([[429, "RATE_LIMITED", /Wait before requesting/], [409, "INVALID_STATE", /Choose another channel/]] as const)("explains code-delivery refusal %s", async (status, code, message) => {
+  open(); await confirmName();
+  api.createTenantDeletionChallenge.mockRejectedValueOnce(Object.assign(new Error(), { status, code, requestId: "delivery-refusal" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByText("delivery-refusal")).toBeVisible();
+});
+
+it("restores the saved form after an explicit restart without remounting", async () => {
+  rememberDeletion(localStorage, { v: 1, userId: state.user, tenantId: A, version: "2", challengeId: state.challengeId, key: crypto.randomUUID(), operationId: null });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Check company" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
+  await screen.findByRole("button", { name: "Send code" });
+  expect(screen.getByLabelText("Company name")).toHaveValue("");
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+});
+
+it("checks the frozen SDK context before any destructive form refresh", async () => {
+  open(); await confirmName();
+  const reads = api.getTenant.mock.calls.length;
+  api.assertTenantDeletionContext.mockImplementationOnce(() => { throw new TenantDeletionContextChangedError(false); });
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
+  expect(api.getTenant).toHaveBeenCalledTimes(reads);
+  expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
 });

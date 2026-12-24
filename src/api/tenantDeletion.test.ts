@@ -33,7 +33,7 @@ describe("tenant deletion contract", () => {
   it.each(["0", "01", "-1", "1.1", "", "10000000000000000000"])("does not send version %s", value => expect(isDeletionVersion(value)).toBe(false));
   it("requires fresh authority for this actor and tenant; pause/financial readonly do not override it", () => {
     const company = toTenant({ id: tenantId, ownerId: userId, name: "Northwind", lifecycle: "ACTIVE", restrictions: ["OWNER_PAUSE", "PAYMENT_EXPIRED"], version: "2" })!;
-    const caps = toCompanyDurations({ tenantId, actorUserId: userId, expiresAt: challenge.expiresAt, items: [{ action: "tenant.delete", allowed: true }] })!;
+    const caps = toCompanyDurations({ tenantId, actorUserId: userId, evaluatedAt: new Date().toISOString(), expiresAt: challenge.expiresAt, items: [{ action: "tenant.delete", allowed: true }] })!;
     expect(mayDeleteTenant(company, caps, userId)).toBe(true);
     for (const patch of [{ actorUserId: null }, { actorUserId: other }, { tenantId: other }, { expiresAt: null }, { expiresAt: "2000-01-01Z" }, { capabilities: [] }]) {
       expect(mayDeleteTenant(company, { ...caps, ...patch }, userId)).toBe(false);

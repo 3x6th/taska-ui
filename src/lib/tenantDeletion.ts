@@ -76,3 +76,12 @@ export function rememberAcceptedDeletion(storage: DeletionStorage, record: Tenan
 }
 
 export const deletionIsMemoryOnly = (userId: string, tenantId: string) => acceptedInMemory.has(deletionRecordKey(userId, tenantId));
+
+/** Only a matching, proven successful operation may clear an accepted receipt. */
+export function completeDeletion(storage: DeletionStorage, record: TenantDeletionRecord): void {
+  const current = readDeletion(storage, record.userId, record.tenantId);
+  if (!record.operationId || current?.key !== record.key || current.operationId !== record.operationId) return;
+  storage.removeItem(deletionRecordKey(record.userId, record.tenantId));
+  acceptedInMemory.delete(deletionRecordKey(record.userId, record.tenantId));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(TENANT_DELETION_CHANGED));
+}
