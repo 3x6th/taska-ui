@@ -32,7 +32,7 @@ for (const reason of ["BILLING_ERROR", "SERVICE_FAILURE", "MANDATORY"]) {
     const dialog = await fill(page, reason);
     await dialog.getByRole("button", { name: "Submit refund request" }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText(/^Refund request received\./)).toBeFocused();
+    await expect(page.getByText(/^A refund request exists for this invoice\./)).toBeFocused();
     await expect(page.getByRole("region", { name: /^Refunds/ })).toContainText("requested");
     await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toHaveCount(0);
     const refund = await records(page);
@@ -103,7 +103,7 @@ test("financial read-only allows the owner's review request", async ({ page }) =
   const dialog = await fill(page, "MANDATORY");
   await dialog.getByRole("button", { name: "Submit refund request" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/^Refund request received\./)).toBeVisible();
+  await expect(page.getByText(/^A refund request exists for this invoice\./)).toBeVisible();
 });
 
 test("admin non-owner has no invoice data or request, even through the direct URL", async ({ page }) => {

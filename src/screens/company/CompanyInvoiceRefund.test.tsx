@@ -55,10 +55,10 @@ describe("full refund form", () => {
     mount(); await openForm(); submit();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledWith("company", { invoiceId: "invoice", reasonCode: "SERVICE_FAILURE", reason: "Private detail held in memory" }, expect.any(String));
-    expect(screen.getByText(/Refund request received/)).toHaveTextContent("This is not approval or confirmation that money has been returned.");
+    expect(screen.getByText(/A refund request exists/)).toHaveTextContent("This is not approval or confirmation that money has been returned.");
     expect(screen.getByRole("region", { name: /^Refunds/ })).toHaveTextContent("requested");
     expect(screen.queryByRole("button", { name: "Request full refund" })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText(/Refund request received/)).toHaveFocus());
+    await waitFor(() => expect(screen.getByText(/A refund request exists/)).toHaveFocus());
   });
   it("a failed preflight submits nothing, keeps details editable and says which check failed", async () => {
     mount(); await openForm();
@@ -156,6 +156,20 @@ describe("TAS-620 review regressions", () => {
     expect(screen.queryByText(/^Refund request received/)).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: /^Refunds/ })).toHaveTextContent("Required refund");
     rows = [row({ state: "REJECTED", reasonCode: "MANDATORY" })];
+    await act(async () => { await client.invalidateQueries(); });
+    fireEvent.click(await screen.findByRole("button", { name: "Request full refund" }));
+    expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
+    expect(screen.getByLabelText("Reason", { exact: true })).toHaveValue("SERVICE_FAILURE");
+  });
+  it("201 with the same reason code only confirms existence and preserves Details that the client cannot compare", async () => {
+    // The transport intentionally omits private server text from Refund, including another request's Details.
+    rows = [];
+    api.requestFullSubscriptionRefund.mockImplementationOnce(async () => { rows = [row({ reason: "Other actor's details" })]; return rows[0]; });
+    mount(); await openForm(); submit();
+    const notice = await screen.findByText(/^A refund request exists for this invoice/);
+    expect(notice).toHaveFocus();
+    expect(screen.queryByText(/^Refund request received/)).not.toBeInTheDocument();
+    rows = [row({ state: "REJECTED" })];
     await act(async () => { await client.invalidateQueries(); });
     fireEvent.click(await screen.findByRole("button", { name: "Request full refund" }));
     expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");

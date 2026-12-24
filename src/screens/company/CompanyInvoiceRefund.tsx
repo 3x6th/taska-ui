@@ -135,8 +135,8 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     finish(different
       ? "An existing refund request with a different reason was returned. Your new request was not confirmed; your details are kept. Its current status is shown below."
       : command.receiptId
-        ? "Refund request received. This is not approval or confirmation that money has been returned. The current status is shown below."
-        : "A refund request was found for this invoice. This does not confirm approval or that money has been returned. Its current status is shown below.", different || command.receiptId === undefined);
+        ? "A refund request exists for this invoice. This is not approval or confirmation that money has been returned. Its current status is shown below."
+        : "A refund request was found for this invoice. This does not confirm approval or that money has been returned. Its current status is shown below.", true);
   };
   const reconcile = async (command: Sent, pending: Operation) => {
     pending.phase = "history";
