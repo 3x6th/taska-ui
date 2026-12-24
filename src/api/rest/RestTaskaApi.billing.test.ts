@@ -230,6 +230,60 @@ describe("invoices and checkout on the wire (TAS-513)", () => {
   });
 });
 
+describe("TAS-620 full subscription refund on the public gateway", () => {
+  const path = `/tenants/${NORTHWIND}/billing/refunds`;
+  const input = { invoiceId: INVOICE, reasonCode: "SERVICE_FAILURE" as const, reason: "Review this original invoice" };
+  const result = () => ({ id: "refund-request", tenantId: NORTHWIND, invoiceId: INVOICE, kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { amountMinor: "2000", currency: "EUR", exponent: 2 }, sourceMethod: "WIRE" });
+  it("POSTs only invoiceId, the reason and explicit consent; retries byte-identically with the same company credential and key", async () => {
+    const { sent } = gateway();
+    answers[`POST ${path}`] = () => json(201, result());
+    const { api } = await inNorthwind();
+    const key = crypto.randomUUID();
+    const first = await api.requestFullSubscriptionRefund(NORTHWIND, input, key);
+    expect(await api.requestFullSubscriptionRefund(NORTHWIND, input, key)).toEqual(first);
+    const commands = sent.filter(row => row.method === "POST" && row.url.endsWith("/billing/refunds"));
+    expect(commands).toHaveLength(2);
+    expect(commands[0]?.body).toBe(JSON.stringify({ ...input, confirmed: true }));
+    expect(commands[1]).toEqual(commands[0]);
+    expect(commands[0]?.idempotencyKey).toBe(key);
+    expect(commands[0]?.authorization).toBe("Bearer t1-access");
+    expect(commands[0]?.body).not.toMatch(/amount|paymentId/);
+    const before = sent.length;
+    await expect(api.requestFullSubscriptionRefund(GLOBEX, input, crypto.randomUUID())).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(sent).toHaveLength(before);
+  });
+  it("uses the server invoice filter and keeps the invoice association", async () => {
+    const { sent } = gateway();
+    answers[`GET ${path}?invoiceId=${INVOICE}&cursor=page-2&limit=100`] = () => json(200, { items: [result()] });
+    const { api } = await inNorthwind();
+    expect((await api.listRefunds(NORTHWIND, { invoiceId: INVOICE, cursor: "page-2", limit: 100 })).items[0]?.invoiceId).toBe(INVOICE);
+    expect(sent.at(-1)?.url).toBe(`/api/v1${path}?invoiceId=${INVOICE}&cursor=page-2&limit=100`);
+  });
+  it.each([{ id: undefined }, { id: "" }, { tenantId: undefined }, { tenantId: GLOBEX }, { invoiceId: undefined }, { invoiceId: "other" }])("a malformed scoped history row never becomes a successful absence: %j", async change => {
+    gateway(); answers[`GET ${path}?invoiceId=${INVOICE}`] = () => json(200, { items: [{ ...result(), ...change }] });
+    const { api } = await inNorthwind();
+    await expect(api.listRefunds(NORTHWIND, { invoiceId: INVOICE })).rejects.toThrow();
+  });
+  it.each([200, 202, 204])("unexpected HTTP %s never confirms a refund request", async status => {
+    gateway();
+    answers[`POST ${path}`] = () => status === 204 ? new Response(null, { status }) : json(status, result());
+    const { api } = await inNorthwind();
+    await expect(api.requestFullSubscriptionRefund(NORTHWIND, input, crypto.randomUUID())).rejects.toBeInstanceOf(UnreadableAnswerError);
+  });
+  it.each([{ tenantId: GLOBEX }, { invoiceId: "another" }, { kind: "UNALLOCATED_RETURN" }, { state: "FUTURE_STATE" }])("a foreign or unreadable command receipt is not accepted: %j", async change => {
+    gateway(); answers[`POST ${path}`] = () => json(201, { ...result(), ...change });
+    const { api } = await inNorthwind();
+    await expect(api.requestFullSubscriptionRefund(NORTHWIND, input, crypto.randomUUID())).rejects.toBeInstanceOf(UnreadableAnswerError);
+  });
+  it.each([[403, "OWNER_REQUIRED"], [409, "INVALID_STATE"], [409, "IDEMPOTENCY_CONFLICT"], [422, "CONFIRMATION_REQUIRED"], [503, "DEPENDENCY_UNAVAILABLE"]] as const)("keeps refusal %s %s and request id", async (status, code) => {
+    gateway(); answers[`POST ${path}`] = () => problem(status, code);
+    const { api } = await inNorthwind();
+    const error = await api.requestFullSubscriptionRefund(NORTHWIND, input, crypto.randomUUID()).catch((value: unknown) => value);
+    expect(apiErrorFacts(error)).toMatchObject({ status, code, requestId: `rid-${code}` });
+  });
+});
+
+
 describe("the document, the refunds and the durations on the wire (TAS-514)", () => {
   const DOCUMENT = `/tenants/${NORTHWIND}/billing/invoices/${INVOICE}/document`;
 

@@ -21,6 +21,9 @@ import type {
   PlanChange,
   DisputePage,
   RefundPage,
+  FullRefundInput,
+  ListRefundParams,
+  Refund,
   ReturnTarget,
 } from "./billing";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
@@ -2256,13 +2259,14 @@ export interface TaskaApi {
    * and nowhere else.
    */
   getInvoiceDocument(tenantId: string, invoiceId: string): Promise<InvoiceDocument>;
+  /** Full subscription request, owner only even in financial READ_ONLY; same key and body on retries. */
+  requestFullSubscriptionRefund(tenantId: string, input: FullRefundInput, idempotencyKey: string): Promise<Refund>;
   /**
    * `GET /tenants/{tenantId}/billing/refunds` (TAS-514) — one page, as sent
    * (`readAllRefunds` follows the cursor); the owner's (403 `OWNER_REQUIRED`
-   * for anybody else). **No refund names an invoice** (A81): a screen never
-   * ties one to an invoice.
+   * for anybody else). The optional original-invoice filter is sent to the server (TAS-620).
    */
-  listRefunds(tenantId: string, params?: ListCompanyPageParams): Promise<RefundPage>;
+  listRefunds(tenantId: string, params?: ListRefundParams): Promise<RefundPage>;
   /**
    * `GET /tenants/{tenantId}/billing/disputes` (TAS-516) — one page, as sent
    * (`readAllDisputes` follows the cursor); the owner's (403 `OWNER_REQUIRED`

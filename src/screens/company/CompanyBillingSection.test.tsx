@@ -860,12 +860,13 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     }
   });
 
-  it("a dispute read refused OWNER_REQUIRED: its note with the id — and the company is read again, to say who owns it", async () => {
+  it("a dispute read refused OWNER_REQUIRED hides Billing and keeps access closed if the owner recheck fails", async () => {
     const api = fakeApi as unknown as Record<string, unknown>;
     const original = { listDisputes: api.listDisputes, getTenant: api.getTenant };
     let tenantReads = 0;
     api.getTenant = async () => {
       tenantReads += 1;
+      if (tenantReads > 1) throw Object.assign(new Error("unavailable"), { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
       return (original.getTenant as () => Promise<unknown>)();
     };
     api.listDisputes = async () => {
@@ -873,7 +874,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     };
     try {
       renderAt("/company/billing");
-      const note = (await screen.findByText("Disputes could not be loaded.")).closest(".company-billing-failure") as HTMLElement;
+      const note = (await screen.findByText("Billing is hidden because access could not be confirmed. Check access to try again.")).closest(".company-plan-failure") as HTMLElement;
       expect(note).toHaveTextContent("rid-owner");
       await waitFor(() => expect(tenantReads).toBeGreaterThanOrEqual(2));
     } finally {

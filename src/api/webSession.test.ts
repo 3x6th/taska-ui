@@ -241,6 +241,7 @@ function fakeTransport() {
       disposition: null,
       body: new Blob(["%PDF-1.4"], { type: "application/pdf" }),
     })),
+    requestFullSubscriptionRefund: vi.fn<B2bTransport["requestFullSubscriptionRefund"]>(async () => ({})),
     listRefunds: vi.fn<B2bTransport["listRefunds"]>(async () => ({ items: [] })),
     listDisputes: vi.fn<B2bTransport["listDisputes"]>(async () => ({ items: [] })),
     getTenantCapabilities: vi.fn<B2bTransport["getTenantCapabilities"]>(async (_bearer, tenantId) => ({ tenantId, durationsSeconds: {} })),

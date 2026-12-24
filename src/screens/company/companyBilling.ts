@@ -15,6 +15,8 @@ import {
 } from "../../api/checkoutAttempt";
 import { apiErrorFacts, refusalCode } from "../../api/errors";
 import { ForeignCompanyAnswerError } from "../../api/tenants";
+import { billingAccessSnapshot, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
+import { denyBillingAccess } from "./billingAccess";
 import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
@@ -188,6 +190,7 @@ export function useInvoiceDownload(companyId: string, company: string | null) {
         const words = downloadRefusalWords(error, company);
         setRefusal({ ...words, requestId: apiErrorFacts(error).requestId, key: seq.current, invoiceId: invoice.id });
         if (refusalCode(error) === "OWNER_REQUIRED") {
+          denyBillingAccess(accountClient ?? queryClient, companyId, apiErrorFacts(error).requestId);
           // Who owns it is the re-read company's to say (§4.39's G6).
           void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
           void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
@@ -209,6 +212,12 @@ export function useInvoiceDownload(companyId: string, company: string | null) {
  * the reader's list row decide.
  */
 export function useBillingReader(companyId: string) {
+  const client = useQueryClient();
+  const accountClient = useAccountQueryClient();
+  const accessClient = accountClient ?? client;
+  const subscribe = useCallback((listener: () => void) => subscribeBillingAccess(accessClient, companyId, listener), [accessClient, companyId]);
+  const snapshot = useCallback(() => billingAccessSnapshot(accessClient, companyId), [accessClient, companyId]);
+  const access = useSyncExternalStore(subscribe, snapshot, snapshot);
   const companies = useCompanies();
   const listedName = useCompanyName(companyId);
   const row = companies.data?.find((tenant) => tenant.id === companyId) ?? null;
@@ -218,13 +227,19 @@ export function useBillingReader(companyId: string) {
   const meId = me.data?.id ?? null;
   const ownerId = tenant !== null ? tenant.ownerId : tenantQuery.isError ? (row?.ownerId ?? null) : null;
   const known = meId !== null && (tenant !== null || tenantQuery.isError);
+  const checkAccess = useCallback(() => { void recheckBillingAccess(client, accountClient, companyId, meId); }, [client, accountClient, companyId, meId]);
+  useEffect(() => { if (access.blocked && !access.attempted) checkAccess(); }, [access.blocked, access.attempted, checkAccess]);
   return {
     meId,
     tenant,
     tenantQuery,
     company: tenant?.name ?? listedName,
     known,
-    owner: known && ownerId !== null && ownerId === meId,
+    owner: !access.blocked && known && ownerId !== null && ownerId === meId,
+    accessBlocked: access.blocked,
+    accessChecking: access.checking,
+    accessRequestId: access.requestId,
+    checkAccess,
   };
 }
 
@@ -448,6 +463,7 @@ export function usePayInvoice(options: {
       reread(invoice.id);
       const code = refusalCode(error);
       if (code === "OWNER_REQUIRED") {
+        denyBillingAccess(accountClient ?? queryClient, companyId, apiErrorFacts(error).requestId);
         // Who owns it is the re-read company's to say (§4.39's G6).
         void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
         void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });

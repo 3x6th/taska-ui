@@ -18,6 +18,7 @@ import {
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
 import type { DeleteAccountBody, DeletionChallengeBody } from "../accountDeletion";
 import type { DocumentAnswer } from "../billing";
+import type { FullRefundInput, ListRefundParams } from "../billing";
 import {
   INVITATION_TOKEN_MAX,
   INVITATION_TOKEN_MIN,
@@ -1437,6 +1438,9 @@ interface StoredRefund {
   id: string;
   tenantId: string;
   receiptId?: string;
+  invoiceId?: string;
+  paymentIds?: string[];
+  requestedBy?: string;
   paymentId: string;
   kind: string;
   state: string;
@@ -4095,6 +4099,7 @@ export class MockTenantServer {
       createCheckout: (bearer, tenantId, invoiceId, returnTarget, key) => this.createCheckout(bearer, tenantId, invoiceId, returnTarget, key),
       getCheckout: (bearer, tenantId, checkoutId) => this.getCheckout(bearer, tenantId, checkoutId),
       getInvoiceDocument: (bearer, tenantId, invoiceId) => this.getInvoiceDocument(bearer, tenantId, invoiceId),
+      requestFullSubscriptionRefund: (bearer, tenantId, input, key) => this.requestFullSubscriptionRefund(bearer, tenantId, input, key),
       listRefunds: (bearer, tenantId, params) => this.listRefunds(bearer, tenantId, params),
       listDisputes: (bearer, tenantId, params) => this.listDisputes(bearer, tenantId, params),
       getTenantCapabilities: (bearer, tenantId) => this.getTenantCapabilities(bearer, tenantId),
@@ -7058,17 +7063,48 @@ export class MockTenantServer {
    * keyset by `requestedAt` then `id`, newest first (A87, invented); `limit`
    * 1–100, the cursor bound to the reader and the company.
    */
-  private async listRefunds(bearer: string | null, tenantId: string, params: ListCompanyPageParams): Promise<unknown> {
+  private async requestFullSubscriptionRefund(bearer: string | null, tenantId: string, input: FullRefundInput, key: string): Promise<unknown> {
+    await this.delay("requestFullSubscriptionRefund");
+    if (!input.reason.trim() || input.reason.length > 1000 || !SUBSCRIPTION_REFUND_REASONS.has(input.reasonCode) || !UUID_PATTERN.test(input.invoiceId))
+      throw problem(400, "VALIDATION_FAILED", "Choose a supported reason and enter 1–1000 characters");
+    // The mock server is persisted for cross-tab tests. Keep only a digest of private text there.
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.reason))), value => value.toString(16).padStart(2, "0")).join("");
+    const answer = this.write((state) => {
+      const { session } = this.authorizeBilling(state, bearer, tenantId, "requestFullSubscriptionRefund");
+      const receipt = this.billingReceipt(state, tenantId, session.userId, key, { operation: "requestFullSubscriptionRefund", invoiceId: input.invoiceId, reasonCode: input.reasonCode, reasonDigest: digest, confirmed: true });
+      if (receipt.replay !== undefined) return receipt.replay;
+      const invoice = state.invoices.find(item => item.id === input.invoiceId && item.tenantId === tenantId);
+      if (!invoice) throw problem(404, "RESOURCE_NOT_FOUND", "Invoice not found");
+      const facts = state.paymentFacts.filter(item => item.invoiceId === invoice.id && item.tenantId === tenantId);
+      const existing = state.refunds.find(item => item.tenantId === tenantId && item.kind === "SUBSCRIPTION_FULL" &&
+        (item.invoiceId === invoice.id || facts.some(fact => fact.paymentId === item.paymentId)) && !["REJECTED", "FAILED", "CONFIRMED"].includes(item.state));
+      if (existing) return receipt.keep(this.wireRefund(existing));
+      if (invoice.state !== "PAID" || !facts.length || facts.reduce((sum, fact) => sum + BigInt(fact.amount.amountMinor), 0n) !== BigInt(invoice.total.amountMinor) ||
+          facts.some(fact => fact.method !== facts[0].method || fact.amount.currency !== invoice.total.currency) || (facts[0].method === "PSP" && facts.length !== 1) ||
+          state.refunds.some(item => item.tenantId === tenantId && item.kind === "SUBSCRIPTION_FULL" && item.state === "CONFIRMED" && (item.invoiceId === invoice.id || facts.some(fact => fact.paymentId === item.paymentId))) ||
+          state.disputes.some(item => item.tenantId === tenantId && facts.some(fact => fact.paymentId === item.paymentId) && item.state === "LOST"))
+        throw problem(409, "INVALID_STATE", "The invoice has no full refundable balance");
+      const refund: StoredRefund = { id: uuid(), tenantId, invoiceId: invoice.id, paymentId: facts[0].paymentId, paymentIds: facts.map(fact => fact.paymentId), requestedBy: session.userId,
+        kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { ...invoice.total }, requestedAt: new Date(this.lifecycleNow()).toISOString(), version: 1,
+        reasonCode: input.reasonCode, sourceMethod: facts[0].method, ...(facts[0].method === "WIRE" ? { feeBearer: "TASKA" } : {}) };
+      state.refunds.push(refund);
+      return receipt.keep(this.wireRefund(refund));
+    });
+    if (this.takeLostAnswer("requestFullSubscriptionRefund")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+
+  private async listRefunds(bearer: string | null, tenantId: string, params: ListRefundParams): Promise<unknown> {
     await this.delay("listRefunds");
     const answer = this.read((state) => {
       const { session } = this.authorizeBilling(state, bearer, tenantId, "listRefunds");
       const limit = this.pageLimit(params);
-      const bound = `${session.userId}:refunds:${tenantId}`;
+      const bound = `${session.userId}:refunds:${tenantId}${params.invoiceId === undefined ? "" : `:${params.invoiceId}`}`;
       const offset = params.cursor === undefined ? 0 : this.readCursor(params.cursor, bound);
       const listed = state.refunds
-        .filter((refund) => refund.tenantId === tenantId)
+        .filter((refund) => refund.tenantId === tenantId && (params.invoiceId === undefined || refund.invoiceId === params.invoiceId || state.paymentFacts.some(fact => fact.tenantId === tenantId && fact.paymentId === refund.paymentId && fact.invoiceId === params.invoiceId)))
         .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : a.requestedAt > b.requestedAt ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-      const items = listed.slice(offset, offset + limit).map((refund) => this.wireRefund(refund));
+      const items = listed.slice(offset, offset + limit).map((refund) => this.wireRefund({ ...refund, invoiceId: refund.invoiceId ?? state.paymentFacts.find(fact => fact.tenantId === tenantId && fact.paymentId === refund.paymentId)?.invoiceId }));
       const next = offset + limit;
       return next < listed.length ? { items, nextCursor: this.writeCursor(next, bound) } : { items };
     });
@@ -10355,6 +10391,7 @@ export class MockTenantServer {
       state.refunds.push({
         id: refundId,
         tenantId: entry.tenantId,
+        invoiceId: invoice.id,
         paymentId: fact.paymentId,
         kind: "SUBSCRIPTION_FULL",
         state: "REQUESTED",

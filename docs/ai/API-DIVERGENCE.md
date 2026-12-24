@@ -3423,6 +3423,18 @@ Everything below is the entry as it stood, in the past tense.
   assignments and watchers, refusals), A125 (audit snapshots), A126 (Activity proposal) on TAS-496 (comment 14540). If the
   backend names the field differently, each mapper changes in one place.
 
+### TAS-620 · Owner request for a full subscription refund
+
+The gateway contract at backend develop `a5afe23b` supersedes the invoice and request limitations recorded
+under TAS-516 below. The UI uses `requestFullSubscriptionRefund` with the paid invoice's `invoiceId`,
+`reasonCode` (BILLING_ERROR, SERVICE_FAILURE or MANDATORY), `reason` and `confirmed: true`. The server
+determines the refundable balance. Financial READ_ONLY still permits the owner to make this request.
+
+Retry an uncertain command with the original UUID Idempotency-Key and identical body. A 201 can replay
+an earlier receipt or identify a request already active for the invoice under a different key. Refresh
+`listRefunds` for current state. Only match the company's own SUBSCRIPTION_FULL entries for this invoice.
+Keep overpayment returns in the general history. No administrative action or actual payment is part of this flow.
+
 ### TAS-516: disputes and the refund history ship ahead of the gateway, read-only, on the B2B blueprint
 
 - **Endpoints** (blueprint at develop `43d6c89d`, none in `openapi.yml`): `GET …/billing/disputes` (listDisputes, new,

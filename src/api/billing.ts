@@ -466,8 +466,8 @@ export const readAllInvoices = (list: (params: { cursor?: string; limit?: number
  * `downloadInvoiceDocument` (`b2b-openapi.yaml` at develop `43d6c89d`), none of
  * them on the stand (docs/ai/API-DIVERGENCE.md «TAS-514»). api-contract-guard's
  * pre-build ruling §1 with its addendum and the orchestrator's decision 6: every
- * field optional, every enum open. **A refund is never tied to an invoice** —
- * the contract has no `Refund.invoiceId` (A81) — and the operator's own fields
+ * field optional, every enum open. TAS-620 reads the public `invoiceId` for
+ * invoice history and safe request reconciliation. The operator's own fields
  * stay out, but for `sendDueAt` and `decidedAt`.
  */
 
@@ -501,6 +501,8 @@ export type RefundKind = "SUBSCRIPTION_FULL" | "UNALLOCATED_RETURN" | (string & 
 export interface Refund {
   id: string;
   tenantId: string | null;
+  /** Original invoice, as returned by the gateway (TAS-620). */
+  invoiceId: string | null;
   kind: RefundKind | null;
   state: RefundState | null;
   amount: Money | null;
@@ -512,6 +514,23 @@ export interface Refund {
   sendDueAt: string | null;
   decidedAt: string | null;
   submittedAt: string | null;
+}
+
+/** Owner request: no partial amount and no payment identifier inferred by the client. */
+export interface FullRefundInput {
+  invoiceId: string;
+  reasonCode: "BILLING_ERROR" | "SERVICE_FAILURE" | "MANDATORY";
+  reason: string;
+}
+export interface ListRefundParams { cursor?: string; limit?: number; invoiceId?: string }
+
+/** A command receipt must identify this company's original invoice and a real full-refund state. */
+export function fullRefundAnswer(wire: unknown, tenantId: string, invoiceId: string): Refund {
+  const refund = toRefund(wire);
+  if (!refund || refund.tenantId !== tenantId || refund.invoiceId !== invoiceId || refund.kind !== "SUBSCRIPTION_FULL" ||
+      !REFUND_STATES.some(state => state === refund.state) || !refund.amount || BigInt(refund.amount.amountMinor) <= 0n ||
+      (refund.sourceMethod !== "WIRE" && refund.sourceMethod !== "PSP")) throw new UnreadableAnswerError();
+  return refund;
 }
 
 /** `RefundPage`, as sent: `nextCursor` absent at the end. */
@@ -529,6 +548,7 @@ export function toRefund(wire: unknown): Refund | null {
   return {
     id,
     tenantId: text(row.tenantId),
+    invoiceId: text(row.invoiceId),
     kind: text(row.kind),
     state: text(row.state),
     amount: toMoney(row.amount),

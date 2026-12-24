@@ -5106,6 +5106,10 @@ Build reviews in `docs/ai/reviews/TAS-514-*-build.md`, `TAS-514-release-reviewer
 
 ### Left by TAS-516 pre-build (owner refund requests, disputes, 2026-11-11)
 
+**TAS-620 update.** The owner request below was deferred at the time of TAS-516. The gateway now supports
+a full subscription refund request by invoice, including invoices settled across several payments.
+See DESIGN §4.52 and the TAS-620 contract notes for the implementation.
+
 Rulings in `docs/ai/reviews/TAS-516-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-516».
 
 - **The owner's refund request** — not delivered: no owner `paymentId` source; by-payment is ill-defined for a

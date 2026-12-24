@@ -161,6 +161,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   // (every member's), with the tab's company session, as for the REST leg.
   getInvoiceDocument: "session",
   listRefunds: "session",
+  requestFullSubscriptionRefund: "session",
   getTenantCapabilities: "session",
   // TAS-516: the owner's disputes, with the tab's company session.
   listDisputes: "session",
@@ -365,6 +366,7 @@ type SessionMethods = Pick<
   | "getCheckout"
   | "getInvoiceDocument"
   | "listRefunds"
+  | "requestFullSubscriptionRefund"
   | "listDisputes"
   | "getTenantCapabilities"
   | "getProjectTaskQuota"
@@ -488,6 +490,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     createCheckout: (tenantId, invoiceId, returnTarget, key) => web.createCheckout(tenantId, invoiceId, returnTarget, key),
     getCheckout: (tenantId, checkoutId) => web.getCheckout(tenantId, checkoutId),
     getInvoiceDocument: (tenantId, invoiceId) => web.getInvoiceDocument(tenantId, invoiceId),
+    requestFullSubscriptionRefund: (tenantId, input, key) => web.requestFullSubscriptionRefund(tenantId, input, key),
     listRefunds: (tenantId, params) => web.listRefunds(tenantId, params),
     listDisputes: (tenantId, params) => web.listDisputes(tenantId, params),
     getTenantCapabilities: (tenantId) => web.getTenantCapabilities(tenantId),

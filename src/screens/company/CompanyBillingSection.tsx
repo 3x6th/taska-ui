@@ -11,6 +11,8 @@ import { useWorkspace } from "../../hooks/useCompanies";
 import { useMutation } from "../../hooks/useMutation";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
+import { BillingAccessNotice } from "./BillingAccessNotice";
+import { denyBillingAccess } from "./billingAccess";
 import { InvoiceMarker } from "./BillingParts";
 import { COMPANY_SUBSCRIPTION_KEY, companySubscriptionOptions, companyTenantKey } from "./companyGeneral";
 import type { RefusalWords } from "./companyGeneralText";
@@ -110,11 +112,13 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
   const accountClient = useAccountQueryClient();
   const ownerRefused = [subscription, disputes, invoices, refunds].some((query) => query.isError && refusalCode(query.error) === "OWNER_REQUIRED");
+  const ownerRefusedId = apiErrorFacts([subscription, disputes, invoices, refunds].find(query => query.isError && refusalCode(query.error) === "OWNER_REQUIRED")?.error).requestId;
   useEffect(() => {
     if (!ownerRefused) return;
+    denyBillingAccess(accountClient ?? queryClient, companyId, ownerRefusedId);
     void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
     void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
-  }, [ownerRefused, queryClient, accountClient, companyId]);
+  }, [ownerRefused, ownerRefusedId, queryClient, accountClient, companyId]);
   const [said, setSaid] = useState<{ text: string; seq: number } | null>(null);
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
   const attempts = useCheckoutAttempts(reader.meId, companyId);
@@ -160,6 +164,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   if (!opened && settled(invoices) && settled(subscription) && settled(refunds) && settled(disputes)) setOpened(true);
 
   if (!reader.known) return <BillingLoading />;
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.owner) {
     return (
       <div className="settings-plane">
@@ -418,7 +423,10 @@ function AutopayGroup({
     onError: (error, intent) => {
       settleIntent(meId, companyId, intent, error);
       setAsking(false);
-      if (refusalCode(error) === "OWNER_REQUIRED") void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
+      if (refusalCode(error) === "OWNER_REQUIRED") {
+        denyBillingAccess(accountClient ?? queryClient, companyId, apiErrorFacts(error).requestId);
+        void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
+      }
       // A 412 whose re-read shows them off already is done, not refused (art-director blocker 5).
       const fresh = queryClient.getQueryData<Subscription>(COMPANY_SUBSCRIPTION_KEY) ?? null;
       if (apiErrorFacts(error).status === 412 && fresh?.autopayState === "DISABLED") {

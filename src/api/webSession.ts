@@ -85,6 +85,10 @@ import {
   type RedirectPolicy,
   type DisputePage,
   type RefundPage,
+  type FullRefundInput,
+  type ListRefundParams,
+  type Refund,
+  fullRefundAnswer,
   type ReturnTarget,
 } from "./billing";
 import { clearCheckoutAttempts } from "./checkoutAttempt";
@@ -378,7 +382,8 @@ export interface B2bTransport {
    */
   getInvoiceDocument(bearer: string | null, tenantId: string, invoiceId: string, signal: AbortSignal): Promise<DocumentAnswer>;
   /** `GET /tenants/{tenantId}/billing/refunds?cursor&limit` — 200 `RefundPage`. */
-  listRefunds(bearer: string | null, tenantId: string, params: ListCompanyPageParams, signal: AbortSignal): Promise<unknown>;
+  requestFullSubscriptionRefund(bearer: string | null, tenantId: string, input: FullRefundInput, idempotencyKey: string): Promise<unknown>;
+  listRefunds(bearer: string | null, tenantId: string, params: ListRefundParams, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/billing/disputes?cursor&limit` — 200 `DisputePage` (TAS-516), the owner's. */
   listDisputes(bearer: string | null, tenantId: string, params: ListCompanyPageParams, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/capabilities` — 200 `Capabilities`. */
@@ -1849,11 +1854,20 @@ export class WebSessionClient {
   }
 
   /** The owner's refunds (TAS-514): control plane; one naming another company is a failed read. */
-  async listRefunds(tenantId: string, params: ListCompanyPageParams = {}): Promise<RefundPage> {
-    const page = toRefundPage(
-      await this.inCompany(tenantId, (bearer, signal) => this.transport.listRefunds(bearer, tenantId, params, signal)),
-    );
-    for (const refund of page.items) ofCompany(refund, tenantId);
+  async requestFullSubscriptionRefund(tenantId: string, input: FullRefundInput, idempotencyKey: string): Promise<Refund> {
+    const answer = await this.inCompany(tenantId, (bearer) => this.transport.requestFullSubscriptionRefund(bearer, tenantId, input, idempotencyKey));
+    return fullRefundAnswer(answer, tenantId, input.invoiceId);
+  }
+
+  async listRefunds(tenantId: string, params: ListRefundParams = {}): Promise<RefundPage> {
+    const wire = await this.inCompany(tenantId, (bearer, signal) => this.transport.listRefunds(bearer, tenantId, params, signal));
+    const page = toRefundPage(wire);
+    // Dropping a malformed row could falsely prove that no active request exists.
+    if (params.invoiceId !== undefined && page.items.length !== (wire as { items: unknown[] }).items.length) throw new UnreadableAnswerError();
+    for (const refund of page.items) {
+      ofCompany(refund, tenantId);
+      if (params.invoiceId !== undefined && (refund.invoiceId !== params.invoiceId || refund.tenantId !== tenantId)) throw new UnreadableAnswerError();
+    }
     return page;
   }
 

@@ -253,6 +253,7 @@ describe("refunds (B11, decision 6)", () => {
   const refund = (overrides: Partial<Refund> = {}): Refund => ({
     id: "rf",
     tenantId: "t",
+    invoiceId: null,
     kind: "UNALLOCATED_RETURN",
     state: "REQUESTED",
     amount: EUR("500"),
@@ -424,6 +425,7 @@ describe("fix round 1", () => {
     const at = (id: string, requestedAt: string | null): Refund => ({
       id,
       tenantId: "t",
+      invoiceId: null,
       kind: "UNALLOCATED_RETURN",
       state: "REQUESTED",
       amount: EUR("100"),

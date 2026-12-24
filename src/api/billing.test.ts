@@ -270,6 +270,7 @@ describe("a refund (TAS-514, decision 6)", () => {
     expect(toRefund(refundWire)).toEqual({
       id: "rf-1",
       tenantId: "t-1",
+      invoiceId: null,
       kind: "UNALLOCATED_RETURN",
       state: "APPROVED",
       amount: { amountMinor: "500", currency: "EUR", exponent: 2 },

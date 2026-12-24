@@ -10,6 +10,9 @@ import { formatPaidUntil } from "./companyGeneralText";
 import { companyEntitlementOptions } from "./companyPlan";
 import { nowOnText, planChangeInvoiceText } from "./companyPlanChangeText";
 import { planById, planNameParts } from "./companyPlanText";
+import { CompanyInvoiceRefund } from "./CompanyInvoiceRefund";
+import { BillingAccessNotice } from "./BillingAccessNotice";
+import { denyBillingAccess } from "./billingAccess";
 import { PaymentStateBlock } from "./BillingParts";
 import { BankTransferGroup, DownloadPdfButton, InvoiceItems, InvoiceSnapshot } from "./WireParts";
 import {
@@ -100,7 +103,7 @@ export function CompanyInvoiceSection() {
   const address = useCompanyAddress();
   const { invoiceId } = useParams();
   if (address?.companyId == null || invoiceId === undefined) return null;
-  return <CompanyInvoice companyId={address.companyId} invoiceId={invoiceId} key={invoiceId} />;
+  return <CompanyInvoice companyId={address.companyId} invoiceId={invoiceId} key={`${address.companyId}:${invoiceId}`} />;
 }
 
 type Outcome = "paid" | "failed" | "expired" | "not-found" | null;
@@ -118,6 +121,11 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
   const watch = usePaymentWatch({ companyId, invoiceId, record, enabled: reader.owner });
   const invoiceQuery = watch.invoiceQuery;
   const invoice = invoiceQuery.data ?? null;
+  const accessClient = useQueryClient();
+  useEffect(() => {
+    if (invoiceQuery.isError && apiErrorFacts(invoiceQuery.error).code === "OWNER_REQUIRED")
+      denyBillingAccess(accountClient ?? accessClient, companyId, apiErrorFacts(invoiceQuery.error).requestId);
+  }, [invoiceQuery.isError, invoiceQuery.error, accountClient, accessClient, companyId]);
   // The list only to name the invoice that replaced this one (api-contract-guard F3).
   const endedUnpaid = invoice?.state === "EXPIRED" || invoice?.state === "VOID";
   const list = useQuery({ ...companyInvoicesOptions(companyId), enabled: reader.owner && endedUnpaid });
@@ -252,6 +260,7 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
     const landing = returned ? watchedPaymentState({ invoice: null, checkout: null, left: false, stage: "fresh", company: reader.company, reopened: false }) : null;
     return <InvoiceLoading state={landing} factId={factId} />;
   }
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.owner) {
     return (
       <div className="settings-plane">
@@ -468,6 +477,7 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
             </ErrorNote>
           </div>
         ) : null}
+        {invoice.state === "PAID" && reader.meId !== null ? <CompanyInvoiceRefund companyId={companyId} company={reader.company} invoice={invoice} meId={reader.meId} /> : null}
         {bank !== null ? <BankTransferGroup details={bank} invoice={invoice} note={note} /> : null}
         <dl className="settings-details company-invoice-facts">
           {/* «Confirming» only while the block says so (art-director blocker 3): a left one shows the invoice's word. */}
