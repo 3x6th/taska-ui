@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { DEFAULT_SIGNED_IN_ROUTE } from "./RequireSession";
@@ -64,7 +65,7 @@ export function TopBar({
 
   return (
     <header className="topbar" ref={barRef}>
-      <Link aria-label="Taska — all projects" className="topbar-home" to={DEFAULT_SIGNED_IN_ROUTE}>
+      <Link aria-label={`${brand().name} — all projects`} className="topbar-home" to={DEFAULT_SIGNED_IN_ROUTE}>
         <TaskaLogo compact />
       </Link>
       {inCompany ? (

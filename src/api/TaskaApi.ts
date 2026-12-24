@@ -1,4 +1,14 @@
 import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
+import type {
+  FinanceCollection,
+  FinanceCommand,
+  FinanceInvoice,
+  FinancePage,
+  FinanceQuery,
+  FinanceResult,
+  FinanceRows,
+} from "./adminFinance";
+import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "./adminGrants";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
@@ -1204,6 +1214,10 @@ export const ACCOUNT_SESSION_WITHHELD_OPERATIONS = [
  * test can hold them to it.
  */
 export const TENANCY_WITHHELD_OPERATIONS = [
+  "listAdminIntegrationGrants",
+  "createAdminIntegrationGrant",
+  "replaceAdminIntegrationGrant",
+  "revokeAdminIntegrationGrant",
   "login",
   "refresh",
   "exchangeOAuthCode",
@@ -1256,6 +1270,9 @@ export const SIGNED_OUT: SignOutResult = Object.freeze({ unconfirmed: null });
  * cached under the old one survives it (§4).
  */
 export interface Workspace {
+  /** Confirmed by the selected session response, never inferred from role or membership. */
+  administrative?: boolean;
+  mfaVerified?: boolean;
   tenantId: string;
   /** From the reader's list of companies, when the tab has read it; otherwise `null`. */
   tenantName: string | null;
@@ -1336,6 +1353,11 @@ export interface WorkspaceRestrictedEvent {
 }
 
 export interface TaskaApi {
+  /** Full WEB_GLOBAL console only; no tenant session or platform-scope header. */
+  listAdminFinance<K extends FinanceCollection>(query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>>;
+  getAdminFinanceInvoice(tenantId: string, invoiceId: string): Promise<FinanceInvoice>;
+  executeAdminFinance(command: FinanceCommand): Promise<FinanceResult>;
+
   login(input: LoginInput): Promise<AuthTokens>;
   /**
    * `POST /auth/invitations/accept` — sets the invited account's password and
@@ -1474,8 +1496,9 @@ export interface TaskaApi {
    * account session on the server first — `DELETE /auth/web-sessions/current`
    * with the account's bearer, which ends every company session under it —
    * and drops its records locally whatever the answer (TAS-592, §4.59 R1).
+   * An expected account prevents a late account-bound outcome from ending a replacement session.
    */
-  logout(): Promise<SignOutResult>;
+  logout(expectedAccountId?: string): Promise<SignOutResult>;
   /**
    * The signed-in account as the server describes it. `globalRole` may be
    * absent — an older gateway, or the contract's UNSPECIFIED — and callers must
@@ -1680,6 +1703,13 @@ export interface TaskaApi {
    */
   listTenants(params?: ListTenantsParams): Promise<TenantPage>;
   /**
+   * `GET /admin/tenants`, the platform's directory, with the account's
+   * WEB_GLOBAL session: the product's Platform companies (TAS-521) and Taska
+   * Admin's grants form (TAS-511). Never a membership source. An answer that
+   * cannot be verified rejects rather than reading as a shorter list.
+   */
+  listAdministrativeTenants(params?: ListTenantsParams): Promise<TenantPage>;
+  /**
    * Makes `tenantId` this tab's company and answers the workspace — the one
    * call a shell makes when the address names a company. Nothing is sent when
    * the tab already holds that company's session; otherwise the context epoch
@@ -1733,6 +1763,13 @@ export interface TaskaApi {
    * told by `onWorkspaceChange`. `null` in today's build.
    */
   currentAccountId(): string | null;
+  /** Storage owner read without waiting for the browser storage event; for account-bound outcomes. */
+  observedAccountId(): string | null;
+  accountMfaVerified(): boolean;
+  /** The locally held family, when the stored account still matches it. */
+  currentAccountSessionId(): string | null;
+  /** Account cache generation; local completion of sign-in retains its continuation. */
+  accountContextVersion(): number;
 
   /*
    * Creating a company (TAS-501), on the B2B blueprint's routes — of them only
@@ -3723,6 +3760,12 @@ export interface TaskaApi {
    *   only), so a `null` there is not proof the operation had no value.
    */
   listAuditEntries(query: AuditEntriesQuery): Promise<AuditEntries>;
+  /** TAS-511: own administrative grants, full-MFA account web session, no AdminReadScope. */
+  listAdminIntegrationGrants(page?: AdminCursorPage): Promise<AdminGrantPage>;
+  createAdminIntegrationGrant(body: AdminGrantRequest, key: string): Promise<AdminGrantCreated>;
+  replaceAdminIntegrationGrant(id: string, body: AdminGrantRequest, version: string, key: string): Promise<AdminGrant>;
+  revokeAdminIntegrationGrant(id: string, version: string, key: string): Promise<void>;
+
 
   /**
    * `POST /admin/outbox/{service}/{eventId}/retry` — `retryOutboxEvent`, the

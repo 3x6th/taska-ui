@@ -143,7 +143,7 @@ describe("an intent a reopened dialog shows again (art-director copy ruling)", (
   it("only an open one — kept after an answer that never came, with what it was said as", () => {
     const sent = intentFor("me", "t", "changePlan", "starter:EUR", "7", "s1", "starter");
     expect(openIntent("me", "t", "changePlan", "s1")).toBeNull();
-    const shown = { text: "Taska couldn’t confirm the plan change.", words: "down", requestId: "rid" };
+    const shown = { text: "Ladzu couldn’t confirm the plan change.", words: "down", requestId: "rid" };
     settleIntent("me", "t", sent, new TypeError("Failed to fetch"), shown);
     expect(openIntent("me", "t", "changePlan", "s1")).toMatchObject({ planId: "starter", shown });
     expect(openIntent("me", "t", "changePlan", "s2")).toBeNull();
@@ -253,7 +253,7 @@ describe("what the dialog says before the press (decision 2, guard B2)", () => {
     ]);
     for (const target of [STARTER, BUSINESS]) {
       expect(planChangeConsequences({ ...base, target })).toEqual([
-        `Taska shows when ${target.name} starts, and what there is to pay, once you confirm.`,
+        `Ladzu shows when ${target.name} starts, and what there is to pay, once you confirm.`,
         "Nothing is charged when you confirm.",
       ]);
     }
@@ -317,16 +317,16 @@ describe("renewal and automatic payments (B7, decision 1)", () => {
   });
 
   it("the group's line by state, «Turn off» for On and Suspended only — and the question without a date when none was sent", () => {
-    expect(autopayLineText("CONSENTED", null)).toBe("Taska takes this company’s payments automatically. You can still pay any invoice here yourself.");
+    expect(autopayLineText("CONSENTED", null)).toBe("Ladzu takes this company’s payments automatically. You can still pay any invoice here yourself.");
     // TAS-516 (T7): off until the owner sets them up — a new consent, which this build cannot take (A67).
     expect(autopayLineText("DISABLED", "Umbrella")).toBe(
-      "You pay Umbrella’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Taska can’t do yet.",
+      "You pay Umbrella’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Ladzu can’t do yet.",
     );
     expect(autopayLineText("PAUSED_BY_BANK", "Umbrella")).toBeNull();
     expect(["CONSENTED", "SUSPENDED", "DISABLED", "PAUSED_BY_BANK", null].map(canTurnOff)).toEqual([true, true, false, false, false]);
     expect(turnOffQuestion("Umbrella", THROUGH)).toMatch(/ If Umbrella isn’t paid for by Dec 2[56], .+, it becomes read-only\. /);
     expect(turnOffQuestion("Umbrella", null)).toBe(
-      "Automatic payments stop for Umbrella, and you pay its invoices here yourself. This version of Taska can’t turn them back on.",
+      "Automatic payments stop for Umbrella, and you pay its invoices here yourself. This version of Ladzu can’t turn them back on.",
     );
   });
 });
@@ -336,12 +336,12 @@ describe("the refusals (B11, decision 7)", () => {
 
   it("change plan", () => {
     expect(words("changePlan", problem(409, "FREE_ELIGIBILITY_USED"))).toBe("You’ve used your one free company, so Umbrella can’t move to Starter.");
-    expect(words("changePlan", problem(400, "VALIDATION_FAILED"))).toBe("Taska didn’t accept this plan. Choose it again.");
+    expect(words("changePlan", problem(400, "VALIDATION_FAILED"))).toBe("Ladzu didn’t accept this plan. Choose it again.");
     expect(words("changePlan", problem(404, "RESOURCE_NOT_FOUND"))).toBe("Starter can no longer be chosen. Choose another plan.");
     expect(words("changePlan", problem(409, "INVALID_STATE"))).toBe("Umbrella’s plan wasn’t changed.");
     expect(words("changePlan", problem(503, "POLICY_NOT_CONFIGURED"))).toBe("Changing plans isn’t available for Umbrella yet.");
     expect(words("changePlan", problem(503, "DEPENDENCY_UNAVAILABLE"))).toBe(
-      "Taska couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.",
+      "Ladzu couldn’t confirm the plan change. Press Change plan again — it won’t be applied twice.",
     );
     expect(words("changePlan", problem(403, "CAPABILITY_DISABLED"))).toBe("Changing plans isn’t available right now.");
     expect(words("changePlan", problem(403, "READ_ONLY", ["PAYMENT_DISPUTE"]))).toBe("A payment for Umbrella is disputed, so its plan can’t be changed right now.");
@@ -351,7 +351,7 @@ describe("the refusals (B11, decision 7)", () => {
     expect(words("cancelRenewal", problem(412, "VERSION_CONFLICT"))).toBe(
       "Umbrella’s plan details changed while you were deciding, so renewal wasn’t cancelled. Check it and try again.",
     );
-    expect(words("resumeRenewal", new TypeError("Failed to fetch"))).toBe("Taska couldn’t confirm that renewal was resumed. Press Resume renewal again to check.");
+    expect(words("resumeRenewal", new TypeError("Failed to fetch"))).toBe("Ladzu couldn’t confirm that renewal was resumed. Press Resume renewal again to check.");
     expect(words("resumeRenewal", problem(503, "POLICY_NOT_CONFIGURED"))).toBe("Changing renewal isn’t available for Umbrella yet.");
     expect(words("autopayOff", problem(403, "READ_ONLY", ["OWNER_PAUSE"]))).toBe("Umbrella is paused, so automatic payments can’t be changed right now.");
     expect(words("autopayOff", problem(503, "POLICY_NOT_CONFIGURED"))).toBe("Automatic payments can’t be changed for Umbrella yet.");

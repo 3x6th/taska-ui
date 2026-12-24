@@ -28,6 +28,7 @@ const { fakeApi, rail } = vi.hoisted(() => {
     tenantCalls: 0,
   };
   const known: Record<string, unknown> = {
+    accountContextVersion: () => 0,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     // TAS-527: the app and the gate listen for the account's own changes.
@@ -144,7 +145,7 @@ describe("the Company zone (TAS-522, §5.10)", () => {
     expect(document.querySelector(".admin-readonly")).toBeNull();
     // Settings' insets are the zone's: the same class (§5.10 «Шапка»).
     expect(heading.closest(".area")).toHaveClass("settings-area");
-    await waitFor(() => expect(document.title).toBe("Northwind — Taska"));
+    await waitFor(() => expect(document.title).toBe("Northwind — Ladzu"));
   });
 
   it("names Members, Plan and Export by their own addresses, the rail marking each", async () => {

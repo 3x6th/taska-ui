@@ -62,7 +62,7 @@ describe("the step", () => {
     expect(code()).not.toHaveAttribute("maxlength");
     expect(screen.getByText("Didn’t get it? Check your spam folder, or send a new code.")).toBeInTheDocument();
     expect(
-      screen.getByText("No access to this mailbox? Another platform administrator or Taska’s operators can change your email. There’s no way to sign in without the code."),
+      screen.getByText("No access to this mailbox? Another platform administrator or Ladzu’s operators can change your email. There’s no way to sign in without the code."),
     ).toBeInTheDocument();
     // No field for an address: the recipient cannot be replaced here.
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
@@ -172,7 +172,7 @@ describe("Verify's refusals", () => {
   it("a 401 after an answer that never came is «couldn't confirm», and the field is not marked", async () => {
     const { code } = setup({ verify: () => Promise.reject(new AdminMfaUnconfirmedError("rid-1")) });
     press("12345678");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t confirm this sign-in. Start over to get a new code.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu couldn’t confirm this sign-in. Start over to get a new code.");
     expect(screen.getByText("rid-1")).toBeInTheDocument();
     expect(code()).not.toHaveAttribute("aria-invalid");
   });
@@ -274,7 +274,7 @@ describe("Send a new code", () => {
     expect(await screen.findByText("No more codes can be sent for this sign-in. Start over to get a new one.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: RESEND })).not.toBeInTheDocument();
     expect(screen.queryByText(/You can send a new code in/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Code")).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText("Code")).toHaveFocus());
     document.body.innerHTML = "";
     setup({ challenge: { resendsRemaining: 0 } });
     expect(screen.getByText("No more codes can be sent for this sign-in. Start over to get a new one.")).toBeInTheDocument();

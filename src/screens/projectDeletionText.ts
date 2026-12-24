@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { apiErrorFacts, isWorkspaceClosed, refusalCode, refusalRetryAfter } from "../api/errors";
 import { reasonedRefusal } from "../lib/companyRestrictions";
 import { tooManyAttemptsText } from "./authText";
@@ -54,7 +55,7 @@ export function deletionConsequence(key: string, issues: number | null): string 
 
 /** The step's second consequence (R3, D193): the answer to «delete it and make it again», without naming it. */
 export const noTrashSentence = (key: string) =>
-  `This can’t be undone. There’s no trash: Taska can’t restore ${key} or anything in it, and nothing from it carries over to a new project.`;
+  `This can’t be undone. There’s no trash: ${brand().name} can’t restore ${key} or anything in it, and nothing from it carries over to a new project.`;
 
 /** «Type {KEY} to confirm» — the key between the two, set in mono (R3). */
 export const CONFIRM_LABEL = { before: "Type ", after: " to confirm" } as const;
@@ -109,7 +110,7 @@ export interface DeletionRefusal {
  * step, where the answer is, R9's own sentence stays.
  */
 export const unconfirmedUnlistedSentence = (key: string) =>
-  `Taska couldn’t confirm that the deletion of ${key} started. A project leaves Projects as soon as its deletion starts, so it may already be under way.`;
+  `${brand().name} couldn’t confirm that the deletion of ${key} started. A project leaves Projects as soon as its deletion starts, so it may already be under way.`;
 
 const CLOSING_CODES: ReadonlySet<string> = new Set(["MEMBERSHIP_INACTIVE", "TENANT_MISMATCH", "TENANT_NOT_FOUND", "TENANT_REQUIRED"]);
 
@@ -123,7 +124,7 @@ export function deletionRefusal(error: unknown, key: string, company: string | n
   // carries a code and no status — an answer all the same.
   if ((status === null && code === null) || status === 408 || (status !== null && status >= 500)) {
     return refusal(
-      "Taska couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one.",
+      `${brand().name} couldn’t confirm that the deletion started. Press Delete project again to check — it won’t start a second one.`,
       "same-key",
       status === null ? null : message,
     );
@@ -141,7 +142,7 @@ export function deletionRefusal(error: unknown, key: string, company: string | n
   }
   if (status === 404) return refusal(`${key} no longer exists, or you no longer have access to it.`, "gone", null);
   if (status === 409) {
-    if (named === "IDEMPOTENCY_CONFLICT") return refusal("Taska didn’t accept this request, so nothing new was started.", "conflict");
+    if (named === "IDEMPOTENCY_CONFLICT") return refusal(`${brand().name} didn’t accept this request, so nothing new was started.`, "conflict");
     return refusal(`${key} can’t be deleted right now: another change to it is still in progress.`, "busy");
   }
   if (status === 412) {
@@ -151,7 +152,7 @@ export function deletionRefusal(error: unknown, key: string, company: string | n
       null,
     );
   }
-  if (status === 422) return refusal(`Taska didn’t accept the key you typed, so ${key} was not deleted.`, "mismatch");
+  if (status === 422) return refusal(`${brand().name} didn’t accept the key you typed, so ${key} was not deleted.`, "mismatch");
   return refusal(notDeleted, "refused");
 }
 
@@ -166,7 +167,7 @@ export const deletingConsequence = (company: string | null) =>
 
 /** …and once Taska has to check it by hand (`MANUAL_REVIEW`). */
 export const manualReviewConsequence = (company: string | null) =>
-  ` Taska needs to check this deletion before it can finish. Until then it stays hidden and still counts in ${companys(company)} usage.`;
+  ` ${brand().name} needs to check this deletion before it can finish. Until then it stays hidden and still counts in ${companys(company)} usage.`;
 
 /** The detail of a deletion Taska checks by hand: the state and the operation, copied by its id (N2). */
 export const MANUAL_REVIEW_DETAIL = "MANUAL_REVIEW · operation";
@@ -183,16 +184,16 @@ export function deletionSummaryLine(summary: { projectKey: string; state: "RUNNI
   return summary.failureCode === null ? `Deleting ${summary.projectKey}…` : `Deleting ${summary.projectKey}… still retrying`;
 }
 
-export const DELETION_NEEDS_CHECK_TEXT = "Deletion needs a check by Taska’s operators.";
+export const DELETION_NEEDS_CHECK_TEXT = `Deletion needs a check by ${brand().name}’s operators.`;
 
 /** TAS-592 (§4.59 R9): the operation's read answered 404 `RESOURCE_NOT_FOUND`. */
 export const DELETION_NOT_FOUND_TEXT = "This deletion can’t be found any more.";
 
 /** Its operation could not be read (400, 403, 404): nothing is concluded (R5). */
-export const unreadableSentence = (key: string) => `Taska can’t read how the deletion of ${key} is going, so it can’t say whether it’s done.`;
+export const unreadableSentence = (key: string) => `${brand().name} can’t read how the deletion of ${key} is going, so it can’t say whether it’s done.`;
 
 /** `FAILED` (R6): never «was not deleted». */
-export const failedSentence = (key: string) => `Taska couldn’t finish deleting ${key}. Some of its content may already be gone.`;
+export const failedSentence = (key: string) => `${brand().name} couldn’t finish deleting ${key}. Some of its content may already be gone.`;
 
 /** `FAILED`'s detail: «{failureCode} · operation» before the copyable id. */
 export const failedDetail = (failureCode: string | null) => `${failureCode ?? "FAILED"} · operation`;
@@ -201,4 +202,4 @@ export const CHECK_AGAIN = "Check again";
 
 /** The page's status, said on `/projects` only (R6). */
 export const deletedStatus = (key: string) => `${key} was deleted.`;
-export const manualReviewStatus = (key: string) => `Taska needs to check the deletion of ${key} before it can finish.`;
+export const manualReviewStatus = (key: string) => `${brand().name} needs to check the deletion of ${key} before it can finish.`;

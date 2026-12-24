@@ -1,8 +1,9 @@
 import type { DeletionChannelName } from "../accountDeletion";
 import type { DeleteTenantBody } from "../tenantDeletion";
+import { brand } from "../../lib/brand";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
-import { apiErrorFacts, type ErrorDetails, type FieldViolation } from "../errors";
+import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
 import type { LoginInput } from "../TaskaApi";
 import { activityKindsParam, isKnownActivityKind, type ListTenantActivityParams } from "../tenantActivity";
 import {
@@ -628,6 +629,7 @@ export interface MockRefusalHook {
   title?: string;
   reasons?: string[];
   retryAfterSeconds?: number;
+  violations?: FieldViolation[];
 }
 
 export interface MockTenantHooks {
@@ -937,7 +939,7 @@ export const MOCK_DISPUTE_IDS = {
  * check digits `00` never pass mod-97, so nothing can be paid to it. Neither
  * the BIC nor the bank is real.
  */
-export const MOCK_WIRE_BENEFICIARY = "Taska Mock S.L. (test only)";
+export const MOCK_WIRE_BENEFICIARY = `${brand().name} Mock S.L. (test only)`;
 export const MOCK_WIRE_IBAN = "XX00MOCK0000000000000000";
 export const MOCK_WIRE_BIC = "MOCKESM0XXX";
 export const MOCK_WIRE_BANK = "Mock Bank";
@@ -1198,6 +1200,7 @@ interface StoredSession {
    * one, as every session before TAS-510 was.
    */
   mfaVerified?: true;
+  administrative?: true;
 }
 
 interface WireAccessSession {
@@ -1209,6 +1212,7 @@ interface WireAccessSession {
   tokenType: "Bearer";
   expiresIn: number;
   mfaVerified: boolean;
+  administrative: boolean;
 }
 
 interface StoredRefresh {
@@ -2564,7 +2568,7 @@ function buyerOf(tenant: Pick<StoredTenant, "id" | "name">): StoredBuyer {
 
 /** The seller every mock invoice names — invented, and marked as a test. */
 const MOCK_SELLER: StoredSeller = {
-  legalName: "Taska Mock S.L. (test only)",
+  legalName: `${brand().name} Mock S.L. (test only)`,
   registrationId: "MOCK-0000",
   taxId: "XX-MOCK-0000",
   address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "2 Mock Street" },
@@ -2624,7 +2628,7 @@ function businessDatesAfter(from: number, count: number): number {
 }
 
 /** The WIRE SLA set a refund gets once its evidence is complete — every field at once, frozen. */
-function wireSla(evidenceAt: number): Pick<
+export function wireSla(evidenceAt: number): Pick<
   StoredRefund,
   "evidenceCompletedAt" | "businessCalendarId" | "calendarVersion" | "slaPolicyVersion" | "slaSnapshot" | "decisionDueAt" | "sendDueAt"
 > {
@@ -4061,6 +4065,7 @@ export class MockTenantServer {
       verifyAdminMfa: (challengeId, code, key) => this.verifyAdminMfa(challengeId, code, key),
       resendAdminMfa: (challengeId, key) => this.resendAdminMfa(challengeId, key),
       listTenants: (bearer, params) => this.listTenants(bearer, params),
+      listAdministrativeTenants: (bearer, params) => this.listAdministrativeTenants(bearer, params),
       createTenantSession: (bearer, tenantId, key) => this.createTenantSession(bearer, tenantId, key),
       revokeTenantSession: (bearer, tenantSessionId) => this.revokeTenantSession(bearer, tenantSessionId),
       revokeWebSession: (bearer, key) => this.revokeWebSession(bearer, key),
@@ -4155,6 +4160,12 @@ export class MockTenantServer {
    * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
    * is `serve`'s, as the console's other routes.
    */
+  administrativeFinanceCompanies(): import("../adminFinance").FinanceCompany[] {
+    return this.read(state => state.tenants.filter(t => t.lifecycle !== "DELETED").map(t => ({
+      id: t.id, name: t.name, lifecycle: t.lifecycle, restrictions: [...t.restrictions],
+    })));
+  }
+
   getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
     const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
     if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
@@ -4231,6 +4242,11 @@ export class MockTenantServer {
             );
       return { grant: granted, members: active, cleared: tenantId === null ? [] : this.memberChangesOf(state, tenantId) };
     });
+    // The administrative role recheck can fail after session admission, just as a real profile read can.
+    if (kind === "account" && grant.tenantId === null && operation === "getCurrentUser") {
+      const refusal = this.takeRefusal(operation);
+      if (refusal) throw refusal;
+    }
     // TAS-509: the account's tokens and connections are the server's, shared
     // by every tab, rather than this page's account store's.
     if (kind === "account" && SHARED_ACCOUNT_OPERATIONS.has(operation)) {
@@ -4239,6 +4255,7 @@ export class MockTenantServer {
     }
     const store = kind === "account" || grant.tenantId === null ? this.accountStore : this.tenantStore(grant.tenantId);
     if (grant.tenantId !== null && store !== this.accountStore) this.applyMemberChanges(grant.tenantId, cleared);
+    store.setAdministrativeAccess(grant.administrative === true ? grant.userId : null);
     if (!store.restoreSession(grant.userId)) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
     store.notificationPreferences.channelsOff = new Set(
       (this.hooks().notificationChannelsOff ?? []).filter(
@@ -4257,7 +4274,7 @@ export class MockTenantServer {
     if (operation === "createIssue") return this.createIssueOnce(grant.tenantId, grant.userId, args, store, run);
     const subresource = Object.hasOwn(SUBRESOURCE_WRITES, operation) ? SUBRESOURCE_WRITES[operation] : undefined;
     if (subresource !== undefined) return this.subresourceWriteOnce(grant.tenantId, grant.userId, operation, subresource, args, run, store);
-    const counted = this.meetQuota(grant.tenantId, operation, args, store);
+    const counted = this.meetQuota(grant.tenantId, operation, args, store, grant.administrative === true);
     const answer = await run(store);
     counted?.();
     if (operation === "listProjectsWithDeletions") return this.withProjectDeletions(grant.tenantId, grant.userId, answer) as T;
@@ -4416,13 +4433,13 @@ export class MockTenantServer {
    * a new issue's is `createIssueOnce`), or `null` for any other operation.
    * Answers what to record once the write has been stored.
    */
-  private meetQuota(tenantId: string, operation: string, args: readonly unknown[], store: MockTaskaStore): (() => void) | null {
+  private meetQuota(tenantId: string, operation: string, args: readonly unknown[], store: MockTaskaStore, administrative = false): (() => void) | null {
     const exceeded = (title: string) => problem(422, "QUOTA_EXCEEDED", title);
     const planOf = (state: ServerState) => state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
     if (operation === "createProject") {
       this.read((state) => {
         const limit = planLimitOf(planOf(state), "PROJECT");
-        if (limit !== null && BigInt(store.projectCount()) + 1n > BigInt(limit)) throw exceeded("The tenant has reached its plan's project limit");
+        if (!administrative && limit !== null && BigInt(store.projectCount()) + 1n > BigInt(limit)) throw exceeded("The tenant has reached its plan's project limit");
       });
       return () => this.bumpQuotaVersion(tenantId);
     }
@@ -4432,7 +4449,7 @@ export class MockTenantServer {
       this.read((state) => {
         const limit = planLimitOf(planOf(state), "STORAGE_BYTES");
         const usage = store.storageUsage();
-        if (limit !== null && usage.used + usage.reserved + size > BigInt(limit)) throw exceeded("The tenant has reached its plan's storage limit");
+        if (!administrative && limit !== null && usage.used + usage.reserved + size > BigInt(limit)) throw exceeded("The tenant has reached its plan's storage limit");
       });
       return () => this.bumpQuotaVersion(tenantId);
     }
@@ -4744,7 +4761,10 @@ export class MockTenantServer {
       if (!session) throw problem(401, "AUTHENTICATION_REQUIRED", "Invalid session");
       // TAS-510: a GLOBAL_ADMIN's family opened without the code is not renewed
       // — checked before a replay, as `WebSessionStore.rotateLocked` does.
-      if (this.adminSessionUncoded(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
+      if (this.adminSessionUncoded(state, session) || (session.administrative && !this.isPlatformAdmin(state, session))) {
+        throw problem(401, "TOKEN_REVOKED", "Invalid session");
+      }
+      if (!this.alive(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
       if (entry.spentAt !== undefined) {
         if (entry.receipt && entry.receipt.key === key) {
           if (this.now() - entry.receipt.at <= SECRET_RECEIPT_MS) return entry.receipt.answer;
@@ -4754,7 +4774,7 @@ export class MockTenantServer {
         throw problem(401, "TOKEN_REVOKED", "Invalid session");
       }
       if (!this.alive(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
-      if (session.kind === "WEB_TENANT" && this.membershipState(state, session.tenantId ?? "", session.userId) !== "ACTIVE") {
+      if (session.kind === "WEB_TENANT" && !session.administrative && this.membershipState(state, session.tenantId ?? "", session.userId) !== "ACTIVE") {
         session.revokedAt = this.now();
         throw problem(401, "TOKEN_REVOKED", "Invalid session");
       }
@@ -4788,6 +4808,30 @@ export class MockTenantServer {
     });
   }
 
+  /** Separate platform directory: never a membership source. Cursor belongs to this account family and page size. */
+  private async listAdministrativeTenants(bearer: string, params: ListTenantsParams): Promise<unknown> {
+    await this.delay("listAdministrativeTenants");
+    return this.read((state) => {
+      const session = this.sessionOf(state, bearer);
+      if (session.kind !== "WEB_GLOBAL" || !this.isPlatformAdmin(state, session)) {
+        throw problem(403, "SCOPE_DENIED", "Platform access is required");
+      }
+      const refusal = this.takeRefusal("listAdministrativeTenants");
+      if (refusal) throw refusal;
+      const limit = params.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "limit must be 1–100");
+      const scope = `platform:${session.userId}:${session.id}:${limit}`;
+      const after = params.cursor === undefined ? null : this.readPlatformCursor(params.cursor, scope);
+      const compare = (a: Pick<StoredTenant, "createdAt" | "id">, b: Pick<StoredTenant, "createdAt" | "id">) =>
+        Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      const rows = state.tenants.filter((tenant) => tenant.lifecycle !== "DELETED" && (!after || compare(tenant, after) > 0))
+        .sort(compare);
+      const items = rows.slice(0, limit).map((tenant) => this.wireTenant(tenant));
+      return rows.length > limit ? { items, nextCursor: btoa(JSON.stringify({ kind: "platform-tenants", scope,
+        createdAt: rows[limit - 1].createdAt, id: rows[limit - 1].id })) } : { items };
+    });
+  }
+
   /**
    * `POST /auth/tenant-sessions`. Who may: an `ACTIVE` member. A company the
    * reader is not in is the same 404 `TENANT_NOT_FOUND` as one that does not
@@ -4800,28 +4844,36 @@ export class MockTenantServer {
     await this.delay("createTenantSession");
     return this.write((state) => {
       const grant = this.authorizeCommand(state, bearer);
-      const replay = this.replay(state, key, "createTenantSession", tenantId);
-      if (replay !== undefined) return replay;
       if (!UUID_PATTERN.test(tenantId)) throw problem(400, "VALIDATION_FAILED", "tenantId must be a UUID");
       const tenant = state.tenants.find((item) => item.id === tenantId);
+      const parent = state.sessions.find((item) => item.id === grant.sessionId);
+      const administrative = parent !== undefined && this.isPlatformAdmin(state, parent);
       const membership = this.membershipState(state, tenantId, grant.userId);
-      if (!tenant || membership === null || membership === "REMOVED" || tenant.lifecycle === "DELETED") {
+      if (!tenant || tenant.lifecycle === "DELETED" || (administrative && tenant.lifecycle === "DELETING") ||
+          (!administrative && (membership === null || membership === "REMOVED"))) {
         throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
       }
-      if (membership !== "ACTIVE") throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
-      if (CLOSED_LIFECYCLES.has(tenant.lifecycle)) throw problem(409, "INVALID_STATE", "The company is closed");
-      const parent = state.sessions.find((item) => item.id === grant.sessionId);
+      if (!administrative && membership !== "ACTIVE") throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
+      if (!administrative && CLOSED_LIFECYCLES.has(tenant.lifecycle)) throw problem(409, "INVALID_STATE", "The company is closed");
+      const hash = `${grant.userId}:${grant.sessionId}:${tenantId}:${administrative}`;
+      const replay = this.replay(state, key, "createTenantSession", hash);
+      if (replay !== undefined) {
+        const child = state.sessions.find((item) => item.id === (replay as WireAccessSession).sessionId);
+        if (!child || !this.alive(state, child)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
+        return replay;
+      }
       const session: StoredSession = {
         id: uuid(),
         kind: "WEB_TENANT",
         userId: grant.userId,
         tenantId,
+        ...(administrative ? { administrative: true as const, mfaVerified: true as const } : {}),
         parentId: grant.sessionId,
         expiresAt: parent?.expiresAt ?? this.now() + FAMILY_LIFETIME_MS,
       };
       state.sessions.push(session);
       const answer = this.issue(state, session);
-      state.receipts[key] = { operation: "createTenantSession", hash: tenantId, at: this.now(), answer };
+      state.receipts[key] = { operation: "createTenantSession", hash, at: this.now(), answer };
       return answer;
     });
   }
@@ -5100,7 +5152,7 @@ export class MockTenantServer {
   private async listTenantMembers(bearer: string | null, tenantId: string, params: ListCompanyPageParams): Promise<unknown> {
     await this.delay("listTenantMembers");
     return this.read((state) => {
-      const { session, tenant } = this.authorizeMembers(state, bearer, tenantId, "listTenantMembers", "DIRECTORY");
+      const { session, tenant } = this.administrativeRead(state, bearer, tenantId, "listTenantMembers") ?? this.authorizeMembers(state, bearer, tenantId, "listTenantMembers", "DIRECTORY");
       const limit = this.pageLimit(params);
       const bound = `members:${tenantId}:${tenant.generation}`;
       const offset = params.cursor === undefined ? 0 : this.readCursor(params.cursor, `${session.userId}:${bound}`);
@@ -5303,7 +5355,9 @@ export class MockTenantServer {
   private async listTenantInvitations(bearer: string | null, tenantId: string, params: ListInvitationPageParams): Promise<unknown> {
     await this.delay("listTenantInvitations");
     return this.read((state) => {
-      const { session } = this.authorizeInvitations(state, bearer, tenantId, "listTenantInvitations");
+      const { session } =
+        this.administrativeRead(state, bearer, tenantId, "listTenantInvitations") ??
+        this.authorizeInvitations(state, bearer, tenantId, "listTenantInvitations");
       const limit = this.pageLimit(params);
       const filter = params.state;
       if (filter !== undefined && filter !== "PENDING" && filter !== "EXPIRED") throw problem(400, "VALIDATION_FAILED", "state must be PENDING or EXPIRED");
@@ -5581,7 +5635,7 @@ export class MockTenantServer {
   private async getTenantQuotas(bearer: string | null, tenantId: string): Promise<unknown> {
     await this.delay("getTenantQuotas");
     const answer = this.read((state) => {
-      const { tenant } = this.authorizeMembers(state, bearer, tenantId, "getTenantQuotas", "SEATS");
+      const { tenant } = this.administrativeRead(state, bearer, tenantId, "getTenantQuotas") ?? this.authorizeMembers(state, bearer, tenantId, "getTenantQuotas", "SEATS");
       const seats = this.seatCounts(state, tenant);
       const store = this.tenantStore(tenantId);
       const storage = store.storageUsage();
@@ -6222,7 +6276,9 @@ export class MockTenantServer {
   private async listTenantActivity(bearer: string | null, tenantId: string, params: ListTenantActivityParams): Promise<unknown> {
     await this.delay("listTenantActivity");
     const answer = this.read((state) => {
-      const { session } = this.authorizeMembers(state, bearer, tenantId, "listTenantActivity", "ADMIN_READ");
+      const { session } =
+        this.administrativeRead(state, bearer, tenantId, "listTenantActivity") ??
+        this.authorizeMembers(state, bearer, tenantId, "listTenantActivity", "ADMIN_READ");
       const violations: FieldViolation[] = [];
       const limit = params.limit ?? 50;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) violations.push({ field: "limit", code: "INVALID", message: "limit must be 1-100" });
@@ -7115,6 +7171,7 @@ export class MockTenantServer {
 
   private deletionOwner(state: ServerState, bearer: string | null, tenantId: string, operation: string) {
     const context = this.authorizeControl(state, bearer, tenantId, operation);
+    if (context.session.administrative) throw problem(403, "SCOPE_DENIED", "Company deletion requires an ordinary owner session");
     const capability = this.tenantDeleteCapability(state, context.tenant, context.session.userId);
     if (!capability.allowed) throw problem(capability.denialCodes.some(code => code === "OWNER_REQUIRED" || code === "READ_ONLY") ? 403 : 409, capability.denialCodes[0], "Company deletion is not allowed", capability.restrictions);
     return context;
@@ -7754,6 +7811,19 @@ export class MockTenantServer {
    * - `RECOVERY` (remove): allowed under `PAYMENT_EXPIRED` and `OVER_QUOTA`
    *   only, otherwise `READ_ONLY`.
    */
+  /** Confirmed administrative reads need no synthetic membership or tenant role. */
+  private administrativeRead(state: ServerState, bearer: string | null, tenantId: string, operation: string): { session: StoredSession; tenant: StoredTenant } | null {
+    if (!bearer) return null;
+    const session = this.sessionOf(state, bearer);
+    if (!session.administrative) return null;
+    const refusal = this.takeRefusal(operation);
+    if (refusal) throw refusal;
+    if (session.kind !== "WEB_TENANT" || session.tenantId !== tenantId) throw problem(403, "TENANT_MISMATCH", "The session is for another tenant");
+    const tenant = state.tenants.find((row) => row.id === tenantId && row.lifecycle !== "DELETED" && row.lifecycle !== "DELETING");
+    if (!tenant) throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
+    return { session, tenant };
+  }
+
   private authorizeMembers(
     state: ServerState,
     bearer: string | null,
@@ -9242,7 +9312,7 @@ export class MockTenantServer {
     bearer: string | null,
     kind: MockRouteKind,
     operation = "",
-  ): { userId: string; tenantId: string | null } {
+  ): { userId: string; tenantId: string | null; administrative?: boolean } {
     if (!bearer) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
     // The data and account routes `serve` answers are all outside the companies paths: the legacy envelope.
     const session = this.sessionOf(state, bearer, "legacy");
@@ -9253,12 +9323,13 @@ export class MockTenantServer {
     const tenantId = session.tenantId ?? "";
     const tenant = state.tenants.find((item) => item.id === tenantId);
     if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
-    if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+    if ((!session.administrative || kind === "tenant-self") && this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
       throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
     }
     if (tenant.lifecycle === "DELETING" && kind !== "account") {
       throw new MockProblemError(403, "PERMISSION_DENIED", "INVALID_STATE", [], null, [], { code: "INVALID_STATE" });
     }
+    if (session.administrative) return { userId: session.userId, tenantId: kind === "account" ? null : tenantId, administrative: true };
     // A company still being set up has no content to serve (the blueprint is
     // silent; this mock's answer, ask A14).
     if ((kind === "tenant-read" || kind === "tenant-write") && tenant.lifecycle === "PROVISIONING") {
@@ -9354,7 +9425,7 @@ export class MockTenantServer {
     }
     const tenant = state.tenants.find((item) => item.id === tenantId);
     if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Tenant not found");
-    if (this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
+    if (!session.administrative && this.membershipState(state, tenantId, session.userId) !== "ACTIVE") {
       throw problem(403, "MEMBERSHIP_INACTIVE", "Membership is not active");
     }
     return { session, tenant };
@@ -9556,6 +9627,9 @@ export class MockTenantServer {
     if (!access || access.expiresAt <= this.now()) throw problem(401, "AUTHENTICATION_REQUIRED", "Authentication required");
     const session = state.sessions.find((item) => item.id === access.sessionId);
     if (!session || !this.alive(state, session)) throw problem(401, "TOKEN_REVOKED", "Invalid session");
+    if (session.administrative && !this.isPlatformAdmin(state, session)) {
+      throw problem(401, "TOKEN_REVOKED", "Invalid session");
+    }
     if (this.adminSessionUncoded(state, session)) {
       throw new MockProblemError(403, envelope === "legacy" ? "PERMISSION_DENIED" : "MFA_REQUIRED", "MFA_REQUIRED", [], null, [], {
         code: "MFA_REQUIRED",
@@ -9570,6 +9644,14 @@ export class MockTenantServer {
    * was not opened by the emailed code (`mfaVerified`), or the
    * `adminSessionsUncoded` hook says every one reads so. Nobody else's is.
    */
+  private isPlatformAdmin(state: ServerState, session: StoredSession): boolean {
+    const parent = session.parentId ? state.sessions.find((item) => item.id === session.parentId) : session;
+    if (session.administrative && !state.tenants.some((tenant) => tenant.id === session.tenantId &&
+        tenant.lifecycle !== "DELETING" && tenant.lifecycle !== "DELETED")) return false;
+    return this.accountStore.accountProfile(session.userId)?.globalRole === "GLOBAL_ADMIN" &&
+      parent?.mfaVerified === true && !this.hooks().adminSessionsUncoded;
+  }
+
   private adminSessionUncoded(state: ServerState, session: StoredSession): boolean {
     if (this.accountStore.accountProfile(session.userId)?.globalRole !== "GLOBAL_ADMIN") return false;
     const web = session.parentId === undefined ? session : state.sessions.find((item) => item.id === session.parentId);
@@ -9614,7 +9696,8 @@ export class MockTenantServer {
       refreshToken,
       tokenType: "Bearer",
       expiresIn: ttl,
-      mfaVerified: session.mfaVerified === true,
+      mfaVerified: session.mfaVerified === true || state.sessions.find((item) => item.id === session.parentId)?.mfaVerified === true,
+      administrative: session.administrative === true,
     };
   }
 
@@ -9627,6 +9710,16 @@ export class MockTenantServer {
     }
     if (this.now() - receipt.at > SECRET_RECEIPT_MS) throw problem(409, "INVALID_STATE", "The answer is no longer available");
     return receipt.answer;
+  }
+
+  private readPlatformCursor(cursor: string, scope: string): Pick<StoredTenant, "createdAt" | "id"> {
+    try {
+      const row = JSON.parse(atob(cursor)) as Record<string, unknown>;
+      if (row.kind === "platform-tenants" && row.scope === scope && typeof row.createdAt === "string" &&
+          Number.isFinite(Date.parse(row.createdAt)) && typeof row.id === "string" && UUID_PATTERN.test(row.id))
+        return { createdAt: row.createdAt, id: row.id };
+    } catch { /* Invalid opaque cursors use the same contract refusal. */ }
+    throw problem(400, "VALIDATION_FAILED", "cursor is not valid");
   }
 
   private writeCursor(offset: number, userId: string): string {
@@ -10635,14 +10728,14 @@ export class MockTenantServer {
   }
 
   /** `refuseNext[operation]`, taken once: the refusal it describes, or `null`. */
-  private takeRefusal(operation: string): MockProblemError | null {
+  takeRefusal(operation: string): MockProblemError | null {
     const hooks = this.hooks();
     const entry = hooks.refuseNext?.[operation];
     if (!entry || typeof entry.status !== "number" || typeof entry.code !== "string") return null;
     delete hooks.refuseNext?.[operation];
     this.writeHooks(hooks);
     const wait = typeof entry.retryAfterSeconds === "number" && entry.retryAfterSeconds > 0 ? entry.retryAfterSeconds : null;
-    return problem(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait);
+    return new MockProblemError(entry.status, entry.code, entry.title ?? "Refused by the mock's hook", entry.reasons ?? [], wait, toFieldViolations(entry.violations));
   }
 
   /** `loseAnswer` holds `operation`: taken once. */

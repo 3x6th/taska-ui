@@ -94,7 +94,7 @@ describe("the account unreadable (N6)", () => {
   it("says so with the id, and offers Billing when there is one company to point at", async () => {
     state.me = refused;
     renderReturn();
-    expect(await screen.findByText("Taska couldn’t check this payment.", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu couldn’t check this payment.", {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByText("rid-me")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("link", { name: "Open Billing" })).toHaveAttribute("href", "/c/u/company/billing"));
     expect(screen.getByRole("heading", { level: 1, name: "Payment" })).toHaveFocus();
@@ -104,7 +104,7 @@ describe("the account unreadable (N6)", () => {
     state.me = refused;
     state.tenants = [tenant("u", "Umbrella"), tenant("g", "Globex")];
     renderReturn();
-    expect(await screen.findByText("Taska couldn’t check this payment.", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu couldn’t check this payment.", {}, { timeout: 4000 })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("link", { name: "All companies" })).toHaveAttribute("href", "/companies"));
     expect(screen.queryByRole("link", { name: "Open Billing" })).not.toBeInTheDocument();
   });

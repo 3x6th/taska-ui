@@ -1,4 +1,5 @@
 import { COMPANY_DELETION_ROUTE } from "./tenantDeletion";
+import { brand } from "./brand";
 import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
 import type { TaskaApi } from "../api/TaskaApi";
@@ -17,6 +18,7 @@ import { LEGACY_ADMIN_ROUTE } from "./taskaAdmin";
 
 /** The picker (§4.33). Outside every company. */
 export const COMPANIES_ROUTE = "/companies";
+export const PLATFORM_COMPANIES_ROUTE = "/companies/platform";
 
 /** «Create a company» (§4.36, TAS-501). Outside every company, under the picker's path. */
 export const CREATE_COMPANY_ROUTE = "/companies/new";
@@ -40,7 +42,7 @@ export const isJoinPath = (pathname: string) => pathname === JOIN_COMPANY_ROUTE 
 export const ACCOUNT_ROUTE = "/account";
 
 /** `/account`'s document title (§4.34, §4.45). */
-export const ACCOUNT_DOCUMENT_TITLE = "Account — Taska";
+export const ACCOUNT_DOCUMENT_TITLE = `Account — ${brand().name}`;
 
 /**
  * Router state of a move from one card of the sign-in shell to another across
@@ -172,7 +174,7 @@ export function tenantStateLine(tenant: Tenant, refusedThisVisit: ReadonlySet<st
   if (tenant.lifecycle === "OWNER_CANCELLED") return "Cancelled";
   if (tenant.lifecycle === "AUTO_CLOSED") return "Closed";
   if (tenant.lifecycle === "PROVISIONING") return "Being set up";
-  if (tenant.restrictions.includes("PLATFORM_BLOCK")) return "Blocked by Taska";
+  if (tenant.restrictions.includes("PLATFORM_BLOCK")) return `Blocked by ${brand().name}`;
   if (tenant.restrictions.includes("OWNER_PAUSE")) return "Paused by its owner";
   // TAS-512: the three financial ones, «Read-only» first — the fact alone does
   // not say that nothing in the company can be changed (§4.33).
@@ -227,6 +229,7 @@ export function chooseCompanyRoute(input: {
   refusedThisVisit: ReadonlySet<string>;
 }): { route: string } | { picker: true; from: string | null } {
   const { remembered, hint, tenants, refusedThisVisit } = input;
+  if (remembered !== null && pathnameOf(remembered).replace(/\/$/, "") === PLATFORM_COMPANIES_ROUTE) return { route: PLATFORM_COMPANIES_ROUTE };
   if (remembered === CONNECT_ROUTE) return { route: CONNECT_ROUTE };
   if (remembered !== null && splitCompanyRoute(remembered) !== null) return { route: remembered };
   const rest = remembered === null ? null : inCompanyRest(remembered);
@@ -283,8 +286,8 @@ export function closedCompanyWords(
         return {
           title: `${company} is blocked`,
           text: owner
-            ? "Taska has blocked this company, so its projects can’t be opened right now. Only Taska can lift the block."
-            : "Taska has blocked this company, so its projects can’t be opened right now.",
+            ? `${brand().name} has blocked this company, so its projects can’t be opened right now. Only ${brand().name} can lift the block.`
+            : `${brand().name} has blocked this company, so its projects can’t be opened right now.`,
         };
       case "OWNER_PAUSE":
         return {
@@ -342,10 +345,10 @@ export function restrictedSearchText(error: unknown, company: string | null): st
  * the reader's list does not name gets: a title never names a company the
  * screen would call «This company».
  */
-export function documentTitleFor(path: { companyName: string | null; inCompany: boolean; picker: boolean }): string {
-  if (path.inCompany) return path.companyName === null ? "Taska" : `${path.companyName} — Taska`;
-  if (path.picker) return "Choose a company — Taska";
-  return "Taska";
+export function documentTitleFor(path: { companyName: string | null; inCompany: boolean; picker: boolean; administrative?: boolean }): string {
+  if (path.inCompany) return path.companyName === null ? brand().name : `${path.companyName}${path.administrative ? " (platform access)" : ""} — ${brand().name}`;
+  if (path.picker) return `Choose a company — ${brand().name}`;
+  return brand().name;
 }
 
 /* ------------------------------------------- a company that never opened */
@@ -367,9 +370,9 @@ export const isNeverOpened = (lifecycle: string | null | undefined): boolean =>
   lifecycle !== null && lifecycle !== undefined && NEVER_OPENED_LIFECYCLES.has(lifecycle);
 
 /** The list with `tenant` in it — replacing the row of the same id, or added at the end. */
-export function upsertTenant(list: readonly Tenant[] | undefined, tenant: Tenant): Tenant[] {
+export function upsertTenant(list: readonly Tenant[] | undefined, tenant: Tenant, allowInsert = true): Tenant[] {
   const rows = list ?? [];
-  return rows.some((row) => row.id === tenant.id) ? rows.map((row) => (row.id === tenant.id ? tenant : row)) : [...rows, tenant];
+  return rows.some((row) => row.id === tenant.id) ? rows.map((row) => (row.id === tenant.id ? tenant : row)) : allowInsert ? [...rows, tenant] : [...rows];
 }
 
 /**

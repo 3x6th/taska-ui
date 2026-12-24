@@ -33,7 +33,7 @@ const HASH_ROOT = `http://localhost:${PORT + 1}/`;
 const STRONG = "Correct-horse-1";
 const DEAD_LINK = /^This invitation link no longer works — it expired, was used, or was replaced by a newer one\./;
 
-const NOTE = "Confirm your name and choose a password to activate your Taska account.";
+const NOTE = "Confirm your name and choose a password to activate your Ladzu account.";
 
 /**
  * The mock with a preview the server could not answer (TAS-425, §4.27): the
@@ -103,7 +103,7 @@ test("the emailed link lands on the invite form with the token out of the addres
   expect(page.url()).not.toContain(LEO_TOKEN);
   await expectLandedOnInvite(page);
   // The false sentences TAS-208 was filed about are gone.
-  await expect(page.getByText(/Taska Platform|12 characters|project admin/)).toHaveCount(0);
+  await expect(page.getByText(/Ladzu Platform|12 characters|project admin/)).toHaveCount(0);
 
   // A weak password is the server's own sentence, the field is marked, what
   // was typed stays — and the link is not spent by it.
@@ -119,7 +119,7 @@ test("the emailed link lands on the invite form with the token out of the addres
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByText("Password set. Sign in with your email and new password.")).toBeVisible();
   await expect(page.getByLabel("Email")).toBeFocused();
-  await expect(page.getByText("Forgot your password? Taska has no password reset yet.")).toBeVisible();
+  await expect(page.getByText("Forgot your password? Ladzu has no password reset yet.")).toBeVisible();
 
   // The link is single-use: pasted back whole into the form, its preview is
   // refused under Continue, and nothing else is asked for.

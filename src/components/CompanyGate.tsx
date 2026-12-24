@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
@@ -17,7 +18,7 @@ import {
   markRefusedThisVisit,
   refusedThisVisit,
 } from "../lib/companies";
-import { useCompanies, useCompanyName, useDocumentTitle, useWorkspace } from "../hooks/useCompanies";
+import { useCompanies, useCompanyName, useDocumentTitle, useWorkspace, usePlatformWorkspace } from "../hooks/useCompanies";
 import type { Theme } from "../hooks/useTheme";
 import { refreshAccountReads } from "../lib/accountChange";
 import { createQueryClient } from "../lib/queryClient";
@@ -26,7 +27,7 @@ import { CompanySetupScreen } from "../screens/CompanySetupScreen";
 import { NotFoundScreen } from "../screens/NotFoundScreen";
 import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress";
 import type { CompaniesRouteState } from "../screens/CompaniesScreen";
-import { COMPANY_SUBSCRIPTION_KEY, companyTenantKey } from "../screens/company/companyGeneral";
+import { COMPANY_SUBSCRIPTION_KEY, companyTenantKey, companyTenantOptions } from "../screens/company/companyGeneral";
 import { COMPANY_QUOTAS_KEY } from "../screens/company/companyMembersQuery";
 import { COMPANY_ENTITLEMENT_KEY, refreshAfterRefusal, type CompanyMutationMeta } from "../screens/company/companyPlan";
 import { closeCreationAttempts } from "../api/checkoutAttempt";
@@ -103,7 +104,8 @@ export function CompanyGate({
   const go = address?.go;
   const companyId = address?.companyId ?? "";
   const workspace = useWorkspace();
-  const name = useCompanyName(companyId);
+  const knownName = useCompanyName(companyId);
+  const platform = usePlatformWorkspace();
   const companies = useCompanies();
   const row = companies.data?.find((tenant) => tenant.id === companyId) ?? null;
   const [entry, setEntry] = useState<Entry>({ status: "entering" });
@@ -123,6 +125,13 @@ export function CompanyGate({
   const [attempt, setAttempt] = useState(0);
   const liveSessionId = workspace?.tenantId === companyId ? workspace.tenantSessionId : null;
   const [session, setSession] = useState<SessionClient>(() => newSessionClient(liveSessionId, 0));
+
+  // One read for the selected non-member company; shared by names and restriction markers.
+  const selectedTenant = useQuery({
+    ...companyTenantOptions(companyId),
+    enabled: entry.status === "open" && workspace?.tenantId === companyId && platform && row === null,
+  }, session.client);
+  const name = selectedTenant.isError && apiErrorFacts(selectedTenant.error).status === 404 ? null : selectedTenant.data?.name ?? knownName;
 
   // In the layout phase, before any screen under the gate asks anything: the
   // switch begins here, and every request the screens make from now on is
@@ -308,7 +317,7 @@ export function CompanyGate({
     };
   }, [sessionQueryClient]);
 
-  useDocumentTitle(documentTitleFor({ companyName: name, inCompany: true, picker: false }));
+  useDocumentTitle(documentTitleFor({ companyName: name, inCompany: true, picker: false, administrative: platform }));
 
   const retry = () => {
     setEntry((value) => (value.status === "refused" || value.status === "closed" ? { ...value, retrying: true } : value));
@@ -395,7 +404,7 @@ export function CompanyGate({
       return (
         <main className="company-pending">
           <p className="visually-hidden" role="status">
-            Opening Taska
+            Opening {brand().name}
           </p>
         </main>
       );
@@ -416,7 +425,7 @@ export function CompanyGate({
     return (
       <main className="company-pending">
         <p className="visually-hidden" role="status">
-          Opening Taska
+          Opening {brand().name}
         </p>
       </main>
     );
@@ -481,7 +490,7 @@ export function ResolveCompanyAddress() {
   return (
     <main className="company-pending">
       <p className="visually-hidden" role="status">
-        Opening Taska
+        Opening {brand().name}
       </p>
     </main>
   );

@@ -66,7 +66,7 @@ test("pay: the provider says yes, the invoice reads «Confirming» and then «Pa
   const logged: string[] = [];
   page.on("console", (message) => logged.push(message.text()));
   await payRenewal(page, { settlementDelayMs: 2500 });
-  await expect(page).toHaveTitle("Test checkout — Taska mock");
+  await expect(page).toHaveTitle("Test checkout — Ladzu mock");
   await expect(page.locator(".mock-checkout dl")).toContainText("Umbrella");
   // TAS-515: the renewal of the plan Umbrella is on, Team v1 — no longer onto an announced v2.
   await expect(page.locator(".mock-checkout dl")).toContainText("€15.00");

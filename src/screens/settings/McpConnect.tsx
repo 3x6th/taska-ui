@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -61,11 +62,11 @@ export function McpConnect({
       <p className="settings-lead">
         {company
           ? token
-            ? `Taska’s MCP server lets an agent read and change your issues in ${company.name ?? "this company"} with this token.`
-            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company."
+            ? `${brand().name}’s MCP server lets an agent read and change your issues in ${company.name ?? "this company"} with this token.`
+            : `${brand().name}’s MCP server lets an agent read and change your issues with one of these tokens, in that token’s company.`
           : token
-            ? "Taska’s MCP server lets an agent read and change your issues with this token."
-            : "Taska’s MCP server lets an agent read and change your issues with one of these tokens."}
+            ? `${brand().name}’s MCP server lets an agent read and change your issues with this token.`
+            : `${brand().name}’s MCP server lets an agent read and change your issues with one of these tokens.`}
       </p>
       {url ? (
         <>
@@ -145,7 +146,7 @@ export function ConnectAiApp({ companies = false }: { companies?: boolean }) {
         <h2 className="mcp-connect-title" id={headingId}>
           Connect an AI app
         </h2>
-        <p className="tokens-unoffered">This version of Taska can’t connect apps to a company yet.</p>
+        <p className="tokens-unoffered">This version of {brand().name} can’t connect apps to a company yet.</p>
         {tokenNote}
       </section>
     );
@@ -158,8 +159,8 @@ export function ConnectAiApp({ companies = false }: { companies?: boolean }) {
       </h2>
       <p className="settings-lead">
         {companies
-          ? "Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska, choose one company for the app and what to allow, and the app then appears in this list."
-          : "Claude, ChatGPT and Cursor can work in Taska as you through Taska’s MCP server. You sign in to Taska and choose what to allow, and the app then appears in this list."}
+          ? `Claude, ChatGPT and Cursor can work in ${brand().name} as you through ${brand().name}’s MCP server. You sign in to ${brand().name}, choose one company for the app and what to allow, and the app then appears in this list.`
+          : `Claude, ChatGPT and Cursor can work in ${brand().name} as you through ${brand().name}’s MCP server. You sign in to ${brand().name} and choose what to allow, and the app then appears in this list.`}
       </p>
       {url ? (
         <>
@@ -199,16 +200,16 @@ export function ConnectAiApp({ companies = false }: { companies?: boolean }) {
 /** Each app's last step: the companies build chooses a company between signing in and allowing (§5.9, TAS-544). */
 const LAST_STEP: Record<OAuthApp, { today: string; companies: string }> = {
   claude: {
-    today: "Choose Connect, sign in to Taska and allow access.",
-    companies: "Choose Connect, sign in to Taska, choose a company and allow access.",
+    today: `Choose Connect, sign in to ${brand().name} and allow access.`,
+    companies: `Choose Connect, sign in to ${brand().name}, choose a company and allow access.`,
   },
   chatgpt: {
-    today: "Set authentication to OAuth and create the plugin, then sign in to Taska and allow access.",
-    companies: "Set authentication to OAuth and create the plugin, then sign in to Taska, choose a company and allow access.",
+    today: `Set authentication to OAuth and create the plugin, then sign in to ${brand().name} and allow access.`,
+    companies: `Set authentication to OAuth and create the plugin, then sign in to ${brand().name}, choose a company and allow access.`,
   },
   cursor: {
-    today: "In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska and allow access.",
-    companies: "In Cursor’s MCP settings, choose to connect Taska, then sign in to Taska, choose a company and allow access.",
+    today: `In Cursor’s MCP settings, connect the server you added, then sign in to ${brand().name} and allow access.`,
+    companies: `In Cursor’s MCP settings, connect the server you added, then sign in to ${brand().name}, choose a company and allow access.`,
   },
 };
 
@@ -227,7 +228,7 @@ function AppSteps({ app, url, companies }: { app: OAuthApp; url: string; compani
         <li>
           <div className="mcp-snippet-wrap">
             <p className="mcp-step-text" id={placeId}>
-              Name it Taska and paste this server address:
+              Name it {brand().name} and paste this server address:
             </p>
             <McpCopyBox describedBy={placeId} label="Copy the server address" text={url} what="address" />
           </div>
@@ -249,7 +250,7 @@ function AppSteps({ app, url, companies }: { app: OAuthApp; url: string; compani
         <li>
           <div className="mcp-snippet-wrap">
             <p className="mcp-step-text" id={placeId}>
-              Name it Taska, choose Public endpoint and paste this server address:
+              Name it {brand().name}, choose Public endpoint and paste this server address:
             </p>
             <McpCopyBox describedBy={placeId} label="Copy the server address" text={url} what="address" />
           </div>

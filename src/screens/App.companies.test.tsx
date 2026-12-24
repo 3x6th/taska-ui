@@ -25,6 +25,8 @@ const { fakeApi, state } = vi.hoisted(() => {
     hasSession: () => false,
     onSessionExpired: () => () => {},
     onAccountChanged: () => () => {},
+    onWorkspaceChange: () => () => {},
+    accountContextVersion: () => 0,
     getAuthMethods: async () => ({ signupEnabled: false, providers: [] }),
     previewInvitation: (token: string) => {
       state.previews.push(token);

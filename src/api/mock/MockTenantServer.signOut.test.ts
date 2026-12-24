@@ -108,8 +108,8 @@ describe("signing out in the companies mock leaves no credential that works (TAS
   it("in a company, with a sibling tab in another: the account's, both tabs' and every refresh token are refused", async () => {
     const { local, open } = browser();
     const a = open();
-    const b = open();
     await a.api.signIn({ email: "anna@example.com", password: "x" });
+    const b = open();
     await a.api.enterCompany(MOCK_TENANT_IDS.northwind);
     await b.api.enterCompany(MOCK_TENANT_IDS.globex);
     const account = record(local, WEB_SESSION_KEY);
@@ -171,7 +171,7 @@ describe("signing out in the companies mock leaves no credential that works (TAS
 /** An account-only profile as Taska Admin's is (`src/admin/adminApi.ts`, which the product's tests do not import). */
 const ADMIN_WEB_SESSION: WebSessionProfile = { accountKey: "test.admin.webSession", refreshLock: "test.admin.refresh", companies: false };
 
-describe("Taska Admin's web session signs out the same way (TAS-592, §4.59 R3)", () => {
+describe("Ladzu Admin's web session signs out the same way (TAS-592, §4.59 R3)", () => {
   it("ends the administrator's session: neither its access token nor its refresh token works afterwards", async () => {
     const local = new MemoryStorage();
     const api: TaskaApi = createAccountSessionMockApi({

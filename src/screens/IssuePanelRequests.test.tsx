@@ -96,7 +96,7 @@ function respond(url: string, init?: RequestInit): unknown {
   }
   if (path === `/projects/${PROJECT}/context`) {
     return {
-      project: { id: PROJECT, projectKey: "TAS", name: "Taska Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" },
+      project: { id: PROJECT, projectKey: "TAS", name: "Ladzu Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" },
       members: [{ userId: ANNA, role: "ADMIN", displayName: "Anna Ivanova", email: "anna@example.com", avatar: null, addedAt: NOW }],
       labels: [],
       // One type only, as a project may allow (TAS-212), and no timestamps
@@ -121,7 +121,7 @@ function respond(url: string, init?: RequestInit): unknown {
     };
   }
   if (path === `/projects/${PROJECT}`) {
-    return { id: PROJECT, projectKey: "TAS", name: "Taska Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" };
+    return { id: PROJECT, projectKey: "TAS", name: "Ladzu Platform", createdBy: ANNA, createdAt: NOW, updatedAt: NOW, currentUserRole: "ADMIN" };
   }
   if (path === `/projects/${PROJECT}/members`) {
     return { members: [{ userId: ANNA, role: "ADMIN", displayName: "Anna Ivanova", email: "anna@example.com" }] };

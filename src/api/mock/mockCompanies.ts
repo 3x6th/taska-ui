@@ -1,3 +1,8 @@
+import { MockAdminFinance } from "./MockAdminFinance";
+import type { FinanceCommand, FinanceQuery } from "../adminFinance";
+import type { AdminCursorPage, AdminGrantRequest } from "../adminGrants";
+import type { ListTenantsParams } from "../tenants";
+import { MockAdminGrants } from "./MockAdminGrants";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
@@ -95,6 +100,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   verifyAdminMfa: "session",
   resendAdminMfa: "session",
   listTenants: "session",
+  listAdministrativeTenants: "session",
+  accountMfaVerified: "session",
+  currentAccountSessionId: "session",
+  accountContextVersion: "session",
   enterCompany: "session",
   leaveCompany: "session",
   currentWorkspace: "session",
@@ -107,6 +116,7 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   lastCompanyHint: "session",
   // TAS-508: what the tab holds, never a request.
   currentAccountId: "session",
+  observedAccountId: "session",
   // TAS-501: the session layer picks their credentials, as for the REST leg —
   // none for the plans, the account's for creating, the company session for
   // the other three (`MockTenantServer`'s "tenant-control" kind).
@@ -143,6 +153,9 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getEntitlement: "session",
   // TAS-513: the owner's invoices and checkout, with the tab's company session,
   // picked by the session layer as for the REST leg.
+  listAdminFinance: "withheld",
+  getAdminFinanceInvoice: "withheld",
+  executeAdminFinance: "withheld",
   listInvoices: "session",
   getInvoice: "session",
   createCheckout: "session",
@@ -277,6 +290,10 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   getAdminRow: "withheld",
   getProblematicOutboxSummary: "withheld",
   listAuditEntries: "withheld",
+  listAdminIntegrationGrants: "withheld",
+  createAdminIntegrationGrant: "withheld",
+  replaceAdminIntegrationGrant: "withheld",
+  revokeAdminIntegrationGrant: "withheld",
   retryOutboxEvent: "withheld",
   blockUser: "withheld",
   unblockUser: "withheld",
@@ -307,6 +324,10 @@ type SessionMethods = Pick<
   | "verifyAdminMfa"
   | "resendAdminMfa"
   | "listTenants"
+  | "listAdministrativeTenants"
+  | "accountMfaVerified"
+  | "currentAccountSessionId"
+  | "accountContextVersion"
   | "enterCompany"
   | "leaveCompany"
   | "currentWorkspace"
@@ -318,6 +339,7 @@ type SessionMethods = Pick<
   | "onWorkspaceRestricted"
   | "lastCompanyHint"
   | "currentAccountId"
+  | "observedAccountId"
   | "listBillingPlans"
   | "createTenant"
   | "getTenant"
@@ -420,7 +442,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
   const methodOf = (api: MockTaskaApi, name: keyof TaskaApi) => (api[name] as AnyMethod).bind(api);
 
   const sessionMethods: SessionMethods = {
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener) => web.onSessionExpired(listener),
     getTenancy: () => B2B_TENANCY,
@@ -428,6 +450,10 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     verifyAdminMfa: (challengeId, code) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId) => web.resendAdminMfa(challengeId),
     listTenants: (params) => web.listTenants(params),
+    listAdministrativeTenants: (params) => web.listAdministrativeTenants(params),
+    accountMfaVerified: () => web.accountMfaVerified(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
+    accountContextVersion: () => web.accountContextVersion(),
     enterCompany: (tenantId) => web.enterCompany(tenantId),
     leaveCompany: () => web.leaveCompany(),
     currentWorkspace: () => web.currentWorkspace(),
@@ -439,6 +465,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
     onWorkspaceRestricted: (listener) => web.onWorkspaceRestricted(listener),
     lastCompanyHint: () => web.lastCompanyHint(),
     currentAccountId: () => web.currentAccountId(),
+    observedAccountId: () => web.observedAccountId(),
     listBillingPlans: (params) => web.listBillingPlans(params),
     createTenant: (input, key) => web.createTenant(input, key),
     getTenant: (tenantId) => web.getTenant(tenantId),
@@ -525,7 +552,7 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
             (bearer) => server.serve(bearer, route, name, (store) => Promise.resolve(methodOf(apiFor(store), name)(...args)), args),
             // The company's project content: a refusal is an answer about the
             // company (§4.35), and an answer lifts a pause's mark (TAS-504).
-            { read: route === "tenant-read", content: route === "tenant-read" },
+            { read: route === "tenant-read", membershipBound: route === "tenant-self", content: route === "tenant-read" },
           );
     }
   }
@@ -577,7 +604,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const withheld: readonly string[] = ACCOUNT_SESSION_WITHHELD_OPERATIONS;
   const platformScoped: readonly string[] = PLATFORM_SCOPED_OPERATIONS;
   /** One console request as the account: `serve`'s session check, then `answer` on the console's store. */
-  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[]) =>
+  const asAccount = <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId: string | undefined = web.currentAccountId() ?? undefined) =>
     web.call("session", (bearer) =>
       server.serve(
         bearer,
@@ -589,7 +616,26 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
         },
         args,
       ),
+      { expectedAccountId },
     );
+  const finance = new MockAdminFinance(() => server.administrativeFinanceCompanies(), () => store.currentUser());
+  const financeCall = async <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId = web.currentAccountId()) => {
+    if (!expectedAccountId) throw new TenancyUnavailableError("adminFinance");
+    const result = await asAccount(operation, () => {
+      const refusal = server.takeRefusal(operation);
+      if (refusal) throw refusal;
+      return answer();
+    }, args, expectedAccountId);
+    // Same failure hook as the existing mock backend: accepted command, lost HTTP answer.
+    const raw = local.getItem("taska.mockTenantHooks");
+    const hooks = raw ? JSON.parse(raw) as { loseAnswer?: Record<string, number> } : {};
+    if ((hooks.loseAnswer?.[operation] ?? 0) > 0) {
+      hooks.loseAnswer![operation] -= 1;
+      local.setItem("taska.mockTenantHooks", JSON.stringify(hooks));
+      throw new TypeError("Failed to fetch");
+    }
+    return result;
+  };
   const changeGlobalAccountStatus = async (userId: string, action: GlobalAccountAction, reason: string): Promise<UserStatusChange> => {
     const body = { action, reason: requireAdminWriteReason(reason), confirmed: true as const };
     const before = toGlobalAccount(await asAccount("getGlobalAccount", () => server.getGlobalAccount(store, userId), [userId]));
@@ -604,15 +650,27 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     if (change === null) throw new UnreadableGlobalAccountError();
     return change;
   };
+  const grants = new MockAdminGrants(local, options.now);
   // The account's own web session, answered by the session layer itself.
   const own: Partial<Record<keyof TaskaApi, unknown>> = {
     signIn: (input: LoginInput) => web.signIn(input),
     verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),
     resendAdminMfa: (challengeId: string) => web.resendAdminMfa(challengeId),
-    logout: () => web.signOut(),
+    logout: (expectedAccountId?: string) => web.signOut(expectedAccountId),
     hasSession: () => web.hasSession(),
     onSessionExpired: (listener: () => void) => web.onSessionExpired(listener),
     getTenancy: () => ACCOUNT_SESSION_TENANCY,
+    listAdminFinance: (query: FinanceQuery) => financeCall("listAdminFinance", () => finance.list(query), [query]),
+    getAdminFinanceInvoice: (tenantId: string, invoiceId: string) => financeCall("getAdminFinanceInvoice", () => finance.invoice(tenantId, invoiceId), [tenantId, invoiceId]),
+    executeAdminFinance: (command: FinanceCommand) => financeCall("executeAdminFinance", () => finance.execute(command), [], command.actorId),
+    currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
+    onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
+    listAdminIntegrationGrants: (page?: AdminCursorPage) => asAccount("listAdminIntegrationGrants", () => grants.list(store, page), [page]),
+    createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),
+    replaceAdminIntegrationGrant: (id: string, body: AdminGrantRequest, version: string, key: string) => asAccount("replaceAdminIntegrationGrant", () => grants.mutate(store, body, id, version, key).grant, [id, body, version, key]),
+    revokeAdminIntegrationGrant: async (id: string, version: string, key: string) => { await asAccount("revokeAdminIntegrationGrant", () => grants.mutate(store, null, id, version, key), [id, version, key]); },
+    listAdministrativeTenants: (params?: ListTenantsParams) => web.listAdministrativeTenants(params),
     blockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "BLOCK", reason),
     unblockUser: (userId: string, reason: string) => changeGlobalAccountStatus(userId, "UNBLOCK", reason),
   };

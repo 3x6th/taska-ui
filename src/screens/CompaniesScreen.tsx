@@ -1,6 +1,8 @@
 import { CompanyDeletionLinks } from "./CompanyDeletionScreen";
+import { usePlatformAccount } from "../hooks/usePlatformAccount";
+import { brand } from "../lib/brand";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronRight, Plus } from "lucide-react";
+import { Building2, Check, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { taskaApi } from "../api/client";
@@ -12,6 +14,7 @@ import { ErrorNote } from "../components/ErrorNote";
 import { DELETE_ACCOUNT_ROUTE } from "../lib/accountDeletion";
 import {
   ACCOUNT_ROUTE,
+  PLATFORM_COMPANIES_ROUTE,
   COMPANY_HOME,
   CREATE_COMPANY_ROUTE,
   companyRoute,
@@ -54,6 +57,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
   const companies = useCompanies();
   const me = useQuery({ queryKey: ["me"], queryFn: () => taskaApi.getCurrentUser() });
   const workspace = useWorkspace();
+  const platform = usePlatformAccount(me.data);
   const refused = useRefusedThisVisit();
   const heading = useRef<HTMLHeadingElement>(null);
   /** How many times «Try again» was pressed — a failure that answers one is announced and remounted (§4.27). */
@@ -120,7 +124,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
         ) : empty ? (
           <>
             <p className="auth-text companies-empty">
-              Work in Taska happens inside a company. Create one, or ask a company admin to invite you.
+              Work in {brand().name} happens inside a company. Create one, or ask a company admin to invite you.
             </p>
             {createPrimary}
           </>
@@ -174,6 +178,12 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
         </p>
 
         <CompanyDeletionLinks />
+        {platform.allowed ? (
+          <AddressLink className="company-create-row" path={PLATFORM_COMPANIES_ROUTE} state={{ focusHeading: true }}>
+            <Building2 aria-hidden="true" className="company-create-icon" size={15} />
+            Platform companies
+          </AddressLink>
+        ) : null}
         <footer className="companies-footer">
           {/* Its place is kept from the first frame, empty until the address is
               known, so the card does not jump when it arrives (§4.33). */}

@@ -46,7 +46,7 @@ let saved: ProjectIssueType[];
 let savedWorkflows: ProjectContext["workflows"];
 const contextOf = (issueTypes: ProjectIssueType[]): ProjectContext =>
   ({
-    project: { id: PROJECT, projectKey: "TAS", name: "Taska", createdBy: "u", createdAt: "x", updatedAt: "x", archivedAt: null },
+    project: { id: PROJECT, projectKey: "TAS", name: "Ladzu", createdBy: "u", createdAt: "x", updatedAt: "x", archivedAt: null },
     role: "ADMIN",
     members: [],
     labels: [],

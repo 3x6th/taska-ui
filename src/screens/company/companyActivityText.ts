@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { apiErrorFacts, isB2bErrorCode, refusalCode, refusalRetryAfter } from "../../api/errors";
 import {
   ACTIVITY_KINDS,
@@ -29,12 +30,12 @@ export const END_TEXT = "No older activity.";
 export const END_FILTERED_TEXT = "No older activity matches these filters.";
 export const deniedText = (company: string | null) => `Only the admins and the owner of ${companyInside(company)} can see its activity.`;
 export const REFRESH_FAILED_TEXT = "Activity could not be refreshed. The last loaded list is shown.";
-export const FILTERS_REFUSED_TEXT = "Taska didn’t accept these filters.";
-export const CONTINUE_REFUSED_TEXT = "Taska couldn’t continue the list from here.";
+export const FILTERS_REFUSED_TEXT = `${brand().name} didn’t accept these filters.`;
+export const CONTINUE_REFUSED_TEXT = `${brand().name} couldn’t continue the list from here.`;
 /** The author link's one description (`aria-describedby` and `title`, §4.41 «Фильтр по автору»). */
 export const AUTHOR_LINK_HINT = "Shows only this person’s actions.";
 export const TIME_UNKNOWN = "Time unknown";
-export const PLATFORM_MARK = "Taska administrator";
+export const PLATFORM_MARK = `${brand().name} administrator`;
 
 /* --------------------------------------------------------- kinds and labels */
 
@@ -98,13 +99,13 @@ const named = (text: string): SentencePart => ({ type: "named", text });
 export function actorName(actor: ActivityActor | null): string {
   if (actor?.displayName) return actor.displayName;
   if (actor?.email) return actor.email;
-  return actor?.platformAdmin === true ? "A Taska administrator" : "Someone";
+  return actor?.platformAdmin === true ? `A ${brand().name} administrator` : "Someone";
 }
 
 /** {a} — {A} inside a sentence: a name or an address as it is, a fallback in lower case. */
 function actorInside(actor: ActivityActor | null): string {
   if (actor?.displayName || actor?.email) return actorName(actor);
-  return actor?.platformAdmin === true ? "a Taska administrator" : "someone";
+  return actor?.platformAdmin === true ? `a ${brand().name} administrator` : "someone";
 }
 
 /** Whether the meta line carries «Taska administrator»: only for an author with a name or an address (§4.41). */

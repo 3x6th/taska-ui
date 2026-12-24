@@ -1,4 +1,4 @@
-import { Database, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
+import { Database, KeyRound, Landmark, Radio, ScrollText, Users, type LucideIcon } from "lucide-react";
 
 /**
  * The sections of the administration area (DESIGN.md §5.8). All four are drawn,
@@ -64,6 +64,15 @@ export const adminSections: AdminSection[] = [
   // placeholder. It only reads, and carries the marker.
   { id: "audit", label: "Audit", path: "/audit", icon: ScrollText, stories: [], readOnly: true },
 ];
+
+/** The two areas that write under the account's web session, so only the console's web-session build has them. */
+const webSessionSections: AdminSection[] = [
+  { id: "finance", label: "Finance", path: "/finance", icon: Landmark, stories: [], readOnly: false },
+  { id: "integration-grants", label: "Integration grants", path: "/integration-grants", icon: KeyRound, stories: [], readOnly: false },
+];
+const webSections = [...adminSections.slice(0, -1), ...webSessionSections, adminSections.at(-1)!];
+export const availableAdminSections = (webSession = import.meta.env.TASKA_ADMIN_WEB_SESSION === true): AdminSection[] =>
+  webSession ? webSections : adminSections;
 
 /**
  * The section a path belongs to, or `undefined` for the area's own root and

@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "../../hooks/useMutation";
 import { useEffect, useId, useRef, useState } from "react";
@@ -89,7 +90,7 @@ function ConnectedAppsList({ userId }: { userId: string }) {
   const apps = query.data?.items ?? [];
   return (
     <>
-      <p className="settings-lead" ref={heading} tabIndex={-1}>Applications connected to Taska can act with the access you gave them.</p>
+      <p className="settings-lead" ref={heading} tabIndex={-1}>Applications connected to {brand().name} can act with the access you gave them.</p>
       <div className="visually-hidden" role="status">{status}</div>
       {query.isPending ? <Loading /> : null}
       {query.isError ? <div className="token-read-failure"><ApiNotice error={query.error} live="off">{query.data ? "Connected apps could not be refreshed. The last loaded list is shown." : "Connected apps could not be loaded."}</ApiNotice><button className="secondary-button compact-button" onClick={() => void query.refetch()} type="button">Try again</button></div> : null}

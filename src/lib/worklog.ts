@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type { AddIssueWorklogInput, UpdateIssueWorklogInput } from "../api/TaskaApi";
 import { WORKLOG_COMMENT_MAX_LENGTH } from "../api/TaskaApi";
 import { isDateOnly, type DateOnly, type IssueWorklog, type IssueWorklogPage } from "../domain/types";
@@ -21,7 +22,7 @@ export const WORKLOG_DURATION_HINT = "e.g. 1h 30m, 90m, 1.5h";
  * one that did not state it; the write's settling reads the list again, and
  * the cap follows (§4.57 R14). The day is not named.
  */
-export const WORKLOG_DATE_REFUSED = "Taska didn’t accept this date. Choose an earlier day.";
+export const WORKLOG_DATE_REFUSED = `${brand().name} didn’t accept this date. Choose an earlier day.`;
 
 /*
  * DESIGN.md §4.56 S9: the trusted profile's refusals of an entry's change or
@@ -221,7 +222,7 @@ export function worklogDayCap(pages: readonly IssueWorklogPage[], today: DateOnl
 
 /** §4.57 R14: the date box's sentence when the cap is the server's `latestWorkDate`, the day as the row prints it. */
 export const worklogServerCapText = (day: DateOnly, now: Date = new Date()) =>
-  `Taska accepts work up to ${formatWorkDate(day, now)} right now. Choose that day or an earlier one.`;
+  `${brand().name} accepts work up to ${formatWorkDate(day, now)} right now. Choose that day or an earlier one.`;
 
 /**
  * What is wrong with a draft, box by box, judged against `cap` — the last

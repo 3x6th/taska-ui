@@ -234,7 +234,7 @@ describe("gating by Tenant.ownerId (B3, B5)", () => {
     await ready();
     const lines = [...document.querySelectorAll(".company-general-state")].map((node) => node.textContent);
     expect(lines).toEqual([
-      "Blocked by Taska. No one can change anything in it, and only Taska can lift the block.",
+      "Blocked by Ladzu. No one can change anything in it, and only Ladzu can lift the block.",
       "Paused by its owner. No one can change anything in it while it’s paused.",
     ]);
     // Paused: the row offers Resume, which asks nothing.
@@ -406,7 +406,7 @@ describe("rename (§4.39 «Rename», B4)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Umbrella is paused. Resume it to rename it.");
     expect(screen.getByText("rid-READ_ONLY")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Taska didn’t accept this name."));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Ladzu didn’t accept this name."));
     expect(field).toHaveAttribute("aria-invalid", "true");
   });
 
@@ -429,7 +429,7 @@ describe("rename (§4.39 «Rename», B4)", () => {
     const field = await openForm();
     fireEvent.change(field, { target: { value: "Umbrella Corp" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t confirm the new name. Save again — it won’t be applied twice.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu couldn’t confirm the new name. Save again — it won’t be applied twice.");
     expect(state.calls.filter((call) => call === "tenant")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(state.writes).toHaveLength(2));
@@ -485,7 +485,7 @@ describe("pause and resume (§4.39, B5, G7)", () => {
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Resume company" }));
     await waitFor(() => expect(state.writes).toEqual([["resume", COMPANY, "3", expect.any(String)]]));
-    const sentence = "Taska has blocked Umbrella, so it can’t be resumed until Taska lifts the block.";
+    const sentence = "Ladzu has blocked Umbrella, so it can’t be resumed until Ladzu lifts the block.";
     await waitFor(() => expect(status()).toBe(sentence));
     expect(screen.getByText(sentence, { selector: ".error-note-sentence" })).not.toHaveAttribute("role");
     expect(screen.getByText("rid-READ_ONLY")).toBeInTheDocument();
@@ -499,7 +499,7 @@ describe("pause and resume (§4.39, B5, G7)", () => {
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Pause company" }));
     fireEvent.click(within(document.querySelector(".company-general-pause-confirm") as HTMLElement).getByRole("button", { name: "Pause company" }));
-    await waitFor(() => expect(status()).toBe("Taska couldn’t confirm that Umbrella was paused. Press Pause company again to check."));
+    await waitFor(() => expect(status()).toBe("Ladzu couldn’t confirm that Umbrella was paused. Press Pause company again to check."));
     expect(state.calls.filter((call) => call === "tenant")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Pause company" }));
     fireEvent.click(within(document.querySelector(".company-general-pause-confirm") as HTMLElement).getByRole("button", { name: "Pause company" }));
@@ -528,7 +528,7 @@ describe("pause and resume (§4.39, B5, G7)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /Pause company|Resume company/ })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("heading", { name: "General" })).toHaveFocus());
     expect(status()).toBe("Only the owner of Umbrella can pause it.");
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
   });
 });
 
@@ -595,7 +595,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     expect(screen.getByRole("heading", { name: "General" })).toHaveFocus();
     expect(status()).toBe("Priya Nair now owns Umbrella. You’re still an admin.");
     // The entry is replaced: a reload would not say it again. And nothing of the owner's was read after the 200.
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
     expect(state.calls.filter((call) => call === "subscription")).toHaveLength(1);
   });
 
@@ -630,7 +630,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     expect(dd("Owner")).toHaveTextContent("Priya Nair");
     expect(screen.getByRole("heading", { name: "General" })).toHaveFocus();
     expect(status()).toBe("Priya Nair now owns Umbrella. You’re still an admin.");
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
     expect(state.calls).not.toContain("subscription");
   });
 
@@ -651,7 +651,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     const dialog = await openModal();
     choose(dialog, "priya");
     fireEvent.click(answer(dialog));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Taska couldn’t confirm the transfer, and Umbrella is still yours. Try again.");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Ladzu couldn’t confirm the transfer, and Umbrella is still yours. Try again.");
     expect(within(dialog).getByRole("combobox", { name: "New owner" })).toHaveValue("priya");
     expect(state.reentered).toBe(0);
     fireEvent.click(answer(dialog));
@@ -732,7 +732,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     choose(dialog, "priya");
     fireEvent.click(answer(dialog));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Taska couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
+      "Ladzu couldn’t confirm the transfer. Reload this page to see who owns Umbrella.",
     );
     expect(within(dialog).queryByText(/Only the owner/)).not.toBeInTheDocument();
     expect(state.reentered).toBe(0);
@@ -748,7 +748,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     choose(dialog, "priya");
     fireEvent.click(answer(dialog));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Taska couldn’t confirm the transfer, and Umbrella is still yours. Try again.",
+      "Ladzu couldn’t confirm the transfer, and Umbrella is still yours. Try again.",
     );
     expect(state.reentered).toBe(0);
     expect(status()).toBe("");
@@ -778,7 +778,7 @@ describe("transfer (§4.39, B4, art-director B6)", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "General" })).toHaveFocus());
     expect(status()).toBe("");
     expect(screen.queryByRole("button", { name: "Transfer ownership" })).not.toBeInTheDocument();
-    expect(routeState).toBeNull();
+    await waitFor(() => expect(routeState).toBeNull());
   });
 
   it("Cancel closes and hands focus back to Transfer ownership; nothing is sent", async () => {

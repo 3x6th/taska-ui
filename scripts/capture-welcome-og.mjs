@@ -1,7 +1,7 @@
 // `npm run og:welcome`: the landing's share image (TAS-611), welcome/og-image.png —
-// its own first screen at 1200×630, with the name this environment gives it
-// (VITE_PRODUCT_NAME, src/lib/brand.ts). `npm run og:welcome -- 5670` serves the
-// page on that port instead of the config's.
+// its own first screen at 1200×630, always under the default name and host: no
+// other build ships this file (scripts/publicFiles.ts).
+// `npm run og:welcome -- 5670` serves the page on that port instead of the config's.
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
@@ -9,6 +9,11 @@ import { createServer } from "vite";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const file = `${root}welcome/og-image.png`;
 const port = Number(process.argv[2]);
+
+// Vite lets the process's variables win over the .env files, empty ones too,
+// and src/lib/brand.ts reads an empty one as the default.
+process.env.VITE_PRODUCT_NAME = "";
+process.env.VITE_PRODUCT_HOST = "";
 
 const server = await createServer({
   configFile: `${root}vite.welcome.config.ts`,

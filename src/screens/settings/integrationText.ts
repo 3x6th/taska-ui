@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { refusalCode, refusalRetryAfter, apiErrorFacts, isWorkspaceClosed } from "../../api/errors";
 import { ForeignCompanyAnswerError, type Tenant } from "../../api/tenants";
 import type { ConnectedApp } from "../../domain/types";
@@ -153,14 +154,14 @@ export const TOKEN_LIMITS_NOTE =
 
 export const TOKEN_NOT_CREATED_TEXT = "The token was not created.";
 export const TOKEN_UNKNOWN_TEXT =
-  "Taska couldn’t confirm the token was created. Press Create token again — it won’t create a second one.";
-export const TOKEN_UNAVAILABLE_TEXT = "Taska can’t create tokens right now. Try again later.";
+  `${brand().name} couldn’t confirm the token was created. Press Create token again — it won’t create a second one.`;
+export const TOKEN_UNAVAILABLE_TEXT = `${brand().name} can’t create tokens right now. Try again later.`;
 export const TOKEN_DISABLED_TEXT = "Creating access tokens isn’t available right now. You can still revoke the tokens you have.";
-export const TOKEN_INVALID_TEXT = "Taska didn’t accept this token’s name or lifetime.";
+export const TOKEN_INVALID_TEXT = `${brand().name} didn’t accept this token’s name or lifetime.`;
 export const TOKEN_UNSHOWABLE_TEXT =
-  "This token was created, but Taska can’t show its value again. Revoke it in the list and create another.";
+  `This token was created, but ${brand().name} can’t show its value again. Revoke it in the list and create another.`;
 export const TOKEN_FOREIGN_TEXT =
-  "Taska’s answer named a different company, so the token’s value isn’t shown. Find it in the list, revoke it and create another.";
+  `${brand().name}’s answer named a different company, so the token’s value isn’t shown. Find it in the list, revoke it and create another.`;
 
 /** The codes that close the tab's company (§4.35): the session layer says it, the dialog does not. */
 const CLOSING: ReadonlySet<string> = new Set(["MEMBERSHIP_INACTIVE", "TENANT_MISMATCH", "TENANT_REQUIRED", "TENANT_NOT_FOUND"]);

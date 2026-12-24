@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type BrowserContext } from "@playwright/test";
 import {
   ANNA,
   B2B,
@@ -35,14 +35,14 @@ test("AC1: two tabs keep their own companies; switching one leaves the other's c
   await globex.goto(companyPath(COMPANY.globex));
   await expect(keys(globex)).toHaveText(["OPS"]);
   await expect(subtitle(globex)).toHaveText("1 project · Globex");
-  await expect(globex).toHaveTitle("Globex — Taska");
+  await expect(globex).toHaveTitle("Globex — Ladzu");
 
   await switchCompany(globex, "Initech", isMobile);
   await expect(globex).toHaveURL(companyPath(COMPANY.initech));
   await expect(keys(globex)).toHaveText(["HLP"]);
 
   // The first tab: same company, same bar, same data — and it still works.
-  await expect(northwind).toHaveTitle("Northwind — Taska");
+  await expect(northwind).toHaveTitle("Northwind — Ladzu");
   await expect(subtitle(northwind)).toHaveText("3 projects · Northwind");
   await expect(keys(northwind)).toHaveText(["TAS", "WEB", "MOB"]);
   await northwind.locator(`button.project-card[data-project-id="${PROJECT.taska}"]`).click();
@@ -88,7 +88,7 @@ test("AC2: the late answer of the company left never appears under the next one;
   // Reload: the same company.
   await page.reload();
   await expect(keys(page)).toHaveText(["TAS", "WEB", "MOB"]);
-  await expect(page).toHaveTitle("Northwind — Taska");
+  await expect(page).toHaveTitle("Northwind — Ladzu");
 });
 
 test("AC3: a suspended membership closes the Globex tab with §4.35; the Northwind tab is untouched", async ({ context }) => {
@@ -349,7 +349,7 @@ test("TAS-592: a sign-out the server did not confirm still signs out, and says s
   await logOut(page);
   await expect(page).toHaveURL(`${B2B}/login`);
   const line = page.getByText(
-    "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.",
+    "You’re signed out on this device. Ladzu couldn’t confirm the session ended on the server — it ends on its own when it expires.",
   );
   await expect(line).toBeVisible();
   // The request id on a line of its own: 8 under the sentence, 16 before the tabs.
@@ -393,7 +393,7 @@ test("TAS-592: the tab closed while logging out — the next one opens signed ou
   expect(await accountRecord(next)).toBeNull();
 });
 
-test("TAS-592: a sign-in made in another tab while this one is logging out stays, and this tab goes on into it", async ({ context }) => {
+async function replacementWhileLoggingOut(context: BrowserContext, email: string) {
   const leaving = await context.newPage();
   await inCompany(leaving, "Northwind", COMPANY.northwind);
   const other = await context.newPage();
@@ -407,16 +407,29 @@ test("TAS-592: a sign-in made in another tab while this one is logging out stays
   await setHooks(other, {});
   await logOut(other);
   await expect(other).toHaveURL(`${B2B}/login`);
-  await signIn(other, "tom@example.com");
-  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+  await signIn(other, email);
+  await expect(other.getByText(`Signed in as ${email}`)).toBeVisible();
   const theirs = await accountRecord(other);
-  await expect(leaving.getByRole("button", { name: "Logging out…" })).toBeVisible();
+  const pending = leaving.getByRole("button", { name: "Logging out…" });
+  await expect(pending).toBeVisible();
+  await expect(pending).toHaveAttribute("aria-disabled", "true");
+  await expect(pending).toHaveCSS("cursor", "progress");
+  await expect(leaving.getByRole("heading", { name: "Projects", exact: true })).toHaveCount(0);
+  await expect(leaving.getByRole("list", { name: "Companies", exact: true })).toHaveCount(0);
 
   // One account session per browser: the tab that signed out meets the newer one, as any tab of it would.
-  await expect(leaving.getByText("Signed in as tom@example.com")).toBeVisible({ timeout: 12_000 });
+  await expect(leaving.getByText(`Signed in as ${email}`)).toBeVisible({ timeout: 12_000 });
   expect(await accountRecord(other)).toBe(theirs);
   await other.reload();
-  await expect(other.getByText("Signed in as tom@example.com")).toBeVisible();
+  await expect(other.getByText(`Signed in as ${email}`)).toBeVisible();
+}
+
+test("TAS-592: a sign-in made in another tab while this one is logging out stays, and this tab goes on into it", async ({ context }) => {
+  await replacementWhileLoggingOut(context, "tom@example.com");
+});
+
+test("TAS-521: a new family of the same account survives the original family's pending logout", async ({ context }) => {
+  await replacementWhileLoggingOut(context, "anna@example.com");
 });
 
 test("TAS-592: with no company selected, Log out is the same sign-out", async ({ page }) => {
@@ -426,4 +439,17 @@ test("TAS-592: with no company selected, Log out is the same sign-out", async ({
   await expect(page).toHaveURL(`${B2B}/login`);
   await expect(page.locator(".auth-notice")).toHaveCount(0);
   expect(await page.evaluate(() => window.localStorage.getItem("taska.webSession"))).toBeNull();
+});
+
+test("TAS-521: local logout starts while offline instead of remaining paused", async ({ page, context }) => {
+  await inCompany(page, "Northwind", COMPANY.northwind);
+  await context.setOffline(true);
+  try {
+    await logOut(page);
+    await expect(page).toHaveURL(`${B2B}/login`);
+    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("taska.webSession") === null)).toBe(true);
+  } finally {
+    await context.setOffline(false);
+  }
 });

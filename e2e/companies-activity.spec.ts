@@ -34,7 +34,7 @@ test("the owner opens Activity from the rail: records newest first with author, 
   await openActivity(page, COMPANY.northwind);
   await expect(page.getByText("Who changed what in Northwind, newest first.")).toBeVisible();
   await expect(sentences(page)).toHaveText([
-    "A Taska administrator resent the invitation to kai@example.com.",
+    "A Ladzu administrator resent the invitation to kai@example.com.",
     "Anna Ivanova invited kai@example.com as a Member.",
     "Someone left the company.",
     "Anna Ivanova suspended Omar Haddad.",

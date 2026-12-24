@@ -1,8 +1,9 @@
+import { brand } from "../lib/brand";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { ShellEntranceHoldContext, type ShellEntranceHold } from "./shellEntrance";
 import { Outlet, useLocation } from "react-router-dom";
 import type { Theme } from "../hooks/useTheme";
-import { ACCOUNT_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
+import { ACCOUNT_ROUTE, PLATFORM_COMPANIES_ROUTE, COMPANIES_ROUTE, CREATE_COMPANY_ROUTE, JOIN_COMPANY_ROUTE, isContinuedShell } from "../lib/companies";
 import { ACCOUNT_DELETED_ROUTE, DELETE_ACCOUNT_ROUTE } from "../lib/accountDeletion";
 import { COMPANY_DELETION_ROUTE } from "../lib/tenantDeletion";
 import { CONNECT_ROUTE } from "../lib/connectRequest";
@@ -77,7 +78,7 @@ function AuthShellBox({
       <div className={held ? `${entranceClass} is-held` : entranceClass}>
         <TaskaLogo />
         <section className="auth-card">{children}</section>
-        <div className="auth-footnote">Taska — issue tracking, minus the clutter.</div>
+        <div className="auth-footnote">{brand().name} — issue tracking, minus the clutter.</div>
       </div>
       <div className="auth-theme">
         <ThemeToggle theme={theme} onToggle={toggleTheme} />
@@ -98,6 +99,7 @@ function AuthShellBox({
 const APP_ENTRANCE_ROUTES: readonly string[] = [
   COMPANIES_ROUTE,
   COMPANY_DELETION_ROUTE,
+  PLATFORM_COMPANIES_ROUTE,
   CREATE_COMPANY_ROUTE,
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,

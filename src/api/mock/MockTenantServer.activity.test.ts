@@ -1,3 +1,4 @@
+import { sharedMockServerStorage } from "../../test/sharedMockServerStorage";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { TenancyUnavailableError, apiErrorFacts, refusalCode, refusalViolations } from "../errors";
@@ -63,7 +64,7 @@ async function inCompany(email: string, tenantId: string, local?: MemoryStorage)
   const opened = browser();
   const storage = local ?? opened.local;
   const api = createCompaniesMockApi({
-    local: storage,
+    local: sharedMockServerStorage(storage),
     session: new MemoryStorage(),
     locks: createLocalLockManager(),
     events: null,
@@ -350,7 +351,7 @@ describe("a record for each write that takes effect (B8)", () => {
     ]);
   });
 
-  it("the platform's block and its lifting, by a nameless administrator of Taska; a hook that changes nothing writes nothing", async () => {
+  it("the platform's block and its lifting, by a nameless administrator of Ladzu; a hook that changes nothing writes nothing", async () => {
     const { api, hooks } = await inCompany("anna@example.com", NW);
     hooks({ platformBlock: { [NW]: true } });
     hooks({ platformBlock: { [NW]: true } });

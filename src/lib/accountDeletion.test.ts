@@ -277,6 +277,94 @@ describe("unknown answers (api-contract-guard build NB1) and whose deletion it i
     expect(accountDeletionLost()).toBe(true);
     expect(deletionTakesExpiry()).toBe(true);
     expect(heldDeletionOutcome()).toEqual({ kind: "unconfirmed" });
+    accountBecomes("sofia");
+    expect(heldDeletionOutcome()).toBeNull();
     expect(tab.listeners.size).toBe(0);
   });
+});
+
+describe("a deletion outcome belongs only to its original account", () => {
+  it.each(["202", "unconfirmed", "already deleting"] as const)("does not publish %s from A after B is stored, even before storage notification", async (kind) => {
+    let owner = "anna";
+    let finish!: () => void;
+    const pending = new Promise<AccountDeletionOperation | null>((resolve, reject) => {
+      finish = () => {
+        if (kind === "202") resolve(operation("PENDING"));
+        else reject(kind === "unconfirmed" ? new DeletionUnconfirmedError() : refusal(409, "ACCOUNT_DELETING"));
+      };
+    });
+    const transport = { ...api(() => pending), observedAccountId: () => owner };
+    const heard = vi.fn();
+    onDeletionOutcome(heard);
+    const sent = sendAccountDeletion(transport, "challenge-a", "12345678", "key-a").catch((error: unknown) => error);
+    owner = "sofia"; // The browser has not delivered its storage event yet.
+    finish();
+    expect(await sent).toBeInstanceOf(WorkspaceClosedError);
+    expect(heldDeletionOutcome()).toBeNull();
+    expect(accountDeletionOpen()).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("a held outcome from A cannot sign out B, and an older completion cannot clear B's newer attempt", async () => {
+    const transport = api(async () => operation("PENDING"));
+    await sendAccountDeletion(transport, "a", "12345678", "key-a");
+    const outcome = heldDeletionOutcome()!;
+    accountBecomes("sofia");
+    expect(heldDeletionOutcome()).toBeNull();
+    const logout = vi.fn(async () => SIGNED_OUT);
+    const cleared = vi.fn();
+    signOutAfterDeletion(outcome, { logout, currentAccountId: () => "sofia" }, cleared);
+    expect(logout).not.toHaveBeenCalled();
+    expect(cleared).not.toHaveBeenCalled();
+
+    tab.account = "anna";
+    let finishA!: (value: AccountDeletionOperation) => void;
+    const a = sendAccountDeletion(api(() => new Promise((resolve) => { finishA = resolve; })), "a", "12345678", "key-a").catch((error: unknown) => error);
+    accountBecomes("sofia");
+    let finishB!: (value: AccountDeletionOperation) => void;
+    const b = sendAccountDeletion(api(() => new Promise((resolve) => { finishB = resolve; })), "b", "12345678", "key-b");
+    finishA(operation("PENDING"));
+    expect(await a).toBeInstanceOf(WorkspaceClosedError);
+    expect(accountDeletionOpen()).toBe(true);
+    finishB(operation("PENDING", { id: "operation-b" }));
+    await b;
+    expect(heldDeletionOutcome()).toMatchObject({ operation: { id: "operation-b" } });
+  });
+
+  it("pins the sign-out to the outcome owner while keeping B4 valid when A's session has disappeared", async () => {
+    await sendAccountDeletion(api(async () => operation("PENDING")), "a", "12345678", "key-a");
+    const outcome = heldDeletionOutcome()!;
+    accountBecomes(null);
+    const logout = vi.fn(async (_expectedAccountId?: string) => SIGNED_OUT);
+    const cleared = vi.fn();
+    signOutAfterDeletion(outcome, { logout, currentAccountId: () => null }, cleared);
+    await vi.waitFor(() => expect(cleared).toHaveBeenCalled());
+    expect(logout).toHaveBeenCalledWith("anna");
+  });
+});
+
+it("does not start a deletion when the browser already stores B but the form still belongs to A", async () => {
+  const transport = { ...api(async () => operation("PENDING")), observedAccountId: () => "sofia" };
+  const heard = vi.fn();
+  onDeletionOutcome(heard);
+  await expect(sendAccountDeletion(transport, "challenge-a", "12345678", "key-a")).rejects.toBeInstanceOf(WorkspaceClosedError);
+  expect(transport.deleteAccount).not.toHaveBeenCalled();
+  expect(heard).not.toHaveBeenCalled();
+  expect(accountDeletionOpen()).toBe(false);
+});
+
+it("does not run A's cache cleanup after B appears during the bounded sign-out", async () => {
+  await sendAccountDeletion(api(async () => operation("PENDING")), "a", "12345678", "key-a");
+  const outcome = heldDeletionOutcome()!;
+  let owner = "anna";
+  let finish!: () => void;
+  const logout = vi.fn((_expectedAccountId?: string) => new Promise<typeof SIGNED_OUT>((resolve) => { finish = () => resolve(SIGNED_OUT); }));
+  const cleared = vi.fn();
+  signOutAfterDeletion(outcome, { logout, observedAccountId: () => owner }, cleared);
+  owner = "sofia";
+  finish();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cleared).not.toHaveBeenCalled();
+  expect(logout).toHaveBeenCalledWith("anna");
 });

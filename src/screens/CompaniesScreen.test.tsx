@@ -76,7 +76,7 @@ describe("Choose a company", () => {
     const list = await screen.findByRole("list", { name: "Companies" });
     const rows = within(list).getAllByRole("link");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "HooliBlocked by Taska",
+      "HooliBlocked by Ladzu",
       "InitechPaused by its owner",
       "NorthwindOwner",
       "Massive DynamicClosed",
@@ -142,7 +142,7 @@ describe("Choose a company", () => {
     render(<CompaniesScreen {...props} />, { wrapper });
     expect(await screen.findByRole("heading", { level: 1, name: "You’re not in a company yet" })).toBeInTheDocument();
     expect(
-      screen.getByText("Work in Taska happens inside a company. Create one, or ask a company admin to invite you."),
+      screen.getByText("Work in Ladzu happens inside a company. Create one, or ask a company admin to invite you."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Companies" })).not.toBeInTheDocument();
     // TAS-501: the card's primary, and the catalogue read ahead for it.

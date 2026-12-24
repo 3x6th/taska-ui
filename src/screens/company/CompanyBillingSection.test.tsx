@@ -39,6 +39,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   const workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
   const tenant = () => ({ id: "n", name: "Northwind", ownerId: "tom", lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
   const known: Record<string, unknown> = {
+    accountContextVersion: () => 0,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     enterCompany: async () => undefined,
@@ -250,23 +251,23 @@ describe("«Automatic payments» (TAS-515, art-director B8, decision 1)", () => 
     expect(await screen.findByRole("heading", { level: 2, name: "Automatic payments" })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Invoices 2"]);
     expect(screen.getByText("Automatic payments and invoices for Northwind.")).toBeInTheDocument();
-    expect(group()).toHaveTextContent("OnTaska takes Northwind’s payments automatically. You can still pay any invoice here yourself.");
+    expect(group()).toHaveTextContent("OnLadzu takes Northwind’s payments automatically. You can still pay any invoice here yourself.");
     expect(within(group()).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Turn off automatic payments"]);
     expect(screen.queryByText(/Turn on/)).not.toBeInTheDocument();
   });
 
-  it("Off says Taska can’t turn them on, with no button; Suspended offers «Turn off»; a state it does not know is drawn as it came", async () => {
+  it("Off says Ladzu can’t turn them on, with no button; Suspended offers «Turn off»; a state it does not know is drawn as it came", async () => {
     state.subscription = paid("DISABLED");
     const off = renderAt("/company/billing");
     // TAS-516 (T7): off until a new consent, which this build cannot take (A67).
     expect(
-      await screen.findByText("You pay Northwind’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Taska can’t do yet."),
+      await screen.findByText("You pay Northwind’s invoices here yourself. Automatic payments stay off until you set them up, which this version of Ladzu can’t do yet."),
     ).toBeInTheDocument();
     expect(within(group()).queryByRole("button")).not.toBeInTheDocument();
     off.unmount();
     state.subscription = paid("SUSPENDED", null);
     const suspended = renderAt("/company/billing");
-    expect(await screen.findByText("Taska isn’t taking automatic payments for Northwind right now. You can pay its invoices here yourself.")).toBeInTheDocument();
+    expect(await screen.findByText("Ladzu isn’t taking automatic payments for Northwind right now. You can pay its invoices here yourself.")).toBeInTheDocument();
     expect(within(group()).getByRole("button", { name: "Turn off automatic payments" })).toBeInTheDocument();
     suspended.unmount();
     state.subscription = paid("PAUSED_BY_BANK");
@@ -287,7 +288,7 @@ describe("«Automatic payments» (TAS-515, art-director B8, decision 1)", () => 
     renderAt("/company/billing");
     fireEvent.click(await screen.findByRole("button", { name: "Turn off automatic payments" }));
     expect(screen.getByText(/^Automatic payments stop for Northwind, and you pay its invoices here yourself\. If Northwind isn’t paid for by Dec 26,/)).toHaveTextContent(
-      /This version of Taska can’t turn them back on\.$/,
+      /This version of Ladzu can’t turn them back on\.$/,
     );
     const keep = screen.getByRole("button", { name: "Keep them on" });
     expect(keep).toHaveFocus();
@@ -312,7 +313,7 @@ describe("«Automatic payments» (TAS-515, art-director B8, decision 1)", () => 
     };
     await open();
     const note = () => document.querySelector(".company-autopay .error-note");
-    await waitFor(() => expect(note()).toHaveTextContent("Taska couldn’t confirm automatic payments were turned off. Press Turn off again to check."));
+    await waitFor(() => expect(note()).toHaveTextContent("Ladzu couldn’t confirm automatic payments were turned off. Press Turn off again to check."));
     await waitFor(() => expect(screen.getByRole("button", { name: "Turn off automatic payments" })).toHaveFocus());
     state.subscription = { ...paid("CONSENTED"), version: "14" };
     await open();
@@ -520,7 +521,7 @@ describe("the invoice and its payment's state (B5–B7)", () => {
     const again = await screen.findByRole("button", { name: "Return to payment" });
     state.checkout = () => Promise.reject(Object.assign(new Error("down"), { status: 503, code: "DEPENDENCY_UNAVAILABLE", requestId: "rid-reopen", details: null, reasons: [] }));
     fireEvent.click(again);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Taska couldn’t reopen the payment page.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ladzu couldn’t reopen the payment page.");
     expect(screen.getByText("rid-reopen")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Return to payment" })).not.toHaveAttribute("aria-disabled");
   });
@@ -607,7 +608,7 @@ describe("«See Billing» (B2c)", () => {
 });
 
 describe("TAS-514: refunds, the wire invoice and its document", () => {
-  const BANK = { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" };
+  const BANK = { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" };
   const wireRenewal = () => invoice({ paymentMethod: "WIRE", wireInstructions: BANK, dueAt: "2099-12-04T09:00:00Z" });
   const refund = (overrides: Record<string, unknown> = {}) => ({
     id: "rf-1",
@@ -637,11 +638,11 @@ describe("TAS-514: refunds, the wire invoice and its document", () => {
     expect(within(group).getByRole("heading")).toHaveTextContent("Refunds 1");
     const row = group.querySelector(".company-refund-row") as HTMLElement;
     expect(row).toHaveTextContent("Overpayment");
-    expect(row).toHaveTextContent("Bank transfer · Requested Nov 10 · Taska is checking whether it went through");
+    expect(row).toHaveTextContent("Bank transfer · Requested Nov 10 · Ladzu is checking whether it went through");
     expect(within(row).getAllByText("checking").length).toBeGreaterThan(0);
     expect(row).not.toHaveTextContent(/TSK-|sent/i);
     // The fee under it (T4) — never «sent back» on a refund still on the way (art-director B-1).
-    expect(row.querySelector(".company-refund-consequence")).toHaveTextContent("Taska pays the bank fee — it isn’t taken out of the refund.");
+    expect(row.querySelector(".company-refund-consequence")).toHaveTextContent("Ladzu pays the bank fee — it isn’t taken out of the refund.");
     expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   });
 
@@ -697,7 +698,7 @@ describe("TAS-514: refunds, the wire invoice and its document", () => {
     state.document = () => Promise.reject(Object.assign(new Error("no format"), { status: 503, code: "POLICY_NOT_CONFIGURED", requestId: "rid-doc" }));
     renderAt("/company/billing/inv-renewal");
     const bank = await screen.findByRole("region", { name: "Bank transfer" });
-    await waitFor(() => expect(bank).toHaveTextContent("Taska matches bank transfers to invoices by hand once the money arrives."));
+    await waitFor(() => expect(bank).toHaveTextContent("Ladzu matches bank transfers to invoices by hand once the money arrives."));
     expect(bank).not.toHaveTextContent(/hours?\b/);
     const download = screen.getByRole("button", { name: "Download PDF of invoice TSK-2026-01008" });
     download.focus();
@@ -836,11 +837,11 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     const group = await screen.findByRole("region", { name: /^Refunds/ });
     const lead = group.querySelector(".company-refunds-lead") as HTMLElement;
     expect(group).toHaveAttribute("aria-describedby", lead.id);
-    expect(lead).toHaveTextContent("Refunds go back to the account the money came from. The dates below are Taska’s — when the money shows in that account depends on the banks.");
+    expect(lead).toHaveTextContent("Refunds go back to the account the money came from. The dates below are Ladzu’s — when the money shows in that account depends on the banks.");
     const rows = [...group.querySelectorAll(".company-refund-row")] as HTMLElement[];
     expect(rows[0]).toHaveTextContent("Bank transfer · Requested Nov 10");
     expect(rows[0]).toHaveTextContent(
-      "If the refund goes through, the period this payment paid for ends and automatic payments turn off. Taska pays the bank fee — it isn’t taken out of the refund.",
+      "If the refund goes through, the period this payment paid for ends and automatic payments turn off. Ladzu pays the bank fee — it isn’t taken out of the refund.",
     );
     expect(rows[1]).toHaveTextContent("Bank transfer · Requested Oct 12 · Approved Oct 13 · Sent Oct 14 · Refunded Oct 18");
     expect(rows[1]).toHaveTextContent("The period this payment paid for no longer counts.");
@@ -891,7 +892,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
 });
 
 describe("TAS-514 fix round 1", () => {
-  const BANK = { beneficiaryName: "Taska Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" };
+  const BANK = { beneficiaryName: "Ladzu Mock S.L. (test only)", iban: "XX00MOCK0000000000000000", bic: "MOCKESM0XXX", bankName: "Mock Bank", reference: "TASKA-TSK-2026-01008" };
   const wireRenewal = (overrides: Record<string, unknown> = {}) =>
     invoice({ paymentMethod: "WIRE", wireInstructions: BANK, dueAt: "2099-12-04T09:00:00Z", ...overrides });
   const fact = (label: string) =>
@@ -937,7 +938,7 @@ describe("TAS-514 fix round 1", () => {
     const { onPaid } = renderSlot(false);
     await waitFor(() =>
       expect(block()).toHaveTextContent(
-        "Your bank transfer has been matched. Taska is opening Acme Wire. This page opens it when it’s ready — don’t send the transfer again.",
+        "Your bank transfer has been matched. Ladzu is opening Acme Wire. This page opens it when it’s ready — don’t send the transfer again.",
       ),
     );
     expect(onPaid).toHaveBeenCalled();
@@ -986,7 +987,7 @@ describe("TAS-514 fix round 1", () => {
     renderAt("/company/billing/inv-renewal");
     await waitFor(() =>
       expect(block()).toHaveTextContent(
-        "All of the bank transfer has arrived. Taska hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.",
+        "All of the bank transfer has arrived. Ladzu hasn’t applied it to this invoice yet, so the invoice isn’t marked as paid — don’t send the transfer again.",
       ),
     );
     expect(fact("Received")).toHaveTextContent(/^€20\.00$/);

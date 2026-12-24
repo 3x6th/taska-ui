@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import { useSyncExternalStore } from "react";
 import type { SignOutResult } from "../api/TaskaApi";
 
@@ -10,7 +11,7 @@ import type { SignOutResult } from "../api/TaskaApi";
  */
 
 export const SIGN_OUT_UNCONFIRMED_TEXT =
-  "You’re signed out on this device. Taska couldn’t confirm the session ended on the server — it ends on its own when it expires.";
+  `You’re signed out on this device. ${brand().name} couldn’t confirm the session ended on the server — it ends on its own when it expires.`;
 
 export interface SignOutNotice {
   requestId: string | null;

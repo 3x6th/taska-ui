@@ -67,7 +67,7 @@ test("creates a token, shows it once, and revokes one through its question", asy
 
   const shown = page.getByRole("dialog", { name: "Token created" });
   await expect(shown.getByRole("heading", { name: "Token created" })).toBeFocused();
-  await expect(shown.getByText("Copy this token now. Taska shows it only once.")).toBeVisible();
+  await expect(shown.getByText("Copy this token now. Ladzu shows it only once.")).toBeVisible();
   const secret = await shown.getByLabel("Cursor on laptop").inputValue();
   expect(secret).toMatch(/^tsk_pat_[A-Za-z0-9_-]{43}$/);
   await expect(shown.locator(".mcp-snippet-code")).toHaveText(

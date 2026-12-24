@@ -46,7 +46,17 @@ npm run dev:welcome
 
 `npm run build` builds it last, into `dist/welcome/`, and writes the page's markup into its HTML (`scripts/prerenderRoot.ts`), so it reads without JavaScript. `VITE_WELCOME_BASE_PATH` moves it from `welcome/` under the product's base. Its canonical link and `og:url` are built on `VITE_SITE_URL`. To see the built page, run `npx vite preview --config vite.welcome.config.ts`.
 
-The landing calls the product by `VITE_PRODUCT_NAME` (default `Ladzu`) and prints `VITE_PRODUCT_HOST` (default `ladzu.app`) in its example link; an empty value counts as unset (`src/lib/brand.ts`). The product and Taska Admin do not read them yet. Its share image, `welcome/og-image.png`, is a capture of the page, so take it again after a new name: `npm run og:welcome`.
+### Product name and link previews
+
+The product, admin console and landing use [the same brand settings](src/lib/brand.ts). `VITE_PRODUCT_NAME` defaults to `Ladzu` and `VITE_PRODUCT_HOST` to `ladzu.app`. Empty values use the same defaults. Set them in the build environment or as Pages repository variables. To try another name locally, run
+
+```sh
+VITE_PRODUCT_NAME="North Wind" VITE_PRODUCT_HOST="northwind.example" npm run build
+```
+
+The display host is text only. `VITE_SITE_URL` controls the public links in metadata. Changing the brand preserves API destinations, callback URLs and existing session keys.
+
+The build renders the product's 1200 × 630 PNG from the brand settings. The landing keeps its own capture for the default brand and uses the generated preview for a custom name or host. Run `npm run og:welcome` when the default landing design changes. The admin console remains unindexed.
 
 ## API Mode
 

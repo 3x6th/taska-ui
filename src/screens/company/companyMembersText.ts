@@ -1,3 +1,4 @@
+import { brand } from "../../lib/brand";
 import { apiErrorFacts, refusalCode, refusalReasons, refusalRetryAfter, refusalViolations } from "../../api/errors";
 import { freeSeats, type Invitation, type Membership, type Seats } from "../../api/tenantMembers";
 import { reasonedRefusal } from "../../lib/companyRestrictions";
@@ -30,7 +31,9 @@ export function leadText(company: string | null, admin: boolean): string {
     : `Everyone in ${companyInside(company)}. Only its admins can invite people or change members.`;
 }
 
-export const UNCHECKED_TEXT = "Taska couldn’t check what you can change here, so changes aren’t offered.";
+export const UNCHECKED_TEXT = `${brand().name} couldn’t check what you can change here, so changes aren’t offered.`;
+/** In `UNCHECKED_TEXT`'s place for a platform administrator who is no member of the company (TAS-521). */
+export const PLATFORM_READER_TEXT = "You’re here with platform access, not as a member.";
 export const LOADING_TEXT = "Loading members";
 export const MEMBERS_READ_FAILED = "Members could not be loaded.";
 export const MEMBERS_REFRESH_FAILED = "Members could not be refreshed. The last loaded list is shown.";
@@ -240,7 +243,7 @@ export function memberRefusalWords(
   // 503 `POLICY_NOT_CONFIGURED` is a definite answer (§4.57 R3): the cell for no known reason, no server words.
   if (invitation && code === "POLICY_NOT_CONFIGURED") return { text: "Invitations can’t be changed right now.", words: null };
   if (isUnanswered(status) && code !== "RATE_LIMITED") {
-    return { text: "Taska couldn’t confirm the change. The list shows what Taska has now.", words: message };
+    return { text: `${brand().name} couldn’t confirm the change. The list shows what ${brand().name} has now.`, words: message };
   }
   switch (code) {
     case "LAST_ADMIN":
@@ -376,11 +379,11 @@ export const inviteTenantInactiveText = (company: string | null) =>
 /** Resend's 409 `INVALID_STATE` [`TENANT_INACTIVE`] — the create's sentence, said of the email not sent again. */
 export const resendTenantInactiveText = (email: string, company: string | null) =>
   `${company ?? "This company"} can’t take new members right now, so the invitation email to ${email} was not sent again.`;
-export const INVITE_EMAIL_REFUSED_TEXT = "Taska didn’t accept this email address.";
+export const INVITE_EMAIL_REFUSED_TEXT = `${brand().name} didn’t accept this email address.`;
 export const INVITE_PROJECT_UNAVAILABLE_TEXT = "One of the chosen projects isn’t available, so no invitation was created.";
 /** §4.59 R7: over the projects, while a row `details.projectIds` named is still chosen. */
 export const INVITE_PROJECTS_MARKED_TEXT = "Some projects can’t be added. Remove the marked ones.";
-export const INVITE_DETAILS_REFUSED_TEXT = "Taska didn’t accept this email or one of the chosen projects.";
+export const INVITE_DETAILS_REFUSED_TEXT = `${brand().name} didn’t accept this email or one of the chosen projects.`;
 export const INVITE_SCOPE_DENIED_TEXT = "Only company admins can invite people.";
 
 /**
@@ -434,7 +437,7 @@ export function inviteRefusalWords(
     return { text: reasonedRefusal(error, known?.company ?? null, "invitations can’t be sent.") ?? INVITE_UNAVAILABLE_TEXT, words: null };
   }
   if (isUnanswered(status)) {
-    return { text: "Taska couldn’t confirm the invitation was created. Try again — it won’t create a second one.", words: message };
+    return { text: `${brand().name} couldn’t confirm the invitation was created. Try again — it won’t create a second one.`, words: message };
   }
   return { text: INVITE_NOT_CREATED_TEXT, words: message };
 }
@@ -495,7 +498,7 @@ export function leaveRefusalWords(error: unknown, company: string | null): Refus
   if (code === "OWNER_MEMBERSHIP_PROTECTED") return { text: `You own ${companyInside(company)}, so you didn’t leave it.`, words: null };
   // A 401 too: its renewal got no answer, or nothing says it was applied (release-reviewer N3).
   if (error !== null && (isUnanswered(status) || status === 401) && code !== "RATE_LIMITED") {
-    return { text: `Taska couldn’t confirm that you left ${companyInside(company)}. Press Leave company again to check.`, words: message };
+    return { text: `${brand().name} couldn’t confirm that you left ${companyInside(company)}. Press Leave company again to check.`, words: message };
   }
   // INVALID_STATE's words may say «tenant» (§4.33), as in the rows' table: the sentence and the id only.
   return { text: `You didn’t leave ${companyInside(company)}.`, words: code === "INVALID_STATE" ? null : message };

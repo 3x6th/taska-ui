@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -115,7 +116,7 @@ export function CreateCompanyScreen({ theme, toggleTheme }: ScreenProps) {
   const mounted = useRef(true);
   const replayed = useRef(false);
 
-  useDocumentTitle("Create a company — Taska");
+  useDocumentTitle(`Create a company — ${brand().name}`);
 
   useEffect(() => {
     mounted.current = true;

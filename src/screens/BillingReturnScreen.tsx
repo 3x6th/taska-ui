@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -149,7 +150,7 @@ export function BillingReturnScreen({ cancel, theme, toggleTheme }: { cancel: bo
     return (
       <main className="company-pending">
         <p className="visually-hidden" role="status">
-          Opening Taska
+          Opening {brand().name}
         </p>
       </main>
     );

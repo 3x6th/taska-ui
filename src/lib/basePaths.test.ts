@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adminBase, adminOrigin, productBase, productRouteUrl, taskaAdminUrl, welcomeBase, welcomePublicUrl } from "./basePaths";
 
-describe("Taska Admin's base and the product's", () => {
+describe("Ladzu Admin's base and the product's", () => {
   it("puts the console under the product's base, where dist/admin/ lands", () => {
     expect(adminBase({})).toBe("/admin/");
     expect(adminBase({ VITE_BASE_PATH: "" })).toBe("/admin/");

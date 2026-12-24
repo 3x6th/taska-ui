@@ -29,7 +29,7 @@ const htmlAttributes = (page: Page) =>
   }));
 
 async function openBoard(page: Page, project: string) {
-  await page.getByRole("link", { name: "Taska — all projects" }).click();
+  await page.getByRole("link", { name: "Ladzu — all projects" }).click();
   await page.locator(".project-card", { hasText: project }).click();
   await expect(page).toHaveURL(/\/projects\/[^/]+\/board$/);
   await expect(page.locator("button.issue-card").first()).toBeVisible();
@@ -108,7 +108,7 @@ test.describe("on a wide screen", () => {
 
   test("opens an issue in a 480 window, centred, 6vh from the top and the bottom", async ({ page }) => {
     await signIn(page);
-    await openBoard(page, "Taska Platform");
+    await openBoard(page, "Ladzu Platform");
     await page.locator("button.issue-card", { hasText: "TAS-101" }).click();
     const panel = page.getByRole("dialog", { name: "TAS-101 issue" });
     await expect(panel).toBeVisible();
@@ -133,7 +133,7 @@ test.describe("on a wide screen", () => {
 
   test("centres three workflow columns, and keeps the bars on the 18 gutter", async ({ page }) => {
     await signIn(page);
-    await openBoard(page, "Taska Platform");
+    await openBoard(page, "Ladzu Platform");
     const columns = page.locator(".columns-area > .board-column");
     await expect(columns).toHaveCount(3);
     // The real columns, not the three skeletons, which share the count.
@@ -206,7 +206,7 @@ test("ignores both layout choices on a phone, and says so on Appearance", async 
   // Still the reader's to change, for a wider screen.
   await expect(option(page, "Issue details", "Side panel")).toBeEnabled();
 
-  await openBoard(page, "Taska Platform");
+  await openBoard(page, "Ladzu Platform");
   const area = page.locator(".columns-area");
   await expect(area).toHaveCSS("padding-left", "12px");
   await page.locator("button.issue-card", { hasText: "TAS-101" }).click();
