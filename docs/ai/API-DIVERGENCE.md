@@ -3435,6 +3435,11 @@ an earlier receipt or identify a request already active for the invoice under a 
 `listRefunds` for current state. Only match the company's own SUBSCRIPTION_FULL entries for this invoice.
 Keep overpayment returns in the general history. No administrative action or actual payment is part of this flow.
 
+**Mock storage boundary.** The owner form never persists the free-text reason. The synthetic server
+retains a digest for idempotency and keeps the original text only in memory. A fresh mock instance
+returns an empty string for that field when it cannot recover the original. The UI displays the public
+reason code. This local limitation does not change the gateway payload or the live refund record.
+
 ### TAS-516: disputes and the refund history ship ahead of the gateway, read-only, on the B2B blueprint
 
 - **Endpoints** (blueprint at develop `43d6c89d`, none in `openapi.yml`): `GET …/billing/disputes` (listDisputes, new,

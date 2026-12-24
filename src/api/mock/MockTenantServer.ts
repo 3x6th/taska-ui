@@ -4013,6 +4013,8 @@ const defaultCheckoutUrl = (token: string) =>
   new URL(`/mock-checkout/${encodeURIComponent(token)}`, globalThis.location?.origin ?? "http://localhost").href;
 
 export class MockTenantServer {
+  /** Private refund explanations exist only in this page, never in persisted records or receipts. */
+  private readonly refundReasons = new Map<string, string>();
   private readonly storage: Storage;
   private readonly accountStore: MockTaskaStore;
   private readonly latencyMs: number;
@@ -7078,7 +7080,7 @@ export class MockTenantServer {
       const facts = state.paymentFacts.filter(item => item.invoiceId === invoice.id && item.tenantId === tenantId);
       const existing = state.refunds.find(item => item.tenantId === tenantId && item.kind === "SUBSCRIPTION_FULL" &&
         (item.invoiceId === invoice.id || facts.some(fact => fact.paymentId === item.paymentId)) && !["REJECTED", "FAILED", "CONFIRMED"].includes(item.state));
-      if (existing) return receipt.keep(this.wireRefund(existing));
+      if (existing) return receipt.keep(this.refundReceipt(existing));
       if (invoice.state !== "PAID" || !facts.length || facts.reduce((sum, fact) => sum + BigInt(fact.amount.amountMinor), 0n) !== BigInt(invoice.total.amountMinor) ||
           facts.some(fact => fact.method !== facts[0].method || fact.amount.currency !== invoice.total.currency) || (facts[0].method === "PSP" && facts.length !== 1) ||
           state.refunds.some(item => item.tenantId === tenantId && item.kind === "SUBSCRIPTION_FULL" && item.state === "CONFIRMED" && (item.invoiceId === invoice.id || facts.some(fact => fact.paymentId === item.paymentId))) ||
@@ -7088,10 +7090,12 @@ export class MockTenantServer {
         kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { ...invoice.total }, requestedAt: new Date(this.lifecycleNow()).toISOString(), version: 1,
         reasonCode: input.reasonCode, sourceMethod: facts[0].method, ...(facts[0].method === "WIRE" ? { feeBearer: "TASKA" } : {}) };
       state.refunds.push(refund);
-      return receipt.keep(this.wireRefund(refund));
+      this.refundReasons.set(refund.id, input.reason);
+      return receipt.keep(this.refundReceipt(refund));
     });
     if (this.takeLostAnswer("requestFullSubscriptionRefund")) throw new TypeError("Failed to fetch");
-    return answer;
+    const result = answer as Record<string, unknown> & { id: string };
+    return { ...result, reason: this.refundReasons.get(result.id) ?? "" };
   }
 
   private async listRefunds(bearer: string | null, tenantId: string, params: ListRefundParams): Promise<unknown> {
@@ -7194,9 +7198,19 @@ export class MockTenantServer {
   }
 
   /** `Refund` as the blueprint has it — the SLA set only once the evidence is complete. Its receipt is never on the wire. */
-  private wireRefund(refund: StoredRefund): unknown {
+  private wireRefund(refund: StoredRefund): Record<string, unknown> {
     const { receiptId: _receipt, version, amount, slaSnapshot, ...rest } = refund;
-    return { ...rest, amount: { ...amount }, ...(slaSnapshot === undefined ? {} : { slaSnapshot: { ...slaSnapshot } }), version: String(version) };
+    const awaitingEvidence = refund.sourceMethod === "WIRE" && refund.state === "REQUESTED" && refund.evidenceCompletedAt === undefined;
+    const due = refund.sendDueAt === undefined ? Number.NaN : Date.parse(refund.sendDueAt);
+    const overdue = Number.isFinite(due) && due < this.lifecycleNow() && ["REQUESTED", "APPROVED"].includes(refund.state);
+    return { ...rest, amount: { ...amount }, ...(slaSnapshot === undefined ? {} : { slaSnapshot: { ...slaSnapshot } }), version: String(version),
+      reason: this.refundReasons.get(refund.id) ?? "", awaitingEvidence, overdue };
+  }
+
+  /** A replay snapshot contains no private text; the reason is projected only on the returned wire object. */
+  private refundReceipt(refund: StoredRefund): Record<string, unknown> {
+    const { reason: _reason, ...receipt } = this.wireRefund(refund);
+    return receipt;
   }
 
   /* -------------------- plan change, renewal and automatic payments (TAS-515) */
@@ -10393,6 +10407,8 @@ export class MockTenantServer {
         tenantId: entry.tenantId,
         invoiceId: invoice.id,
         paymentId: fact.paymentId,
+        paymentIds: [fact.paymentId],
+        requestedBy: state.tenants.find(tenant => tenant.id === entry.tenantId)?.ownerId,
         kind: "SUBSCRIPTION_FULL",
         state: "REQUESTED",
         amount: { ...fact.amount },

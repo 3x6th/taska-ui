@@ -1,3 +1,4 @@
+import { BillingAccessNotice } from "./BillingAccessNotice";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -11,7 +12,6 @@ import { useWorkspace } from "../../hooks/useCompanies";
 import { useMutation } from "../../hooks/useMutation";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
-import { BillingAccessNotice } from "./BillingAccessNotice";
 import { denyBillingAccess } from "./billingAccess";
 import { InvoiceMarker } from "./BillingParts";
 import { COMPANY_SUBSCRIPTION_KEY, companySubscriptionOptions, companyTenantKey } from "./companyGeneral";
@@ -163,8 +163,8 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const [opened, setOpened] = useState(false);
   if (!opened && settled(invoices) && settled(subscription) && settled(refunds) && settled(disputes)) setOpened(true);
 
-  if (!reader.known) return <BillingLoading />;
   if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
+  if (!reader.known) return <BillingLoading />;
   if (!reader.owner) {
     return (
       <div className="settings-plane">

@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toInvoice, toRefund, type Refund } from "../../api/billing";
@@ -34,7 +34,7 @@ beforeEach(() => {
   api.getTenant.mockReset().mockResolvedValue({ id: "company", ownerId: "owner" });
   api.requestFullSubscriptionRefund.mockReset().mockImplementation(async () => { const result = row(); rows = [result]; return result; });
 });
-afterEach(() => { cleanup(); client.clear(); account.clear(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); onlineManager.setOnline(true); client.clear(); account.clear(); vi.restoreAllMocks(); });
 
 describe("full refund form", () => {
   it("requires reason, nonblank details and consent before any command", async () => {
@@ -109,7 +109,7 @@ describe("full refund form", () => {
   it("an unreadable or lost command is resolved by fresh history without repeating the POST", async () => {
     api.requestFullSubscriptionRefund.mockImplementation(async () => { rows = [row({ reasonCode: "MANDATORY" })]; throw new TypeError("Lost response"); });
     mount(); await openForm(); submit();
-    expect(await screen.findByText(/A refund request was found/)).toBeInTheDocument();
+    expect(await screen.findByText(/An existing refund request with a different reason/)).toBeInTheDocument();
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("region", { name: /^Refunds/ })).toHaveTextContent("Required refund");
   });
@@ -142,5 +142,116 @@ describe("full refund form", () => {
     unmount(); resolve(row());
     expect(document.body).not.toHaveTextContent("Private detail held in memory");
     expect(JSON.stringify({ ...localStorage })).not.toContain("Private detail held in memory");
+  });
+});
+
+
+describe("TAS-620 review regressions", () => {
+  it("201 with another reason identifies the existing request, keeps the draft and focuses the server result", async () => {
+    api.requestFullSubscriptionRefund.mockImplementationOnce(async () => { rows = [row({ reasonCode: "MANDATORY" })]; return rows[0]; });
+    mount(); await openForm(); submit();
+    const notice = await screen.findByText(/An existing refund request with a different reason/);
+    expect(notice).toHaveTextContent("Your new request was not confirmed; your details are kept.");
+    expect(notice).toHaveFocus();
+    expect(screen.queryByText(/^Refund request received/)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /^Refunds/ })).toHaveTextContent("Required refund");
+    rows = [row({ state: "REJECTED", reasonCode: "MANDATORY" })];
+    await act(async () => { await client.invalidateQueries(); });
+    fireEvent.click(await screen.findByRole("button", { name: "Request full refund" }));
+    expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
+    expect(screen.getByLabelText("Reason", { exact: true })).toHaveValue("SERVICE_FAILURE");
+  });
+  it.each(["INVALID_STATE", "IDEMPOTENCY_CONFLICT"])("lost POST then 409 %s and empty history retires the key and requires new consent", async code => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response")).mockRejectedValueOnce(denied(409, code));
+    mount(); await openForm(); submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly"));
+    expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByLabelText("Reason", { exact: true })).toHaveFocus();
+    const first = api.requestFullSubscriptionRefund.mock.calls[0]!;
+    expect(api.requestFullSubscriptionRefund.mock.calls[1]).toEqual(first);
+    fireEvent.click(screen.getByRole("checkbox")); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(3));
+    const next = api.requestFullSubscriptionRefund.mock.calls[2]!;
+    expect(next[1]).toEqual(first[1]);
+    expect(next[2]).not.toBe(first[2]);
+  });
+  it("a definitive refused retry with unavailable history stays locked for a check, then starts with a new key", async () => {
+    let unreadable = false;
+    api.listRefunds.mockImplementation(async () => { if (unreadable) throw denied(503, "DEPENDENCY_UNAVAILABLE"); return { items: rows, nextCursor: null }; });
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response")).mockImplementationOnce(async () => { unreadable = true; throw denied(409, "IDEMPOTENCY_CONFLICT"); });
+    mount(); await openForm(); submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); fireEvent.click(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("button", { name: "Retry same request" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    unreadable = false; fireEvent.click(screen.getByRole("button", { name: "Check request status" }));
+    await waitFor(() => expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly"));
+    const oldKey = api.requestFullSubscriptionRefund.mock.calls[0]![2];
+    fireEvent.click(screen.getByRole("checkbox")); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(3));
+    expect(api.requestFullSubscriptionRefund.mock.calls[2]![2]).not.toBe(oldKey);
+  });
+  it("offline Submit can be cancelled and reconnect never sends a queued command", async () => {
+    mount(); await openForm();
+    act(() => onlineManager.setOnline(false)); submit();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("Cancel invalidates a late owner preflight, including offline=%s", async offline => {
+    let resolve: (value: { id: string; ownerId: string }) => void = () => {};
+    api.getTenant.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    mount(); await openForm(); submit();
+    await waitFor(() => expect(api.getTenant).toHaveBeenCalledTimes(1));
+    if (offline) act(() => onlineManager.setOnline(false));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).not.toHaveAttribute("aria-disabled"); fireEvent.click(cancel);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await act(async () => { onlineManager.setOnline(true); resolve({ id: "company", ownerId: "owner" }); });
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
+  it("offline recovery controls after a lost POST remain usable and retain the uncertain body", async () => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response"));
+    mount(); await openForm(); submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(screen.getByRole("button", { name: "Check request status" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
+  });
+  it("failed history on open exposes an explanation and a working retry inside the modal", async () => {
+    mount();
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    api.listRefunds.mockRejectedValueOnce(denied(503, "DEPENDENCY_UNAVAILABLE"));
+    fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
+    const dialog = screen.getByRole("dialog");
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(dialog).toContainElement(retry);
+    expect(dialog).toHaveTextContent("Refunds for this invoice could not be loaded.");
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Reason", { exact: true })).toHaveFocus();
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
+  it("a fresh blocker from opening the dialog ends the form and focuses an accessible server result", async () => {
+    mount(); await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    rows = [row()]; fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
+    const notice = await screen.findByText(/This invoice already has a refund request/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(notice).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
   });
 });

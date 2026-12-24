@@ -233,7 +233,10 @@ describe("invoices and checkout on the wire (TAS-513)", () => {
 describe("TAS-620 full subscription refund on the public gateway", () => {
   const path = `/tenants/${NORTHWIND}/billing/refunds`;
   const input = { invoiceId: INVOICE, reasonCode: "SERVICE_FAILURE" as const, reason: "Review this original invoice" };
-  const result = () => ({ id: "refund-request", tenantId: NORTHWIND, invoiceId: INVOICE, kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { amountMinor: "2000", currency: "EUR", exponent: 2 }, sourceMethod: "WIRE" });
+  const result = () => ({ id: "62000000-0000-4000-8000-000000000001", tenantId: NORTHWIND, invoiceId: INVOICE,
+    paymentId: "62000000-0000-4000-8000-000000000002", paymentIds: ["62000000-0000-4000-8000-000000000002"], requestedBy: ANNA,
+    kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { amountMinor: "2000", currency: "EUR", exponent: 2 }, sourceMethod: "WIRE",
+    version: "1", requestedAt: "2026-12-01T10:00:00Z", reason: input.reason, reasonCode: input.reasonCode, awaitingEvidence: true, overdue: false, feeBearer: "TASKA" });
   it("POSTs only invoiceId, the reason and explicit consent; retries byte-identically with the same company credential and key", async () => {
     const { sent } = gateway();
     answers[`POST ${path}`] = () => json(201, result());

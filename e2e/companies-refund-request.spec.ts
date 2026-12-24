@@ -164,3 +164,92 @@ for (const theme of ["light", "dark"]) {
     await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toBeFocused();
   });
 }
+
+
+test("r1: a concurrent POST returns the existing different reason, never a new acceptance", async ({ page, context }) => {
+  await paidInvoice(page); const first = await fill(page, "BILLING_ERROR");
+  const other = await context.newPage(); await other.goto(path);
+  const second = await fill(other, "MANDATORY");
+  await second.getByLabel("Details").fill("Another owner's mandatory review command");
+  await setHooks(page, { count: [OP], delayMs: { [OP]: 2200 } });
+  await first.getByRole("button", { name: "Submit refund request" }).click();
+  await page.waitForFunction(op => JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}").calls?.[op] === 1, OP);
+  await setHooks(other, {});
+  await second.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(second).toHaveCount(0);
+  await expect(first).toHaveCount(0);
+  const result = page.getByText(/^An existing refund request with a different reason/);
+  await expect(result).toBeFocused();
+  await expect(page.getByText(/^Refund request received/)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /^Refunds/ })).toContainText("Required refund");
+  expect(await records(page)).toHaveLength(1);
+  await other.close();
+});
+
+for (const code of ["INVALID_STATE", "IDEMPOTENCY_CONFLICT"]) {
+  test(`r1: lost result then 409 ${code} permits a newly confirmed request`, async ({ page }) => {
+    await paidInvoice(page); const dialog = await fill(page);
+    await setHooks(page, { refuseNext: { [OP]: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+    await dialog.getByRole("button", { name: "Submit refund request" }).click();
+    const retry = dialog.getByRole("button", { name: "Retry same request" });
+    await expect(retry).not.toHaveAttribute("aria-disabled");
+    await setHooks(page, { refuseNext: { [OP]: { status: 409, code } } });
+    await retry.click();
+    await expect(dialog.getByLabel("Details")).toBeEditable();
+    await expect(dialog.getByLabel("Details")).toHaveValue(PRIVATE);
+    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    await dialog.getByRole("checkbox").check();
+    await dialog.getByRole("button", { name: "Submit refund request" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await records(page)).toHaveLength(1);
+  });
+}
+
+test("r1: offline cancellation never sends on reconnect", async ({ page, context }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await setHooks(page, { count: [OP] });
+  await context.setOffline(true);
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).not.toHaveAttribute("aria-disabled");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await context.setOffline(false);
+  await page.getByRole("button", { name: "Request full refund", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Submit refund request" })).not.toHaveAttribute("aria-disabled");
+  expect(await page.evaluate(op => JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}").calls?.[op] ?? 0, OP)).toBe(0);
+});
+
+test("r1: cancelling a delayed preflight prevents a late financial POST", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await setHooks(page, { count: [OP, "getTenant"], delayMs: { getTenant: 950 } });
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}").calls?.getTenant === 1);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Deliberately pass the controlled mock delay: this assertion checks absence after a late answer.
+  await page.waitForTimeout(1300);
+  expect(await page.evaluate(op => JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}").calls?.[op] ?? 0, OP)).toBe(0);
+});
+
+test("r1: failed opening history has its explanation and retry inside the modal", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await setHooks(page, { refuseNext: { listRefunds: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+  await page.getByRole("button", { name: "Request full refund", exact: true }).click();
+  await expect(dialog.getByText("Refunds for this invoice could not be loaded.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel("Reason", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Details")).toHaveValue(PRIVATE);
+});
+
+test("r1: a fresh blocking request closes the open form and focuses its server status", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const refundId = "62000000-0000-4000-8000-000000000003";
+  await setHooks(page, { subscriptionRefund: { [refundId]: { tenantId: tenant, invoiceId: invoice, reasonCode: "SERVICE_FAILURE" } } });
+  await page.getByRole("button", { name: "Request full refund", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/^This invoice already has a refund request/)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toHaveCount(0);
+});

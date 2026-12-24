@@ -1,3 +1,4 @@
+import { BillingAccessNotice } from "./BillingAccessNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -11,7 +12,6 @@ import { companyEntitlementOptions } from "./companyPlan";
 import { nowOnText, planChangeInvoiceText } from "./companyPlanChangeText";
 import { planById, planNameParts } from "./companyPlanText";
 import { CompanyInvoiceRefund } from "./CompanyInvoiceRefund";
-import { BillingAccessNotice } from "./BillingAccessNotice";
 import { denyBillingAccess } from "./billingAccess";
 import { PaymentStateBlock } from "./BillingParts";
 import { BankTransferGroup, DownloadPdfButton, InvoiceItems, InvoiceSnapshot } from "./WireParts";
@@ -256,11 +256,11 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
       ? nowOnText(reader.company, invoicePlan)
       : null;
 
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.known) {
     const landing = returned ? watchedPaymentState({ invoice: null, checkout: null, left: false, stage: "fresh", company: reader.company, reopened: false }) : null;
     return <InvoiceLoading state={landing} factId={factId} />;
   }
-  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.owner) {
     return (
       <div className="settings-plane">

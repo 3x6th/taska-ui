@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import type { Checkout } from "../billing";
 import { checkoutAttemptKey } from "../checkoutAttempt";
@@ -296,6 +296,33 @@ describe("TAS-620 owner's full refund requests", () => {
     expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, { ...input, reason: "Changed" }, commandKey)))).toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
     expect((await api.listRefunds(tenantId, { invoiceId })).items.filter(row => row.kind === "SUBSCRIPTION_FULL")).toHaveLength(1);
     expect(local.getItem(MOCK_SERVER_KEY)).not.toContain(input.reason);
+  });
+  it("projects the complete refund wire fields while private reason stays out of stored records and receipts", async () => {
+    const factory = vi.spyOn(MockTenantServer.prototype, "transport");
+    try {
+      const { api, local } = await inCompany("tom@example.com", tenantId);
+      const transport = factory.mock.results[0]!.value;
+      const request = vi.spyOn(transport, "requestFullSubscriptionRefund");
+      const list = vi.spyOn(transport, "listRefunds");
+      const commandKey = key();
+      await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+      const wire = await request.mock.results[0]!.value as Record<string, unknown>;
+      for (const field of ["id", "tenantId", "invoiceId", "paymentId", "paymentIds", "kind", "state", "amount", "version", "sourceMethod", "requestedAt", "requestedBy", "reason", "reasonCode", "overdue", "awaitingEvidence"])
+        expect(wire, field).toHaveProperty(field);
+      expect(wire).toMatchObject({ reason: input.reason, reasonCode: input.reasonCode, awaitingEvidence: true, overdue: false, feeBearer: "TASKA" });
+      expect(wire.paymentIds).toEqual([wire.paymentId]);
+      await api.listRefunds(tenantId, { invoiceId });
+      const page = await list.mock.results[0]!.value as { items: Array<Record<string, unknown>> };
+      expect(page.items.find(row => row.id === wire.id)?.reason).toBe(input.reason);
+      const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+      expect(JSON.stringify(stored)).not.toContain(input.reason);
+      expect(stored.refunds.find((row: { id: string }) => row.id === wire.id)).not.toHaveProperty("reason");
+      const receipt = Object.values(stored.billingReceipts).find(value => JSON.stringify(value).includes(String(wire.id))) as { answer: object };
+      expect(receipt.answer).not.toHaveProperty("reason");
+      await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+      expect(await request.mock.results[1]!.value).toEqual(wire);
+      request.mockRestore(); list.mockRestore();
+    } finally { factory.mockRestore(); }
   });
   it("a lost answer is recovered from server history and by the same key without a duplicate", async () => {
     const { api, setHooks } = await inCompany("tom@example.com", tenantId);
