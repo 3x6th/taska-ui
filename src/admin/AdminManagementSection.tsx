@@ -79,7 +79,7 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
-function Failure({ error, omitFields = [], resource, ref }: { error: unknown; omitFields?: readonly string[]; resource?: ManagementResource; ref?: Ref<HTMLDivElement> }) {
+function Failure({ error, resource, ref, fieldId }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; fieldId?: (field: string) => string }) {
   const facts = apiErrorFacts(error);
   const explanations: Record<string, string> = {
     RESOURCE_NOT_FOUND: resource === "accounts" ? "No account with this UUID." : resource === "companies" ? "No company with this UUID." : "This record could not be found.",
@@ -89,10 +89,11 @@ function Failure({ error, omitFields = [], resource, ref }: { error: unknown; om
     INVALID_STATE: "The current state does not allow this action.",
     IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
-  const violations = refusalViolations(error).filter(v => !omitFields.includes(v.field));
+  const violations = refusalViolations(error);
+  const fields = [...new Set(violations.map(v => v.field))];
   const explanation = refusalViolations(error).length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
-    {explanation}{violations.length ? ` ${violations.map(v => `${title(v.field)}: ${v.message}`).join(" ")}` : ""}
+    {explanation}{fields.map(field => <span className="management-error-field" id={fieldId?.(field)} key={field}>{fields.length > 1 ? `${title(field)}: ` : ""}{violations.filter(v => v.field === field).map(v => v.message).join(" ")}</span>)}
   </ErrorNote>;
 }
 const rowHeading = (row: ManagementRow) => String(row.fields.name ?? row.fields.key ?? row.fields.userId ?? row.id);
@@ -242,7 +243,10 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
       <button className="secondary-button" disabled={!MANAGEMENT_UUID.test(targetInput)} type="submit">Look up {resource === "accounts" ? "account" : "company"}</button>
       {resource === "companies" && target ? <button className="secondary-button" onClick={() => { setTarget(undefined); setSelectedId(undefined); }} type="button">Back to companies</button> : null}
     </form> : null}
-    <button className="secondary-button" disabled={query.isFetching || (resource === "accounts" && !target)} onClick={() => { void query.refetch().then(answer => { if (!answer.error && valid()) setNeedsRefresh(false); }); }} type="button">Refresh</button>
+    <div className="management-toolbar">
+      <button className="secondary-button" disabled={query.isFetching || (resource === "accounts" && !target)} onClick={() => { void query.refetch().then(answer => { if (!answer.error && valid()) setNeedsRefresh(false); }); }} type="button">Refresh</button>
+      {resource === "plans" && !unavailable ? action("CREATE_PLAN") : null}
+    </div>
     {unavailable ? <p className="admin-note" role="status">{unavailable}</p> : null}
     {query.isFetching ? <p role="status">Loading {resource}…</p> : null}
     {query.error ? <><Failure error={query.error} resource={resource} /><button className="secondary-button" onClick={() => void query.refetch()} type="button">Try again</button></> : null}
@@ -250,7 +254,6 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
       <button className="secondary-button" onClick={() => { focusTicket.current = null; setDialog({ action: pending.action, command: pending }); }} ref={resumeButton} type="button">Resume original request</button>
       <button className="secondary-button" onClick={() => { focusTicket.current = null; discarding.current = false; setDiscard(true); setAcknowledged(false); }} type="button">Discard replay</button>
     </div> : null}
-    {resource === "plans" && !unavailable ? action("CREATE_PLAN") : null}
     {rows.length ? <ul className="management-list" aria-label={`${title(resource)} records`}>{rows.map(row => <li key={row.id}>
       <button className="management-row" aria-expanded={selectedId === row.id} aria-controls={selectedId === row.id ? `${listId}-${row.id}` : undefined} onClick={() => { setSelectedId(selectedId === row.id ? undefined : row.id); setResult(null); setDiscarded(false); focusTicket.current = null; }} type="button">
         <strong>{rowHeading(row)}</strong>
@@ -311,16 +314,10 @@ function ManagementDialog(p: DialogProps) {
   const violations = refusalViolations(error);
   const fieldKey = (name: string) => name === "price.amountMinor" ? "amountMinor"
     : /^limits\[[0-3]\]\.limit$/.test(name) ? quotaKinds[Number(name[7])] : name;
-  const inlineErrors = new Set<string>();
   const fieldProps = (key: string) => ({
     "aria-invalid": problemField === key || violations.some(v => fieldKey(v.field) === key) || undefined,
     "aria-describedby": problemField === key ? `${id}-problem` : violations.some(v => fieldKey(v.field) === key) ? `${id}-error-${key}` : key === "amountMinor" ? `${id}-price-preview` : undefined,
   });
-  const errorLine = (key: string) => {
-    const errors = violations.filter(v => fieldKey(v.field) === key);
-    errors.forEach(v => inlineErrors.add(v.field));
-    return errors.length ? <p className="field-error" id={`${id}-error-${key}`}>{errors.map(v => v.message).join(" ")}</p> : null;
-  };
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useLayoutEffect(() => {
     const target = focus.current; focus.current = null;
@@ -342,11 +339,11 @@ function ManagementDialog(p: DialogProps) {
     {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
       : <input id={`${id}-${key}`} autoComplete="off" inputMode={key === "integerValue" || key === "amountMinor" || quotaKinds.includes(key) ? "numeric" : undefined} value={values[key] ?? ""} required={required} {...fieldProps(key)}
         onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />}
-    {errorLine(key)}
+
   </div>;
   const prepare = () => {
     focus.current = "error";
-    setProblemField(null);
+    setError(null); setProblem(""); setProblemField(null);
     let body: Record<string, unknown>;
     if (p.resource === "accounts" || p.resource === "companies") {
       const max = p.resource === "accounts" ? 1000 : 2000;
@@ -472,10 +469,10 @@ function ManagementDialog(p: DialogProps) {
 
     </> : <>
       {p.resource === "accounts" || p.resource === "companies" ? field("reason", "Reason") : null}
-      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? <label className="field">New boolean value<select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select>{errorLine("booleanValue")}</label>
+      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? <label className="field">New boolean value<select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select></label>
         : <>{field("integerValue", "New duration in seconds")}<p>Minimum: {String(p.row?.fields.minimumValue ?? "not supplied")}. Maximum: {String(p.row?.fields.maximumValue ?? "not supplied")}.</p></> : null}
       {p.action === "CREATE_PLAN" ? <>
-        <label className="field">Plan kind<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select>{errorLine("kind")}</label>
+        <label className="field">Plan kind<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select></label>
         {field("code", "Plan code")}{field("name", "Plan name")}{field("amountMinor", "Price in EUR minor units")}
         <p className="management-hint" id={`${id}-price-preview`}>{/^(0|[1-9][0-9]{0,18})$/.test(values.amountMinor) ? `${values.amountMinor} = ${priceText({ amountMinor: values.amountMinor, currency: "EUR", exponent: 2 })}` : "100 cents = €1"}. {values.kind === "FREE" ? "No recurring charge." : "Charged monthly."}</p>
         {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind, `${quotaNames[kind]} limit`))}
@@ -485,6 +482,6 @@ function ManagementDialog(p: DialogProps) {
       {p.action === "PUBLISH_PLAN" ? <p>Publish this draft after reviewing its price and limits. Subscribers will receive notice before new terms apply.</p> : null}
     </>}
     {problem && !error ? <ErrorNote id={`${id}-problem`} live="alert" ref={errorNote}>{problem}</ErrorNote> : null}
-    {error ? <><Failure error={error} omitFields={[...inlineErrors]} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
+    {error ? <><Failure error={error} fieldId={field => `${id}-error-${fieldKey(field)}`} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
   </div></Modal>;
 }

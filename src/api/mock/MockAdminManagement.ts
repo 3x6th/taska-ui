@@ -1,3 +1,4 @@
+import { DEFAULT_MOCK_FLAGS } from "./mockPlatformFlags";
 import { sha256Hex } from "./digest";
 import {
   MANAGEMENT_MOCK_KEY, MANAGEMENT_UUID, managementPage, managementResult, managementVersion, validateManagementCommand, validateManagementQuery, managementPath,
@@ -15,13 +16,7 @@ interface State {
   receipts: Record<string, { fingerprint: string; result: ManagementResult }>;
 }
 const refuse = (code: string, status = 409): never => { throw new MockProblemError(status, code, code); };
-const initial = (): State => ({ accounts: {}, blockedFrom: {}, deletions: {}, plans: [], receipts: {}, flags: [
-  { key: "OWNER_PAUSE", type: "BOOLEAN", booleanValue: true, defaultBooleanValue: true },
-  { key: "EXPORT", type: "BOOLEAN", booleanValue: true, defaultBooleanValue: true },
-  { key: "UNPAID_CREATION_WINDOW_SECONDS", type: "DURATION_SECONDS", integerValue: "2592000", defaultIntegerValue: "2592000", minimumValue: "1", maximumValue: "31536000" },
-  { key: "WIRE_RECONCILIATION_TARGET_SECONDS", type: "DURATION_SECONDS", integerValue: "86400", defaultIntegerValue: "86400", minimumValue: "1", maximumValue: "31536000" },
-  { key: "INVITATION_TTL_SECONDS", type: "DURATION_SECONDS", integerValue: "604800", defaultIntegerValue: "604800", minimumValue: "60", maximumValue: "2592000" },
-].map(flag => ({ ...flag, version: "1", effectiveAt: new Date().toISOString(), owner: flag.key === "EXPORT" ? "issue-service" : flag.key === "WIRE_RECONCILIATION_TARGET_SECONDS" ? "billing-service" : "tenant-service" })) });
+const initial = (): State => ({ accounts: {}, blockedFrom: {}, deletions: {}, plans: [], receipts: {}, flags: structuredClone(DEFAULT_MOCK_FLAGS) });
 /** A shared mock backend; no request, reason or receipt is persisted by the UI. */
 export class MockAdminManagement {
   constructor(private storage: Storage, private store: MockTaskaStore,

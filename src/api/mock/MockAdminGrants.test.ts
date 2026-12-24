@@ -126,3 +126,29 @@ it("returns a one-shot field-validation fixture before creating a grant or an id
   expect((await api.listAdminIntegrationGrants()).items).toEqual(before.items);
   await expect(api.createAdminIntegrationGrant(body, press)).resolves.toMatchObject({ grant: { kind: "OAUTH", name: body.name } });
 });
+
+it("exposes the actual admin family after MFA and replaces it on a same-account storage change", async () => {
+  const { api, local, clock } = await admin();
+  const first = JSON.parse(local.getItem(profile.accountKey)!);
+  expect(api.currentAccountSessionId()).toBe(first.sessionId);
+  const events = new EventTarget();
+  const watcher = createAccountSessionMockApi({ profile, local, session: new MemoryStorage(), locks: createLocalLockManager(), events, latencyMs: 0 });
+  expect(watcher.currentAccountSessionId()).toBe(first.sessionId);
+  clock.now += 61_000;
+  const replacement = await adminWithStorage(local, () => clock.now);
+  const next = JSON.parse(local.getItem(profile.accountKey)!);
+  expect(next.userId).toBe(first.userId);
+  expect(next.sessionId).not.toBe(first.sessionId);
+  expect(replacement.currentAccountSessionId()).toBe(next.sessionId);
+  expect(watcher.currentAccountSessionId()).toBeNull();
+  events.dispatchEvent(new StorageEvent("storage", { key: profile.accountKey }));
+  expect(watcher.currentAccountSessionId()).toBe(next.sessionId);
+});
+async function adminWithStorage(local: MemoryStorage, now: () => number) {
+  const api = createAccountSessionMockApi({ profile, local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, now });
+  const answer = await api.signIn({ email: "mark@example.com", password: "x" });
+  if (answer.status !== "ADMIN_MFA_REQUIRED") throw new Error("Missing MFA fixture");
+  const mail = (JSON.parse(local.getItem(MOCK_MAILBOX_KEY) ?? "[]") as MockMailboxEntry[]).at(-1);
+  await api.verifyAdminMfa(answer.challenge.challengeId, mail?.code ?? "");
+  return api;
+}

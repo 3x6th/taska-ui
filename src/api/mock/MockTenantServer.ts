@@ -30,6 +30,7 @@ import {
 } from "../tenantInvitations";
 import type { B2bTransport, TenantOAuthConsentBody, TenantPersonalTokenBody } from "../webSession";
 import { sha256Hex } from "./digest";
+import { DEFAULT_MOCK_FLAGS } from "./mockPlatformFlags";
 import type { MockNotificationChannel } from "./MockNotificationPreferences";
 import {
   MOCK_ACCOUNT_IDS,
@@ -4204,13 +4205,21 @@ export class MockTenantServer {
   }
 
   private booleanFlag(key: string, fallback: boolean): boolean {
-    const flag = this.configuration().flags?.find(flag => flag.key === key);
+    const flag = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).find(flag => flag.key === key);
     return flag?.type === "BOOLEAN" && typeof flag.booleanValue === "boolean" ? flag.booleanValue : fallback;
   }
 
   private durationFlag(key: string, fallback: number): number {
-    const flag = this.configuration().flags?.find(flag => flag.key === key);
+    const flag = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).find(flag => flag.key === key);
     return flag?.type === "DURATION_SECONDS" && typeof flag.integerValue === "string" ? Number(flag.integerValue) : fallback;
+  }
+
+  /** Digest the complete versioned public snapshot, without exposing flag names. */
+  private flagConfigurationVersion(): string {
+    const flags = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).map(flag => Object.fromEntries(
+      Object.entries(flag).sort(([left], [right]) => left.localeCompare(right)),
+    )).sort((left, right) => String(left.key).localeCompare(String(right.key)));
+    return sha256Hex(JSON.stringify(flags));
   }
 
   private exportEnabled(): boolean {
@@ -7244,7 +7253,7 @@ export class MockTenantServer {
         policyVersion: "mock-policy-1",
         entitlementVersion: String(tenant.entitlementVersion),
         membershipVersion: String(membership?.version ?? 1),
-        flagVersion: this.configuration().flags?.map(flag => `${flag.key}:${flag.version}`).join("|") ?? "mock-flags-1",
+        flagVersion: this.flagConfigurationVersion(),
         evaluatedAt: new Date(now).toISOString(),
         durationsSeconds: {
           UNPAID_CREATION_WINDOW_SECONDS: this.creationWindowMs() / 1000,

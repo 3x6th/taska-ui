@@ -269,3 +269,31 @@ describe("management writes share the product mock backend", () => {
     expect(local.getItem(MANAGEMENT_MOCK_KEY)).toBe(before);
   });
 });
+
+it("returns a bounded opaque hash of every public flag, stable on replay and row ordering", async () => {
+  const { local, admin, actor, flag } = await setup();
+  const transport = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 }).transport();
+  const global = await transport.startWebSession({ email: "anna@example.com", password: "mock" }, key()) as { accessToken: string };
+  const session = await transport.createTenantSession(global.accessToken, NW, key()) as { accessToken: string };
+  const version = async () => {
+    const caps = await transport.getTenantCapabilities(session.accessToken, NW, new AbortController().signal) as { flagVersion: string };
+    expect(caps.flagVersion).toMatch(/^[a-f0-9]{64}$/);
+    expect(caps.flagVersion.length).toBeLessThanOrEqual(100);
+    expect(caps.flagVersion).not.toContain("OWNER_PAUSE");
+    return caps.flagVersion;
+  };
+  const before = await version();
+  const account = (await admin.readAdminManagement({ resource: "accounts", actor, target: "16ad2404-96e3-4c51-b00d-55c5d1451d3c" })).items[0];
+  await admin.executeAdminManagement({ resource: "accounts", action: "BLOCK", actor, target: account.id, version: account.version, key: key(), review: [], body: { action: "BLOCK", confirmed: true, reason: "Verified account review" } });
+  expect(await version()).toBe(before);
+  await flag("OWNER_PAUSE", false);
+  const ownerChanged = await version(); expect(ownerChanged).not.toBe(before);
+  const row = (await admin.readAdminManagement({ resource: "flags", actor })).items.find(row => row.id === "EXPORT")!;
+  const command: ManagementCommand = { resource: "flags", action: "UPDATE_FLAG", actor, target: row.id, version: row.version, key: key(), review: [], body: { booleanValue: false } };
+  await admin.executeAdminManagement(command);
+  const exportChanged = await version(); expect(exportChanged).not.toBe(ownerChanged);
+  await admin.executeAdminManagement(command); expect(await version()).toBe(exportChanged);
+  const stored = JSON.parse(local.getItem(MANAGEMENT_MOCK_KEY)!);
+  stored.flags.reverse(); local.setItem(MANAGEMENT_MOCK_KEY, JSON.stringify(stored));
+  expect(await version()).toBe(exportChanged);
+});

@@ -3618,9 +3618,11 @@ Everything below is the entry as it stood, in the past tense.
     evidence; CONFIRMED and REJECTED are terminal; CONFIRMED lowers `matchedUnallocated` and recomputes `remaining`. SLA:
     5 business dates Mon–Fri in UTC, no holidays, calendar `MOCK-ES-BANKING` / `mock-2026-1`, digest all zeros.
     `listRefunds` orders by `requestedAt` desc, then id desc.
-  - **Capabilities:** any ACTIVE member; `WIRE_RECONCILIATION_TARGET_SECONDS` 86400 and `UNPAID_CREATION_WINDOW_SECONDS`
-    2592000; `expiresAt` now + 30 s; `items` empty; invented `policyVersion` / `flagVersion`. A
-    `reconciliationTargetSeconds` hook changes the target, `null` omits it.
+  - **Capabilities.** The mock defaults to 86400 seconds for `WIRE_RECONCILIATION_TARGET_SECONDS`
+    and 2592000 for `UNPAID_CREATION_WINDOW_SECONDS`. The `reconciliationTargetSeconds` hook overrides
+    the target and `null` omits it. The response includes the export decision and expires after 30 seconds.
+    `policyVersion` is a fixture. For TAS-530, `flagVersion` is an opaque digest of the mock flag registry.
+    Changes to flag values or versions invalidate it. It cannot be compared to the gateway's digest.
   - **Document:** `application/pdf`, no `Content-Disposition`, a one-page PDF marked «MOCK — not a tax document»; DRAFT
     404; a `documentOff` hook gives 503 POLICY_NOT_CONFIGURED, `documentType` swaps the content type.
 - **Turning the flag on** additionally needs TAS-357, 358 and 482 behind a gateway REST route, asks A78, A79 and A80

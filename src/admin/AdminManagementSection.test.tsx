@@ -373,3 +373,18 @@ it("keeps LAST_ADMIN accurate for either a company or a platform administrator",
   expect(note).toHaveTextContent("affected company or the platform");
   expect(note).not.toHaveTextContent("global administrator");
 });
+
+it("replaces a stale server validation error with a described local reason error", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [{ field: "reason", code: "INVALID", message: "Use a verified explanation." }] }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const reason = await screen.findByLabelText("Reason");
+  await waitFor(() => expect(reason).toHaveAccessibleDescription("Use a verified explanation."));
+  expect(screen.getByText("Use a verified explanation.").closest(".error-note")).not.toBeNull();
+  expect(reason.closest(".field")?.querySelector(".field-error")).toBeNull();
+  field("Reason", ""); fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  expect(reason).toHaveAttribute("aria-invalid", "true");
+  expect(reason).toHaveAccessibleDescription("Enter a reason of 1–1000 characters.");
+  expect(document.getElementById(reason.getAttribute("aria-describedby")!)).toBeInTheDocument();
+  expect(screen.queryByText("Use a verified explanation.")).toBeNull();
+  expect(execute).toHaveBeenCalledTimes(1);
+});

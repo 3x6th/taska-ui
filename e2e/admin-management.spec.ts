@@ -152,6 +152,11 @@ test("server field violations preserve values, focus and one accessible message"
   await expect(reason).toHaveAccessibleDescription("Use a verified explanation.");
   await expect(dialog.getByText("Use a verified explanation.", { exact: true })).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  await expect(dialog.getByText("Use a verified explanation.", { exact: true }).locator("..")).toHaveClass("error-note-sentence");
+  await reason.fill("");
+  await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+  await expect(reason).toHaveAccessibleDescription("Enter a reason of 1–1000 characters.");
+  await expect(dialog.getByText("Use a verified explanation.", { exact: true })).toHaveCount(0);
   await reason.fill("Corrected verified reason");
   await confirm(page, "Block account");
   await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
@@ -390,4 +395,17 @@ test("a refusal note is visible above the dialog footer at 320 by 700", async ({
   const footer = await dialog.locator(".modal-footer").boundingBox();
   expect(bounds!.y).toBeGreaterThanOrEqual(0);
   expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(footer!.y + 1);
+});
+
+test("plan actions have a real wrapping gap on desktop and phones", async ({ page }) => {
+  await open(page, "Plans");
+  const create = page.getByRole("button", { name: "Create draft", exact: true }); await expect(create).toBeEnabled();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const refresh = await page.getByRole("button", { name: "Refresh", exact: true }).boundingBox();
+    const draft = await create.boundingBox();
+    expect(await create.locator("..").evaluate(parent => getComputedStyle(parent).gap)).toBe("8px");
+    if (Math.abs(refresh!.y - draft!.y) < 1) expect(draft!.x - refresh!.x - refresh!.width).toBeGreaterThanOrEqual(8);
+    else expect(draft!.y - refresh!.y - refresh!.height).toBeGreaterThanOrEqual(8);
+  }
 });

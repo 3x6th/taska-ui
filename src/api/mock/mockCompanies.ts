@@ -684,6 +684,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
       return result;
     },
     currentAccountId: () => web.currentAccountId(),
+    currentAccountSessionId: () => web.currentAccountSessionId(),
     onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     signIn: (input: LoginInput) => web.signIn(input),
     verifyAdminMfa: (challengeId: string, code: string) => web.verifyAdminMfa(challengeId, code),

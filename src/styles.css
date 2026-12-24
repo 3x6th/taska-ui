@@ -15536,7 +15536,8 @@ a.settings-account-trigger {
 .management-row code { font-family: var(--font-mono); }
 .management-lookup .field { font-size: 11.5px; font-weight: 550; color: var(--fg-2); }
 .management-lookup input { font-size: 13px; font-weight: 400; color: var(--fg); }
-.admin-management > .secondary-button { margin-bottom: 12px; }
+.management-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 12px; }
+.management-error-field { display: block; }
 .admin-management > .admin-note, .admin-management > .error-note { margin-block: 12px; }
 .admin-management .error-note, .management-form .error-note { scroll-margin-block: 14px; }
 .management-form .management-hint { color: var(--fg-2); font-size: 11.5px; line-height: 1.5; }

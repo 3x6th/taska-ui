@@ -25,7 +25,7 @@ function gateway(override?: (request: Sent) => Response | Promise<Response> | un
     if (answer !== undefined) return answer;
     if (request.path === "/auth/web-sessions") return json(200, session());
     if (request.path === "/auth/web-sessions/refresh") return json(200, session(USER, "renewed"));
-    if (request.path.startsWith("/admin/tenants")) return json(200, { items: [{ id: COMPANY, name: "Company", lifecycle: "ACTIVE", ownerId: OTHER, version: "3" }], nextCursor: "opaque-company-cursor" });
+    if (request.path.startsWith("/admin/tenants")) return json(200, { items: [{ id: COMPANY, name: "Company", lifecycle: "ACTIVE", ownerId: OTHER, version: "3", restrictions: [] }], nextCursor: "opaque-company-cursor" });
     if (request.method === "POST") return json(201, { grant, secret: "not-a-real-credential-just-a-test-marker" });
     if (request.method === "PUT") return json(200, { ...grant, version: "2" });
     if (request.method === "DELETE") return new Response(null, { status: 204 });
@@ -207,7 +207,7 @@ it("adopts a same-actor sign-in only after its Storage event, while token rotati
 });
 
 describe("the company directory of the grants form, by the one verified read (TAS-511, TAS-521)", () => {
-  const row = { id: COMPANY, name: "Company", lifecycle: "ACTIVE", ownerId: OTHER, version: "3" };
+  const row = { id: COMPANY, name: "Company", lifecycle: "ACTIVE", ownerId: OTHER, version: "3", restrictions: [] };
   it.each([
     ["no items", {}],
     ["a row without an id", { items: [row, { name: "No id" }] }],
