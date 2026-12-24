@@ -228,7 +228,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       } else fail(error, "Access and existing refund requests could not be checked. No new request was submitted. Your details are kept; try again.");
     } finally { release(pending); }
   };
-  const locked = busy || uncertain;
+  const locked = uncertain || (busy && operation.current?.phase !== "history");
   const close = () => {
     if (operation.current?.phase === "post") return;
     operation.current = null;

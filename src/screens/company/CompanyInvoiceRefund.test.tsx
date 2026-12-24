@@ -231,6 +231,18 @@ describe("TAS-620 review regressions", () => {
     await act(async () => { onlineManager.setOnline(true); });
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
   });
+  it("opening-history reads leave Reason in the keyboard order while submission stays blocked", async () => {
+    mount(); await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    let resolve: (value: { items: Refund[]; nextCursor: null }) => void = () => {};
+    api.listRefunds.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText("Reason", { exact: true })).not.toBeDisabled();
+    expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Submit refund request" })).toHaveAttribute("aria-disabled", "true");
+    await act(async () => { resolve({ items: [], nextCursor: null }); });
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+  });
   it("failed history on open exposes an explanation and a working retry inside the modal", async () => {
     mount();
     await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));

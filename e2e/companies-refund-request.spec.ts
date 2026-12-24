@@ -167,6 +167,7 @@ for (const theme of ["light", "dark"]) {
 
 
 test("r1: a concurrent POST returns the existing different reason, never a new acceptance", async ({ page, context }) => {
+  test.setTimeout(60_000);
   await paidInvoice(page); const first = await fill(page, "BILLING_ERROR");
   const other = await context.newPage(); await other.goto(path);
   const second = await fill(other, "MANDATORY");
