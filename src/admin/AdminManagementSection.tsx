@@ -11,6 +11,7 @@ import { formatMoney } from "../lib/plans";
 import type { Money } from "../api/tenants";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
 import { useAdminHost } from "./adminHost";
+import { keepManagementRefusalVisible } from "./managementRefusalVisibility";
 const labels: Record<string, string> = {
   BLOCK: "Block account", UNBLOCK: "Unblock account", SET_USER_ROLE: "Set User role", SET_GLOBAL_ADMIN_ROLE: "Set Global admin role",
   DELETE_ACCOUNT: "Delete account", PLATFORM_BLOCK: "Block company", PLATFORM_UNBLOCK: "Remove platform block",
@@ -361,9 +362,14 @@ function ManagementDialog(p: DialogProps) {
       const first = violations.map(v => v.inputKey === null ? null : document.getElementById(`${id}-${v.inputKey}`)).find(element =>
         (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) && !element.disabled);
       (first ?? (problemField ? document.getElementById(`${id}-${problemField}`) : null) ?? heading.current)?.focus({ preventScroll: true });
-      errorNote.current?.scrollIntoView?.({ block: "nearest" });
     }
   }, [command, error, problem, problemField, id, violations]);
+  useLayoutEffect(() => {
+    if ((!error && !problem) || !errorNote.current) return;
+    const active = document.activeElement;
+    const field = active instanceof HTMLInputElement || active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement ? active : undefined;
+    return keepManagementRefusalVisible(errorNote.current, field);
+  }, [error, problem]);
   const field = (key: string, required = true) => <div className="field" key={key}>
     <label htmlFor={`${id}-${key}`}>{formFieldLabels[key]}</label>
     {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />

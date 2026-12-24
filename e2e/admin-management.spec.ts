@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { adminUrl, signInToAdmin } from "./adminApp";
 // Fixture identifiers are copied from the browser mock, as in companiesFixtures.ts.
 const MOCK_ACCOUNT_IDS = { sofia: "16ad2404-96e3-4c51-b00d-55c5d1451d3c", nina: "c47a9b21-6d5e-4f0b-8c72-9e13a4f8d602" };
@@ -377,9 +377,49 @@ test("selected records stay beside their row at review viewports and toggle clos
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });
-test("a refusal note is visible above the dialog footer at 320 by 700", async ({ page }) => {
+async function refusalGeometry(dialog: Locator) {
+  await dialog.evaluate(async element => {
+    await document.fonts.ready;
+    await Promise.all(element.getAnimations({ subtree: true })
+      .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+      .map(animation => animation.finished.catch(() => {})));
+  });
+  const read = () => dialog.evaluate(async element => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const body = element.querySelector<HTMLElement>(".modal-body")!;
+    const note = element.querySelector(".error-note")!.getBoundingClientRect();
+    const footer = element.querySelector(".modal-footer")!.getBoundingClientRect();
+    const viewport = body.getBoundingClientRect();
+    const active = document.activeElement;
+    const field = active instanceof HTMLInputElement && body.contains(active) ? active.getBoundingClientRect() : null;
+    return { top: note.top, bottom: note.bottom, bodyTop: viewport.top + body.clientTop,
+      bodyBottom: viewport.top + body.clientTop + body.clientHeight, footerTop: footer.top,
+      fieldTop: field?.top, fieldBottom: field?.bottom };
+  });
+  let geometry = await read();
+  await expect.poll(async () => {
+    const next = await read();
+    const stable = JSON.stringify(next) === JSON.stringify(geometry);
+    geometry = next;
+    return stable;
+  }).toBe(true);
+  return geometry;
+}
+async function expectRefusalInsideBody(dialog: Locator, field = false) {
+  const bounds = await refusalGeometry(dialog);
+  expect(bounds.top).toBeGreaterThanOrEqual(Math.max(0, bounds.bodyTop));
+  expect(bounds.bottom).toBeLessThanOrEqual(bounds.bodyBottom + 1);
+  expect(bounds.bottom).toBeLessThanOrEqual(bounds.footerTop + 1);
+  if (field) {
+    expect(bounds.fieldTop).toBeGreaterThanOrEqual(bounds.bodyTop);
+    expect(bounds.fieldBottom).toBeLessThanOrEqual(bounds.bodyBottom + 1);
+  }
+}
+for (const adverse of [false, true]) {
+test(`a refusal note is visible above the dialog footer at 320 by 700${adverse ? " with fractional compact geometry" : ""}`, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await open(page, "Accounts"); await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+  if (adverse) await page.addStyleTag({ content: ".management-dialog { max-height: 490.5px; } .management-dialog .modal-body { padding-block: 15.5px; }" });
   await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: {
     status: 409, code: "LAST_ADMIN", requestId: "management-small-refusal",
   } } })));
@@ -391,11 +431,37 @@ test("a refusal note is visible above the dialog footer at 320 by 700", async ({
   await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
   const note = dialog.locator(".error-note");
   await expect(note.getByRole("alert")).toContainText("affected company or the platform");
-  const bounds = await note.boundingBox();
-  const footer = await dialog.locator(".modal-footer").boundingBox();
-  expect(bounds!.y).toBeGreaterThanOrEqual(0);
-  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(footer!.y + 1);
+  await expectRefusalInsideBody(dialog);
+  // A late extra line reproduces the font-driven reflow without changing the refusal.
+  await page.addStyleTag({ content: ".management-dialog .error-note-sentence { line-height: 2; }" });
+  await expectRefusalInsideBody(dialog);
+  await expect(note.getByRole("button", { name: /^Copy request id / })).toBeVisible();
 });
+test(`field refusal keeps the focused input and whole note inside the body at 320 by 700${adverse ? " with fractional compact geometry" : ""}`, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, "Accounts"); await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+  if (adverse) await page.addStyleTag({ content: ".management-dialog { max-height: 490.5px; } .management-dialog .modal-body { padding-block: 15.5px; }" });
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: {
+    status: 400, code: "VALIDATION_FAILED", requestId: "management-small-field-refusal",
+    violations: [{ field: "reason", code: "INVALID", message: "Use a verified explanation." }],
+  } } })));
+  await page.getByRole("button", { name: "Delete account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const reason = dialog.getByLabel("Reason");
+  await reason.fill("Verified account review");
+  await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveValue("Verified account review");
+  await expect(reason).toHaveAccessibleDescription("Use a verified explanation.");
+  await expectRefusalInsideBody(dialog, true);
+  await page.addStyleTag({ content: ".management-dialog .error-note-sentence { line-height: 2; }" });
+  await expectRefusalInsideBody(dialog, true);
+  await expect(reason).toBeFocused();
+  await expect(dialog.locator(".error-note").getByRole("button", { name: /^Copy request id / })).toBeVisible();
+});
+}
 
 test("plan actions have a real wrapping gap on desktop and phones", async ({ page }) => {
   await open(page, "Plans");
