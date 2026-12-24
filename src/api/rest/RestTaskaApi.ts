@@ -16,7 +16,7 @@ import {
 import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
-import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
+import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, managementRow, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
 import type {
   AcceptInvitationInput,
   AddIssueWorklogInput,
@@ -4173,12 +4173,6 @@ export class RestTaskaApi implements TaskaApi {
     };
   }
 
-  /**
-   * `POST /admin/users/{userId}/block`. The reason is the whole body, and it is
-   * checked here rather than at the boundary — the server answers `400` for a
-   * blank one, and the mock refuses it with the same code, so neither mode can
-   * quietly send one.
-   */
   async readAdminManagement(query: ManagementQuery) {
     if (!this.webSession || this.web) throw new TenancyUnavailableError("readAdminManagement");
     validateManagementQuery(query);
@@ -4187,8 +4181,13 @@ export class RestTaskaApi implements TaskaApi {
       const page = managementPage(query, await this.request(`/billing/plans?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`, { skipAuth: true }));
       return { ...page, unavailable: "This gateway publishes the plan catalog, but administrative draft creation and publication are unavailable. No command will be sent." };
     }
+    if (query.resource === "companies" && !query.target) {
+      if (this.currentAccountId() !== query.actor || !this.currentAccountSessionId()) throw new WorkspaceClosedError();
+      const page = await this.listAdministrativeTenants({ ...(query.cursor ? { cursor: query.cursor } : {}), limit: 50 });
+      return { items: page.items.map(row => managementRow("companies", row)), nextCursor: page.nextCursor };
+    }
     const path = query.resource === "accounts" ? `/admin/accounts/${this.segment(query.target ?? "")}`
-      : query.target ? `/tenants/${this.segment(query.target)}` : `/admin/tenants?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`;
+      : `/tenants/${this.segment(query.target ?? "")}`;
     return managementPage(query, await this.request(path, { expectedAccountId: query.actor }));
   }
 
@@ -4205,6 +4204,12 @@ export class RestTaskaApi implements TaskaApi {
     return managementResult(command, answer.data);
   }
 
+  /**
+   * `POST /admin/users/{userId}/block`. The reason is the whole body, and it is
+   * checked here rather than at the boundary — the server answers `400` for a
+   * blank one, and the mock refuses it with the same code, so neither mode can
+   * quietly send one.
+   */
   async blockUser(userId: string, reason: string): Promise<UserStatusChange> {
     if (this.web) throw new TenancyUnavailableError("blockUser");
     if (this.webSession) return this.changeGlobalAccountStatus(userId, "BLOCK", reason);

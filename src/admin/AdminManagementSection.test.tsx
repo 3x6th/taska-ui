@@ -99,7 +99,7 @@ describe("administrative management UI", () => {
   it("a version conflict needs a refresh and a new confirmation", async () => {
     execute.mockImplementationOnce(async command => { model.execute(command); throw Object.assign(new Error("Changed"), { status: 412, details: { code: "VERSION_CONFLICT" } }); });
     setup(); await lookup(); fireEvent.click(await review());
-    await screen.findByText(/The version changed/);
+    await screen.findByText(/This record changed since you opened it/);
     expect(screen.getByRole("dialog").querySelector(".primary-button")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -187,7 +187,7 @@ it.each([412, 409, 404])("does not recover an unverified draft after a definite 
   fireEvent.click(screen.getByRole("button", { name: "Review action" }));
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish version" }));
-  expect(await screen.findByText(status === 412 ? "VERSION_CONFLICT" : "INVALID_STATE")).toBeVisible();
+  expect(await screen.findByText(status === 412 ? /This record changed since you opened it/ : /The server refused this command/)).toBeVisible();
   await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish version" })).toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   ui.rerender("flags");
@@ -294,7 +294,7 @@ describe("management confirmation shortcuts", () => {
     const create = await screen.findByRole("button", { name: "Create draft" });
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
-    for (const label of ["Price in EUR minor units", "SEAT limit", "PROJECT limit", "STORAGE BYTES limit", "TASK LIFETIME limit"]) {
+    for (const label of ["Price in EUR minor units", "Seats limit", "Projects limit", "Storage, bytes limit", "Lifetime tasks limit"]) {
       expect(screen.getByLabelText(label)).toHaveAttribute("inputmode", "numeric");
       expect((screen.getByLabelText(label) as HTMLInputElement).type).toBe("text");
     }
@@ -307,4 +307,69 @@ describe("management confirmation shortcuts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change flag" }));
     expect(screen.getByLabelText("New duration in seconds")).toHaveAttribute("inputmode", "numeric");
   });
+});
+
+it("expands a company inside its own list item and collapses it on the next press", async () => {
+  setup("companies");
+  const row = await screen.findByRole("button", { name: /Initech/ });
+  fireEvent.click(row);
+  const card = await screen.findByRole("region", { name: "Selected record" });
+  expect(row.closest("li")).toContainElement(card);
+  expect(row).toHaveAttribute("aria-expanded", "true");
+  expect(row).toHaveAccessibleName(/Active.*Owner pause/);
+  fireEvent.click(row);
+  expect(screen.queryByRole("region", { name: "Selected record" })).toBeNull();
+  expect(row).toHaveAttribute("aria-expanded", "false");
+});
+it("places the confirmed response in its company's row and updates the restriction summary", async () => {
+  setup("companies");
+  const row = await screen.findByRole("button", { name: /Initech/ }); fireEvent.click(row);
+  fireEvent.click(await screen.findByRole("button", { name: "Block company" }));
+  field("Reason", "Verified restriction");
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Block company" }));
+  const result = await screen.findByRole("region", { name: "Administrative action result" });
+  expect(row.closest("li")).toContainElement(result);
+  await waitFor(() => expect(row).toHaveAccessibleName(/Platform block/));
+});
+it("shows flag values and avoids printing a duplicate identifier", async () => {
+  setup("flags");
+  const boolean = await screen.findByRole("button", { name: /OWNER_PAUSE/ });
+  expect(boolean).toHaveAccessibleName(/true/);
+  expect(boolean.querySelector("code")).toBeNull();
+  expect(await screen.findByRole("button", { name: /INVITATION_TTL_SECONDS/ })).toHaveAccessibleName(/seconds/);
+});
+it.each(["accounts", "companies"] as ManagementResource[])("explains an exact missing %s lookup and keeps request ID out of its announcement", async resource => {
+  vi.mocked(api.readAdminManagement).mockRejectedValue(Object.assign(new Error("RESOURCE_NOT_FOUND"), { status: 404, code: "RESOURCE_NOT_FOUND", requestId: "missing-record-id" }));
+  setup(resource);
+  if (resource === "accounts") { field("Account UUID", ids.sofia); fireEvent.click(screen.getByRole("button", { name: "Look up account" })); }
+  const note = await screen.findByRole("alert");
+  expect(note).toHaveTextContent(resource === "accounts" ? "No account with this UUID." : "No company with this UUID.");
+  expect(note).not.toHaveTextContent("missing-record-id");
+  expect(screen.getByText("missing-record-id")).toBeVisible();
+  expect(document.querySelector(".management-list")).toBeNull();
+});
+it("marks an invalid local reason and explains it without sending a command", async () => {
+  setup(); await lookup();
+  fireEvent.click(await screen.findByRole("button", { name: "Block account" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  expect(screen.getByLabelText("Reason")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByLabelText("Reason")).toHaveAccessibleDescription(/Enter a reason/);
+  expect(execute).not.toHaveBeenCalled();
+});
+it("previews the exact euro price and shows the published price in the row", async () => {
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Price in EUR minor units", "4000");
+  expect(screen.getByLabelText("Price in EUR minor units")).toHaveAccessibleDescription(/4000 = €40/);
+  expect(screen.getByLabelText("Seats limit")).toBeVisible();
+});
+it("keeps LAST_ADMIN accurate for either a company or a platform administrator", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("LAST_ADMIN"), { status: 409, code: "LAST_ADMIN" }));
+  setup(); await lookup(ids.nina); fireEvent.click(await review("Delete account"));
+  const note = await screen.findByRole("alert");
+  expect(note).toHaveTextContent("affected company or the platform");
+  expect(note).not.toHaveTextContent("global administrator");
 });

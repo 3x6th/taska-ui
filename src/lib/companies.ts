@@ -389,7 +389,7 @@ export function markFreeUsed(userId: string, outcome?: { boundTenantId: string }
 export function freeUsedKnown(userId: string | null, tenantId?: string): boolean {
   const known = userId === null ? undefined : freeUsage.get(userId);
   if (!known) return false;
-  return tenantId === undefined || known.boundTenantId !== tenantId || known.deniedTenants.has(tenantId);
+  return tenantId === undefined || (known.boundTenantId !== null && known.boundTenantId !== tenantId) || known.deniedTenants.has(tenantId);
 }
 
 export function forgetFreeUsed(): void {

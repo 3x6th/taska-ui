@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject, type Ref } from "react";
 import type { TaskaApi } from "../api/TaskaApi";
 import { apiErrorFacts, refusalCode, refusalViolations } from "../api/errors";
 import { MANAGEMENT_UUID, managementVersion, type ManagementCommand, type ManagementResource, type ManagementRow, type ManagementResult } from "../api/adminManagement";
 import { RESTRICTION_CODES } from "../api/tenants";
 import { newIdempotencyKey } from "../api/tenantCreation";
 import { Modal } from "../components/Modal";
-import { RequestId } from "../components/RequestId";
+import { ErrorNote } from "../components/ErrorNote";
 import { formatMoney } from "../lib/plans";
 import type { Money } from "../api/tenants";
 import { ME_QUERY_KEY } from "../lib/ownAvatarLink";
@@ -79,22 +79,29 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
-function Failure({ error, omitFields = [] }: { error: unknown; omitFields?: readonly string[] }) {
+function Failure({ error, omitFields = [], resource, ref }: { error: unknown; omitFields?: readonly string[]; resource?: ManagementResource; ref?: Ref<HTMLDivElement> }) {
   const facts = apiErrorFacts(error);
   const explanations: Record<string, string> = {
+    RESOURCE_NOT_FOUND: resource === "accounts" ? "No account with this UUID." : resource === "companies" ? "No company with this UUID." : "This record could not be found.",
     OWNER_MEMBERSHIP_PROTECTED: "This account still owns a company. Transfer ownership before deleting it.",
-    LAST_ADMIN: "Another active global administrator must remain before this change is allowed.",
+    LAST_ADMIN: "Another active administrator must remain for the affected company or the platform.",
     ACCOUNT_DELETING: "This account is already being deleted. Do not start a duplicate request.",
-    INVALID_STATE: "The current server state does not allow this action.",
-    IDEMPOTENCY_CONFLICT: "The original request key belongs to a different request. Check the original outcome before any new action.",
+    INVALID_STATE: "The current state does not allow this action.",
+    IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
   const violations = refusalViolations(error).filter(v => !omitFields.includes(v.field));
-  return <div className="admin-note" role="alert">
-    <p>{refusalViolations(error).length ? "The server reported validation errors." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed."}</p>
-    {facts.code ? <p>{facts.code}</p> : null}
-    {violations.length ? <ul>{violations.map((v, i) => <li key={i}>{title(v.field)}: {v.message}</li>)}</ul> : null}
-    {facts.requestId ? <RequestId value={facts.requestId} /> : null}
-  </div>;
+  const explanation = refusalViolations(error).length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
+  return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
+    {explanation}{violations.length ? ` ${violations.map(v => `${title(v.field)}: ${v.message}`).join(" ")}` : ""}
+  </ErrorNote>;
+}
+const rowHeading = (row: ManagementRow) => String(row.fields.name ?? row.fields.key ?? row.fields.userId ?? row.id);
+function rowSummary(resource: ManagementResource, row: ManagementRow): string {
+  const fields = row.fields;
+  if (resource === "accounts") return `${valueText(fields.state)} · ${valueText(fields.role)}`;
+  if (resource === "companies") return [valueText(fields.lifecycle), ...(fields.restrictions as string[]).map(valueText)].join(" · ");
+  if (resource === "flags") return `${fields.type === "BOOLEAN" ? String(fields.booleanValue) : fields.integerValue === undefined ? valueText(fields.type) : `${String(fields.integerValue)}${fields.type === "DURATION_SECONDS" ? " seconds" : ""}`} · version ${row.version}`;
+  return `${valueText(fields.state)} · ${priceText(fields.price)} · version ${row.version}`;
 }
 export function AdminManagementSection({ resource }: { resource: ManagementResource }) {
   const host = useAdminHost();
@@ -118,6 +125,8 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
   };
   const [denied, setDenied] = useState<unknown>(null);
   const [result, setResult] = useState<ManagementResult | null>(null);
+  const [resultTarget, setResultTarget] = useState<string>();
+  const listId = useId();
   const [discarded, setDiscarded] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [blockedDrafts, setBlockedDrafts] = useState<string[]>([]);
@@ -166,7 +175,7 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
   };
   const accepted = (command: ManagementCommand, answer: ManagementResult) => {
     if (!valid()) return;
-    changePending(null); setDialog(null); setResult(answer); setDiscarded(false);
+    changePending(null); setDialog(null); setResult(answer); setResultTarget(answer.row?.id ?? command.target); setDiscarded(false);
     const nextCursor = command.resource === "flags" ? undefined : cursor;
     const nextSelection = command.action === "CREATE_PLAN" ? answer.row?.id : selectedId;
     focusTicket.current = { key: command.key, context: `${target ?? ""}:${nextCursor ?? ""}:${nextSelection ?? ""}` };
@@ -195,17 +204,35 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
   };
   useManagementConfirm(discardHeading, discardReplay);
   if (!actor) return <p className="admin-note">A full administrative web session is required.</p>;
-  if (denied || accessDenied) return <div className="admin-management"><h2 tabIndex={-1} ref={refusedHeading}>Administrative access refused</h2><p>Platform data is hidden because the server refused administrative access.</p><Failure error={denied ?? query.error} /></div>;
+  if (denied || accessDenied) return <div className="admin-management"><h2 tabIndex={-1} ref={refusedHeading}>Administrative access refused</h2><p>Platform data is hidden because the server refused administrative access.</p><Failure error={denied ?? query.error} resource={resource} /></div>;
   const unavailable = query.data?.unavailable;
   const canWrite = !pending && !needsRefresh && !unavailable && !query.isFetching && !query.error;
   const action = (name: string, row?: ManagementRow) => <button className={`secondary-button${name === "DELETE_ACCOUNT" ? " management-delete-button" : ""}`} disabled={!canWrite} key={name}
     onClick={() => { focusTicket.current = null; setDialog({ action: name, row }); }} type="button">{labels[name]}</button>;
+  const selectedCard = selected ? <section className="management-card" aria-label="Selected record" id={`${listId}-${selected.id}`}><Facts fields={selected.fields} />
+      {!managementVersion(selected.version) ? <p>This version is readable but cannot be sent by this build.</p> : <div className="management-actions">
+        {resource === "accounts" && ["USER", "GLOBAL_ADMIN"].includes(String(selected.fields.role)) && ["ACTIVE", "INVITED", "BLOCKED", "LOCKED"].includes(String(selected.fields.state)) ? <>
+          {["ACTIVE", "INVITED"].includes(String(selected.fields.state)) ? action("BLOCK", selected) : null}
+          {selected.fields.state === "BLOCKED" ? action("UNBLOCK", selected) : null}
+          {selected.fields.state === "ACTIVE" ? action(selected.fields.role === "GLOBAL_ADMIN" ? "SET_USER_ROLE" : "SET_GLOBAL_ADMIN_ROLE", selected) : null}
+          {action("DELETE_ACCOUNT", selected)}
+        </> : null}
+        {resource === "companies" && (selected.fields.restrictions as string[]).every(value => (RESTRICTION_CODES as readonly string[]).includes(value)) && ["PROVISIONING", "AWAITING_PAYMENT", "ACTIVE", "AUTO_CLOSED", "OWNER_CANCELLED"].includes(String(selected.fields.lifecycle)) ? action((selected.fields.restrictions as string[]).includes("PLATFORM_BLOCK") ? "PLATFORM_UNBLOCK" : "PLATFORM_BLOCK", selected) : null}
+        {resource === "flags" && ["BOOLEAN", "DURATION_SECONDS"].includes(String(selected.fields.type)) ? action("UPDATE_FLAG", selected) : null}
+        {resource === "plans" && !blockedDrafts.includes(selected.id) && selected.fields.state === "DRAFT" && supportedPlan(selected) ? action("PUBLISH_PLAN", selected) : null}
+      </div>}
+    </section> : null;
+  const resultCard = result || discarded ? <section className="management-card" aria-label="Administrative action result"><h2 tabIndex={-1} ref={resultHeading}>{discarded ? "Original replay discarded" : "Server response"}</h2><div role="status">
+      {discarded ? <p>The retry was forgotten. This did not undo any server action. Check the server record before making a new decision.</p> : result?.operation ? <>
+        <p>Deletion request accepted. Account access closed.</p>
+        <p>{cleanupText(result.operation.state)}</p>
+        <p>Operation UUID: {result.operation.id}.</p></> : result?.row ? <><p>Command confirmed by the server. This receipt may describe the original request; use refreshed data for another decision.</p><Facts fields={result.row.fields} /></> : null}
+    </div></section> : null;
   return <section className="admin-management">
-    <p>{resource === "accounts" ? "Look up an exact account UUID. Roles and state come from the server; no company membership is added."
-      : resource === "companies" ? "Platform block is independent of owner pause and payment restrictions. Removing it preserves every other restriction."
-      : resource === "flags" ? "Allowlisted platform flags. Duration values are seconds; INTEGER and future types are read-only. Changes take effect after server commit."
-      : "Create a draft, then publish its specific ID and version. Publication time is not a common effective date for subscribers."}</p>
-    {resource === "plans" ? <p>Existing subscribers receive a server notice, before new terms apply. The warning starts when the mandatory inbox notice is stored and defaults to 30 full UTC days. Free companies change at warning end; paid companies at the first original monthly boundary on or after warning end. Before a confirmed paid anchor exists, an individual date is not known. Drafts are held only in this tab: there is no administrative draft GET after reload.</p> : null}
+    {resource !== "plans" || (query.data && !unavailable) ? <p>{resource === "accounts" ? "Look up an account by its UUID to manage its role and access."
+      : resource === "companies" ? "A platform block closes company access. Removing it keeps the owner’s pause and other restrictions."
+      : resource === "flags" ? "Changes apply as soon as they’re saved. Durations are in seconds."
+      : "Create a draft, then publish it. Subscribers get notice before new terms apply."}</p> : null}
     {resource === "accounts" || resource === "companies" ? <form className="management-lookup" onSubmit={event => {
       event.preventDefault(); if (!MANAGEMENT_UUID.test(targetInput)) return;
       if (target === targetInput) void query.refetch();
@@ -218,42 +245,26 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
     <button className="secondary-button" disabled={query.isFetching || (resource === "accounts" && !target)} onClick={() => { void query.refetch().then(answer => { if (!answer.error && valid()) setNeedsRefresh(false); }); }} type="button">Refresh</button>
     {unavailable ? <p className="admin-note" role="status">{unavailable}</p> : null}
     {query.isFetching ? <p role="status">Loading {resource}…</p> : null}
-    {query.error ? <><Failure error={query.error} /><button className="secondary-button" onClick={() => void query.refetch()} type="button">Try again</button></> : null}
-    {pending ? <div className="admin-note"><p>The previous {labels[pending.action] ?? pending.action} request has an unknown outcome. Its original account, target, body, version and key are held in this tab. Reloading loses this replay; check the server before any new action.</p>
+    {query.error ? <><Failure error={query.error} resource={resource} /><button className="secondary-button" onClick={() => void query.refetch()} type="button">Try again</button></> : null}
+    {pending ? <div className="admin-note"><p>We couldn’t confirm whether the previous {labels[pending.action] ?? pending.action} request went through. Resume it to retry safely. Keep this tab open until you’ve checked the result.</p>
       <button className="secondary-button" onClick={() => { focusTicket.current = null; setDialog({ action: pending.action, command: pending }); }} ref={resumeButton} type="button">Resume original request</button>
       <button className="secondary-button" onClick={() => { focusTicket.current = null; discarding.current = false; setDiscard(true); setAcknowledged(false); }} type="button">Discard replay</button>
     </div> : null}
     {resource === "plans" && !unavailable ? action("CREATE_PLAN") : null}
-    <ul className="management-list" aria-label={`${title(resource)} records`}>{rows.map(row => <li key={row.id}>
-      <button className="management-row" aria-expanded={selectedId === row.id} onClick={() => { setSelectedId(row.id); setResult(null); setDiscarded(false); focusTicket.current = null; }} type="button">
-        <strong>{String(row.fields.name ?? row.fields.key ?? row.fields.userId ?? row.id)}</strong>
-        <span>{String(row.fields.state ?? row.fields.lifecycle ?? row.fields.type ?? "")} · version {row.version}</span><code>{row.id}</code>
+    {rows.length ? <ul className="management-list" aria-label={`${title(resource)} records`}>{rows.map(row => <li key={row.id}>
+      <button className="management-row" aria-expanded={selectedId === row.id} aria-controls={selectedId === row.id ? `${listId}-${row.id}` : undefined} onClick={() => { setSelectedId(selectedId === row.id ? undefined : row.id); setResult(null); setDiscarded(false); focusTicket.current = null; }} type="button">
+        <strong>{rowHeading(row)}</strong>
+        <span>{rowSummary(resource, row)}</span>{row.id !== rowHeading(row) ? <code>{row.id}</code> : null}
       </button>
-    </li>)}</ul>
+      {selectedId === row.id ? selectedCard : null}
+      {resultTarget === row.id ? resultCard : null}
+    </li>)}</ul> : null}
+    {(discarded || (result && !rows.some(row => row.id === resultTarget))) ? resultCard : null}
     {query.data && !unavailable && !rows.length ? <p>No {resource} on this page.</p> : null}
     {query.data?.nextCursor ? <button className="secondary-button" onClick={() => { setCursor(query.data!.nextCursor!); setSelectedId(undefined); }} type="button">Next page</button> : null}
     {cursor ? <button className="secondary-button" onClick={() => setCursor(undefined)} type="button">First page</button> : null}
-    {selected ? <section className="management-card" aria-label="Selected record"><Facts fields={selected.fields} />
-      {!managementVersion(selected.version) ? <p>This version is readable but cannot be sent by this build.</p> : <div className="management-actions">
-        {resource === "accounts" && ["USER", "GLOBAL_ADMIN"].includes(String(selected.fields.role)) && ["ACTIVE", "INVITED", "BLOCKED", "LOCKED"].includes(String(selected.fields.state)) ? <>
-          {["ACTIVE", "INVITED"].includes(String(selected.fields.state)) ? action("BLOCK", selected) : null}
-          {selected.fields.state === "BLOCKED" ? action("UNBLOCK", selected) : null}
-          {selected.fields.state === "ACTIVE" ? action(selected.fields.role === "GLOBAL_ADMIN" ? "SET_USER_ROLE" : "SET_GLOBAL_ADMIN_ROLE", selected) : null}
-          {action("DELETE_ACCOUNT", selected)}
-        </> : null}
-        {resource === "companies" && (selected.fields.restrictions as string[]).every(value => (RESTRICTION_CODES as readonly string[]).includes(value)) && ["PROVISIONING", "AWAITING_PAYMENT", "ACTIVE", "AUTO_CLOSED", "OWNER_CANCELLED"].includes(String(selected.fields.lifecycle)) ? action((selected.fields.restrictions as string[]).includes("PLATFORM_BLOCK") ? "PLATFORM_UNBLOCK" : "PLATFORM_BLOCK", selected) : null}
-        {resource === "flags" && ["BOOLEAN", "DURATION_SECONDS"].includes(String(selected.fields.type)) ? action("UPDATE_FLAG", selected) : null}
-        {resource === "plans" && !blockedDrafts.includes(selected.id) && selected.fields.state === "DRAFT" && supportedPlan(selected) ? action("PUBLISH_PLAN", selected) : null}
-      </div>}
-    </section> : null}
     {needsRefresh ? <p role="status">Fresh server data is required before another command. Use Refresh if the read failed.</p> : null}
-    {selected && blockedDrafts.includes(selected.id) ? <p>This draft cannot be verified after a conflict. The gateway has no draft GET; a new publication requires a verified server record.</p> : null}
-    {result || discarded ? <section className="management-card" aria-label="Administrative action result"><h2 tabIndex={-1} ref={resultHeading}>{discarded ? "Original replay discarded" : "Server response"}</h2><div role="status">
-      {discarded ? <p>The retry was forgotten. This did not undo any server action. Check the server record before making a new decision.</p> : result?.operation ? <>
-        <p>Deletion request accepted. Account access closed.</p>
-        <p>{cleanupText(result.operation.state)}</p>
-        <p>Operation UUID: {result.operation.id}.</p></> : result?.row ? <><p>Command confirmed by the server. This receipt may describe the original request; use refreshed data for another decision.</p><Facts fields={result.row.fields} /></> : null}
-    </div></section> : null}
+    {selected && blockedDrafts.includes(selected.id) ? <p>This draft changed and could not be checked. Close it and check the current draft before publishing.</p> : null}
     {dialog ? <ManagementDialog api={api} actor={actor} resource={resource} row={dialog.row} action={dialog.action} initial={dialog.command}
       onClose={() => { if (pending) focusResume.current = true; setDialog(null); }} onUnknown={changePending} onAccepted={accepted} onDenied={refuse} onConflict={command => {
         if (command.action === "PUBLISH_PLAN") {
@@ -288,6 +299,8 @@ function ManagementDialog(p: DialogProps) {
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [problem, setProblem] = useState("");
+  const [problemField, setProblemField] = useState<string | null>(null);
+  const errorNote = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const alive = useRef(true);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -300,8 +313,8 @@ function ManagementDialog(p: DialogProps) {
     : /^limits\[[0-3]\]\.limit$/.test(name) ? quotaKinds[Number(name[7])] : name;
   const inlineErrors = new Set<string>();
   const fieldProps = (key: string) => ({
-    "aria-invalid": violations.some(v => fieldKey(v.field) === key) || undefined,
-    "aria-describedby": violations.some(v => fieldKey(v.field) === key) ? `${id}-error-${key}` : undefined,
+    "aria-invalid": problemField === key || violations.some(v => fieldKey(v.field) === key) || undefined,
+    "aria-describedby": problemField === key ? `${id}-problem` : violations.some(v => fieldKey(v.field) === key) ? `${id}-error-${key}` : key === "amountMinor" ? `${id}-price-preview` : undefined,
   });
   const errorLine = (key: string) => {
     const errors = violations.filter(v => fieldKey(v.field) === key);
@@ -320,9 +333,10 @@ function ManagementDialog(p: DialogProps) {
     if (target === "error") {
       const first = violations.map(v => document.getElementById(`${id}-${fieldKey(v.field)}`)).find(element =>
         (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) && !element.disabled);
-      (first ?? heading.current)?.focus();
+      (first ?? (problemField ? document.getElementById(`${id}-${problemField}`) : null) ?? heading.current)?.focus({ preventScroll: true });
+      errorNote.current?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [command, error, problem, id, violations]);
+  }, [command, error, problem, problemField, id, violations]);
   const field = (key: string, label: string, required = true) => <div className="field" key={key}>
     <label htmlFor={`${id}-${key}`}>{label}</label>
     {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
@@ -332,10 +346,11 @@ function ManagementDialog(p: DialogProps) {
   </div>;
   const prepare = () => {
     focus.current = "error";
+    setProblemField(null);
     let body: Record<string, unknown>;
     if (p.resource === "accounts" || p.resource === "companies") {
       const max = p.resource === "accounts" ? 1000 : 2000;
-      if (!values.reason.trim() || values.reason.includes("\0") || values.reason.length > max) { setProblem(`Enter a reason of 1–${max} characters.`); return; }
+      if (!values.reason.trim() || values.reason.includes("\0") || values.reason.length > max) { setProblemField("reason"); setProblem(`Enter a reason of 1–${max} characters.`); return; }
       body = { reason: values.reason, confirmed: true, ...(p.resource === "companies" ? { enabled: p.action === "PLATFORM_BLOCK" }
         : p.action === "DELETE_ACCOUNT" ? { expectedAccountVersion: p.row!.version } : { action: p.action }) };
     } else if (p.resource === "flags") {
@@ -410,6 +425,7 @@ function ManagementDialog(p: DialogProps) {
     } catch (caught) {
       if (!current()) return;
       setError(caught);
+      focus.current = "error";
       const status = apiErrorFacts(caught).status;
       if (status === 401 || status === 403) { if (!unknown) p.onUnknown(null); p.onDenied(caught); }
       else if (unknown || status === null || status === 408 || status >= 500) setUnknown(true);
@@ -423,9 +439,9 @@ function ManagementDialog(p: DialogProps) {
         p.onUnknown(null);
         if (conflict || command.action === "PUBLISH_PLAN") p.onConflict(command);
         setBlocked(true);
-        focus.current = "cancel";
+        focus.current = "error";
         setProblem(conflict
-          ? "The version changed. Close, refresh the target and review a new decision. Draft versions cannot be recovered through a GET in this API."
+          ? `This record changed since you opened it. Close, check the new values, then try again.${p.resource === "plans" ? " This draft must be checked again before publication." : ""}`
           : "The server refused this command. Close and check the target before a new action.");
       }
     } finally { sending.current = false; if (current()) setBusy(false); }
@@ -445,14 +461,14 @@ function ManagementDialog(p: DialogProps) {
     {command ? <>
       {command.review.map((line, i) => <p key={i}>{line}</p>)}
       <p>Acting account UUID: {command.actor}.</p>
-      <p>{command.action === "DELETE_ACCOUNT" ? "Deletion is irreversible. A 202 accepts a request, without confirming completion. Ownership and the last active administrator are checked by the server."
+      <p>{command.action === "DELETE_ACCOUNT" ? "This can’t be undone. Access closes now; cleanup continues afterwards."
         : command.resource === "companies" ? "Only platform block changes. Owner pause and all payment or dispute restrictions remain."
-        : command.action === "PUBLISH_PLAN" ? "Publication is immediate. Subscriber terms change only after the required server notice and period rules; no shared effective date is known."
-        : command.action === "CREATE_PLAN" ? "This creates a draft only. Publishing is a separate command with its own key and version."
-        : command.resource === "flags" ? `The value changes after server commit.${command.body.integerValue !== undefined ? " Duration is measured in seconds." : ""}`
+        : command.action === "PUBLISH_PLAN" ? "The version is published now. Subscribers receive notice at least 30 full UTC days before new terms apply. Free companies change after the notice period; paid companies change at their next monthly boundary after it."
+        : command.action === "CREATE_PLAN" ? "This saves a draft. Publish it separately when it is ready."
+        : command.resource === "flags" ? `The value changes as soon as it’s saved.${command.body.integerValue !== undefined ? " Duration is measured in seconds." : ""}`
         : "Role and state changes can end sessions and administrative access. No company membership is created."}</p>
       {command.target === p.actor && command.resource === "accounts" ? <p>This is your own account. A downgrade, block or deletion ends access to this console.</p> : null}
-      {unknown ? <p role="status">The outcome is unknown. Retry sends the same account, target, body, version and key. Do not start a duplicate action or reload this tab before checking the server.</p> : null}
+      {unknown ? <p role="status">We couldn’t confirm whether this went through. Retrying repeats the same request, so it won’t be applied twice.</p> : null}
 
     </> : <>
       {p.resource === "accounts" || p.resource === "companies" ? field("reason", "Reason") : null}
@@ -461,14 +477,14 @@ function ManagementDialog(p: DialogProps) {
       {p.action === "CREATE_PLAN" ? <>
         <label className="field">Plan kind<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select>{errorLine("kind")}</label>
         {field("code", "Plan code")}{field("name", "Plan name")}{field("amountMinor", "Price in EUR minor units")}
-        <p>Currency EUR, exponent 2. Period: {values.kind === "FREE" ? "None" : "Calendar month"}.</p>
-        {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind, `${title(kind)} limit`))}
+        <p className="management-hint" id={`${id}-price-preview`}>{/^(0|[1-9][0-9]{0,18})$/.test(values.amountMinor) ? `${values.amountMinor} = ${priceText({ amountMinor: values.amountMinor, currency: "EUR", exponent: 2 })}` : "100 cents = €1"}. {values.kind === "FREE" ? "No recurring charge." : "Charged monthly."}</p>
+        {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind, `${quotaNames[kind]} limit`))}
         {values.kind === "PAID" ? <label className="management-confirm"><input checked={unlimited} onChange={event => setUnlimited(event.target.checked)} type="checkbox" />Unlimited task lifetime</label> : null}
         {field("capabilities", "Capabilities (comma or newline separated)", false)}
       </> : null}
-      {p.action === "PUBLISH_PLAN" ? <p>Publish draft UUID {p.row?.id}, version {p.row?.version}. The server sets publishedAt; this form does not schedule an effective date.</p> : null}
+      {p.action === "PUBLISH_PLAN" ? <p>Publish this draft after reviewing its price and limits. Subscribers will receive notice before new terms apply.</p> : null}
     </>}
-    {problem ? <p className="field-error" role="alert">{problem}</p> : null}
-    {error ? <Failure error={error} omitFields={[...inlineErrors]} /> : null}
+    {problem && !error ? <ErrorNote id={`${id}-problem`} live="alert" ref={errorNote}>{problem}</ErrorNote> : null}
+    {error ? <><Failure error={error} omitFields={[...inlineErrors]} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
   </div></Modal>;
 }

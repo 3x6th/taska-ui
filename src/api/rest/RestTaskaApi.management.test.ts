@@ -67,8 +67,8 @@ describe("published administrative management transport", () => {
     expect(sent).toHaveLength(1);
     await expect(api.readAdminManagement({ resource: "plans", actor: ids.mark })).resolves.toHaveProperty("unavailable");
     expect(sent[1].path).toBe("/api/v1/billing/plans?limit=50");
-    await expect(api.executeAdminManagement({ ...command, resource: "flags", action: "UPDATE_FLAG", target: "OWNER_PAUSE", body: { booleanValue: false } })).rejects.toThrow(/does not publish/);
-    await expect(api.executeAdminManagement({ ...command, resource: "plans", action: "CREATE_PLAN", target: "PILOT", version: undefined, body: {} })).rejects.toThrow(/does not publish/);
+    await expect(api.executeAdminManagement({ ...command, resource: "flags", action: "UPDATE_FLAG", target: "OWNER_PAUSE", body: { booleanValue: false } })).rejects.toThrow(/unavailable on this server/);
+    await expect(api.executeAdminManagement({ ...command, resource: "plans", action: "CREATE_PLAN", target: "PILOT", version: undefined, body: {} })).rejects.toThrow(/unavailable on this server/);
     expect(sent).toHaveLength(2);
   });
   it.each([{ actor: "" }, { key: "invalid" }, { version: "0" }, { version: "9223372036854775808" }, { target: "invalid" }])("rejects malformed command identity before sending %j", async patch => {
@@ -138,4 +138,18 @@ it("does not accept an unexpected 200 as a confirmed 202 deletion receipt", asyn
   const { api, command, fetch } = await setup();
   fetch.mockImplementationOnce(async () => json({ id: crypto.randomUUID(), type: "DELETE_ACCOUNT", state: "RUNNING", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }, 200));
   await expect(api.executeAdminManagement({ ...command, action: "DELETE_ACCOUNT", body: { expectedAccountVersion: command.version, confirmed: true, reason: "Verified" } })).rejects.toBeInstanceOf(ManagementAnswerError);
+});
+
+it("uses the shared administrative directory and retains the owner version and all restriction values", async () => {
+  const { api, sent } = await setup();
+  const reader = vi.spyOn(api, "listAdministrativeTenants");
+  const page = await api.readAdminManagement({ resource: "companies", actor: ids.mark });
+  expect(reader).toHaveBeenCalledWith({ limit: 50 });
+  expect(page.items[0].fields).toMatchObject({ ownerVersion: "1", restrictions: ["OWNER_PAUSE"] });
+  expect(sent.at(-1)?.path).toBe("/api/v1/admin/tenants?limit=50");
+});
+it.each([undefined, null, ["OWNER_PAUSE", 3]])("never invents valid restrictions for administrative writes from %j", async restrictions => {
+  const { api, fetch } = await setup();
+  fetch.mockImplementationOnce(async () => json({ items: [{ ...company, restrictions }] }));
+  await expect(api.readAdminManagement({ resource: "companies", actor: ids.mark })).rejects.toThrow();
 });

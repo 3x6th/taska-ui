@@ -25,7 +25,7 @@ export const MANAGEMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 export const managementVersion = (value: unknown): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 export class ManagementUnavailableError extends Error {
-  constructor() { super("This gateway does not publish administrative Flags or Plans commands. Use the mock to preview these workflows."); }
+  constructor() { super("Administrative flag and plan changes are unavailable on this server."); }
 }
 export class ManagementAnswerError extends Error {
   constructor() { super("The server returned an unreadable or mismatched answer. The command may have been accepted; retry only the original request."); }

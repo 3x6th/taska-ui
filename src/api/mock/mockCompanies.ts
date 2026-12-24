@@ -1,5 +1,5 @@
 import { MockAdminManagement } from "./MockAdminManagement";
-import type { ManagementQuery, ManagementCommand } from "../adminManagement";
+import { managementRow, validateManagementQuery, type ManagementQuery, type ManagementCommand } from "../adminManagement";
 import { MockAdminFinance } from "./MockAdminFinance";
 import type { FinanceCommand, FinanceQuery } from "../adminFinance";
 import type { AdminCursorPage, AdminGrantRequest } from "../adminGrants";
@@ -8,7 +8,7 @@ import { MockAdminGrants } from "./MockAdminGrants";
 import { appUrl } from "../../lib/appLinks";
 import type { UserStatusChange } from "../../domain/types";
 import { ADMIN_SCOPE_PLATFORM, PLATFORM_SCOPED_OPERATIONS } from "../adminScope";
-import { TenancyUnavailableError } from "../errors";
+import { TenancyUnavailableError, WorkspaceClosedError } from "../errors";
 import {
   UnreadableGlobalAccountError,
   globalAccountIfMatch,
@@ -659,11 +659,21 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
   const grants = new MockAdminGrants(local, options.now);
   // The account's own web session, answered by the session layer itself.
   const own: Partial<Record<keyof TaskaApi, unknown>> = {
-    readAdminManagement: (query: ManagementQuery) => asAccount("readAdminManagement", () => {
+    readAdminManagement: async (query: ManagementQuery) => {
+      validateManagementQuery(query);
+      if (query.resource === "companies" && !query.target) {
+        if (web.currentAccountId() !== query.actor || !web.currentAccountSessionId()) throw new WorkspaceClosedError();
+        const refusal = server.takeRefusal("readAdminManagement");
+        if (refusal) throw refusal;
+        const page = await web.listAdministrativeTenants({ ...(query.cursor ? { cursor: query.cursor } : {}), limit: 50 });
+        return { items: page.items.map(row => managementRow("companies", row)), nextCursor: page.nextCursor };
+      }
+      return asAccount("readAdminManagement", () => {
       const refused = server.takeRefusal("readAdminManagement");
       if (refused) throw refused;
       return management.read(query);
-    }, [], query.actor),
+      }, [], query.actor);
+    },
     executeAdminManagement: async (command: ManagementCommand) => {
       const result = await asAccount("executeAdminManagement", () => {
         const refused = server.takeRefusal("executeAdminManagement");
@@ -685,8 +695,6 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
     listAdminFinance: (query: FinanceQuery) => financeCall("listAdminFinance", () => finance.list(query), [query]),
     getAdminFinanceInvoice: (tenantId: string, invoiceId: string) => financeCall("getAdminFinanceInvoice", () => finance.invoice(tenantId, invoiceId), [tenantId, invoiceId]),
     executeAdminFinance: (command: FinanceCommand) => financeCall("executeAdminFinance", () => finance.execute(command), [], command.actorId),
-    currentAccountId: () => web.currentAccountId(),
-    onWorkspaceChange: (listener: () => void) => web.onWorkspaceChange(listener),
     listAdminIntegrationGrants: (page?: AdminCursorPage) => asAccount("listAdminIntegrationGrants", () => grants.list(store, page), [page]),
     createAdminIntegrationGrant: (body: AdminGrantRequest, key: string) => asAccount("createAdminIntegrationGrant", () => grants.mutate(store, body, null, null, key), [body, key]),
     replaceAdminIntegrationGrant: (id: string, body: AdminGrantRequest, version: string, key: string) => asAccount("replaceAdminIntegrationGrant", () => grants.mutate(store, body, id, version, key).grant, [id, body, version, key]),

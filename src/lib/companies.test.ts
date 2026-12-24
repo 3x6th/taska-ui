@@ -288,9 +288,9 @@ describe("the account's confirmed Free binding", () => {
     markFreeUsed("a", { deniedTenantId: "first" });
     expect(freeUsedKnown("a", "first")).toBe(true);
   });
-  it("an unbound 409 cannot invent a permitted company or erase an existing confirmed binding", () => {
+  it("an unbound creation refusal does not deny an existing company or erase a confirmed binding", () => {
     markFreeUsed("a");
-    expect(freeUsedKnown("a", "first")).toBe(true);
+    expect(freeUsedKnown("a", "first")).toBe(false);
     markFreeUsed("b", { boundTenantId: "second" });
     markFreeUsed("b");
     expect(freeUsedKnown("b", "second")).toBe(false);
@@ -308,4 +308,14 @@ describe("the account's confirmed Free binding", () => {
 it("preserves a platform-catalog link across sign-in rather than opening the sole membership", () => {
   expect(chooseCompanyRoute({ remembered: "/companies/platform", hint: "n", tenants: [], refusedThisVisit: new Set() }))
     .toEqual({ route: "/companies/platform" });
+});
+
+it("a creation refusal with no known Free binding leaves an existing company's choice to the server", () => {
+  forgetFreeUsed(); markFreeUsed("owner");
+  expect(freeUsedKnown("owner")).toBe(true);
+  expect(freeUsedKnown("owner", "eligible-company")).toBe(false);
+  markFreeUsed("owner", { deniedTenantId: "denied-company" });
+  expect(freeUsedKnown("owner", "denied-company")).toBe(true);
+  expect(freeUsedKnown("owner", "eligible-company")).toBe(false);
+  forgetFreeUsed();
 });

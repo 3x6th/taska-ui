@@ -10704,7 +10704,6 @@ export class MockTaskaApi implements TaskaApi {
     return null;
   }
 
-  currentAccountSessionId(): string | null { return null; }
 
   // Creating a company (TAS-501): today's build has none, like the list above.
   async readAdminManagement(_query: ManagementQuery): Promise<ManagementPage> {

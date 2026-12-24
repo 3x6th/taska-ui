@@ -623,7 +623,6 @@ export interface MockMailboxEntry {
 }
 
 export interface MockRefusalHook {
-  violations?: FieldViolation[];
   status: number;
   code: string;
   title?: string;
@@ -4541,7 +4540,7 @@ export class MockTenantServer {
     const planOf = (state: ServerState) => state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
     if (operation === "createProject") {
       this.read((state) => {
-        const limit = planLimitOf(planOf(state), "PROJECT");
+        const limit = this.planLimitOf(planOf(state), "PROJECT");
         if (!administrative && limit !== null && BigInt(store.projectCount()) + 1n > BigInt(limit)) throw exceeded("The tenant has reached its plan's project limit");
       });
       return () => this.bumpQuotaVersion(tenantId);

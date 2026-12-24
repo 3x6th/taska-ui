@@ -1499,7 +1499,7 @@ describe("platform directory with the product's global family (TAS-521)", () => 
     const { sent } = blueprintGateway((request) => {
       if (request.url === "/api/v1/auth/web-sessions") return json(200, { ...accessSession("account-session", "global"), mfaVerified: true });
       if (request.url === "/api/v1/auth/tenant-sessions") return json(201, { ...accessSession("admin-company", "selected", NORTHWIND), administrative: true, mfaVerified: true });
-      if (request.url.startsWith("/api/v1/admin/tenants")) return json(200, { items: [{ id: GLOBEX, name: "Globex" }], nextCursor: "opaque" });
+      if (request.url.startsWith("/api/v1/admin/tenants")) return json(200, { items: [{ id: GLOBEX, name: "Globex", restrictions: [] }], nextCursor: "opaque" });
     });
     const { api } = companiesApi();
     await api.signIn({ email: "mark@example.com", password: "x" });

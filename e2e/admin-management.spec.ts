@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { adminUrl, signInToAdmin } from "./adminApp";
-import { MOCK_ACCOUNT_IDS } from "../src/api/mock/MockTaskaApi";
+// Fixture identifiers are copied from the browser mock, as in companiesFixtures.ts.
+const MOCK_ACCOUNT_IDS = { sofia: "16ad2404-96e3-4c51-b00d-55c5d1451d3c", nina: "c47a9b21-6d5e-4f0b-8c72-9e13a4f8d602" };
 test.use({ screenshot: "off", trace: "off", video: "off" });
 async function open(page: Page, section: string) {
   await signInToAdmin(page, "mark@example.com", `/${section.toLowerCase()}`);
@@ -58,7 +59,7 @@ test("draft creation and publication are separate commands without an invented e
   await page.getByRole("button", { name: "Create draft", exact: true }).click();
   await page.getByRole("combobox", { name: "Plan kind", exact: true }).selectOption("PAID");
   await page.getByLabel("Price in EUR minor units", { exact: true }).fill("12345");
-  await page.getByLabel("SEAT limit", { exact: true }).fill("7");
+  await page.getByLabel("Seats limit", { exact: true }).fill("7");
   await page.getByLabel("Plan code", { exact: true }).fill("PILOT");
   await page.getByLabel("Plan name", { exact: true }).fill('Pilot & "Co" <b>');
   await page.getByLabel("Capabilities (comma or newline separated)").fill("projects.basic");
@@ -172,10 +173,10 @@ test("a definitive permission refusal removes the dialog and all old platform da
 });
 test("ordinary accounts cannot open any management route", async ({ page }) => {
   await signInToAdmin(page, "anna@example.com", "/accounts");
-  await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
   for (const resource of ["companies", "flags", "plans"]) {
     await page.goto(page.url().replace(/#.*$/, `#/${resource}`));
-    await expect(page.getByRole("heading", { name: "This account can’t open Taska Admin" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "This account can’t open Ladzu Admin" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Administration" })).toHaveCount(0);
   }
 });
@@ -311,7 +312,7 @@ for (const [modifier, width, theme] of [["Control", 320, "light"], ["Meta", 390,
     await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
     await page.getByRole("button", { name: "Create draft", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Plan kind", exact: true }).selectOption("PAID");
-    for (const label of ["Price in EUR minor units", "SEAT limit", "PROJECT limit", "STORAGE BYTES limit", "TASK LIFETIME limit"]) {
+    for (const label of ["Price in EUR minor units", "Seats limit", "Projects limit", "Storage, bytes limit", "Lifetime tasks limit"]) {
       await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("inputmode", "numeric");
     }
     await dialog.getByLabel("Price in EUR minor units", { exact: true }).fill("9007199254740993");
@@ -351,3 +352,42 @@ for (const [modifier, width, theme] of [["Control", 320, "light"], ["Meta", 390,
     expect(await managementCalls(page)).toBe(1);
   });
 }
+
+test("selected records stay beside their row at review viewports and toggle closed", async ({ page }) => {
+  await open(page, "Companies");
+  for (const [width, height, theme] of [[1280, 800, "light"], [390, 844, "dark"], [320, 700, "light"]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
+    const row = page.getByRole("button", { name: /^Northwind/ });
+    await row.scrollIntoViewIfNeeded();
+    await row.click();
+    const card = page.getByRole("region", { name: "Selected record" });
+    await expect(card).toBeVisible();
+    const rowBounds = await row.boundingBox(); const cardBounds = await card.boundingBox();
+    expect(cardBounds!.y).toBeGreaterThanOrEqual(rowBounds!.y + rowBounds!.height);
+    expect(cardBounds!.y).toBeLessThan(rowBounds!.y + rowBounds!.height + 32);
+    expect(cardBounds!.y).toBeLessThan(height);
+    expect(await row.locator("code").evaluate(code => getComputedStyle(code).fontFamily)).toContain("IBM Plex Mono");
+    await row.click(); await expect(card).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+test("a refusal note is visible above the dialog footer at 320 by 700", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, "Accounts"); await lookupAccount(page, MOCK_ACCOUNT_IDS.nina);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: {
+    status: 409, code: "LAST_ADMIN", requestId: "management-small-refusal",
+  } } })));
+  await page.getByRole("button", { name: "Delete account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reason").fill("Verified account review");
+  await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  const note = dialog.locator(".error-note");
+  await expect(note.getByRole("alert")).toContainText("affected company or the platform");
+  const bounds = await note.boundingBox();
+  const footer = await dialog.locator(".modal-footer").boundingBox();
+  expect(bounds!.y).toBeGreaterThanOrEqual(0);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(footer!.y + 1);
+});
