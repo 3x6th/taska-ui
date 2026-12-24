@@ -221,3 +221,36 @@ function tenantChallengeMetadata(local: MemoryStorage, id: string) {
   const challenge = state.tenantChallenges[id];
   return { used: challenge.used, attempts: challenge.attempts };
 }
+
+it("denies administrative confirmation and replay of an ordinary owner's issued code at the transport", async () => {
+  const { local } = browser({ tenantDeletion: { stepMs: 3_600_000 } });
+  const accountStore = new MockTaskaStore();
+  const server = new MockTenantServer({ storage: local, accountStore, latencyMs: 0 });
+  const transport = server.transport();
+  const global = await transport.startWebSession({ email: "anna@example.com", password: "x" }, key()) as { accessToken: string };
+  const session = await transport.createTenantSession(global.accessToken, A, key()) as { accessToken: string; sessionId: string };
+  const company = await transport.getTenant(session.accessToken, A, new AbortController().signal) as { name: string; version: string };
+  const challenge = await transport.createTenantDeletionChallenge(session.accessToken, A, "EMAIL", key()) as { challengeId: string };
+  const body = { challengeId: challenge.challengeId, code: mail(local).find(row => row.challengeId === challenge.challengeId)!.code!, confirmed: true as const, confirmedName: company.name };
+  const adminMode = (administrative: boolean) => {
+    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!) as { sessions: Array<{ id: string; administrative?: boolean; mfaVerified?: boolean }> };
+    const user = (accountStore as unknown as { users: Array<{ id: string; globalRole: string }> }).users.find(row => row.id === "6d774efa-57d8-4ae0-a27e-2984d1dfbbf6")!;
+    user.globalRole = "GLOBAL_ADMIN";
+    for (const row of state.sessions) Object.assign(row, { mfaVerified: true });
+    Object.assign(state.sessions.find(row => row.id === session.sessionId)!, { administrative });
+    local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+  };
+  adminMode(true);
+  const press = key();
+  await expect(transport.createTenantDeletionChallenge(session.accessToken, A, "EMAIL", key())).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  await expect(transport.deleteTenant(session.accessToken, A, body, company.version, press)).rejects.toMatchObject({ status: 403, code: "SCOPE_DENIED" });
+  expect(deletionOperations(local)).toHaveLength(0);
+  expect(tenantChallengeMetadata(local, challenge.challengeId)).toEqual({ used: false, attempts: 0 });
+  expect(await transport.getTenant(session.accessToken, A, new AbortController().signal)).toMatchObject({ lifecycle: "ACTIVE" });
+  adminMode(false);
+  const accepted = await transport.deleteTenant(session.accessToken, A, body, company.version, press) as { id: string };
+  adminMode(true);
+  await expect(transport.deleteTenant(session.accessToken, A, body, company.version, press)).rejects.toMatchObject({ status: 401, code: "TOKEN_REVOKED" });
+  expect(deletionOperations(local)).toHaveLength(1);
+  expect(deletionOperations(local)[0].id).toBe(accepted.id);
+});

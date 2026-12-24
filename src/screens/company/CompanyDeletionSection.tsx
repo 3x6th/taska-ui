@@ -32,7 +32,7 @@ export function CompanyDeletionSection() {
 }
 
 function CompanyDeletion({ companyId }: { companyId: string }) {
-  useDeletionRevision();
+  const deletionRevision = useDeletionRevision();
   const address = useCompanyAddress();
   const accountClient = useAccountQueryClient();
   const [formContext] = useState(() => taskaApi.accountContextVersion());
@@ -47,9 +47,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const [frozen, setFrozen] = useState<{ name: string; version: string } | null>(null);
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
   const reloadRef = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if (sessionChanged) reloadRef.current?.focus(); }, [sessionChanged]);
   const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
   const [intent, setIntent] = useState<TenantDeletionRecord | null>(null);
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
@@ -67,7 +67,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     focusAfterCommit.current = null;
     if (target === "cancel") cancelRef.current?.focus();
     else nameRef.current?.focus();
-  }, [challenge]);
+  }, [challenge, deletionRevision]);
   const ids = useId();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -81,7 +81,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const current = tenant.data;
   const allowed = !!userId && !tenant.isError && !caps.isError && !!current && !!caps.data && mayDeleteTenant(current, caps.data, userId, now, caps.dataUpdatedAt);
   const saved = userId ? readDeletion(localStorage, userId, companyId) : null;
-  const canConfirm = (allowed || !!intent) && name === (frozen?.name ?? current?.name) && ack;
+  const invalidated = !!intent && (!saved || saved.key !== intent.key || saved.operationId !== null);
+  useLayoutEffect(() => { if (sessionChanged || invalidated) reloadRef.current?.focus(); }, [sessionChanged, invalidated]);
+  const canConfirm = !invalidated && (allowed || !!intent) && name === (frozen?.name ?? current?.name) && ack;
 
   function lockChangedSession() {
     setSessionChanged(true);
@@ -143,7 +145,6 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     if (sending.current || !canConfirm || !challenge || !frozen || !userId || taskaApi.currentWorkspace()?.administrative) return;
     if (!/^[0-9]{8}$/.test(code)) { setNote({ text: "Enter the eight-digit code." }); codeRef.current?.focus(); return; }
     if (intent && unknownCode !== code) { setNote({ text: "The previous request’s outcome is unknown. Retry with the same code, or check its saved status." }); return; }
-    if (!intent && Date.parse(challenge.expiresAt) <= Date.now()) { setNote({ text: "This code has expired. Cancel and send a new code." }); return; }
     sending.current = true; setPending(true); setNote(null);
     let press: TenantDeletionRecord | null = intent;
     let sent = false;
@@ -154,7 +155,10 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       await withDeletionLock(userId, companyId, async () => {
         if (!isCurrent()) return;
         const existing = readDeletion(localStorage, userId, companyId);
-        if (existing && existing.key !== intent?.key) {
+        if (intent && (!existing || existing.key !== intent.key || existing.operationId !== null)) {
+          lockChangedSession(); return;
+        }
+        if (!intent && existing) {
           if (isCurrent()) address?.go(companyDeletionRoute(companyId), { replace: true });
           return;
         }
@@ -209,8 +213,8 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     } finally { sending.current = false; if (mounted.current) setPending(false); }
   }
 
-  if (sessionChanged) return <div className="deletion-body">
-    <ErrorNote live="alert">Your sign-in or company changed. Reload this company before requesting or confirming deletion. Saved requests are kept.</ErrorNote>
+  if (sessionChanged || invalidated) return <div className="deletion-body">
+    <ErrorNote live="alert">Your sign-in or company changed, or this deletion request was restarted. Reload this company before requesting or confirming deletion with a new code. Saved requests are kept.</ErrorNote>
     <button className="secondary-button compact-button company-deletion-action" ref={reloadRef}
       onClick={() => window.location.reload()} type="button">Reload company</button>
   </div>;
@@ -236,6 +240,11 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   if (!intent && (!userId || current?.ownerId !== userId)) {
     return <p className="deletion-lead">Only the company’s owner can delete it.</p>;
   }
+  function acquireRecovery() {
+    if (sending.current) return false;
+    sending.current = true; setRecovering(true); setPending(true); return true;
+  }
+  function releaseRecovery() { sending.current = false; if (mounted.current) { setPending(false); setRecovering(false); } }
   function restarted() {
     setIntent(null); setUnknownCode(null); setChallenge(null); setFrozen(null); setCode(""); setAck(false); setName(""); setNote(null);
     challengePress.current = null;
@@ -246,7 +255,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
     return (
       <div className="deletion-body">
         <p className="deletion-lead">A deletion request is already saved for this company.</p>
-        {!saved.operationId ? <RestartCompanyDeletion record={saved} onRestart={restarted} /> : null}
+        {!saved.operationId ? <RestartCompanyDeletion record={saved} onRestart={restarted} acquireAction={acquireRecovery} releaseAction={releaseRecovery} busy={pending} showCompanyLink={false} /> : null}
         <a className="company-deletion-recovery-link" href={address?.href(companyDeletionRoute(companyId))}>Check deletion status</a>
       </div>
     );
@@ -348,12 +357,12 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
               disabled={!canConfirm}
               aria-disabled={pending || undefined}
             >
-              {pending ? "Deleting company…" : intent ? "Retry same request" : "Delete company"}
+              {pending && !recovering ? "Deleting company…" : intent ? "Retry same request" : "Delete company"}
             </button>
           </div>
         </>
       )}
-      {intent && !intent.operationId ? <RestartCompanyDeletion record={intent} onRestart={restarted} /> : null}
+      {intent && !intent.operationId ? <RestartCompanyDeletion record={intent} onRestart={restarted} acquireAction={acquireRecovery} releaseAction={releaseRecovery} busy={pending} showCompanyLink={false} /> : null}
       {note ? (
         <ErrorNote id={`${ids}-error`} live="alert" requestId={apiErrorFacts(note.error).requestId}>
           {note.text}

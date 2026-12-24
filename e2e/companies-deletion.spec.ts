@@ -106,6 +106,9 @@ test("incorrect code is not reported as deletion and can be corrected without lo
   await expect(page).toHaveURL(statusPath);
   await expect(page.getByRole("status")).toContainText("Company deletion completed");
   expect(await count(page)).toBe(2);
+  await page.getByRole("link", { name: "Back to companies", exact: true }).click();
+  await expect(page.getByRole("link", { name: /^Northwind/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: `Check company deletion for company ${COMPANY.northwind}` })).toHaveCount(0);
 });
 
 test("lost create response stays unknown after reload and never automatically sends another POST", async ({ page }) => {
@@ -277,5 +280,55 @@ test("a saved request can restart on the original company form after reload", as
   await page.getByRole("button", { name: "Start again", exact: true }).click();
   await expect(page.getByLabel("Company name", { exact: true })).toHaveValue("");
   await expect(page.getByRole("button", { name: "Send code", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Company name", { exact: true })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Open company to check deletion", exact: true })).toHaveCount(0);
+  expect(await count(page)).toBe(1);
+});
+
+test("restarting in another tab invalidates the first tab's frozen code and cannot resend it", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], refuseNext: { deleteTenant: { status: 502, code: "UPSTREAM_UNAVAILABLE" } } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry same request", exact: true })).toBeVisible();
+  const recovery = await page.context().newPage();
+  try {
+    await recovery.goto(companyPath(COMPANY.northwind, "/company/delete"));
+    await recovery.getByRole("button", { name: "Check company", exact: true }).click();
+    await recovery.getByRole("button", { name: "Start again", exact: true }).click();
+    await expect(recovery.getByLabel("Company name", { exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Reload company", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Retry same request", exact: true })).toHaveCount(0);
+    expect(await count(page)).toBe(1);
+    const lifecycle = await page.evaluate(({ key, tenant }) => JSON.parse(localStorage.getItem(key)!).tenants.find((row: { id: string }) => row.id === tenant).lifecycle, { key: MOCK_SERVER_KEY, tenant: COMPANY.northwind });
+    expect(lifecycle).toBe("ACTIVE");
+  } finally { await recovery.close(); }
+});
+test("recovery and retry share one in-flight action during an ACTIVE check", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], refuseNext: { deleteTenant: { status: 502, code: "UPSTREAM_UNAVAILABLE" } } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry same request", exact: true });
+  await expect(retry).toBeVisible();
+  await setHooks(page, { count: ["deleteTenant"], delayMs: { getTenant: 1000 } });
+  await page.getByRole("button", { name: "Check company", exact: true }).click();
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+  await retry.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page.getByRole("button", { name: "Start again", exact: true })).toBeVisible();
+  expect(await count(page)).toBe(0);
+  await page.getByRole("button", { name: "Start again", exact: true }).click();
+  await expect(page.getByLabel("Company name", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
+});
+
+test("a newly issued server code remains usable when the browser clock is eleven minutes ahead", async ({ page }) => {
+  // Move only lifecycle/confirmation time; authentication keeps its real clock.
+  await openForm(page, { clockOffsetMs: -660_000, count: ["deleteTenant"] });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page).toHaveURL(statusPath);
+  await expect(page.getByRole("status")).toContainText("Company deletion is in progress");
   expect(await count(page)).toBe(1);
 });

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { companiesHarness } from "../../test/companiesHarness";
 import { createLocalLockManager } from "../../api/webSession";
-import { readDeletion, rememberDeletion, rememberAcceptedDeletion } from "../../lib/tenantDeletion";
+import { readDeletion, rememberDeletion, rememberAcceptedDeletion, forgetDeletion, deletionRecordKey } from "../../lib/tenantDeletion";
 import { TenantDeletionContextChangedError } from "../../api/tenantDeletion";
 import { CompanyDeletionSection } from "./CompanyDeletionSection";
 
@@ -333,4 +333,51 @@ it("checks the frozen SDK context before any destructive form refresh", async ()
   expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
   expect(api.getTenant).toHaveBeenCalledTimes(reads);
   expect(api.createTenantDeletionChallenge).not.toHaveBeenCalled();
+});
+
+it.each(["removed", "replaced", "accepted"])("does not replay an unknown intent %s by another tab before Storage delivery", async change => {
+  await codeStep(); api.deleteTenant.mockRejectedValueOnce(new TypeError("lost before acceptance"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  const retry = await screen.findByRole("button", { name: "Retry same request" });
+  const record = readDeletion(localStorage, state.user, A)!;
+  if (change === "removed") localStorage.removeItem(deletionRecordKey(state.user, A));
+  else localStorage.setItem(deletionRecordKey(state.user, A), JSON.stringify(change === "replaced" ? { ...record, key: crypto.randomUUID() } : { ...record, operationId: state.challengeId }));
+  fireEvent.click(retry);
+  expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+  expect(readDeletion(localStorage, state.user, A)?.key).toEqual(change === "removed" ? undefined : change === "accepted" ? record.key : expect.any(String));
+  if (change === "removed") expect(readDeletion(localStorage, state.user, A)).toBeNull();
+});
+it("immediately invalidates an old code form after another tab restarts its saved request", async () => {
+  await codeStep(); api.deleteTenant.mockRejectedValueOnce(new TypeError("lost"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  await screen.findByRole("button", { name: "Retry same request" });
+  act(() => forgetDeletion(localStorage, readDeletion(localStorage, state.user, A)!));
+  expect(await screen.findByRole("button", { name: "Reload company" })).toHaveFocus();
+  expect(screen.queryByLabelText("Code")).toBeNull();
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+});
+it("coordinates recovery and retry while an ACTIVE read is pending", async () => {
+  await codeStep(); api.deleteTenant.mockRejectedValueOnce(new TypeError("lost"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  const retry = await screen.findByRole("button", { name: "Retry same request" });
+  let release!: () => void;
+  api.getTenant.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve; }); return { ...state.company }; });
+  fireEvent.click(screen.getByRole("button", { name: "Check company" }));
+  await waitFor(() => expect(release).toBeDefined());
+  expect(retry).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(retry);
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+  await act(async () => release());
+  fireEvent.click(await screen.findByRole("button", { name: "Start again" }));
+  await screen.findByRole("button", { name: "Send code" });
+  expect(screen.getByLabelText("Company name")).toHaveFocus();
+  expect(screen.queryByRole("link", { name: "Open company to check deletion" })).toBeNull();
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+});
+it("lets the server check a fresh code despite a browser clock eleven minutes ahead", async () => {
+  api.createTenantDeletionChallenge.mockResolvedValueOnce({ challengeId: state.challengeId, expiresAt: new Date(Date.now() - 60_000).toISOString(), delivery: "EMAIL", maskedDestination: "a***@example.com" });
+  await codeStep();
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  await waitFor(() => expect(api.deleteTenant).toHaveBeenCalledTimes(1));
 });

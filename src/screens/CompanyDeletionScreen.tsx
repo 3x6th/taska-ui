@@ -73,10 +73,12 @@ function DeletionStatus({ userId, tenantId }: { userId: string; tenantId: string
     const timer = window.setTimeout(() => {
       if (taskaApi.currentAccountId() !== userId) return;
       setCompleted(record);
+      accountClient?.setQueryData<Tenant[]>(TENANTS_QUERY_KEY, rows => rows?.filter(row => row.id !== tenantId));
+      void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
       try { completeDeletion(localStorage, record); } catch { /* Keep recovery available if storage is unavailable. */ }
     }, 0);
     return () => clearTimeout(timer);
-  }, [op?.state, record, userId]);
+  }, [op?.state, record, userId, accountClient, tenantId]);
   if (!record) {
     return <p className="auth-text">No deletion request is saved for this company and account. Losing access alone does not confirm deletion.</p>;
   }
@@ -159,7 +161,10 @@ function statusText(state: string | null, pending: boolean): string {
 }
 
 /** No stored code is reused: a fresh ACTIVE read permits a new confirmation. */
-export function RestartCompanyDeletion({ record, onRestart }: { record: TenantDeletionRecord; onRestart: () => void }) {
+export function RestartCompanyDeletion({ record, onRestart, acquireAction, releaseAction, busy = false, showCompanyLink = true }: {
+  record: TenantDeletionRecord; onRestart: () => void; acquireAction?: () => boolean; releaseAction?: () => void;
+  busy?: boolean; showCompanyLink?: boolean;
+}) {
   const [active, setActive] = useState(false);
   const [pending, setPending] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
@@ -167,7 +172,7 @@ export function RestartCompanyDeletion({ record, onRestart }: { record: TenantDe
   const sending = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function check(restart: boolean) {
-    if (sending.current) return;
+    if (sending.current || busy || (acquireAction && !acquireAction())) return;
     sending.current = true; setPending(true); setNote(null); setActive(false);
     try {
       await withDeletionLock(record.userId, record.tenantId, async () => {
@@ -198,14 +203,14 @@ export function RestartCompanyDeletion({ record, onRestart }: { record: TenantDe
       });
     } catch (error) {
       if (mounted.current) setNote({ text: "The company couldn’t be checked. Keep the saved request and try again later.", error });
-    } finally { sending.current = false; if (mounted.current) setPending(false); }
+    } finally { sending.current = false; releaseAction?.(); if (mounted.current) setPending(false); }
   }
   return <div className="company-deletion-recovery">
     {active ? <>
       <p className="deletion-lead">The company is still active. Starting again requires its name, a new code and a new confirmation.</p>
-      <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending} onClick={() => void check(true)}>Start again</button>
-    </> : <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending} onClick={() => void check(false)}>{pending ? "Checking company…" : "Check company"}</button>}
-    <AddressLink className="company-deletion-recovery-link" path={`/c/${record.tenantId}/company/delete`}>Open company to check deletion</AddressLink>
+      <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(true)}>Start again</button>
+    </> : <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(false)}>{pending ? "Checking company…" : "Check company"}</button>}
+    {showCompanyLink ? <AddressLink className="company-deletion-recovery-link" path={`/c/${record.tenantId}/company/delete`}>Open company to check deletion</AddressLink> : null}
     {note ? <ErrorNote live="alert" requestId={apiErrorFacts(note.error).requestId}>{note.text}</ErrorNote> : null}
   </div>;
 }

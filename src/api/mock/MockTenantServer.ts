@@ -7209,6 +7209,7 @@ export class MockTenantServer {
     const answer = this.write(state => {
       // TenantDeletions.owner/inspect precede auth consume and every replay.
       const { session, tenant } = this.authorizeControl(state, bearer, tenantId, "deleteTenant");
+      if (session.administrative) throw problem(403, "SCOPE_DENIED", "Company deletion requires an ordinary owner session");
       const member = state.memberships.find(m => m.tenantId === tenantId && m.userId === session.userId);
       if (tenant.ownerId !== session.userId || member?.role !== "TENANT_ADMIN") throw accountRefusal(403, "OWNER_REQUIRED");
       this.requireKey(key);

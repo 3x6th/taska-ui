@@ -1,3 +1,4 @@
+import { TENANTS_QUERY_KEY } from "../lib/companies";
 import { createLocalLockManager } from "../api/webSession";
 import { act, fireEvent, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -153,4 +154,17 @@ it("rechecks before restart and preserves a concurrently accepted operation", as
   fireEvent.click(restart);
   await screen.findByText(/saved request changed/);
   expect(readDeletion(localStorage, USER, A)?.operationId).toBe(ID);
+});
+
+it("removes a newly cached DELETING company after SUCCEEDED and invalidates the directory again", async () => {
+  rememberDeletion(localStorage, { ...record, operationId: ID });
+  const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
+  render(<CompanyDeletionScreen theme="light" toggleTheme={() => {}} />, { wrapper: harness.wrapper });
+  await screen.findByText(/Company deletion is in progress/);
+  harness.client.setQueryData(TENANTS_QUERY_KEY, [{ id: A, lifecycle: "DELETING" }, { id: "other", lifecycle: "ACTIVE" }]);
+  state.status = "SUCCEEDED";
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText(/Company deletion completed/);
+  await waitFor(() => expect(harness.client.getQueryData(TENANTS_QUERY_KEY)).toEqual([{ id: "other", lifecycle: "ACTIVE" }]));
+  expect(harness.client.getQueryState(TENANTS_QUERY_KEY)?.isInvalidated).toBe(true);
 });
