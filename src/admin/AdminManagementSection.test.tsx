@@ -388,3 +388,48 @@ it("replaces a stale server validation error with a described local reason error
   expect(screen.queryByText("Use a verified explanation.")).toBeNull();
   expect(execute).toHaveBeenCalledTimes(1);
 });
+
+it("renders every violation of one field on a separate labelled line and describes it by the first line", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "reason", code: "INVALID", message: "Use a verified explanation." },
+    { field: "reason", code: "TOO_SHORT", message: "Include the case reference." },
+  ] }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const reason = await screen.findByLabelText("Reason");
+  await waitFor(() => expect(reason).toHaveAttribute("aria-invalid", "true"));
+  const lines = [...screen.getByRole("dialog").querySelectorAll<HTMLSpanElement>(".management-error-field")];
+  expect(lines.map(line => line.textContent?.trim())).toEqual([
+    "Reason: Use a verified explanation.", "Reason: Include the case reference.",
+  ]);
+  expect(lines[0].id).not.toBe("");
+  expect(lines[1].id).not.toBe(lines[0].id);
+  expect(reason).toHaveAttribute("aria-describedby", lines[0].id);
+  expect(reason).toHaveAccessibleDescription("Reason: Use a verified explanation.");
+  expect(reason).toHaveValue("Verified reason");
+});
+it("orders violation lines by the visible form fields while retaining same-field server order", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "limits[3].limit", code: "INVALID", message: "Check the lifetime limit." },
+    { field: "price.amountMinor", code: "INVALID", message: "Check the price." },
+    { field: "name", code: "INVALID", message: "Check the plan name." },
+    { field: "price.amountMinor", code: "INVALID", message: "Use whole minor units." },
+  ] }));
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Plan code", "PILOT"); field("Plan name", "Pilot");
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create draft" }));
+  const name = await screen.findByLabelText("Plan name");
+  await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
+  const lines = [...screen.getByRole("dialog").querySelectorAll<HTMLSpanElement>(".management-error-field")];
+  expect(lines.map(line => line.textContent?.trim().split(": ").at(-1))).toEqual([
+    "Check the plan name.", "Check the price.", "Use whole minor units.", "Check the lifetime limit.",
+  ]);
+  expect(new Set(lines.map(line => line.id)).size).toBe(lines.length);
+  expect(name).toHaveAttribute("aria-describedby", lines[0].id);
+  expect(screen.getByLabelText("Price in EUR minor units")).toHaveAttribute("aria-describedby", lines[1].id);
+  expect(screen.getByLabelText("Lifetime tasks limit")).toHaveAttribute("aria-describedby", lines[3].id);
+  expect(name).toHaveFocus();
+});

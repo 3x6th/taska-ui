@@ -79,7 +79,7 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
-function Failure({ error, resource, ref, fieldId }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; fieldId?: (field: string) => string }) {
+function Failure({ error, resource, ref, fieldId, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; fieldId?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
   const facts = apiErrorFacts(error);
   const explanations: Record<string, string> = {
     RESOURCE_NOT_FOUND: resource === "accounts" ? "No account with this UUID." : resource === "companies" ? "No company with this UUID." : "This record could not be found.",
@@ -89,11 +89,15 @@ function Failure({ error, resource, ref, fieldId }: { error: unknown; resource?:
     INVALID_STATE: "The current state does not allow this action.",
     IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
-  const violations = refusalViolations(error);
-  const fields = [...new Set(violations.map(v => v.field))];
-  const explanation = refusalViolations(error).length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
+  const explanation = violations.length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
-    {explanation}{fields.map(field => <span className="management-error-field" id={fieldId?.(field)} key={field}>{fields.length > 1 ? `${title(field)}: ` : ""}{violations.filter(v => v.field === field).map(v => v.message).join(" ")}</span>)}
+    {explanation}{violations.map((violation, index) => {
+      const firstForField = violations.findIndex(row => row.field === violation.field) === index;
+      const baseId = fieldId?.(violation.field);
+      return <span className="management-error-field" id={baseId ? firstForField ? baseId : `${baseId}-${index}` : undefined} key={`${violation.field}:${index}`}>
+        {violations.length > 1 ? `${title(violation.field)}: ` : ""}{violation.message}
+      </span>;
+    })}
   </ErrorNote>;
 }
 const rowHeading = (row: ManagementRow) => String(row.fields.name ?? row.fields.key ?? row.fields.userId ?? row.id);
@@ -311,9 +315,14 @@ function ManagementDialog(p: DialogProps) {
   const review = useRef<HTMLButtonElement>(null);
   const focus = useRef<"cancel" | "review" | "error" | null>(p.initial ? "cancel" : null);
   const id = useId();
-  const violations = refusalViolations(error);
   const fieldKey = (name: string) => name === "price.amountMinor" ? "amountMinor"
     : /^limits\[[0-3]\]\.limit$/.test(name) ? quotaKinds[Number(name[7])] : name;
+  const fieldOrder = ["reason", "booleanValue", "integerValue", "kind", "code", "name", "amountMinor", ...quotaKinds, "capabilities"];
+  const fieldRank = (name: string) => {
+    const index = fieldOrder.indexOf(fieldKey(name));
+    return index < 0 ? fieldOrder.length : index;
+  };
+  const violations = [...refusalViolations(error)].sort((left, right) => fieldRank(left.field) - fieldRank(right.field));
   const fieldProps = (key: string) => ({
     "aria-invalid": problemField === key || violations.some(v => fieldKey(v.field) === key) || undefined,
     "aria-describedby": problemField === key ? `${id}-problem` : violations.some(v => fieldKey(v.field) === key) ? `${id}-error-${key}` : key === "amountMinor" ? `${id}-price-preview` : undefined,
@@ -482,6 +491,6 @@ function ManagementDialog(p: DialogProps) {
       {p.action === "PUBLISH_PLAN" ? <p>Publish this draft after reviewing its price and limits. Subscribers will receive notice before new terms apply.</p> : null}
     </>}
     {problem && !error ? <ErrorNote id={`${id}-problem`} live="alert" ref={errorNote}>{problem}</ErrorNote> : null}
-    {error ? <><Failure error={error} fieldId={field => `${id}-error-${fieldKey(field)}`} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
+    {error ? <><Failure error={error} violations={violations} fieldId={field => `${id}-error-${fieldKey(field)}`} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
   </div></Modal>;
 }
