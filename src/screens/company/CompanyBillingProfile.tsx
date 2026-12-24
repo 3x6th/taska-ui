@@ -73,7 +73,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   function handleFailure(error: unknown, reading: boolean) {
     const code = refusalCode(error);
     const http = apiErrorFacts(error).status;
-    if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId);
+    if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId, apiErrorFacts(error).requestId);
     if (http === 401 || http === 403 || http === 404) {
       setProfile(null); setDraft(empty()); setEditing(false); intent.current = null; confirmed.current = null; latestVerified.current = null;
       setFailure({ error, kind: "denied", text: "Billing details are no longer available to this session. Reopen Billing to check your access." });
@@ -171,7 +171,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
             <div className="settings-name-actions"><button aria-disabled={pending || !validBillingBuyer(draft) || failure?.kind === "conflict" || undefined} className={`primary-button compact-button${!pending && (!validBillingBuyer(draft) || failure?.kind === "conflict") ? " is-unavailable" : ""}`} type="submit">{failure?.kind === "unknown" ? "Retry this save" : "Save billing details"}</button><button aria-disabled={locked || undefined} className={`secondary-button compact-button${locked && !pending ? " is-unavailable" : ""}`} onClick={() => { if (locked) return; setEditing(false); setFailure(null); setDraft(profile.buyer ? billingBuyerBody(profile.buyer) : empty()); title.current?.focus(); }} type="button">Cancel</button></div>
           </form> : <>
             {profile.buyer ? <dl className="settings-details billing-profile-facts"><div><dt>Buyer</dt><dd>{profile.buyer.name}</dd></div><div><dt>Type</dt><dd>{profile.buyer.kind === "BUSINESS" ? "Business" : "Individual"}</dd></div><div><dt>Billing email</dt><dd>{profile.buyer.email}</dd></div>{profile.buyer.taxId ? <div><dt>Tax ID</dt><dd>{profile.buyer.taxId}</dd></div> : null}<div><dt>Address</dt><dd>{[profile.buyer.address.line1, profile.buyer.address.line2, profile.buyer.address.postalCode, profile.buyer.address.city, profile.buyer.address.country].filter(Boolean).join(", ")}</dd></div></dl> : <p className="company-billing-empty">No billing details saved yet.</p>}
-            <button className="secondary-button compact-button" onClick={() => { setEditing(true); setTouched(new Set()); setStatus(""); }} type="button">{profile.buyer ? "Edit billing details" : "Add billing details"}</button>
+            <button className="secondary-button compact-button" onClick={() => { confirmed.current = null; setEditing(true); setTouched(new Set()); setStatus(""); }} type="button">{profile.buyer ? "Edit billing details" : "Add billing details"}</button>
           </>}
         </> : null}
         {failure ? <div className="company-plan-failure" ref={errorNote} tabIndex={-1}><ErrorNote live="alert" requestId={apiErrorFacts(failure.error).requestId}>{failure.text}</ErrorNote>{failure.kind === "read" || failure.kind === "conflict" || failure.kind === "unknown" ? <button aria-disabled={pending || undefined} className="secondary-button compact-button" onClick={() => void read()} type="button">{failure.kind === "conflict" || failure.kind === "unknown" ? "Reload current details" : "Try loading again"}</button> : null}</div> : null}

@@ -162,7 +162,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const [opened, setOpened] = useState(false);
   if (!opened && settled(invoices) && settled(subscription) && settled(refunds) && settled(disputes)) setOpened(true);
 
-  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} />;
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.known) return <BillingLoading />;
   if (!reader.owner) {
     return (

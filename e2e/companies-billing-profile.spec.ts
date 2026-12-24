@@ -82,6 +82,7 @@ test("a revoked owner's access removes details and drafts; non-owners have no gr
   await setHooks(page, { refuseNext: { putBillingProfile: { status: 403, code: "OWNER_REQUIRED" } } });
   await group(page).getByRole("button", { name: "Save billing details" }).click();
   await expect(page.getByRole("alert")).toContainText("Billing is hidden because access could not be confirmed. Check access to try again.");
+  await expect(page.getByRole("button", { name: /^Copy request id [0-9a-f-]{36}$/ })).toBeVisible();
   await expect(group(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pay", exact: true })).toHaveCount(0);
   await expect(page.getByText("Example Buyer", { exact: true })).toHaveCount(0);
@@ -110,4 +111,20 @@ test("switching companies in the same SPA document discards a pending response a
   await expect(group(page).getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(group(page).getByText("Billing details saved for future invoices.")).toHaveCount(0);
   expect(await page.evaluate(() => document.body.textContent)).not.toContain("Private old-company draft");
+});
+
+test("a previous successful save never confirms a subsequent 503 after reloading current details", async ({ page }) => {
+  await open(page); await fill(page, "First confirmed buyer");
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByText("Billing details saved for future invoices.")).toBeVisible();
+  await group(page).getByRole("button", { name: "Edit billing details" }).click();
+  await group(page).getByLabel("Name", { exact: true }).fill("Second unconfirmed buyer");
+  await setHooks(page, { refuseNext: { putBillingProfile: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByRole("button", { name: "Reload current details" })).toBeVisible();
+  await group(page).getByRole("button", { name: "Reload current details" }).click();
+  await expect(group(page).getByText("First confirmed buyer", { exact: true })).toBeVisible();
+  await expect(group(page).getByRole("button", { name: "Edit billing details" })).toBeVisible();
+  await expect(group(page).getByText("Billing details saved for future invoices.")).toHaveCount(0);
+  expect((await profile(page)).buyer.name).toBe("First confirmed buyer");
 });

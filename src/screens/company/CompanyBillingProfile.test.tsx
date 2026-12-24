@@ -136,4 +136,50 @@ describe("private billing details group", () => {
     client.clear();
   });
 
+  for (const [label, failure, applied] of [
+    ["503", problem(503, "DEPENDENCY_UNAVAILABLE"), false],
+    ["412", problem(412, "VERSION_CONFLICT"), false],
+    ["lost reply before persistence", new TypeError("Failed to fetch"), false],
+    ["lost reply after persistence", new TypeError("Failed to fetch"), true],
+  ] as const) it(`never treats the previous success as confirmation of the next command after ${label} and reload`, async () => {
+    const first = { ...saved, version: "2" };
+    const second = { ...saved, version: "3", buyer: { ...buyer, name: "Second buyer" } };
+    api.getBillingProfile.mockReset().mockResolvedValueOnce(saved).mockResolvedValueOnce(first).mockResolvedValue(applied ? second : first);
+    api.putBillingProfile.mockReset().mockResolvedValueOnce(first).mockRejectedValueOnce(failure);
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Billing details saved for future invoices.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit billing details" }));
+    fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Second buyer" } });
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByRole("button", { name: "Reload current details" });
+    expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reload current details" }));
+    await screen.findByRole("button", { name: "Edit billing details" });
+    expect(screen.getByText(applied ? "Second buyer" : "Example", { exact: true })).toBeVisible();
+    expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
+    expect(screen.queryByText("These billing details were changed again after your save. The current details are shown.")).not.toBeInTheDocument();
+    expect(api.putBillingProfile).toHaveBeenCalledTimes(2);
+  });
+  it("retains the verified version floor when a second command fails and repeated reloads are stale", async () => {
+    const first = { ...saved, version: "2" };
+    api.getBillingProfile.mockReset().mockResolvedValueOnce(saved).mockResolvedValueOnce(first).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved).mockResolvedValue(first);
+    api.putBillingProfile.mockReset().mockResolvedValueOnce(first).mockRejectedValueOnce(problem(503, "DEPENDENCY_UNAVAILABLE"));
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Billing details saved for future invoices.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit billing details" }));
+    fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Unconfirmed buyer" } });
+    fireEvent.submit(screen.getByRole("form"));
+    fireEvent.click(await screen.findByRole("button", { name: "Reload current details" }));
+    await screen.findByText("Billing details could not be loaded.");
+    expect(screen.queryByRole("button", { name: "Edit billing details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }));
+    await waitFor(() => expect(api.getBillingProfile).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try loading again" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("button", { name: "Edit billing details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }));
+    await screen.findByRole("button", { name: "Edit billing details" });
+    expect(screen.getByText("Example", { exact: true })).toBeVisible();
+    expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
+  });
+
 });

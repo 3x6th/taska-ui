@@ -3,8 +3,8 @@ import { taskaApi } from "../../api/client";
 import { TENANTS_QUERY_KEY, tenantsQueryOptions } from "../../lib/companies";
 import { companyTenantKey, companyTenantOptions } from "./companyGeneral";
 
-interface AccessState { blocked: boolean; checking: boolean; attempted: boolean; generation: number }
-const OPEN: AccessState = { blocked: false, checking: false, attempted: false, generation: 0 };
+interface AccessState { blocked: boolean; checking: boolean; attempted: boolean; generation: number; requestId: string | null }
+const OPEN: AccessState = { blocked: false, checking: false, attempted: false, generation: 0, requestId: null };
 interface Entry { state: AccessState; listeners: Set<() => void> }
 // Account-client lifetime survives a Billing remount and company-client replacement,
 // but ends with the account context. Only an access latch is retained, never financial data.
@@ -22,9 +22,9 @@ export function subscribeBillingAccess(client: QueryClient, companyId: string, l
   const target = entry(client, companyId); target.listeners.add(listener);
   return () => { target.listeners.delete(listener); };
 }
-export function denyBillingAccess(client: QueryClient, companyId: string) {
+export function denyBillingAccess(client: QueryClient, companyId: string, requestId: string | null = null) {
   const target = entry(client, companyId);
-  publish(target, { blocked: true, checking: false, attempted: false, generation: target.state.generation + 1 });
+  publish(target, { blocked: true, checking: false, attempted: false, generation: target.state.generation + 1, requestId });
 }
 export async function recheckBillingAccess(client: QueryClient, accountClient: QueryClient | null, companyId: string, readerId: string | null) {
   const target = entry(accountClient ?? client, companyId);
@@ -47,7 +47,7 @@ export async function recheckBillingAccess(client: QueryClient, accountClient: Q
     ]);
     if (target.state.generation !== generation) return;
     const owner = tenant.ownerId === readerId && companies.some((company) => company.id === companyId && company.ownerId === readerId);
-    publish(target, { ...target.state, blocked: !owner, checking: false });
+    publish(target, { ...target.state, blocked: !owner, checking: false, requestId: owner ? null : target.state.requestId });
   } catch {
     if (target.state.generation === generation) publish(target, { ...target.state, checking: false });
   }

@@ -1037,7 +1037,7 @@ describe("TAS-619 ownership refusal closes all financial data", () => {
       state.owner = "priya";
       state.tenantReadsFail = true;
       state.companyListReadsFail = true;
-      throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED" });
+      throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-owner-profile" });
     };
     fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
     await screen.findByText("Billing is hidden because access could not be confirmed. Check access to try again.");
@@ -1045,8 +1045,10 @@ describe("TAS-619 ownership refusal closes all financial data", () => {
     expect(screen.queryByText("TSK-2026-01008")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pay" })).not.toBeInTheDocument();
     expect(screen.queryByText("Private buyer")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy request id rid-owner-profile" })).toBeVisible();
     view.rerender(<App key="remounted" />);
     expect(await screen.findByRole("button", { name: "Check access" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy request id rid-owner-profile" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
     state.owner = "tom";
     state.tenantReadsFail = false;

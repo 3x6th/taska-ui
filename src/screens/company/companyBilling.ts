@@ -236,6 +236,7 @@ export function useBillingReader(companyId: string) {
     owner: !access.blocked && known && ownerId !== null && ownerId === meId,
     accessBlocked: access.blocked,
     accessChecking: access.checking,
+    accessRequestId: access.requestId,
     checkAccess,
   };
 }

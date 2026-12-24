@@ -249,7 +249,7 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
       ? nowOnText(reader.company, invoicePlan)
       : null;
 
-  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} />;
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.known) {
     const landing = returned ? watchedPaymentState({ invoice: null, checkout: null, left: false, stage: "fresh", company: reader.company, reopened: false }) : null;
     return <InvoiceLoading state={landing} factId={factId} />;
