@@ -433,3 +433,86 @@ it("orders violation lines by the visible form fields while retaining same-field
   expect(screen.getByLabelText("Lifetime tasks limit")).toHaveAttribute("aria-describedby", lines[3].id);
   expect(name).toHaveFocus();
 });
+
+it.each([false, true])("normalizes explicit price aliases with unique stable row IDs (canonical first: %s)", async canonicalFirst => {
+  const priceErrors = [
+    { field: "amountMinor", code: "INVALID", message: "Check the amount." },
+    { field: "price.amountMinor", code: "INVALID", message: "Check the EUR price." },
+  ];
+  if (canonicalFirst) priceErrors.reverse();
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "amountMinor-1", code: "INVALID", message: "Keep the first raw-path error." },
+    ...priceErrors,
+    { field: "price.amountMinor-1", code: "INVALID", message: "Keep the second raw-path error." },
+    { field: "limits[03].limit", code: "INVALID", message: "Keep the undeclared index error." },
+  ] }));
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Plan code", "PILOT"); field("Plan name", "Pilot");
+  fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create draft" }));
+  const price = await screen.findByLabelText("Price in EUR minor units");
+  await waitFor(() => expect(price).toHaveAttribute("aria-invalid", "true"));
+  const lines = [...screen.getByRole("dialog").querySelectorAll<HTMLSpanElement>(".management-error-field")];
+  expect(lines.map(line => line.textContent?.trim())).toEqual([
+    `Price in EUR minor units: ${priceErrors[0].message}`,
+    `Price in EUR minor units: ${priceErrors[1].message}`,
+    "Other field: Keep the first raw-path error.",
+    "Other field: Keep the second raw-path error.",
+    "Other field: Keep the undeclared index error.",
+  ]);
+  expect(new Set([...document.querySelectorAll("[id]")].map(element => element.id)).size).toBe(document.querySelectorAll("[id]").length);
+  expect(price).toHaveAttribute("aria-describedby", lines[0].id);
+  expect(price).toHaveAccessibleDescription(`Price in EUR minor units: ${priceErrors[0].message}`);
+  expect(screen.getByLabelText("Lifetime tasks limit")).not.toHaveAttribute("aria-invalid");
+  const firstId = lines[0].id;
+  field("Price in EUR minor units", "4000");
+  expect(price).toHaveAttribute("aria-describedby", firstId);
+  expect(document.getElementById(firstId)).toHaveTextContent(priceErrors[0].message);
+  expect(price).toHaveFocus();
+});
+it("uses the form's exact labels for plan fields and every quota", async () => {
+  const entries = [
+    ["capabilities", "Capabilities (comma or newline separated)"],
+    ["limits[3].limit", "Lifetime tasks limit"], ["limits[2].limit", "Storage, bytes limit"],
+    ["limits[1].limit", "Projects limit"], ["limits[0].limit", "Seats limit"],
+    ["price.amountMinor", "Price in EUR minor units"], ["name", "Plan name"], ["code", "Plan code"], ["kind", "Plan kind"],
+  ];
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED",
+    violations: entries.map(([path, label]) => ({ field: path, code: "INVALID", message: `Check ${label}.` })),
+  }));
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Plan code", "PILOT"); field("Plan name", "Pilot");
+  fireEvent.click(screen.getByRole("button", { name: "Review action" })); fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create draft" }));
+  await waitFor(() => expect(screen.getByLabelText("Plan kind")).toHaveAttribute("aria-invalid", "true"));
+  const lines = [...screen.getByRole("dialog").querySelectorAll<HTMLSpanElement>(".management-error-field")];
+  expect(lines.map(line => line.textContent?.trim())).toEqual([...entries].reverse().map(([, label]) => `${label}: Check ${label}.`));
+  for (const [, label] of entries) {
+    const control = screen.getByLabelText(label);
+    const line = document.getElementById(control.getAttribute("aria-describedby")!);
+    expect(line).toHaveTextContent(`${label}: Check ${label}.`);
+  }
+  expect(screen.getByLabelText("Plan kind")).toHaveFocus();
+});
+it("does not give a raw suffix path the ID of another reason violation", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Invalid fields"), { status: 400, code: "VALIDATION_FAILED", violations: [
+    { field: "reason", code: "INVALID", message: "First reason error." },
+    { field: "reason", code: "INVALID", message: "Second reason error." },
+    { field: "reason-1", code: "INVALID", message: "Unmapped field error." },
+  ] }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const reason = await screen.findByLabelText("Reason");
+  await waitFor(() => expect(reason).toHaveAttribute("aria-invalid", "true"));
+  const lines = [...screen.getByRole("dialog").querySelectorAll<HTMLSpanElement>(".management-error-field")];
+  expect(lines.map(line => line.textContent?.trim())).toEqual([
+    "Reason: First reason error.", "Reason: Second reason error.", "Other field: Unmapped field error.",
+  ]);
+  expect(new Set(lines.map(line => line.id)).size).toBe(3);
+  expect(reason).toHaveAttribute("aria-describedby", lines[0].id);
+  expect(reason).toHaveAccessibleDescription("Reason: First reason error.");
+});

@@ -54,6 +54,20 @@ const title = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAl
 const valueNames = ["USER", "GLOBAL_ADMIN", "ACTIVE", "INVITED", "BLOCKED", "LOCKED", "DELETED", "PROVISIONING", "AWAITING_PAYMENT", "AUTO_CLOSED", "OWNER_CANCELLED", "DELETING", "PLATFORM_BLOCK", "OWNER_PAUSE", "PAYMENT_EXPIRED", "OVER_QUOTA", "PAYMENT_DISPUTE", "PENDING_FIRST_PAYMENT", "BOOLEAN", "INTEGER", "DURATION_SECONDS", "FREE", "PAID", "DRAFT", "PUBLISHED", "RETIRED", "CALENDAR_MONTH", "NONE"];
 const valueText = (value: unknown): string => typeof value === "string" && valueNames.includes(value) ? title(value.toLowerCase()) : String(value);
 const quotaNames: Record<string, string> = { SEAT: "Seats", PROJECT: "Projects", STORAGE_BYTES: "Storage, bytes", TASK_LIFETIME: "Lifetime tasks" };
+/** Labels are shared by the controls and their server error lines. */
+const formFieldLabels: Record<string, string> = {
+  reason: "Reason", booleanValue: "New boolean value", integerValue: "New duration in seconds",
+  kind: "Plan kind", code: "Plan code", name: "Plan name", amountMinor: "Price in EUR minor units",
+  capabilities: "Capabilities (comma or newline separated)", unlimited: "Unlimited task lifetime",
+  ...Object.fromEntries(quotaKinds.map(kind => [kind, `${quotaNames[kind]} limit`])),
+};
+/** Only declared wire paths and the existing price alias may identify a control. */
+const wireFieldKeys: Record<string, string> = {
+  reason: "reason", booleanValue: "booleanValue", integerValue: "integerValue", kind: "kind", code: "code", name: "name",
+  amountMinor: "amountMinor", "price.amountMinor": "amountMinor", capabilities: "capabilities",
+  "limits[3].unlimited": "unlimited",
+  ...Object.fromEntries(quotaKinds.map((kind, index) => [`limits[${index}].limit`, kind])),
+};
 const quotaText = (value: unknown) => Array.isArray(value) ? value.map(row => {
   const quota = row as { kind?: string; unlimited?: boolean; limit?: string };
   return `${quotaNames[quota.kind ?? ""] ?? quota.kind ?? "Unknown quota"}: ${quota.unlimited === true ? "Unlimited" : quota.limit ?? "Not supplied"}`;
@@ -79,7 +93,7 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
-function Failure({ error, resource, ref, fieldId, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; fieldId?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
+function Failure({ error, resource, ref, violationId, fieldLabel, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; violationId?: (index: number) => string; fieldLabel?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
   const facts = apiErrorFacts(error);
   const explanations: Record<string, string> = {
     RESOURCE_NOT_FOUND: resource === "accounts" ? "No account with this UUID." : resource === "companies" ? "No company with this UUID." : "This record could not be found.",
@@ -91,13 +105,9 @@ function Failure({ error, resource, ref, fieldId, violations = refusalViolations
   };
   const explanation = violations.length ? "Check the highlighted fields." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
-    {explanation}{violations.map((violation, index) => {
-      const firstForField = violations.findIndex(row => row.field === violation.field) === index;
-      const baseId = fieldId?.(violation.field);
-      return <span className="management-error-field" id={baseId ? firstForField ? baseId : `${baseId}-${index}` : undefined} key={`${violation.field}:${index}`}>
-        {violations.length > 1 ? `${title(violation.field)}: ` : ""}{violation.message}
-      </span>;
-    })}
+    {explanation}{violations.map((violation, index) => <span className="management-error-field" id={violationId?.(index)} key={`${violation.field}:${index}`}>
+      {violations.length > 1 ? `${fieldLabel?.(violation.field) ?? "Other field"}: ` : ""}{violation.message}
+    </span>)}
   </ErrorNote>;
 }
 const rowHeading = (row: ManagementRow) => String(row.fields.name ?? row.fields.key ?? row.fields.userId ?? row.id);
@@ -315,18 +325,29 @@ function ManagementDialog(p: DialogProps) {
   const review = useRef<HTMLButtonElement>(null);
   const focus = useRef<"cancel" | "review" | "error" | null>(p.initial ? "cancel" : null);
   const id = useId();
-  const fieldKey = (name: string) => name === "price.amountMinor" ? "amountMinor"
-    : /^limits\[[0-3]\]\.limit$/.test(name) ? quotaKinds[Number(name[7])] : name;
-  const fieldOrder = ["reason", "booleanValue", "integerValue", "kind", "code", "name", "amountMinor", ...quotaKinds, "capabilities"];
-  const fieldRank = (name: string) => {
-    const index = fieldOrder.indexOf(fieldKey(name));
-    return index < 0 ? fieldOrder.length : index;
+  const fieldOrder = p.resource === "accounts" || p.resource === "companies" ? ["reason"]
+    : p.resource === "flags" ? [p.row?.fields.type === "BOOLEAN" ? "booleanValue" : "integerValue"]
+    : p.action === "CREATE_PLAN" ? ["kind", "code", "name", "amountMinor", ...quotaKinds.filter(kind => kind !== "TASK_LIFETIME" || !unlimited), ...(values.kind === "PAID" ? ["unlimited"] : []), "capabilities"] : [];
+  const fieldKey = (name: string): string | null => {
+    const key = wireFieldKeys[name];
+    return typeof key === "string" && fieldOrder.includes(key) ? key : null;
   };
-  const violations = [...refusalViolations(error)].sort((left, right) => fieldRank(left.field) - fieldRank(right.field));
-  const fieldProps = (key: string) => ({
-    "aria-invalid": problemField === key || violations.some(v => fieldKey(v.field) === key) || undefined,
-    "aria-describedby": problemField === key ? `${id}-problem` : violations.some(v => fieldKey(v.field) === key) ? `${id}-error-${key}` : key === "amountMinor" ? `${id}-price-preview` : undefined,
-  });
+  const fieldRank = (key: string | null) => key === null ? fieldOrder.length : fieldOrder.indexOf(key);
+  const violations = refusalViolations(error).map((violation, sourceIndex) => ({ ...violation, sourceIndex, inputKey: fieldKey(violation.field) }))
+    .sort((left, right) => fieldRank(left.inputKey) - fieldRank(right.inputKey) || left.sourceIndex - right.sourceIndex);
+  // The original row index makes IDs independent of raw field paths and aliases.
+  const violationId = (index: number) => `${id}-violation-${violations[index].sourceIndex}`;
+  const fieldLabel = (name: string) => {
+    const key = fieldKey(name);
+    return key === null ? "Other field" : formFieldLabels[key];
+  };
+  const fieldProps = (key: string) => {
+    const first = violations.findIndex(violation => violation.inputKey === key);
+    return {
+      "aria-invalid": problemField === key || first >= 0 || undefined,
+      "aria-describedby": problemField === key ? `${id}-problem` : first >= 0 ? violationId(first) : key === "amountMinor" ? `${id}-price-preview` : undefined,
+    };
+  };
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useLayoutEffect(() => {
     const target = focus.current; focus.current = null;
@@ -337,14 +358,14 @@ function ManagementDialog(p: DialogProps) {
     }
     if (target === "review") review.current?.focus();
     if (target === "error") {
-      const first = violations.map(v => document.getElementById(`${id}-${fieldKey(v.field)}`)).find(element =>
+      const first = violations.map(v => v.inputKey === null ? null : document.getElementById(`${id}-${v.inputKey}`)).find(element =>
         (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) && !element.disabled);
       (first ?? (problemField ? document.getElementById(`${id}-${problemField}`) : null) ?? heading.current)?.focus({ preventScroll: true });
       errorNote.current?.scrollIntoView?.({ block: "nearest" });
     }
   }, [command, error, problem, problemField, id, violations]);
-  const field = (key: string, label: string, required = true) => <div className="field" key={key}>
-    <label htmlFor={`${id}-${key}`}>{label}</label>
+  const field = (key: string, required = true) => <div className="field" key={key}>
+    <label htmlFor={`${id}-${key}`}>{formFieldLabels[key]}</label>
     {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
       : <input id={`${id}-${key}`} autoComplete="off" inputMode={key === "integerValue" || key === "amountMinor" || quotaKinds.includes(key) ? "numeric" : undefined} value={values[key] ?? ""} required={required} {...fieldProps(key)}
         onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />}
@@ -477,20 +498,20 @@ function ManagementDialog(p: DialogProps) {
       {unknown ? <p role="status">We couldn’t confirm whether this went through. Retrying repeats the same request, so it won’t be applied twice.</p> : null}
 
     </> : <>
-      {p.resource === "accounts" || p.resource === "companies" ? field("reason", "Reason") : null}
-      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? <label className="field">New boolean value<select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select></label>
-        : <>{field("integerValue", "New duration in seconds")}<p>Minimum: {String(p.row?.fields.minimumValue ?? "not supplied")}. Maximum: {String(p.row?.fields.maximumValue ?? "not supplied")}.</p></> : null}
+      {p.resource === "accounts" || p.resource === "companies" ? field("reason") : null}
+      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? <label className="field">{formFieldLabels.booleanValue}<select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select></label>
+        : <>{field("integerValue")}<p>Minimum: {String(p.row?.fields.minimumValue ?? "not supplied")}. Maximum: {String(p.row?.fields.maximumValue ?? "not supplied")}.</p></> : null}
       {p.action === "CREATE_PLAN" ? <>
-        <label className="field">Plan kind<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select></label>
-        {field("code", "Plan code")}{field("name", "Plan name")}{field("amountMinor", "Price in EUR minor units")}
+        <label className="field">{formFieldLabels.kind}<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select></label>
+        {field("code")}{field("name")}{field("amountMinor")}
         <p className="management-hint" id={`${id}-price-preview`}>{/^(0|[1-9][0-9]{0,18})$/.test(values.amountMinor) ? `${values.amountMinor} = ${priceText({ amountMinor: values.amountMinor, currency: "EUR", exponent: 2 })}` : "100 cents = €1"}. {values.kind === "FREE" ? "No recurring charge." : "Charged monthly."}</p>
-        {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind, `${quotaNames[kind]} limit`))}
-        {values.kind === "PAID" ? <label className="management-confirm"><input checked={unlimited} onChange={event => setUnlimited(event.target.checked)} type="checkbox" />Unlimited task lifetime</label> : null}
-        {field("capabilities", "Capabilities (comma or newline separated)", false)}
+        {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind))}
+        {values.kind === "PAID" ? <label className="management-confirm"><input id={`${id}-unlimited`} {...fieldProps("unlimited")} checked={unlimited} onChange={event => setUnlimited(event.target.checked)} type="checkbox" />{formFieldLabels.unlimited}</label> : null}
+        {field("capabilities", false)}
       </> : null}
       {p.action === "PUBLISH_PLAN" ? <p>Publish this draft after reviewing its price and limits. Subscribers will receive notice before new terms apply.</p> : null}
     </>}
     {problem && !error ? <ErrorNote id={`${id}-problem`} live="alert" ref={errorNote}>{problem}</ErrorNote> : null}
-    {error ? <><Failure error={error} violations={violations} fieldId={field => `${id}-error-${fieldKey(field)}`} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
+    {error ? <><Failure error={error} violations={violations} violationId={violationId} fieldLabel={fieldLabel} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
   </div></Modal>;
 }
