@@ -17,6 +17,7 @@ import {
 } from "../tenantMembers";
 import { tenantNameProblem, type CreateTenantInput, type ListBillingPlansParams, type ListTenantsParams } from "../tenants";
 import type { DeleteAccountBody, DeletionChallengeBody } from "../accountDeletion";
+import { billingBuyerBody, type BillingBuyer, type BillingProfile } from "../billingProfile";
 import type { DocumentAnswer } from "../billing";
 import {
   INVITATION_TOKEN_MAX,
@@ -631,6 +632,8 @@ export interface MockRefusalHook {
 }
 
 export interface MockTenantHooks {
+  billingProfilePolicyUnavailable?: boolean;
+  billingProfileOptions?: BillingProfile["configuredOptions"];
   suspend?: Array<{ tenantId: string; userId: string }>;
   accessTtlSeconds?: number;
   delayMs?: Record<string, number>;
@@ -1106,6 +1109,7 @@ interface StoredTenant {
   appliedPlan?: string;
   /** TAS-514: how the server issues this company's invoices when no hook says otherwise (`PSP` when absent). Never on the wire. */
   invoiceMethod?: string;
+  billingProfile?: BillingProfile;
 }
 
 interface StoredMembership {
@@ -4090,6 +4094,8 @@ export class MockTenantServer {
         this.transferTenantOwnership(bearer, tenantId, newOwnerUserId, version, key),
       getSubscription: (bearer, tenantId) => this.getSubscription(bearer, tenantId),
       getEntitlement: (bearer, tenantId) => this.getEntitlement(bearer, tenantId),
+      getBillingProfile: (bearer, tenantId) => this.getBillingProfile(bearer, tenantId),
+      putBillingProfile: (bearer, tenantId, buyer, version, key) => this.putBillingProfile(bearer, tenantId, buyer, version, key),
       listInvoices: (bearer, tenantId, params) => this.listInvoices(bearer, tenantId, params),
       getInvoice: (bearer, tenantId, invoiceId) => this.getInvoice(bearer, tenantId, invoiceId),
       createCheckout: (bearer, tenantId, invoiceId, returnTarget, key) => this.createCheckout(bearer, tenantId, invoiceId, returnTarget, key),
@@ -6858,6 +6864,10 @@ export class MockTenantServer {
         throw problem(409, "INVALID_STATE", "The new owner's membership is not active");
       }
       this.checkVersion(version, tenant.version);
+      if (tenant.billingProfile) tenant.billingProfile = { tenantId, version: nextVersion(tenant.billingProfile.version), configuredOptions: [], policyUnavailable: false };
+      for (const receiptKey of Object.keys(state.billingReceipts)) {
+        if (receiptKey.startsWith(`${tenantId}:`) && state.billingReceipts[receiptKey].hash.includes('"operation":"putBillingProfile"')) delete state.billingReceipts[receiptKey];
+      }
       tenant.ownerId = newOwnerUserId;
       tenant.ownerVersion = nextVersion(tenant.ownerVersion);
       tenant.version = nextVersion(tenant.version);
@@ -6910,6 +6920,36 @@ export class MockTenantServer {
     return granted;
   }
 
+  /** TAS-356: private buyer profile, separate from immutable invoices. Initial version is zero. */
+  private async getBillingProfile(bearer: string | null, tenantId: string): Promise<unknown> {
+    await this.delay("getBillingProfile");
+    const answer = this.read((state) => {
+      const { tenant } = this.authorizeBilling(state, bearer, tenantId, "getBillingProfile");
+      const profile = tenant.billingProfile ?? { tenantId, version: "0", configuredOptions: [], policyUnavailable: false };
+      return { ...profile, configuredOptions: profile.buyer && !this.hooks().billingProfilePolicyUnavailable ? (this.hooks().billingProfileOptions ?? [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }]) : [], policyUnavailable: !!profile.buyer && this.hooks().billingProfilePolicyUnavailable === true };
+    });
+    if (this.takeLostAnswer("getBillingProfile")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
+  private async putBillingProfile(bearer: string | null, tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<unknown> {
+    await this.delay("putBillingProfile");
+    const answer = this.write((state) => {
+      const { tenant, session } = this.authorizeBilling(state, bearer, tenantId, "putBillingProfile");
+      let body: BillingBuyer;
+      try { body = billingBuyerBody(buyer); } catch { throw problem(400, "VALIDATION_FAILED", "Invalid billing details"); }
+      const receipt = this.billingReceipt(state, tenantId, session.userId, key, { operation: "putBillingProfile", version, buyer: body });
+      if (receipt.replay !== undefined) return receipt.replay;
+      if (this.hooks().billingProfilePolicyUnavailable) throw problem(503, "DEPENDENCY_UNAVAILABLE", "Market rules unavailable");
+      const options = this.hooks().billingProfileOptions ?? [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }];
+      if (options.length === 0) throw problem(400, "VALIDATION_FAILED", "No configured market");
+      const previous = tenant.billingProfile?.version ?? "0";
+      if (version !== previous) throw problem(412, "VERSION_CONFLICT", "The billing details changed");
+      tenant.billingProfile = { tenantId, version: nextVersion(previous), buyer: body, configuredOptions: options, policyUnavailable: false } as BillingProfile;
+      return receipt.keep(tenant.billingProfile);
+    });
+    if (this.takeLostAnswer("putBillingProfile")) throw new TypeError("Failed to fetch");
+    return answer;
+  }
   /** `GET /tenants/{t}/billing/invoices` — newest first, `limit` 1–100 (default 50), the cursor bound to the reader and the company. */
   private async listInvoices(bearer: string | null, tenantId: string, params: ListCompanyPageParams): Promise<unknown> {
     await this.delay("listInvoices");
@@ -9330,6 +9370,7 @@ export class MockTenantServer {
       quotaBreach: _breach,
       appliedPlan: _applied,
       invoiceMethod: _method,
+      billingProfile: _billingProfile,
       ...rest
     } = tenant;
     return { ...rest, restrictions: [...tenant.restrictions] };

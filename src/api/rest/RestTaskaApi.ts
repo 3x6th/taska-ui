@@ -196,6 +196,7 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "../billing";
+import type { BillingBuyer, BillingProfile } from "../billingProfile";
 import { toTenantId } from "../accessTokens";
 import type {
   AccessToken,
@@ -1870,6 +1871,12 @@ export class RestTaskaApi implements TaskaApi {
    * `CheckoutRedirect`, and only an `https:` one is kept.
    */
 
+  async getBillingProfile(tenantId: string): Promise<BillingProfile> {
+    return this.companies("getBillingProfile").getBillingProfile(tenantId);
+  }
+  async putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<BillingProfile> {
+    return this.companies("putBillingProfile").putBillingProfile(tenantId, buyer, version, key);
+  }
   async listInvoices(tenantId: string, params?: ListCompanyPageParams): Promise<InvoicePage> {
     return this.companies("listInvoices").listInvoices(tenantId, params);
   }
@@ -2249,6 +2256,10 @@ export class RestTaskaApi implements TaskaApi {
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
       // TAS-513. The checkout body is the two fields exactly, in the
       // blueprint's order, so a retry with the same key sends the same bytes.
+      getBillingProfile: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/profile`, {}, bearer, signal),
+      putBillingProfile: (bearer, tenantId, buyer, version, idempotencyKey, signal) => send(`${tenantPath(tenantId)}/billing/profile`, {
+        method: "PUT", body: { buyer }, headers: { ...key(idempotencyKey), ...ifMatch(version) },
+      }, bearer, signal),
       listInvoices: (bearer, tenantId, params, signal) =>
         send(`${tenantPath(tenantId)}/billing/invoices${page(params)}`, {}, bearer, signal),
       getInvoice: (bearer, tenantId, invoiceId, signal) =>

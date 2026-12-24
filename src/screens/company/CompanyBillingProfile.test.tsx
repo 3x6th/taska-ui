@@ -1,0 +1,93 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BillingProfile } from "../../api/billingProfile";
+import { CompanyBillingProfile } from "./CompanyBillingProfile";
+const api = vi.hoisted(() => ({ getBillingProfile: vi.fn(), putBillingProfile: vi.fn() }));
+vi.mock("../../api/client", () => ({ taskaApi: api }));
+const buyer = { kind: "BUSINESS" as const, name: "Example", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example 1" } };
+const saved: BillingProfile = { tenantId: "t", version: "1", buyer, configuredOptions: [{ currency: "EUR", paymentMethod: "PSP" }], policyUnavailable: false };
+const absent: BillingProfile = { tenantId: "t", version: "0", configuredOptions: [], policyUnavailable: false };
+const problem = (status: number, code: string) => Object.assign(new Error("Request refused"), { status, code, requestId: "example-request" });
+function mount(key = "t") {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={queryClient}><CompanyBillingProfile companyId={key} key={key} /></QueryClientProvider>);
+  return { ...view, queryClient, changeCompany: (id: string) => view.rerender(<QueryClientProvider client={queryClient}><CompanyBillingProfile companyId={id} key={id} /></QueryClientProvider>) };
+}
+async function open(edit = true) {
+  fireEvent.click(screen.getByRole("button", { name: "View billing details" }));
+  const button = await screen.findByRole("button", { name: /^(Edit|Add) billing details$/ });
+  if (edit) fireEvent.click(button);
+}
+beforeEach(() => { vi.resetAllMocks(); api.getBillingProfile.mockResolvedValue(saved); api.putBillingProfile.mockResolvedValue({ ...saved, version: "2" }); });
+describe("private billing details group", () => {
+  it("does not read until opened, focuses type, validates actual server email rules and preserves cancelled data", async () => {
+    mount(); expect(api.getBillingProfile).not.toHaveBeenCalled(); await open();
+    expect(screen.getByLabelText("Buyer type")).toHaveFocus();
+    fireEvent.change(screen.getByLabelText("Billing email"), { target: { value: "x@y" } }); fireEvent.blur(screen.getByLabelText("Billing email"));
+    expect(screen.getByLabelText("Billing email")).toHaveAttribute("aria-invalid", "true");
+    fireEvent.submit(screen.getByRole("form")); expect(api.putBillingProfile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("billing@example.test", { exact: true })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Billing details" })).toHaveFocus();
+  });
+  it("sends first-write zero and re-reads current data even if an old receipt was returned", async () => {
+    api.getBillingProfile.mockResolvedValueOnce(absent).mockResolvedValueOnce({ ...saved, version: "3", buyer: { ...buyer, name: "Other tab" } });
+    api.putBillingProfile.mockResolvedValueOnce(saved);
+    mount(); await open();
+    const values: Record<string, string> = { Name: "Example", "Billing email": buyer.email, "Country code": "ES", "Postal code": "28001", City: "Madrid", "Address line 1": "Example 1" };
+    for (const [label, value] of Object.entries(values)) fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
+    fireEvent.submit(screen.getByRole("form"));
+    expect(await screen.findByText("Other tab", { exact: true })).toBeVisible();
+    expect(api.putBillingProfile).toHaveBeenCalledWith("t", buyer, "0", expect.any(String));
+    expect(api.getBillingProfile).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Example", { exact: true })).not.toBeInTheDocument();
+  });
+  it("keeps exact original intent across network loss and another refusal; permits explicit current read", async () => {
+    api.putBillingProfile.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(problem(400, "VALIDATION_FAILED")).mockResolvedValueOnce({ ...saved, version: "2" });
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByRole("button", { name: "Retry this save" });
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("button", { name: "Retry this save" }));
+    await waitFor(() => expect(api.putBillingProfile).toHaveBeenCalledTimes(2));
+    await screen.findByText(/original save is still unconfirmed/);
+    fireEvent.click(screen.getByRole("button", { name: "Retry this save" }));
+    await screen.findByText("Billing details saved for future invoices.");
+    expect(api.putBillingProfile.mock.calls[0]).toEqual(api.putBillingProfile.mock.calls[1]);
+    expect(api.putBillingProfile.mock.calls[0]).toEqual(api.putBillingProfile.mock.calls[2]);
+  });
+  it("keeps draft on conflict and never automatically overwrites; reload explicitly discards it", async () => {
+    api.putBillingProfile.mockRejectedValueOnce(problem(412, "VERSION_CONFLICT"));
+    mount(); await open(); fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Draft name" } }); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByRole("button", { name: "Reload current details" });
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("Draft name");
+    fireEvent.submit(screen.getByRole("form")); expect(api.putBillingProfile).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Reload current details" }));
+    expect(await screen.findByText("Example", { exact: true })).toBeVisible();
+  });
+  it("clears private data on forbidden save without showing the draft or edit controls", async () => {
+    api.putBillingProfile.mockRejectedValueOnce(problem(403, "OWNER_REQUIRED"));
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText(/no longer available/);
+    expect(screen.queryByRole("form")).not.toBeInTheDocument(); expect(screen.queryByText(buyer.email)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit billing details" })).not.toBeInTheDocument();
+  });
+  it("keeps market unavailability independent of saved profile and allows recovering from an unavailable PUT", async () => {
+    api.getBillingProfile.mockResolvedValue({ ...saved, policyUnavailable: true, configuredOptions: [] });
+    api.putBillingProfile.mockRejectedValueOnce(problem(503, "DEPENDENCY_UNAVAILABLE"));
+    mount(); await open(); expect(screen.getByText(/current market rules could not be loaded/)).toBeVisible();
+    fireEvent.submit(screen.getByRole("form")); await screen.findByRole("button", { name: "Retry this save" });
+    fireEvent.click(screen.getByRole("button", { name: "Reload current details" }));
+    expect(await screen.findByRole("button", { name: "Edit billing details" })).toBeVisible();
+  });
+  it("discards drafts and late successful reads/writes when a different company replaces the group", async () => {
+    let resolve!: (p: BillingProfile) => void;
+    api.putBillingProfile.mockImplementationOnce(() => new Promise<BillingProfile>((done) => { resolve = done; }));
+    const view = mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    view.changeCompany("new");
+    await act(async () => resolve({ ...saved, version: "2" }));
+    expect(screen.getByRole("button", { name: "View billing details" })).toBeVisible();
+    expect(screen.queryByText(buyer.email)).not.toBeInTheDocument(); expect(screen.queryByText(/saved for future invoices/)).not.toBeInTheDocument();
+    expect(view.queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+});

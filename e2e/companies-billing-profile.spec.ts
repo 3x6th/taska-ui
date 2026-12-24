@@ -1,0 +1,101 @@
+import { expect, test, type Page } from "@playwright/test";
+import { COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks } from "./companiesFixtures";
+const group = (page: Page) => page.getByRole("region", { name: "Billing details", exact: true });
+async function open(page: Page) {
+  await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  await openCompanyZone(page, COMPANY.umbrella, "Billing");
+  await group(page).getByRole("button", { name: "View billing details" }).click();
+  await expect(group(page).getByText("No billing details saved yet.")).toBeVisible();
+  await group(page).getByRole("button", { name: "Add billing details" }).click();
+}
+async function fill(page: Page, name = "Example Buyer") {
+  const form = group(page).getByRole("form", { name: "Billing details" });
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form.getByLabel("Billing email").fill("billing@example.test");
+  await form.getByLabel("Country code").fill("ES");
+  await form.getByLabel("Postal code").fill("28001");
+  await form.getByLabel("City").fill("Madrid");
+  await form.getByLabel("Address line 1").fill("Example Street 1");
+}
+const profile = (page: Page) => page.evaluate(({ key, tenantId }) => JSON.parse(localStorage.getItem(key) ?? "{}").tenants.find((tenant: { id: string }) => tenant.id === tenantId).billingProfile, { key: MOCK_SERVER_KEY, tenantId: COMPANY.umbrella });
+for (const theme of ["light", "dark"]) test(`create, edit, reopen and preserve issued invoices; keyboard and responsive ${theme}`, async ({ page }) => {
+  await open(page);
+  await page.evaluate((value) => document.documentElement.dataset.theme = value, theme);
+  await expect(group(page).getByLabel("Buyer type")).toBeFocused();
+  await page.keyboard.press("Tab"); await expect(group(page).getByLabel("Name", { exact: true })).toBeFocused();
+  const invoices = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").invoices, MOCK_SERVER_KEY);
+  await fill(page);
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByText("Billing details saved for future invoices.")).toBeVisible();
+  await expect(group(page).getByRole("heading", { name: "Billing details" })).toBeFocused();
+  await expect.poll(async () => (await profile(page)).version).toBe("1");
+  await group(page).getByRole("button", { name: "Edit billing details" }).click();
+  await group(page).getByLabel("Name", { exact: true }).fill("Updated Buyer");
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByText("Updated Buyer", { exact: true })).toBeVisible();
+  expect((await profile(page)).version).toBe("2");
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").invoices, MOCK_SERVER_KEY)).toEqual(invoices);
+  await page.reload();
+  await group(page).getByRole("button", { name: "View billing details" }).click();
+  await expect(group(page).getByText("Updated Buyer", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+test("lost reply retries one original command, then reads the current profile", async ({ page }) => {
+  await open(page); await fill(page);
+  await setHooks(page, { loseAnswer: ["putBillingProfile"] });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByRole("alert")).toContainText("could not be confirmed");
+  await expect(group(page).getByLabel("Name", { exact: true })).toHaveAttribute("readonly", "");
+  expect((await profile(page)).version).toBe("1");
+  // Another tab's subsequent write must survive the old command's replay.
+  await page.evaluate(({ key, tenantId }) => { const state = JSON.parse(localStorage.getItem(key) ?? "{}"); const tenant = state.tenants.find((t: { id: string }) => t.id === tenantId); tenant.billingProfile.version = "2"; tenant.billingProfile.buyer.name = "Other Tab Buyer"; localStorage.setItem(key, JSON.stringify(state)); }, { key: MOCK_SERVER_KEY, tenantId: COMPANY.umbrella });
+  await group(page).getByRole("button", { name: "Retry this save" }).click();
+  await expect(group(page).getByText("Other Tab Buyer", { exact: true })).toBeVisible();
+  expect((await profile(page)).version).toBe("2");
+});
+test("conflict preserves the draft until explicit reload; policy unavailability is separate from absence", async ({ page }) => {
+  await open(page); await fill(page);
+  await setHooks(page, { refuseNext: { putBillingProfile: { status: 412, code: "VERSION_CONFLICT" } } });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByRole("alert")).toContainText("Reloading discards this draft");
+  await expect(group(page).getByLabel("Name", { exact: true })).toHaveValue("Example Buyer");
+  await group(page).getByRole("button", { name: "Reload current details" }).click();
+  await expect(group(page).getByText("No billing details saved yet.")).toBeVisible();
+  await group(page).getByRole("button", { name: "Add billing details" }).click(); await fill(page);
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByText("Billing details saved for future invoices.")).toBeVisible();
+  await setHooks(page, { billingProfilePolicyUnavailable: true });
+  await page.reload(); await group(page).getByRole("button", { name: "View billing details" }).click();
+  await expect(group(page).getByText(/current market rules could not be loaded/)).toBeVisible();
+  await expect(group(page).getByText("Example Buyer", { exact: true })).toBeVisible();
+});
+test("a revoked owner's access removes details and drafts; non-owners have no group", async ({ page }) => {
+  await open(page); await fill(page);
+  await setHooks(page, { refuseNext: { putBillingProfile: { status: 403, code: "OWNER_REQUIRED" } } });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByRole("alert")).toContainText("no longer available");
+  await expect(group(page).getByRole("form")).toHaveCount(0);
+  await expect(group(page).getByText("Example Buyer", { exact: true })).toHaveCount(0);
+  await page.goto(companyPath(COMPANY.umbrella, "/company/billing"));
+  // Separate browser state for the ordinary admin's direct route.
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await inCompany(page, "Umbrella", COMPANY.umbrella, "priya@example.com");
+  await page.goto(companyPath(COMPANY.umbrella, "/company/billing"));
+  await expect(page.getByText(/shown only to its owner/)).toBeVisible();
+  await expect(group(page)).toHaveCount(0);
+});
+test("switching companies discards a pending response and the old draft", async ({ page }) => {
+  await open(page); await fill(page, "Private old-company draft");
+  await setHooks(page, { delayMs: { putBillingProfile: 1800 } });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await page.goto(companyPath(COMPANY.cyberdyne, "/company/billing"));
+  await group(page).getByRole("button", { name: "View billing details" }).click();
+  await expect(group(page).getByText("No billing details saved yet.")).toBeVisible();
+  await group(page).getByRole("button", { name: "Add billing details" }).click();
+  await expect(group(page).getByLabel("Name", { exact: true })).toHaveValue("");
+  // Keep the new form open beyond the old command's delay to catch late updates.
+  await page.waitForTimeout(2000);
+  await expect(group(page).getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(group(page).getByText("Billing details saved for future invoices.")).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.textContent)).not.toContain("Private old-company draft");
+});

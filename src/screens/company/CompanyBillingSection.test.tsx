@@ -190,7 +190,7 @@ describe("the rail and who sees Billing (B1, §7)", () => {
     await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
     expect(within(rail()).getByRole("link", { name: "Billing" })).toHaveAttribute("aria-current", "page");
     // The lead and «Invoices» stand above the skeleton already (NB3); the count comes with the list.
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Invoices 2"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Invoices 2" })).toHaveTextContent("Invoices 2"));
     expect(screen.getByText("Invoices for Northwind and how they were paid.")).toBeInTheDocument();
     const rows = screen.getAllByRole("listitem").filter((item) => item.classList.contains("company-invoice-row"));
     expect(rows.map((row) => within(row).getByRole("link").textContent)).toEqual(["TSK-2026-01008", "TSK-2026-01002"]);
@@ -249,7 +249,7 @@ describe("«Automatic payments» (TAS-515, art-director B8, decision 1)", () => 
     state.subscription = paid("CONSENTED");
     renderAt("/company/billing");
     expect(await screen.findByRole("heading", { level: 2, name: "Automatic payments" })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Invoices 2"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Billing details", "Invoices 2"]);
     expect(screen.getByText("Automatic payments and invoices for Northwind.")).toBeInTheDocument();
     expect(group()).toHaveTextContent("OnLadzu takes Northwind’s payments automatically. You can still pay any invoice here yourself.");
     expect(within(group()).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Turn off automatic payments"]);
@@ -753,7 +753,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     state.refunds = [fullRefund()];
     renderAt("/company/billing");
     await screen.findByRole("region", { name: /^Disputes/ });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Disputes 2", "Invoices 2", "Refunds 1"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Billing details", "Disputes 2", "Invoices 2", "Refunds 1"]);
     const rows = [...disputes().querySelectorAll(".company-dispute-row")] as HTMLElement[];
     // Newest opened first.
     expect(rows[0]).toHaveTextContent("Disputed paymentOpened Nov 3");

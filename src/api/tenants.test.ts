@@ -31,11 +31,12 @@ const wire = {
 };
 
 describe("a company as the list sends it (TAS-500)", () => {
-  it("reads every field the screens use and leaves ownerVersion behind", () => {
+  it("reads every field the screens use and preserves ownerVersion when supplied", () => {
     expect(toTenant(wire)).toEqual({
       id: wire.id,
       name: "Northwind",
       ownerId: wire.ownerId,
+      ownerVersion: wire.ownerVersion,
       lifecycle: "ACTIVE",
       restrictions: ["OWNER_PAUSE"],
       createdAt: "2026-05-01T09:00:00Z",

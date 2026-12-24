@@ -12,6 +12,9 @@ backend with `git show` / `git grep` at `a0499412` — the gateway's `openapi.ym
 code, not a stand measurement: on the stand none of the company routes can be called yet (`API-DIVERGENCE.md`
 «TAS-537»).
 
+**A77 at develop `a5afe23b` (TAS-619).** TAS-356 provides `getBillingProfile` and `putBillingProfile`.
+The historical row below records the earlier baseline. See the [API notes](API-DIVERGENCE.md) for TAS-619.
+
 **Update at develop `51aeb232` (TAS-556, 2026-12-08).** Read in code by api-contract-guard's pre-build pass, not
 measured (the stand is classic). Answered since this file was made: **A11** and **A129** — `TenantDto` publishes
 `creationOperationId`, `creationKind` and `planVersionId` (the setup screen reads `creationOperationId`; the

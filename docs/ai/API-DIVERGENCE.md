@@ -3489,7 +3489,23 @@ Everything below is the entry as it stood, in the past tense.
   LOST_PARTIAL_COVERAGE_REVOKED leaves no coverage and says a new payment is needed; a WON keeps the remainder with
   autopay off; a non-owner's `listDisputes` is 403.
 
-### TAS-514: wire invoices, documents and refunds ship ahead of the gateway, on the B2B blueprint
+### TAS-619 · Buyer details for future invoices (TAS-514, A77)
+
+The gateway at `a5afe23b` implements TAS-356. GET and PUT on `/api/v1/tenants/{tenantId}/billing/profile` work
+on the current buyer. An issued invoice and its PDF keep the details at the time of issue. The product keeps
+the existing owner-only Billing entry point. The gateway independently authorizes access to the tenant.
+
+The profile may have no buyer even at a positive version after a transfer. PUT uses the quoted GET version and
+a UUID idempotency key. A repeat with the original content and key can return the original result. A new
+decision uses a fresh version and key. `policyUnavailable` concerns market options. A saved address is not proof
+that a particular payment method will be offered for the next invoice.
+
+No gateway workaround. A78 concerns changing an invoice's payment method and remains separate. These are
+contract and code checks. A shared environment has not been verified for this change.
+
+### TAS-514: original wire invoice, document and refund checks (2026-11-11)
+
+The following notes describe the November baseline. TAS-619 above supersedes its A77 limitation.
 
 - **Endpoints** (blueprint at develop `43d6c89d`, none in `openapi.yml`): `GET …/billing/invoices/{invoiceId}` now read
   whole (buyer, seller, lines, FX, `wireInstructions`); `GET …/billing/invoices/{invoiceId}/document` (PDF, authenticated
@@ -3506,9 +3522,7 @@ Everything below is the entry as it stood, in the past tense.
 - **Compensation: one, small.** Behind `VITE_TASKA_TENANTS`. The never-opened card reads every refund page and keeps
   only LATE_FIRST_PAYMENT ones on the client, because `listRefunds` has no filter (+1 read, decision 7). Removal: a
   `?invoiceId=` (A81) or `?reasonCode=` filter.
-- **Not delivered, because the backend has no operation:** the story's «edit the billing profile for future invoices»
-  (How 1). No route, proto or table exists; the mock invents none and nothing is stored in the browser. The invoice shows
-  its immutable buyer and seller snapshot read-only. Removal: A77 (TAS-356). «Pay by bank transfer instead» on a PSP
+- **At the time of TAS-514** the buyer profile was missing (A77, now covered by TAS-619). «Pay by bank transfer instead» on a PSP
   invoice is not offered either: another method for the same obligation silently returns the existing invoice on
   develop, and checkout is PSP only. Removal: A78.
 - **What the UI assumes where the blueprint is silent — each removable:**
@@ -3569,7 +3583,7 @@ Everything below is the entry as it stood, in the past tense.
   - **Document:** `application/pdf`, no `Content-Disposition`, a one-page PDF marked «MOCK — not a tax document»; DRAFT
     404; a `documentOff` hook gives 503 POLICY_NOT_CONFIGURED, `documentType` swaps the content type.
 - **Turning the flag on** additionally needs TAS-357, 358 and 482 behind a gateway REST route, asks A78, A79 and A80
-  answered, and the vendored gateway contract re-vendored (capabilities); «edit billing details» needs A77. A97 (money
+  answered, and the vendored gateway contract re-vendored (capabilities). A97 (money
   matched to an invoice that expires: RETURN_REQUIRED at expiry, never combined with money that arrived after the due
   date; money that arrived by the due date and reaches the total pays the invoice even if confirmed after expiry, unless
   its return has started — that case is open; D247 needs a fresh full payment; the late remainder returned as

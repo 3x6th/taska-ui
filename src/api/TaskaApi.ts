@@ -23,6 +23,7 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "./billing";
+import type { BillingBuyer, BillingProfile } from "./billingProfile";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
 import type { AdminMfaChallenge } from "./adminMfa";
 import type {
@@ -2213,6 +2214,11 @@ export interface TaskaApi {
    */
   acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance>;
 
+  /** Current buyer for future invoices only (TAS-356); version 0 before creation. */
+  getBillingProfile(tenantId: string): Promise<BillingProfile>;
+  /** Replace the profile with its GET version and one stable UUID per command. */
+  putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, idempotencyKey: string): Promise<BillingProfile>;
+
   /*
    * A company's invoices and their hosted checkout (TAS-513), on the B2B
    * blueprint's routes — none of them on the stand (docs/ai/API-DIVERGENCE.md
@@ -2229,6 +2235,8 @@ export interface TaskaApi {
    * nothing switches an issued invoice's method either (A78). Today's build
    * refuses all of them without a request (`TenancyUnavailableError`).
    */
+
+
 
   /**
    * `GET /tenants/{tenantId}/billing/invoices` — one page, as sent

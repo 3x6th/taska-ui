@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { MemoryStorage } from "../../test/memoryStorage";
+import { apiErrorFacts, refusalCode } from "../errors";
+import { createLocalLockManager } from "../webSession";
+import { MOCK_TENANT_IDS as T, MOCK_TENANT_HOOKS_KEY, MOCK_SERVER_KEY } from "./MockTenantServer";
+import { createCompaniesMockApi } from "./mockCompanies";
+const buyer = { kind: "BUSINESS" as const, name: "Example Buyer", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example 1" } };
+async function setup(email = "tom@example.com") {
+  const local = new MemoryStorage();
+  const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
+  await api.signIn({ email, password: "x" }); await api.enterCompany(T.umbrella);
+  return { api, local, hooks: (v: unknown) => local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(v)) };
+}
+describe("billing profile mock and shared session", () => {
+  it("creates at zero, replaces, replays the original result, and keeps invoices and company responses private", async () => {
+    const { api } = await setup();
+    const before = await api.listInvoices(T.umbrella);
+    expect((await api.getBillingProfile(T.umbrella)).version).toBe("0");
+    const key = crypto.randomUUID();
+    const first = await api.putBillingProfile(T.umbrella, buyer, "0", key);
+    const second = await api.putBillingProfile(T.umbrella, { ...buyer, name: "Updated" }, "1", crypto.randomUUID());
+    expect(first.version).toBe("1"); expect(second.version).toBe("2");
+    expect(await api.putBillingProfile(T.umbrella, buyer, "0", key)).toEqual(first);
+    expect((await api.getBillingProfile(T.umbrella)).buyer?.name).toBe("Updated");
+    expect(await api.listInvoices(T.umbrella)).toEqual(before);
+    expect(JSON.stringify(await api.getTenant(T.umbrella))).not.toContain("billing@example.test");
+    expect(JSON.stringify(await api.listTenants())).not.toContain("billing@example.test");
+  });
+  it("rejects changed-key contents, stale versions and company mismatch without changing data", async () => {
+    const { api } = await setup(); const key = crypto.randomUUID();
+    await api.putBillingProfile(T.umbrella, buyer, "0", key);
+    await expect(api.putBillingProfile(T.umbrella, { ...buyer, name: "wrong" }, "0", key)).rejects.toSatisfy((e: unknown) => refusalCode(e) === "IDEMPOTENCY_CONFLICT");
+    await expect(api.putBillingProfile(T.umbrella, buyer, "0", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 412);
+    await expect(api.getBillingProfile(T.cyberdyne)).rejects.toThrow();
+    expect((await api.getBillingProfile(T.umbrella)).buyer).toEqual(buyer);
+  });
+  it("retries a lost answer before evaluating market rules", async () => {
+    const { api, hooks } = await setup(); const key = crypto.randomUUID();
+    hooks({ loseAnswer: ["putBillingProfile"] });
+    await expect(api.putBillingProfile(T.umbrella, buyer, "0", key)).rejects.toThrow();
+    hooks({ billingProfilePolicyUnavailable: true });
+    expect((await api.putBillingProfile(T.umbrella, buyer, "0", key)).version).toBe("1");
+    const read = await api.getBillingProfile(T.umbrella);
+    expect(read.buyer).toEqual(buyer); expect(read.policyUnavailable).toBe(true);
+    await expect(api.putBillingProfile(T.umbrella, buyer, "1", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 503);
+  });
+  it("refuses ordinary company admins and clears the profile on ownership transfer", async () => {
+    const admin = await setup("priya@example.com");
+    await expect(admin.api.getBillingProfile(T.umbrella)).rejects.toSatisfy((e: unknown) => refusalCode(e) === "OWNER_REQUIRED");
+    await expect(admin.api.putBillingProfile(T.umbrella, buyer, "0", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => refusalCode(e) === "OWNER_REQUIRED");
+    const { api, local } = await setup();
+    await api.putBillingProfile(T.umbrella, buyer, "0", crypto.randomUUID());
+    const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
+    const recipient = stored.memberships.find((m: { tenantId: string; userId: string; role: string }) => m.tenantId === T.umbrella && m.role === "TENANT_ADMIN" && m.userId !== stored.tenants.find((t: { id: string }) => t.id === T.umbrella).ownerId);
+    const tenant = await api.getTenant(T.umbrella);
+    await api.transferTenantOwnership(T.umbrella, recipient.userId, tenant.version!, crypto.randomUUID());
+    const after = JSON.parse(local.getItem(MOCK_SERVER_KEY) ?? "{}");
+    expect(after.tenants.find((t: { id: string }) => t.id === T.umbrella).billingProfile).toMatchObject({ version: "2" });
+    expect(JSON.stringify(after.tenants.find((t: { id: string }) => t.id === T.umbrella).billingProfile)).not.toContain("Example Buyer");
+    await expect(api.getBillingProfile(T.umbrella)).rejects.toSatisfy((e: unknown) => refusalCode(e) === "OWNER_REQUIRED");
+  });
+});

@@ -87,6 +87,7 @@ import {
   type RefundPage,
   type ReturnTarget,
 } from "./billing";
+import { billingBuyerBody, billingProfileVersion, toBillingProfile, type BillingBuyer, type BillingProfile } from "./billingProfile";
 import { clearCheckoutAttempts } from "./checkoutAttempt";
 import {
   ofCompanyActivity,
@@ -357,6 +358,8 @@ export interface B2bTransport {
    */
 
   /** `GET /tenants/{tenantId}/billing/invoices?cursor&limit` — 200 `InvoicePage`. */
+  getBillingProfile(bearer: string | null, tenantId: string, signal: AbortSignal): Promise<unknown>;
+  putBillingProfile(bearer: string | null, tenantId: string, buyer: BillingBuyer, version: string, key: string, signal: AbortSignal): Promise<unknown>;
   listInvoices(bearer: string | null, tenantId: string, params: ListCompanyPageParams, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/billing/invoices/{invoiceId}` — 200 `Invoice`. */
   getInvoice(bearer: string | null, tenantId: string, invoiceId: string, signal: AbortSignal): Promise<unknown>;
@@ -1814,6 +1817,16 @@ export class WebSessionClient {
    * (`ForeignCompanyAnswerError`).
    */
 
+  async getBillingProfile(tenantId: string): Promise<BillingProfile> {
+    return toBillingProfile(await this.inCompany(tenantId, (bearer, signal) => this.transport.getBillingProfile(bearer, tenantId, signal)), tenantId);
+  }
+  async putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<BillingProfile> {
+    if (!billingProfileVersion(version)) throw new TypeError("Invalid billing profile version.");
+    const body = billingBuyerBody(buyer);
+    const answer = toBillingProfile(await this.inCompany(tenantId, (bearer, signal) => this.transport.putBillingProfile(bearer, tenantId, body, version, key, signal)), tenantId);
+    if (!answer.buyer || BigInt(answer.version) !== BigInt(version) + 1n || JSON.stringify(answer.buyer) !== JSON.stringify(body)) throw new Error("The save could not be confirmed.");
+    return answer;
+  }
   async listInvoices(tenantId: string, params: ListCompanyPageParams = {}): Promise<InvoicePage> {
     const page = toInvoicePage(
       await this.inCompany(tenantId, (bearer, signal) => this.transport.listInvoices(bearer, tenantId, params, signal)),
