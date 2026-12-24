@@ -44,6 +44,13 @@ describe("billing profile mock and shared session", () => {
     expect(read.buyer).toEqual(buyer); expect(read.policyUnavailable).toBe(true);
     await expect(api.putBillingProfile(T.umbrella, buyer, "1", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 503);
   });
+  it("refuses a market with no options as 400 CAPABILITY_DISABLED without changing the saved buyer or version", async () => {
+    const { api, hooks } = await setup();
+    await api.putBillingProfile(T.umbrella, buyer, "0", crypto.randomUUID());
+    hooks({ billingProfileOptions: [] });
+    await expect(api.putBillingProfile(T.umbrella, { ...buyer, name: "Must not be saved" }, "1", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 400 && refusalCode(e) === "CAPABILITY_DISABLED");
+    expect(await api.getBillingProfile(T.umbrella)).toMatchObject({ version: "1", buyer, configuredOptions: [], policyUnavailable: false });
+  });
   it("refuses ordinary company admins and clears the profile on ownership transfer", async () => {
     const admin = await setup("priya@example.com");
     await expect(admin.api.getBillingProfile(T.umbrella)).rejects.toSatisfy((e: unknown) => refusalCode(e) === "OWNER_REQUIRED");

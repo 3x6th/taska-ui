@@ -6941,7 +6941,7 @@ export class MockTenantServer {
       if (receipt.replay !== undefined) return receipt.replay;
       if (this.hooks().billingProfilePolicyUnavailable) throw problem(503, "DEPENDENCY_UNAVAILABLE", "Market rules unavailable");
       const options = this.hooks().billingProfileOptions ?? [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }];
-      if (options.length === 0) throw problem(400, "VALIDATION_FAILED", "No configured market");
+      if (options.length === 0) throw problem(400, "CAPABILITY_DISABLED", "No configured market");
       const previous = tenant.billingProfile?.version ?? "0";
       if (version !== previous) throw problem(412, "VERSION_CONFLICT", "The billing details changed");
       tenant.billingProfile = { tenantId, version: nextVersion(previous), buyer: body, configuredOptions: options, policyUnavailable: false } as BillingProfile;

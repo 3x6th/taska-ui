@@ -345,6 +345,15 @@ describe("TAS-619 billing profile REST", () => {
       ["PUT", "Bearer t1-access", '"0"', key, JSON.stringify({ buyer })],
     ]);
   });
+  it("rejects 202 for both profile operations even with a fully valid response body", async () => {
+    gateway();
+    const { api } = await inNorthwind();
+    const path = `/tenants/${NORTHWIND}/billing/profile`;
+    answers[`GET ${path}`] = () => json(202, profile("0", false));
+    answers[`PUT ${path}`] = () => json(202, profile("1"));
+    await expect(api.getBillingProfile(NORTHWIND)).rejects.toBeInstanceOf(UnreadableAnswerError);
+    await expect(api.putBillingProfile(NORTHWIND, buyer, "0", crypto.randomUUID())).rejects.toBeInstanceOf(UnreadableAnswerError);
+  });
   it("rejects malformed, foreign, or unconfirmed saves and returns real refusals with their request ID", async () => {
     gateway(); const { api } = await inNorthwind(); const path = `/tenants/${NORTHWIND}/billing/profile`;
     for (const response of [profile("0", false), profile("0"), profile("2"), { ...profile("1"), buyer: { ...buyer, name: "Different" } }]) {
