@@ -292,13 +292,27 @@ for (const theme of ["light", "dark"]) {
   test(`role-recheck retry has a complete 44px target at 320 and 390 in ${theme}`, async ({ page, context }) => {
     await open(page);
     if (theme === "dark") await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    await page.getByRole("link", { name: "Audit", exact: true }).click();
+    const audit = page.getByRole("table", { name: "Audit entries", exact: true });
+    await expect(audit).toBeVisible();
+    const previousAudit = await audit.elementHandle();
+    expect(previousAudit).not.toBeNull();
     const sibling = await context.newPage();
     await sibling.goto(adminUrl("/integration-grants"));
     await expect(grants(sibling)).toBeVisible();
-    await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({
-      refuseNext: { getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } },
-    })));
     await newAdminFamily(sibling);
+    // Let the shared gate accept the new family before this section's own role check fails.
+    await expect.poll(() => previousAudit!.evaluate(element => element.isConnected)).toBe(false);
+    await expect(audit).toBeVisible();
+    await previousAudit!.dispose();
+    await sibling.close();
+    await page.evaluate(() => {
+      const hooks = JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}");
+      localStorage.setItem("taska.mockTenantHooks", JSON.stringify({
+        ...hooks, refuseNext: { ...hooks.refuseNext, getCurrentUser: { status: 503, code: "SERVICE_UNAVAILABLE" } },
+      }));
+    });
+    await page.getByRole("link", { name: "Integration grants", exact: true }).click();
     const failure = page.getByRole("alert");
     await expect(failure).toContainText("Administrator access couldn’t be checked");
     await expect(page.getByRole("button", { name: "Create grant", exact: true })).toHaveCount(0);
@@ -328,7 +342,6 @@ for (const theme of ["light", "dark"]) {
     await page.keyboard.press("Space");
     await expect(page.getByRole("button", { name: "Create grant", exact: true })).toBeEnabled();
     await expect(failure).toHaveCount(0);
-    await sibling.close();
   });
 }
 
