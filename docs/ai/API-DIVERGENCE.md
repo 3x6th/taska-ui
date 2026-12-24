@@ -3502,7 +3502,9 @@ a UUID idempotency key. A repeat with the original content and key can return th
 decision uses a fresh version and key. `policyUnavailable` concerns market options. A saved address is not proof
 that a particular payment method will be offered for the next invoice.
 
-No gateway workaround. A78 concerns changing an invoice's payment method and remains separate. These are
+At `a5afe23b`, billing-service's `BillingProfiles` can refuse either operation with
+`OWNERSHIP_TRANSFER_PENDING` during a transfer. The gateway's pinned `ErrorCodeDto` does not list that
+name. The UI recognises the service code when supplied. A78 concerns changing an invoice's payment method. These are
 contract and code checks. A shared environment has not been verified for this change.
 
 ### TAS-514: original wire invoice, document and refund checks (2026-11-11)
