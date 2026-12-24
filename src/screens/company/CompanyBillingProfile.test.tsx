@@ -1,3 +1,4 @@
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -109,6 +110,30 @@ describe("private billing details group", () => {
     fireEvent.submit(screen.getByRole("form"));
     await waitFor(() => expect(api.putBillingProfile).toHaveBeenCalledTimes(2));
     expect(api.putBillingProfile.mock.calls[1]?.[2]).toBe("2");
+  });
+
+  it("ignores a PUT resolving after navigation inside the same live SPA document", async () => {
+    let release!: (value: BillingProfile) => void;
+    api.putBillingProfile.mockImplementationOnce(() => new Promise<BillingProfile>((resolve) => { release = resolve; }));
+    const client = new QueryClient();
+    function RoutedProfile() {
+      const { companyId = "t" } = useParams();
+      const navigate = useNavigate();
+      return <><button onClick={() => navigate("/company/next")} type="button">Switch company in SPA</button><CompanyBillingProfile key={companyId} companyId={companyId} /></>;
+    }
+    const sameDocument = document.documentElement;
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/company/t"]}><Routes><Route path="/company/:companyId" element={<RoutedProfile />} /></Routes></MemoryRouter></QueryClientProvider>);
+    await open(); fireEvent.submit(screen.getByRole("form"));
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch company in SPA" }));
+    expect(screen.getByRole("button", { name: "View billing details" })).toBeVisible();
+    await act(async () => release({ ...saved, version: "2" }));
+    expect(document.documentElement).toBe(sameDocument);
+    expect(screen.queryByText(buyer.email)).not.toBeInTheDocument();
+    expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
+    expect(api.getBillingProfile).toHaveBeenCalledTimes(1);
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    client.clear();
   });
 
 });

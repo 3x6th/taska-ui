@@ -37,7 +37,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   const [touched, setTouched] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; intent.current = null; };
+    return () => { alive.current = false; intent.current = null; confirmed.current = null; latestVerified.current = null; };
   }, []);
   useEffect(() => { if (editing) first.current?.focus(); }, [editing]);
   useEffect(() => { if (failure) errorNote.current?.focus(); }, [failure]);
@@ -75,7 +75,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
     const http = apiErrorFacts(error).status;
     if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId);
     if (http === 401 || http === 403 || http === 404) {
-      setProfile(null); setDraft(empty()); setEditing(false); intent.current = null;
+      setProfile(null); setDraft(empty()); setEditing(false); intent.current = null; confirmed.current = null; latestVerified.current = null;
       setFailure({ error, kind: "denied", text: "Billing details are no longer available to this session. Reopen Billing to check your access." });
       void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
     } else if (reading) {
