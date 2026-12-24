@@ -6,6 +6,7 @@
 .company-refund-consent input { flex: none; margin-top: 3px; accent-color: var(--accent); }
 .company-refund-form textarea { resize: vertical; min-height: 88px; }
 .company-refund-buttons { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.company-refund-buttons button { scroll-margin-block: 8px; }
 .company-refund-buttons [aria-disabled="true"] { cursor: progress; }
 @media (max-width: 820px) {
   .company-invoice-refund > button, .company-refund-buttons button, .company-refund-form select, .company-refund-consent { min-height: 44px; }
