@@ -168,3 +168,26 @@ it("removes a newly cached DELETING company after SUCCEEDED and invalidates the 
   await waitFor(() => expect(harness.client.getQueryData(TENANTS_QUERY_KEY)).toEqual([{ id: "other", lifecycle: "ACTIVE" }]));
   expect(harness.client.getQueryState(TENANTS_QUERY_KEY)?.isInvalidated).toBe(true);
 });
+
+it("cancels a pending list without rollback so its late DELETING answer cannot resurrect a completed company", async () => {
+  rememberDeletion(localStorage, { ...record, operationId: ID });
+  const harness = companiesHarness({ path: `/companies/deletion?company=${A}` });
+  render(<CompanyDeletionScreen theme="light" toggleTheme={() => {}} />, { wrapper: harness.wrapper });
+  await screen.findByText(/Company deletion is in progress/);
+  const stale = [{ id: A, lifecycle: "DELETING" }, { id: "B", lifecycle: "ACTIVE" }];
+  harness.client.setQueryData(TENANTS_QUERY_KEY, stale);
+  let release!: () => void;
+  const pending = harness.client.fetchQuery({ queryKey: TENANTS_QUERY_KEY, staleTime: 0,
+    queryFn: async () => { await new Promise<void>(resolve => { release = resolve; }); return stale; },
+  }).catch(() => undefined);
+  await waitFor(() => expect(release).toBeDefined());
+  // Data learned after that read began must survive cancellation as well.
+  harness.client.setQueryData(TENANTS_QUERY_KEY, [...stale, { id: "C", lifecycle: "ACTIVE" }]);
+  state.status = "SUCCEEDED";
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText(/Company deletion completed/);
+  await waitFor(() => expect(readDeletion(localStorage, USER, A)).toBeNull());
+  expect(harness.client.getQueryState(TENANTS_QUERY_KEY)?.fetchStatus).toBe("idle");
+  await act(async () => { release(); await pending; });
+  expect(harness.client.getQueryData(TENANTS_QUERY_KEY)).toEqual([{ id: "B", lifecycle: "ACTIVE" }, { id: "C", lifecycle: "ACTIVE" }]);
+});
