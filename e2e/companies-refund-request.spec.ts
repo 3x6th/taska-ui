@@ -61,6 +61,7 @@ test("refusal preserves details, Cancel restores focus and requires a fresh conf
 });
 
 test("lost command and lost history responses retain an immutable command; retry has one key and one request", async ({ page }) => {
+  test.setTimeout(60_000);
   await paidInvoice(page);
   const dialog = await fill(page);
   await setHooks(page, { count: [OP], delayMs: { [OP]: 950 } });

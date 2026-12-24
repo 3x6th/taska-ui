@@ -16,7 +16,6 @@ import {
 import { apiErrorFacts, refusalCode } from "../../api/errors";
 import { ForeignCompanyAnswerError } from "../../api/tenants";
 import { billingAccessSnapshot, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
-import { denyBillingAccess } from "./billingAccess";
 import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
@@ -24,6 +23,7 @@ import { useAccountQueryClient } from "../../lib/companyAddress";
 import { POLL_LIMIT_MS, SLOW_SETUP_MS, pollDelay } from "../companySetupText";
 import { saveBlob } from "../../lib/browserFiles";
 import { closesAttempt, isPayable, payRefusalWords, type PayRefusalWords, type WatchStage } from "./billingText";
+import { denyBillingAccess } from "./billingAccess";
 import { documentName, downloadRefusalWords, downloadedStatus, downloadingStatus } from "./wireText";
 import { COMPANY_SUBSCRIPTION_KEY, companyTenantKey, companyTenantOptions } from "./companyGeneral";
 import { retryUnanswered } from "./companyMembersQuery";
@@ -61,7 +61,7 @@ export const companyInvoiceOptions = (companyId: string, invoiceId: string) =>
 export const COMPANY_REFUNDS_KEY = ["company-refunds"] as const;
 export const COMPANY_DURATIONS_KEY = ["company-durations"] as const;
 
-/** Every refund, all pages (B11) — the owner's; no refund is ever joined to an invoice (A81). */
+/** Every refund, all pages (B11) — the owner's. TAS-620 reads scoped invoice history separately. */
 export const companyRefundsOptions = (companyId: string) =>
   queryOptions({
     queryKey: COMPANY_REFUNDS_KEY,

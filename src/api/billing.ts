@@ -493,7 +493,7 @@ export type RefundKind = "SUBSCRIPTION_FULL" | "UNALLOCATED_RETURN" | (string & 
 
 /**
  * One `Refund`, narrowed (decision 6): no `paymentId` (an admin-only fact), no
- * `version` (no owner write), none of the operator's evidence, calendar and
+ * `version` (the owner request uses a key, no entity precondition), none of the operator's evidence, calendar and
  * SLA fields — but `sendDueAt` («Taska aims to send it by», only where a
  * screen may say it), `decidedAt` and `submittedAt` (TAS-516: the row's history,
  * each step only from its own field).

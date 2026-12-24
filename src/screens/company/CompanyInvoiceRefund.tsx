@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { taskaApi } from "../../api/client";
 import type { FullRefundInput, Invoice } from "../../api/billing";
@@ -45,6 +45,9 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   const [failure, setFailure] = useState<Failure | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const notice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (status !== null && !open) notice.current?.focus();
+  }, [status, open]);
   const seq = useRef(0);
   const id = useId();
   const formId = `${id}-form`;
@@ -81,8 +84,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     setFailure(null);
     setOpen(false);
     setStatus(text);
-    // The trigger can disappear once the request exists. Focus the observed result instead.
-    requestAnimationFrame(() => { if (alive.current) notice.current?.focus(); });
+    // The trigger may disappear; the layout effect focuses the committed result.
     void client.invalidateQueries({ queryKey: COMPANY_REFUNDS_KEY, exact: true });
   };
   const reconcile = async (command: Sent) => {
