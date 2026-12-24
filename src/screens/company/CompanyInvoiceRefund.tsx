@@ -148,7 +148,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
         await reconcile(command);
       } else {
         const code = refusalCode(error);
-        fail(error, code === "INVALID_STATE" ? "A full refund is not available for this invoice. No new request was confirmed. Your details are kept." :
+        fail(error, !issued && !uncertain ? "Access and existing refund requests could not be checked. No new request was submitted. Your details are kept; try again." : code === "INVALID_STATE" ? "A full refund is not available for this invoice. No new request was confirmed. Your details are kept." :
           code === "IDEMPOTENCY_CONFLICT" ? "This request key conflicts with an earlier command. Check the history before starting a new request." :
           "The refund request was refused. Your details are kept; review them and try again.");
         void history.refetch();
@@ -171,7 +171,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     {open ? <Modal title="Request full refund" onClose={close} busy={busy} describedBy={`${id}-context`}>
       <form className="company-refund-form" id={formId} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <p className="company-refund-context" id={`${id}-context`}>{company ?? "This company"} · {invoiceTitle(invoice)}{invoice.total ? ` · ${formatInvoiceMoney(invoice.total)}` : ""}. The server determines the full refundable amount. This requests a review; it does not approve or send money.</p>
-        <p className="company-refund-context">A confirmed full refund withdraws the whole subscription period paid for by this invoice, including any unused time. Automatic payments stay off until new consent. Money goes back to its original source; bank crediting time is not guaranteed.</p>
+        <p className="company-refund-context">A confirmed full refund withdraws the whole subscription period paid for by this invoice, including any unused time. Automatic payments then turn off and need new consent to restart. Money goes back to its original source; bank crediting time is not guaranteed.</p>
         <div className="field"><label htmlFor={`${id}-reason`}>Reason</label><select id={`${id}-reason`} required value={reasonCode} disabled={locked} onChange={event => { setReasonCode(event.target.value as FullRefundInput["reasonCode"] | ""); setSent(null); }}>
           <option value="" disabled>Choose a reason</option>{FULL_REFUND_REASONS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select></div>

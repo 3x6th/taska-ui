@@ -19,7 +19,7 @@ function mount() {
   return render(<AccountClientContext.Provider value={account}><QueryClientProvider client={client}><MemoryRouter><CompanyInvoiceRefund companyId="company" company="Acme" invoice={invoice} meId="owner" /></MemoryRouter></QueryClientProvider></AccountClientContext.Provider>);
 }
 async function openForm() {
-  fireEvent.click(await screen.findByRole("button", { name: "Request full refund", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Request full refund" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Submit refund request" })).not.toHaveAttribute("aria-disabled"));
   fireEvent.change(screen.getByLabelText("Reason", { exact: true }), { target: { value: "SERVICE_FAILURE" } });
   fireEvent.change(screen.getByLabelText("Details"), { target: { value: "Private detail held in memory" } });
@@ -57,8 +57,18 @@ describe("full refund form", () => {
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledWith("company", { invoiceId: "invoice", reasonCode: "SERVICE_FAILURE", reason: "Private detail held in memory" }, expect.any(String));
     expect(screen.getByText(/Refund request received/)).toHaveTextContent("This is not approval or confirmation that money has been returned.");
     expect(screen.getByRole("region", { name: /^Refunds/ })).toHaveTextContent("requested");
-    expect(screen.queryByRole("button", { name: "Request full refund", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request full refund" })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByText(/Refund request received/)).toHaveFocus());
+  });
+  it("a failed preflight submits nothing, keeps details editable and says which check failed", async () => {
+    mount(); await openForm();
+    api.getTenant.mockRejectedValueOnce(denied(503, "DEPENDENCY_UNAVAILABLE"));
+    submit();
+    expect(await screen.findByText(/Access and existing refund requests could not be checked/)).toHaveTextContent("No new request was submitted.");
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
+    expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Reason", { exact: true })).not.toBeDisabled();
   });
   it("keeps details on a definitive refusal and requires consent again after Cancel", async () => {
     api.requestFullSubscriptionRefund.mockRejectedValue(denied(409, "INVALID_STATE"));
@@ -67,7 +77,7 @@ describe("full refund form", () => {
     expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
     expect(screen.getByText("refund-request-id")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Request full refund", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
   });
@@ -106,7 +116,7 @@ describe("full refund form", () => {
   it.each(["REQUESTED", "CONFIRMED", "FUTURE_STATE"])("does not offer a new request when %s exists on the server", async state => {
     rows = [row({ state })]; mount();
     await screen.findByRole("region", { name: /^Refunds/ });
-    expect(screen.queryByRole("button", { name: "Request full refund", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Request full refund" })).not.toBeInTheDocument();
   });
   it("checks again immediately before sending, so a concurrent active request prevents another POST", async () => {
     mount(); await openForm(); rows = [row()]; submit();
