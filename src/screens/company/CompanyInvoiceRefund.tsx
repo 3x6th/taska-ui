@@ -48,6 +48,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   const [uncertain, setUncertain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [posting, setPosting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const operation = useRef<Operation | null>(null);
   const alive = useRef(true);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -72,6 +73,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     operation.current = null;
     setBusy(false);
     setPosting(false);
+    setPreparing(false);
     setFailure({ error: null, seq: ++seq.current, text: pending.unresolved
       ? "You are offline. The earlier request is still unconfirmed. Reconnect and check its status or retry the same request."
       : "You are offline. No new request was submitted. Reconnect and submit again when you are ready." });
@@ -91,6 +93,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     const pending: Operation = { phase, unresolved };
     operation.current = pending;
     setBusy(true);
+    setPreparing(phase === "preflight");
     setFailure(null);
     return pending;
   };
@@ -99,6 +102,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     operation.current = null;
     setBusy(false);
     setPosting(false);
+    setPreparing(false);
   };
   const fail = (error: unknown, text: string) => {
     if (!alive.current || isWorkspaceClosed(error)) return;
@@ -201,6 +205,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       setUncertain(true);
       pending.phase = "post"; pending.unresolved = true;
       setPosting(true);
+      setPreparing(false);
       issued = true;
       const receipt = await taskaApi.requestFullSubscriptionRefund(companyId, command.input, command.key);
       if (!active(pending)) return;
@@ -228,11 +233,11 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       } else fail(error, "Access and existing refund requests could not be checked. No new request was submitted. Your details are kept; try again.");
     } finally { release(pending); }
   };
-  const locked = uncertain || (busy && operation.current?.phase !== "history");
+  const locked = uncertain || preparing || posting;
   const close = () => {
     if (operation.current?.phase === "post") return;
     operation.current = null;
-    setBusy(false); setPosting(false); setOpen(false);
+    setBusy(false); setPosting(false); setPreparing(false); setOpen(false);
     if (!uncertain) setConfirmed(false);
   };
   return <section className="company-invoice-refund" aria-label="Subscription refund">
