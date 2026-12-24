@@ -19,6 +19,10 @@ const { fakeApi, state } = vi.hoisted(() => {
   const EUR = (amountMinor: string) => ({ amountMinor, currency: "EUR", exponent: 2 });
   const state = {
     me: "tom",
+    owner: "tom",
+    tenantReadsFail: false,
+    companyListReadsFail: false,
+    profilePut: null as null | (() => Promise<unknown>),
     calls: [] as string[],
     invoices: [] as Array<Record<string, unknown>>,
     checkout: null as null | (() => Promise<unknown>),
@@ -37,7 +41,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     disputes: [] as Array<Record<string, unknown>>,
   };
   const workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
-  const tenant = () => ({ id: "n", name: "Northwind", ownerId: "tom", lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
+  const tenant = () => ({ id: "n", name: "Northwind", ownerId: state.owner, lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
   const known: Record<string, unknown> = {
     accountContextVersion: () => 0,
     hasSession: () => true,
@@ -52,8 +56,10 @@ const { fakeApi, state } = vi.hoisted(() => {
     onWorkspacePending: () => () => {},
     onWorkspaceRestricted: () => () => {},
     onAccountChanged: () => () => {},
-    listTenants: async () => ({ items: [tenant()], nextCursor: null }),
-    getTenant: async () => tenant(),
+    listTenants: async () => { if (state.companyListReadsFail) throw new TypeError("Failed to fetch"); return { items: [tenant()], nextCursor: null }; },
+    getTenant: async () => { if (state.tenantReadsFail) throw new TypeError("Failed to fetch"); return tenant(); },
+    getBillingProfile: async () => ({ tenantId: "n", version: "1", buyer: { kind: "BUSINESS", name: "Private buyer", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example 1" } }, configuredOptions: [], policyUnavailable: false }),
+    putBillingProfile: async () => state.profilePut ? state.profilePut() : new Promise(() => {}),
     listBillingPlans: async () => ({ items: [], nextCursor: null }),
     getCurrentUser: async () => ({ id: state.me, email: `${state.me}@example.com`, displayName: state.me, status: "ACTIVE", globalRole: "USER", avatarUrl: null, avatarUnavailable: false }),
     getMeta: async () => ({ issueTypes: null, priorities: null, linkTypes: null, notificationTypes: null, userStatuses: null }),
@@ -165,6 +171,10 @@ const block = () => document.querySelector(".company-payment-state") as HTMLElem
 
 beforeEach(() => {
   state.me = "tom";
+  state.owner = "tom";
+  state.tenantReadsFail = false;
+  state.companyListReadsFail = false;
+  state.profilePut = null;
   state.calls = [];
   state.invoices = [invoice(), invoice({ id: "inv-initial", number: "TSK-2026-01002", purpose: "INITIAL", state: "PAID", issuedAt: "2026-05-04T09:00:00Z", allocated: state.EUR("2000"), remaining: state.EUR("0") })];
   state.checkout = null;
@@ -1012,5 +1022,39 @@ describe("TAS-514 fix round 1", () => {
     state.invoices = [invoice({ id: "inv-empty", lines: [] })];
     renderAt("/company/billing/inv-empty");
     expect(await screen.findByText("This invoice lists no items.")).toBeInTheDocument();
+  });
+});
+
+
+describe("TAS-619 ownership refusal closes all financial data", () => {
+  it("keeps Billing closed across a remount and failed proofs; restores only after both fresh sources confirm ownership", async () => {
+    const harness = companiesHarness({ companyId: "n", path: "/company/billing" });
+    const view = render(<App key="first" />, { wrapper: harness.wrapper });
+    await screen.findByRole("heading", { name: "Invoices 2" });
+    fireEvent.click(screen.getByRole("button", { name: "View billing details" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit billing details" }));
+    state.profilePut = async () => {
+      state.owner = "priya";
+      state.tenantReadsFail = true;
+      state.companyListReadsFail = true;
+      throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED" });
+    };
+    fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
+    await screen.findByText("Billing is hidden because access could not be confirmed. Check access to try again.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByText("TSK-2026-01008")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Private buyer")).not.toBeInTheDocument();
+    view.rerender(<App key="remounted" />);
+    expect(await screen.findByRole("button", { name: "Check access" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
+    state.owner = "tom";
+    state.tenantReadsFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
+    state.companyListReadsFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    expect(await screen.findByRole("heading", { name: "Invoices 2" })).toBeVisible();
   });
 });

@@ -3494,6 +3494,8 @@ Everything below is the entry as it stood, in the past tense.
 The gateway at `a5afe23b` implements TAS-356. GET and PUT on `/api/v1/tenants/{tenantId}/billing/profile` work
 on the current buyer. An issued invoice and its PDF keep the details at the time of issue. The product keeps
 the existing owner-only Billing entry point. The gateway independently authorizes access to the tenant.
+The mock profile also permits an MFA-verified administrative session scoped to that company. The ordinary
+company administrator role alone does not grant access. Newly issued mock invoices copy the buyer at issue time.
 
 The profile may have no buyer even at a positive version after a transfer. PUT uses the quoted GET version and
 a UUID idempotency key. A repeat with the original content and key can return the original result. A new

@@ -1,3 +1,4 @@
+import { BillingAccessNotice } from "./BillingAccessNotice";
 import { CompanyBillingProfile } from "./CompanyBillingProfile";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -161,6 +162,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const [opened, setOpened] = useState(false);
   if (!opened && settled(invoices) && settled(subscription) && settled(refunds) && settled(disputes)) setOpened(true);
 
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} />;
   if (!reader.known) return <BillingLoading />;
   if (!reader.owner) {
     return (

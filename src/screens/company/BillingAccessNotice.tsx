@@ -1,0 +1,13 @@
+import { useEffect, useRef } from "react";
+import { ErrorNote } from "../../components/ErrorNote";
+
+export const BILLING_ACCESS_HIDDEN = "Billing is hidden because access could not be confirmed. Check access to try again.";
+export function BillingAccessNotice({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+  const note = useRef<HTMLDivElement>(null);
+  useEffect(() => { note.current?.focus(); }, []);
+  return <div className="settings-plane"><div className="settings-column company-billing"><div className="company-plan-failure" ref={note} tabIndex={-1}>
+    <ErrorNote live="alert">{BILLING_ACCESS_HIDDEN}</ErrorNote>
+    <button aria-disabled={checking || undefined} className="secondary-button compact-button company-plan-retry" onClick={() => { if (!checking) onCheck(); }} type="button">Check access</button>
+    <span className="visually-hidden" role="status">{checking ? "Checking Billing access…" : ""}</span>
+  </div></div></div>;
+}

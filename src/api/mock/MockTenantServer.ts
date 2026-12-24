@@ -1295,13 +1295,7 @@ interface StoredAddress {
 }
 
 /** The buyer as the invoice was issued to it (TAS-514, F1): copied once, at issuance — a rename never reaches it. */
-interface StoredBuyer {
-  kind: string;
-  name: string;
-  email: string;
-  address: StoredAddress;
-  taxId?: string;
-}
+type StoredBuyer = BillingBuyer;
 
 interface StoredSeller {
   legalName: string;
@@ -1361,6 +1355,7 @@ interface StoredInvoice {
   version: number;
   replacesInvoiceId?: string;
   buyer: StoredBuyer;
+  billingProfileVersion?: string;
   seller: StoredSeller;
   lines: StoredLine[];
   wireInstructions?: StoredWire;
@@ -6920,11 +6915,20 @@ export class MockTenantServer {
     return granted;
   }
 
+  private authorizeBillingProfile(state: ServerState, bearer: string | null, tenantId: string, operation: string): { session: StoredSession; tenant: StoredTenant } {
+    const granted = this.authorizeControl(state, bearer, tenantId, operation);
+    const { session, tenant } = granted;
+    const verifiedAdmin = session.administrative === true && session.mfaVerified === true && this.isPlatformAdmin(state, session);
+    if (tenant.ownerId !== session.userId && !verifiedAdmin) throw problem(403, "OWNER_REQUIRED", "Only the owner or a verified scoped administrator can access billing details");
+    if (tenant.lifecycle === "PROVISIONING") throw problem(409, "INVALID_STATE", "The company is still being set up");
+    return granted;
+  }
+
   /** TAS-356: private buyer profile, separate from immutable invoices. Initial version is zero. */
   private async getBillingProfile(bearer: string | null, tenantId: string): Promise<unknown> {
     await this.delay("getBillingProfile");
     const answer = this.read((state) => {
-      const { tenant } = this.authorizeBilling(state, bearer, tenantId, "getBillingProfile");
+      const { tenant } = this.authorizeBillingProfile(state, bearer, tenantId, "getBillingProfile");
       const profile = tenant.billingProfile ?? { tenantId, version: "0", configuredOptions: [], policyUnavailable: false };
       return { ...profile, configuredOptions: profile.buyer && !this.hooks().billingProfilePolicyUnavailable ? (this.hooks().billingProfileOptions ?? [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }]) : [], policyUnavailable: !!profile.buyer && this.hooks().billingProfilePolicyUnavailable === true };
     });
@@ -6934,7 +6938,7 @@ export class MockTenantServer {
   private async putBillingProfile(bearer: string | null, tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<unknown> {
     await this.delay("putBillingProfile");
     const answer = this.write((state) => {
-      const { tenant, session } = this.authorizeBilling(state, bearer, tenantId, "putBillingProfile");
+      const { tenant, session } = this.authorizeBillingProfile(state, bearer, tenantId, "putBillingProfile");
       let body: BillingBuyer;
       try { body = billingBuyerBody(buyer); } catch { throw problem(400, "VALIDATION_FAILED", "Invalid billing details"); }
       const receipt = this.billingReceipt(state, tenantId, session.userId, key, { operation: "putBillingProfile", version, buyer: body });
@@ -7550,7 +7554,8 @@ export class MockTenantServer {
       paymentMethod: wire ? "WIRE" : "PSP",
       version: 1,
       ...(replacesInvoiceId === undefined ? {} : { replacesInvoiceId }),
-      buyer: buyerOf(tenant),
+      buyer: tenant.billingProfile?.buyer ? billingBuyerBody(tenant.billingProfile.buyer) : buyerOf(tenant),
+      ...(tenant.billingProfile?.buyer ? { billingProfileVersion: tenant.billingProfile.version } : {}),
       seller: { ...MOCK_SELLER, address: { ...MOCK_SELLER.address } },
       lines: planLines(planVersionId, total),
       ...(wire ? { wireInstructions: wireDetails(number, this.hooks().wireDetailsVariant) } : {}),

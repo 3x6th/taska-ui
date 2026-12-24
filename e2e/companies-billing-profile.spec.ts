@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks } from "./companiesFixtures";
+import { COMPANY, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks, switchCompany } from "./companiesFixtures";
 const group = (page: Page) => page.getByRole("region", { name: "Billing details", exact: true });
 async function open(page: Page) {
   await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
@@ -51,6 +51,7 @@ test("lost reply retries one original command, then reads the current profile", 
   await page.evaluate(({ key, tenantId }) => { const state = JSON.parse(localStorage.getItem(key) ?? "{}"); const tenant = state.tenants.find((t: { id: string }) => t.id === tenantId); tenant.billingProfile.version = "2"; tenant.billingProfile.buyer.name = "Other Tab Buyer"; localStorage.setItem(key, JSON.stringify(state)); }, { key: MOCK_SERVER_KEY, tenantId: COMPANY.umbrella });
   await group(page).getByRole("button", { name: "Retry this save" }).click();
   await expect(group(page).getByText("Other Tab Buyer", { exact: true })).toBeVisible();
+  await expect(group(page).getByText("These billing details were changed again after your save. The current details are shown.")).toBeVisible();
   expect((await profile(page)).version).toBe("2");
 });
 test("conflict preserves the draft until explicit reload; policy unavailability is separate from absence", async ({ page }) => {
@@ -71,11 +72,19 @@ test("conflict preserves the draft until explicit reload; policy unavailability 
 });
 test("a revoked owner's access removes details and drafts; non-owners have no group", async ({ page }) => {
   await open(page); await fill(page);
+  await page.evaluate(({ key, tenantId }) => {
+    const state = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const tenant = state.tenants.find((row: { id: string }) => row.id === tenantId);
+    tenant.ownerId = state.memberships.find((member: { tenantId: string; userId: string; role: string }) => member.tenantId === tenantId && member.role === "TENANT_ADMIN" && member.userId !== tenant.ownerId).userId;
+    tenant.ownerVersion = String(BigInt(tenant.ownerVersion) + 1n);
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, tenantId: COMPANY.umbrella });
   await setHooks(page, { refuseNext: { putBillingProfile: { status: 403, code: "OWNER_REQUIRED" } } });
   await group(page).getByRole("button", { name: "Save billing details" }).click();
-  await expect(group(page).getByRole("alert")).toContainText("no longer available");
-  await expect(group(page).getByRole("form")).toHaveCount(0);
-  await expect(group(page).getByText("Example Buyer", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Billing is hidden because access could not be confirmed. Check access to try again.");
+  await expect(group(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pay", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Example Buyer", { exact: true })).toHaveCount(0);
   await page.goto(companyPath(COMPANY.umbrella, "/company/billing"));
   // Separate browser state for the ordinary admin's direct route.
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
@@ -84,11 +93,14 @@ test("a revoked owner's access removes details and drafts; non-owners have no gr
   await expect(page.getByText(/shown only to its owner/)).toBeVisible();
   await expect(group(page)).toHaveCount(0);
 });
-test("switching companies discards a pending response and the old draft", async ({ page }) => {
+test("switching companies in the same SPA document discards a pending response and the old draft", async ({ page, isMobile }) => {
   await open(page); await fill(page, "Private old-company draft");
   await setHooks(page, { delayMs: { putBillingProfile: 1800 } });
   await group(page).getByRole("button", { name: "Save billing details" }).click();
-  await page.goto(companyPath(COMPANY.cyberdyne, "/company/billing"));
+  const documentMarker = await page.evaluate(() => { const marker = crypto.randomUUID(); Object.assign(window, { tas619DocumentMarker: marker }); return marker; });
+  await switchCompany(page, "Cyberdyne Systems", isMobile);
+  await openCompanyZone(page, COMPANY.cyberdyne, "Billing");
+  expect(await page.evaluate(() => (window as unknown as { tas619DocumentMarker: string }).tas619DocumentMarker)).toBe(documentMarker);
   await group(page).getByRole("button", { name: "View billing details" }).click();
   await expect(group(page).getByText("No billing details saved yet.")).toBeVisible();
   await group(page).getByRole("button", { name: "Add billing details" }).click();

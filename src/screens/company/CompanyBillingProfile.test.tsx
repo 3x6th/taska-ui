@@ -19,7 +19,7 @@ async function open(edit = true) {
   const button = await screen.findByRole("button", { name: /^(Edit|Add) billing details$/ });
   if (edit) fireEvent.click(button);
 }
-beforeEach(() => { vi.resetAllMocks(); api.getBillingProfile.mockResolvedValue(saved); api.putBillingProfile.mockResolvedValue({ ...saved, version: "2" }); });
+beforeEach(() => { vi.resetAllMocks(); api.getBillingProfile.mockImplementation(async () => ({ ...saved, version: api.putBillingProfile.mock.calls.length > 0 ? "2" : "1" })); api.putBillingProfile.mockResolvedValue({ ...saved, version: "2" }); });
 describe("private billing details group", () => {
   it("does not read until opened, focuses type, validates actual server email rules and preserves cancelled data", async () => {
     mount(); expect(api.getBillingProfile).not.toHaveBeenCalled(); await open();
@@ -42,6 +42,7 @@ describe("private billing details group", () => {
     expect(api.putBillingProfile).toHaveBeenCalledWith("t", buyer, "0", expect.any(String));
     expect(api.getBillingProfile).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("Example", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText("These billing details were changed again after your save. The current details are shown.")).toBeVisible();
   });
   it("keeps exact original intent across network loss and another refusal; permits explicit current read", async () => {
     api.putBillingProfile.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(problem(400, "VALIDATION_FAILED")).mockResolvedValueOnce({ ...saved, version: "2" });
@@ -90,4 +91,24 @@ describe("private billing details group", () => {
     expect(screen.queryByText(buyer.email)).not.toBeInTheDocument(); expect(screen.queryByText(/saved for future invoices/)).not.toBeInTheDocument();
     expect(view.queryClient.getQueryCache().getAll()).toHaveLength(0);
   });
+  for (const [label, stale] of [
+    ["lower version", { ...saved, version: "1" }],
+    ["contradictory equal version", { ...saved, version: "2", buyer: { ...buyer, name: "Contradictory" } }],
+  ] as const) it(`rejects a ${label} after PUT and on a subsequent retry, then recovers with verified data`, async () => {
+    api.getBillingProfile.mockReset().mockResolvedValueOnce(saved).mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValue({ ...saved, version: "2" });
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("The saved billing details could not be verified. Reload the current details to try again.");
+    expect(screen.queryByRole("button", { name: "Edit billing details" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }));
+    await waitFor(() => expect(api.getBillingProfile).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("button", { name: "Edit billing details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try loading again" }));
+    await screen.findByRole("button", { name: "Edit billing details" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit billing details" }));
+    fireEvent.submit(screen.getByRole("form"));
+    await waitFor(() => expect(api.putBillingProfile).toHaveBeenCalledTimes(2));
+    expect(api.putBillingProfile.mock.calls[1]?.[2]).toBe("2");
+  });
+
 });

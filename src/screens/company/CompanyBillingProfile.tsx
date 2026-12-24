@@ -5,6 +5,8 @@ import { billingBuyerBody, hasBillingControlCharacters, validBillingBuyer, type 
 import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors";
 import { ErrorNote } from "../../components/ErrorNote";
 import { companyTenantKey } from "./companyGeneral";
+import { useAccountQueryClient } from "../../lib/companyAddress";
+import { denyBillingAccess } from "./billingAccess";
 
 const empty = (): BillingBuyer => ({ kind: "BUSINESS", name: "", email: "", address: { country: "", postalCode: "", city: "", line1: "" } });
 type Intent = { buyer: BillingBuyer; version: string; key: string };
@@ -13,6 +15,9 @@ type Failure = { text: string; error: unknown; kind: "read" | "write" | "unknown
 /** Private memory only. The parent keys this boundary by company, owner version, reader and session. */
 export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
+  const accountClient = useAccountQueryClient();
+  const confirmed = useRef<BillingProfile | null>(null);
+  const latestVerified = useRef<BillingProfile | null>(null);
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const errorNote = useRef<HTMLDivElement>(null);
@@ -40,18 +45,20 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
     if (busy.current) return;
     busy.current = true;
     setReading(true);
+    setStatus("");
     setPending(true);
     const request = ++serial.current;
     try {
       const answer = await taskaApi.getBillingProfile(companyId);
       if (!alive.current || request !== serial.current) return;
+      const newer = verifyCurrent(answer);
       setProfile(answer);
       setDraft(answer.buyer ? billingBuyerBody(answer.buyer) : empty());
       setEditing(false);
       setTouched(new Set());
       setFailure(null);
       intent.current = null;
-      setStatus("");
+      setStatus(newer ? "These billing details were changed again after your save. The current details are shown." : confirmed.current ? "Billing details saved for future invoices." : "");
       title.current?.focus();
     } catch (error) {
       if (!alive.current || request !== serial.current || isWorkspaceClosed(error)) return;
@@ -66,12 +73,13 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   function handleFailure(error: unknown, reading: boolean) {
     const code = refusalCode(error);
     const http = apiErrorFacts(error).status;
+    if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId);
     if (http === 401 || http === 403 || http === 404) {
       setProfile(null); setDraft(empty()); setEditing(false); intent.current = null;
       setFailure({ error, kind: "denied", text: "Billing details are no longer available to this session. Reopen Billing to check your access." });
       void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
     } else if (reading) {
-      setFailure({ error, kind: "read", text: "Billing details could not be loaded." });
+      setFailure({ error, kind: "read", text: confirmed.current ? "The saved billing details could not be verified. Reload the current details to try again." : "Billing details could not be loaded." });
     } else if (code === "VERSION_CONFLICT" || http === 412 || code === "IDEMPOTENCY_CONFLICT" || http === 428) {
       intent.current = null;
       setFailure({ error, kind: "conflict", text: "Billing details changed. Reload the current details before editing again. Reloading discards this draft." });
@@ -86,6 +94,16 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
       setFailure({ error, kind: "write", text: code === "CAPABILITY_DISABLED" ? "These details have no available billing market. Check the country and buyer type before trying again." : code === "OWNERSHIP_TRANSFER_PENDING" ? "The company's owner is changing. Reopen Billing after the transfer finishes." : "Billing details were not saved. Check the fields and try again." });
     }
   }
+  function verifyCurrent(current: BillingProfile): boolean {
+    const saved = confirmed.current;
+    const previous = latestVerified.current;
+    const floor = previous && (!saved || BigInt(previous.version) > BigInt(saved.version)) ? previous : saved;
+    if (floor && (BigInt(current.version) < BigInt(floor.version) || (current.version === floor.version && JSON.stringify(current.buyer) !== JSON.stringify(floor.buyer)))) {
+      throw new Error("The current billing details could not be verified.");
+    }
+    latestVerified.current = current;
+    return saved !== null && BigInt(current.version) > BigInt(saved.version);
+  }
   const save = async () => {
     if (busy.current || !profile || failure?.kind === "conflict" || failure?.kind === "denied") return;
     if (!intent.current && !validBillingBuyer(draft)) return;
@@ -97,8 +115,9 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
     setFailure(null);
     const request = ++serial.current;
     try {
-      await taskaApi.putBillingProfile(companyId, command.buyer, command.version, command.key);
+      const saved = await taskaApi.putBillingProfile(companyId, command.buyer, command.version, command.key);
       if (!alive.current || request !== serial.current) return;
+      confirmed.current = saved;
       intent.current = null;
       setEditing(false);
       setProfile(null);
@@ -106,9 +125,10 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
       try {
         const current = await taskaApi.getBillingProfile(companyId);
         if (!alive.current || request !== serial.current) return;
+        const newer = verifyCurrent(current);
         setProfile(current);
         setDraft(current.buyer ? billingBuyerBody(current.buyer) : empty());
-        setStatus("Billing details saved for future invoices.");
+        setStatus(newer ? "These billing details were changed again after your save. The current details are shown." : "Billing details saved for future invoices.");
       } catch (error) {
         if (!alive.current || request !== serial.current || isWorkspaceClosed(error)) return;
         handleFailure(error, true);

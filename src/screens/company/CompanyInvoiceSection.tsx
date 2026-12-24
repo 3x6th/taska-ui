@@ -1,3 +1,4 @@
+import { BillingAccessNotice } from "./BillingAccessNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -248,6 +249,7 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
       ? nowOnText(reader.company, invoicePlan)
       : null;
 
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} />;
   if (!reader.known) {
     const landing = returned ? watchedPaymentState({ invoice: null, checkout: null, left: false, stage: "fresh", company: reader.company, reopened: false }) : null;
     return <InvoiceLoading state={landing} factId={factId} />;
