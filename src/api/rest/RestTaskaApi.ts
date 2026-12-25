@@ -184,6 +184,7 @@ import { parseProjectDeletions, type ProjectList } from "../projectList";
 import { activitySearch, type CompanyActivityPage, type ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
 import { PRODUCT_WEB_SESSION, WebSessionClient, type B2bTransport, type LockManagerLike, type WebSessionProfile } from "../webSession";
+import { UnreadableAnswerError } from "../billing";
 import type {
   AutopayConsentResult,
   ChangePlanInput,
@@ -196,9 +197,11 @@ import type {
   PlanChange,
   DisputePage,
   RefundPage,
+  FullRefundInput,
+  ListRefundParams,
+  Refund,
   ReturnTarget,
 } from "../billing";
-import { UnreadableAnswerError } from "../billing";
 import type { BillingBuyer, BillingProfile } from "../billingProfile";
 import { toTenantId } from "../accessTokens";
 import type {
@@ -1938,7 +1941,11 @@ export class RestTaskaApi implements TaskaApi {
     }));
   }
 
-  async listRefunds(tenantId: string, params?: ListCompanyPageParams): Promise<RefundPage> {
+  async requestFullSubscriptionRefund(tenantId: string, input: FullRefundInput, idempotencyKey: string): Promise<Refund> {
+    return this.companies("requestFullSubscriptionRefund").requestFullSubscriptionRefund(tenantId, input, idempotencyKey);
+  }
+
+  async listRefunds(tenantId: string, params?: ListRefundParams): Promise<RefundPage> {
     return this.companies("listRefunds").listRefunds(tenantId, params);
   }
 
@@ -2302,7 +2309,19 @@ export class RestTaskaApi implements TaskaApi {
       // TAS-514. The document is bytes, not JSON (`transmitDocument`); the other two are reads like any.
       getInvoiceDocument: (bearer, tenantId, invoiceId, signal) =>
         this.transmitDocument(`${tenantPath(tenantId)}/billing/invoices/${this.segment(invoiceId)}/document`, bearer, signal),
-      listRefunds: (bearer, tenantId, params, signal) => send(`${tenantPath(tenantId)}/billing/refunds${page(params)}`, {}, bearer, signal),
+      requestFullSubscriptionRefund: async (bearer, tenantId, input, idempotencyKey) => {
+        const answer = await this.transmit<unknown>(`${tenantPath(tenantId)}/billing/refunds`,
+          { method: "POST", body: { invoiceId: input.invoiceId, reasonCode: input.reasonCode, reason: input.reason, confirmed: true }, headers: key(idempotencyKey) }, bearer);
+        if (answer.status !== 201) throw new UnreadableAnswerError();
+        return answer.data;
+      },
+      listRefunds: (bearer, tenantId, params, signal) => {
+        const search = new URLSearchParams();
+        if (params.invoiceId !== undefined) search.set("invoiceId", params.invoiceId);
+        if (params.cursor !== undefined) search.set("cursor", params.cursor);
+        if (params.limit !== undefined) search.set("limit", String(params.limit));
+        return send(`${tenantPath(tenantId)}/billing/refunds${this.query(search)}`, {}, bearer, signal);
+      },
       // TAS-516: disputes, a read like any.
       listDisputes: (bearer, tenantId, params, signal) => send(`${tenantPath(tenantId)}/billing/disputes${page(params)}`, {}, bearer, signal),
       getTenantCapabilities: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/capabilities`, {}, bearer, signal),

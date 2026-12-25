@@ -13,8 +13,8 @@ import { COMPANY, DISPUTE, INVOICE, companyPath, inCompany, openCompanyZone, set
  * withdrawn dispute keeps only what was left, automatic payments stay off; a
  * final partial loss with nothing else paid asks a paid plan for a new full payment; the
  * server's send date, Taska's fee and the banks' crediting are said apart. The
- * owner's own refund request is not delivered (A83, A89, A90): nothing on the
- * page offers one.
+ * owner's full-refund request is covered by companies-refund-request.spec.ts
+ * from the original paid invoice (TAS-620).
  */
 
 const SOY = COMPANY.soylent;
@@ -74,7 +74,7 @@ test("the owner's Billing: Automatic payments → Billing details → Disputes �
   await expect(
     page.getByText("Refunds go back to the account the money came from. The dates below are Ladzu’s — when the money shows in that account depends on the banks."),
   ).toBeVisible();
-  // No refund can be asked for here (A83).
+  // Review requests start from an original paid invoice, never the unscoped Billing list (TAS-620).
   await expect(page.getByRole("button", { name: /refund/i })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /refund/i })).toHaveCount(0);
 
@@ -149,7 +149,7 @@ test("a full refund of a bank-transfer payment, step by step: approval and sendi
 }) => {
   const id = "9a3c2e77-6f4d-4e3a-9b5c-0000000009e1";
   const refund = { subscriptionRefund: { [id]: { tenantId: CY, invoiceId: INVOICE.cyberdyneInitial, reasonCode: "SERVICE_FAILURE" } } };
-  const ends = "If the refund goes through, the period this payment paid for ends and automatic payments turn off.";
+  const ends = "If the refund goes through, the period this payment paid for ends. If that period is the current one, automatic payments turn off.";
   const fee = "Ladzu pays the bank fee — it isn’t taken out of the refund.";
   await inCompany(page, "Cyberdyne Systems", CY, "tom@example.com");
   await setHooks(page, refund);

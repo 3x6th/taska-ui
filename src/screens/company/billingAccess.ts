@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { taskaApi } from "../../api/client";
+import { apiErrorFacts, refusalCode } from "../../api/errors";
 import { TENANTS_QUERY_KEY, tenantsQueryOptions } from "../../lib/companies";
 import { companyTenantKey, companyTenantOptions } from "./companyGeneral";
 
@@ -47,6 +48,14 @@ export function denyBillingAccess(client: QueryClient, companyId: string, read: 
   // Refused while a recheck is out: a read sent before Billing was hidden. It voids that proof, so the recheck
   // is due again — bounded, since nothing is sent while hidden.
   publish(target, { blocked: true, checking: false, checkedBy: checking ? null : checkedBy, refused: new Set(refused).add(read), generation: generation + 1, requestId });
+}
+/** The refusals already reported: a cached one, seen again by a page that comes back, is not a new one. */
+const reported = new WeakSet<object>();
+/** Hides Billing for a read's `OWNER_REQUIRED`, once per refusal. Any other error is not about access. */
+export function denyBillingRead(client: QueryClient, companyId: string, read: string, error: unknown) {
+  if (refusalCode(error) !== "OWNER_REQUIRED" || typeof error !== "object" || error === null || reported.has(error)) return;
+  reported.add(error);
+  denyBillingAccess(client, companyId, read, apiErrorFacts(error).requestId);
 }
 /** A refused read has answered for real. Ignored while hidden: that answer is older than the refusal. */
 export function confirmBillingAccess(client: QueryClient, companyId: string, read: string) {

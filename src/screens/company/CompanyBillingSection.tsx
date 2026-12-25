@@ -13,6 +13,7 @@ import { useWorkspace } from "../../hooks/useCompanies";
 import { useMutation } from "../../hooks/useMutation";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
+import { denyBillingAccess } from "./billingAccess";
 import { InvoiceMarker } from "./BillingParts";
 import { COMPANY_SUBSCRIPTION_KEY, companySubscriptionOptions, companyTenantKey } from "./companyGeneral";
 import type { RefusalWords } from "./companyGeneralText";
@@ -52,11 +53,16 @@ import {
   statusWord,
 } from "./billingText";
 import {
+  DISPUTES_READ,
+  INVOICES_READ,
+  REFUNDS_READ,
+  SUBSCRIPTION_READ,
   closeAttempt,
   companyDisputesOptions,
   companyInvoicesOptions,
   companyRefundsOptions,
   unresolved,
+  useBillingAccessRead,
   useBillingReader,
   useCheckoutAttempts,
   usePayInvoice,
@@ -109,19 +115,15 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const refunds = useQuery({ ...companyRefundsOptions(companyId), enabled: reader.owner });
   // TAS-516: the disputes, beside them (guard B3: +1 read, depth 2).
   const disputes = useQuery({ ...companyDisputesOptions(companyId), enabled: reader.owner });
-  // A read refused OWNER_REQUIRED: who owns the company is the re-read company's to say (guard §3, §4.39's G6).
-  const queryClient = useQueryClient();
-  const accountClient = useAccountQueryClient();
-  const ownerRefused = [subscription, disputes, invoices, refunds].some((query) => query.isError && refusalCode(query.error) === "OWNER_REQUIRED");
-  useEffect(() => {
-    if (!ownerRefused) return;
-    void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
-    void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
-  }, [ownerRefused, queryClient, accountClient, companyId]);
+  // A read refused OWNER_REQUIRED hides Billing; who owns the company is the recheck's to say (guard §3, §4.39's G6).
+  useBillingAccessRead(companyId, SUBSCRIPTION_READ, subscription);
+  useBillingAccessRead(companyId, DISPUTES_READ, disputes);
+  useBillingAccessRead(companyId, INVOICES_READ, invoices);
+  useBillingAccessRead(companyId, REFUNDS_READ, refunds);
   const [said, setSaid] = useState<{ text: string; seq: number } | null>(null);
   const say = useCallback((text: string) => setSaid((current) => ({ text, seq: (current?.seq ?? 0) + 1 })), []);
   const attempts = useCheckoutAttempts(reader.meId, companyId);
-  const press = usePayInvoice({ companyId, userId: reader.meId, returnTarget: "BILLING", company: reader.company });
+  const press = usePayInvoice({ companyId, userId: reader.meId, returnTarget: "BILLING", company: reader.company, accessRead: INVOICES_READ });
   const retryButton = useRef<HTMLButtonElement>(null);
 
   // The server's ended state closes the record (release-reviewer B1): an invoice
@@ -423,7 +425,10 @@ function AutopayGroup({
     onError: (error, intent) => {
       settleIntent(meId, companyId, intent, error);
       setAsking(false);
-      if (refusalCode(error) === "OWNER_REQUIRED") void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
+      if (refusalCode(error) === "OWNER_REQUIRED") {
+        denyBillingAccess(accountClient ?? queryClient, companyId, SUBSCRIPTION_READ, apiErrorFacts(error).requestId);
+        void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
+      }
       // A 412 whose re-read shows them off already is done, not refused (art-director blocker 5).
       const fresh = queryClient.getQueryData<Subscription>(COMPANY_SUBSCRIPTION_KEY) ?? null;
       if (apiErrorFacts(error).status === 412 && fresh?.autopayState === "DISABLED") {

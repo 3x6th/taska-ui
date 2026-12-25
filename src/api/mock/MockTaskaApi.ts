@@ -124,6 +124,9 @@ import type {
   PlanChange,
   DisputePage,
   RefundPage,
+  FullRefundInput,
+  ListRefundParams,
+  Refund,
   ReturnTarget,
 } from "../billing";
 import type { BillingBuyer, BillingProfile } from "../billingProfile";
@@ -10857,7 +10860,11 @@ export class MockTaskaApi implements TaskaApi {
     throw new TenancyUnavailableError("adminFinance");
   }
 
-  async listRefunds(_tenantId: string, _params?: ListCompanyPageParams): Promise<RefundPage> {
+  async requestFullSubscriptionRefund(_tenantId: string, _input: FullRefundInput, _idempotencyKey: string): Promise<Refund> {
+    throw new TenancyUnavailableError("requestFullSubscriptionRefund");
+  }
+
+  async listRefunds(_tenantId: string, _params?: ListRefundParams): Promise<RefundPage> {
     throw new TenancyUnavailableError("listRefunds");
   }
 

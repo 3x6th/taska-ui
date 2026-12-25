@@ -6,6 +6,10 @@ develop **`a0499412`** (2026-11-18), made for [TAS-537](https://jira.ozero.dev/b
 divergence record (`docs/ai/API-DIVERGENCE.md`, entries «TAS-500» … «TAS-537») says what each open ask still costs
 the UI; this file says where each ask stands.
 
+**TAS-620 · owner refund requests.** TAS-358 resolves the invoice lookup questions in A81, A83, A89 and A90
+for this flow. The owner submits `invoiceId` and the gateway resolves the payment allocations. The UI can match
+subscription refunds by `invoiceId`. See the TAS-620 entry in API-DIVERGENCE.md for the current contract.
+
 How it was made: every ask was read from its Jira comment (the comment id is in each row) and checked against the
 backend with `git show` / `git grep` at `a0499412` — the gateway's `openapi.yml`, the blueprint
 `docs/b2b/contracts/`, and the services' Java and docs. Jira statuses are as of 2026-11-20. A verdict is a reading of

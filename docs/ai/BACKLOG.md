@@ -46,7 +46,19 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - A late page takes focus back from a reader who has moved on. The house rule in §4.9, so change it for every pager together or not at all.
 - The mock lets an administrator read the activity of a company that is not `ACTIVE`; the backend answers `INVALID_STATE`.
 
+## Left by the review of #187 (TAS-620, 2026-12-25)
+
+- Refund request: if the connection drops while the history of a refused request is being checked, the offline text still
+  says "retry the same request", though only the check is offered.
+- Backend ask, contract only: `RefundRequestDto.reason` does not say that control characters, line breaks included, are
+  refused.
+- The never-opened company card still reads every refund page (`CreationPaySlot.tsx`); `listRefunds` now takes
+  `?invoiceId=`, so that compensation (TAS-514) can go.
+- `getCheckout` refused with `OWNER_REQUIRED` does not hide Billing by itself; the invoice read polled beside it does.
+
 ## Left by the review of #186 (TAS-619, 2026-12-25)
+
+- The mock hook `billingProfileNotConfigured` affects only PUT; on the server GET then answers `policyUnavailable: true`.
 
 - Backend ask, contract only: `OWNERSHIP_TRANSFER_PENDING` is missing from `ErrorCodeDto` and from the 409 of GET and
   PUT `/billing/profile`.
@@ -5135,10 +5147,15 @@ Build reviews in `docs/ai/reviews/TAS-514-*-build.md`, `TAS-514-release-reviewer
 
 ### Left by TAS-516 pre-build (owner refund requests, disputes, 2026-11-11)
 
+**TAS-620 update.** The owner request below was deferred at the time of TAS-516. The gateway now supports
+a full subscription refund request by invoice, including invoices settled across several payments.
+See DESIGN §4.52 and the TAS-620 contract notes for the implementation.
+
 Rulings in `docs/ai/reviews/TAS-516-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-516».
 
 - ~~**The owner's refund request**~~ — [TAS-620](https://jira.ozero.dev/browse/TAS-620) tracks full subscription
-  refunds. TAS-358 now accepts an invoice ID or a payment ID (A83, A89, A90). The request form remains pending.
+  refunds. TAS-358 now accepts an invoice ID or a payment ID (A83, A89, A90). Delivered by
+  PR #187.
 - **Dispute rows name no invoice or amount** (A91); when `Dispute.invoiceId` / `amount` land, line 1 becomes «Invoice
   {number}» as a link and the grid gains an amount column (art-director N4).
 - **A WIRE refund waiting for bank details** says nothing yet (no owner state, A87; art-director N2).

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
-import type { Checkout } from "../billing";
+import { fullRefundReasonText, type Checkout } from "../billing";
 import { checkoutAttemptKey } from "../checkoutAttempt";
 import { apiErrorFacts, refusalCode, refusalReasons } from "../errors";
 import { createLocalLockManager } from "../webSession";
@@ -279,5 +279,111 @@ describe("signing out (§2)", () => {
     await api.logout();
     expect(local.getItem(checkoutAttemptKey(tom, UM, RENEWAL))).toBeNull();
     expect(local.getItem(checkoutAttemptKey("someone", UM, RENEWAL))).not.toBeNull();
+  });
+});
+
+describe("TAS-620 owner's full refund requests", () => {
+  const invoiceId = MOCK_INVOICE_IDS.cyberdyneInitial;
+  const tenantId = MOCK_TENANT_IDS.cyberdyne;
+  const input = { invoiceId, reasonCode: "BILLING_ERROR" as const, reason: "PRIVATE refund request detail" };
+  it("returns the original receipt on replay and an existing active request for a new key; never stores private text", async () => {
+    const { api, local } = await inCompany("tom@example.com", tenantId);
+    const commandKey = key();
+    const first = await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+    expect(first).toMatchObject({ invoiceId, tenantId, kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { amountMinor: "2000" } });
+    expect(await api.requestFullSubscriptionRefund(tenantId, input, commandKey)).toEqual(first);
+    expect(await api.requestFullSubscriptionRefund(tenantId, { ...input, reasonCode: "MANDATORY" }, key())).toEqual(first);
+    expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, { ...input, reason: "Changed" }, commandKey)))).toMatchObject({ status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    expect((await api.listRefunds(tenantId, { invoiceId })).items.filter(row => row.kind === "SUBSCRIPTION_FULL")).toHaveLength(1);
+    expect(local.getItem(MOCK_SERVER_KEY)).not.toContain(input.reason);
+  });
+  it("projects the complete refund wire fields while private reason stays out of stored records and receipts", async () => {
+    const factory = vi.spyOn(MockTenantServer.prototype, "transport");
+    try {
+      const { api, local } = await inCompany("tom@example.com", tenantId);
+      const transport = factory.mock.results[0]!.value;
+      const request = vi.spyOn(transport, "requestFullSubscriptionRefund");
+      const list = vi.spyOn(transport, "listRefunds");
+      const commandKey = key();
+      await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+      const wire = await request.mock.results[0]!.value as Record<string, unknown>;
+      for (const field of ["id", "tenantId", "invoiceId", "paymentId", "paymentIds", "kind", "state", "amount", "version", "sourceMethod", "requestedAt", "requestedBy", "reason", "reasonCode", "overdue", "awaitingEvidence"])
+        expect(wire, field).toHaveProperty(field);
+      expect(wire).toMatchObject({ reason: input.reason, reasonCode: input.reasonCode, awaitingEvidence: true, overdue: false, feeBearer: "TASKA" });
+      expect(wire.paymentIds).toEqual([wire.paymentId]);
+      await api.listRefunds(tenantId, { invoiceId });
+      const page = await list.mock.results[0]!.value as { items: Array<Record<string, unknown>> };
+      expect(page.items.find(row => row.id === wire.id)?.reason).toBe(input.reason);
+      const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+      expect(JSON.stringify(stored)).not.toContain(input.reason);
+      expect(stored.refunds.find((row: { id: string }) => row.id === wire.id)).not.toHaveProperty("reason");
+      const receipt = Object.values(stored.billingReceipts).find(value => JSON.stringify(value).includes(String(wire.id))) as { answer: object };
+      expect(receipt.answer).not.toHaveProperty("reason");
+      await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+      expect(await request.mock.results[1]!.value).toEqual(wire);
+      request.mockRestore(); list.mockRestore();
+    } finally { factory.mockRestore(); }
+  });
+  it.each([["a line break", "\n"], ["a tab", "\t"], ["a NUL", "\u0000"], ["a C1 control", "\u0085"]])("details with %s are 400 VALIDATION_FAILED, as the server answers, and create nothing", async (_name, character) => {
+    const { api } = await inCompany("tom@example.com", tenantId);
+    expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, { ...input, reason: `First${character}second` }, key())))).toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+    expect((await api.listRefunds(tenantId, { invoiceId })).items.filter(row => row.kind === "SUBSCRIPTION_FULL")).toHaveLength(0);
+    await api.requestFullSubscriptionRefund(tenantId, { ...input, reason: fullRefundReasonText("First\r\n\n\tsecond") }, key());
+  });
+  it("a lost answer is recovered from server history and by the same key without a duplicate", async () => {
+    const { api, setHooks } = await inCompany("tom@example.com", tenantId);
+    setHooks({ loseAnswer: ["requestFullSubscriptionRefund"] });
+    const commandKey = key();
+    await expect(api.requestFullSubscriptionRefund(tenantId, input, commandKey)).rejects.toBeInstanceOf(TypeError);
+    const page = await api.listRefunds(tenantId, { invoiceId });
+    const created = page.items.find(row => row.kind === "SUBSCRIPTION_FULL");
+    expect(created).toBeDefined();
+    expect(await api.requestFullSubscriptionRefund(tenantId, input, commandKey)).toEqual(created);
+  });
+  it("owner-only is independent of admin role, and another company's invoice stays private", async () => {
+    const { api } = await inCompany("priya@example.com", tenantId);
+    expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, input, key())))).toMatchObject({ status: 403, code: "OWNER_REQUIRED" });
+    const owner = await inCompany("tom@example.com", tenantId);
+    expect(facts(await caught(owner.api.requestFullSubscriptionRefund(tenantId, { ...input, invoiceId: MOCK_INVOICE_IDS.umbrellaInitial }, key())))).toMatchObject({ status: 404, code: "RESOURCE_NOT_FOUND" });
+    expect(facts(await caught(owner.api.requestFullSubscriptionRefund(tenantId, { ...input, invoiceId: MOCK_INVOICE_IDS.cyberdyneRenewal }, key())))).toMatchObject({ status: 409, code: "INVALID_STATE" });
+  });
+  it("financial READ_ONLY still permits the owner to request review, without changing restrictions or coverage", async () => {
+    const tenantId = MOCK_TENANT_IDS.soylent;
+    const { api } = await inCompany("tom@example.com", tenantId);
+    const before = await api.getTenant(tenantId);
+    expect(before.restrictions).toContain("PAYMENT_DISPUTE");
+    const request = await api.requestFullSubscriptionRefund(tenantId, { ...input, invoiceId: MOCK_INVOICE_IDS.soylentCurrent, reasonCode: "SERVICE_FAILURE" }, key());
+    expect(request.state).toBe("REQUESTED");
+    const after = await api.getTenant(tenantId);
+    expect(after.restrictions).toEqual(before.restrictions);
+    expect(await api.getSubscription(tenantId)).toMatchObject({ autopayState: "DISABLED" });
+  });
+  it("uses the complete allocated WIRE total when two transfers funded one invoice", async () => {
+    const { api, local } = await inCompany("tom@example.com", tenantId);
+    const server = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+    const fact = server.paymentFacts.find((row: { invoiceId: string }) => row.invoiceId === invoiceId);
+    fact.amount.amountMinor = "1200";
+    server.paymentFacts.push({ ...fact, paymentId: key(), amount: { ...fact.amount, amountMinor: "800" } });
+    local.setItem(MOCK_SERVER_KEY, JSON.stringify(server));
+    const answer = await api.requestFullSubscriptionRefund(tenantId, input, key());
+    expect(answer.amount?.amountMinor).toBe("2000");
+    const stored = JSON.parse(local.getItem(MOCK_SERVER_KEY)!);
+    expect(stored.refunds.find((row: { id: string }) => row.id === answer.id).paymentIds).toHaveLength(2);
+  });
+  it("a confirmed return blocks new requests, rejected requests allow a deliberate new one", async () => {
+    const { api, setHooks } = await inCompany("tom@example.com", tenantId);
+    const commandKey = key();
+    const first = await api.requestFullSubscriptionRefund(tenantId, input, commandKey);
+    setHooks({ refundState: { [first.id]: "REJECTED" } });
+    await api.listRefunds(tenantId);
+    const second = await api.requestFullSubscriptionRefund(tenantId, { ...input, reasonCode: "MANDATORY" }, key());
+    expect(second.id).not.toBe(first.id);
+    for (const state of ["APPROVED", "SUBMITTING", "CONFIRMED"]) {
+      setHooks({ refundEvidence: [second.id], refundState: { [second.id]: state } });
+      await api.listRefunds(tenantId);
+    }
+    expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, input, key())))).toMatchObject({ status: 409, code: "INVALID_STATE" });
+    expect((await api.requestFullSubscriptionRefund(tenantId, input, commandKey)).state).toBe("REQUESTED");
+    expect((await api.listRefunds(tenantId, { invoiceId })).items.find(row => row.id === second.id)?.state).toBe("CONFIRMED");
   });
 });

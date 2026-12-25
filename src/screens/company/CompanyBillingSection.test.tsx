@@ -7,7 +7,6 @@ import { checkoutAttemptKey } from "../../api/checkoutAttempt";
 import { companiesHarness } from "../../test/companiesHarness";
 import { App } from "../App";
 import { CompanyBillingSection } from "./CompanyBillingSection";
-import { denyBillingAccess } from "./billingAccess";
 import { CompanyStateBlock } from "./CompanyStateBlock";
 import { CreationPaySlot } from "./CreationPaySlot";
 
@@ -863,7 +862,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     const rows = [...group.querySelectorAll(".company-refund-row")] as HTMLElement[];
     expect(rows[0]).toHaveTextContent("Bank transfer · Requested Nov 10");
     expect(rows[0]).toHaveTextContent(
-      "If the refund goes through, the period this payment paid for ends and automatic payments turn off. Ladzu pays the bank fee — it isn’t taken out of the refund.",
+      "If the refund goes through, the period this payment paid for ends. If that period is the current one, automatic payments turn off. Ladzu pays the bank fee — it isn’t taken out of the refund.",
     );
     expect(rows[1]).toHaveTextContent("Bank transfer · Requested Oct 12 · Approved Oct 13 · Sent Oct 14 · Refunded Oct 18");
     expect(rows[1]).toHaveTextContent("The period this payment paid for no longer counts.");
@@ -882,22 +881,29 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     }
   });
 
-  it("a dispute read refused OWNER_REQUIRED: its note with the id — and the company is read again, to say who owns it", async () => {
+  it("a dispute read refused OWNER_REQUIRED hides Billing and keeps access closed if the owner recheck fails", async () => {
     const api = fakeApi as unknown as Record<string, unknown>;
     const original = { listDisputes: api.listDisputes, getTenant: api.getTenant };
     let tenantReads = 0;
+    let disputeReads = 0;
     api.getTenant = async () => {
       tenantReads += 1;
+      if (tenantReads > 1) throw Object.assign(new Error("unavailable"), { status: 503, code: "DEPENDENCY_UNAVAILABLE" });
       return (original.getTenant as () => Promise<unknown>)();
     };
     api.listDisputes = async () => {
+      disputeReads += 1;
       throw Object.assign(new Error("not the owner"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-owner" });
     };
     try {
       renderAt("/company/billing");
-      const note = (await screen.findByText("Disputes could not be loaded.")).closest(".company-billing-failure") as HTMLElement;
+      const note = (await screen.findByText("Billing is hidden because access could not be confirmed. Check access to try again.")).closest(".company-plan-failure") as HTMLElement;
       expect(note).toHaveTextContent("rid-owner");
       await waitFor(() => expect(tenantReads).toBeGreaterThanOrEqual(2));
+      // The recheck fails, so nothing is asked again; one that succeeds is «TAS-619 fix round» below.
+      await act(() => new Promise<void>((done) => setTimeout(done, 150)));
+      expect(tenantReads).toBe(2);
+      expect(disputeReads).toBe(1);
     } finally {
       Object.assign(api, original);
     }
@@ -1176,37 +1182,49 @@ describe("TAS-619 fix round: the draft, the latch and who owns the company", () 
   });
 
   /*
-   * A read the page sends by itself, tied to the latch as the profile is (TAS-620's
-   * reads will be): refused every time while both company reads keep naming the reader.
+   * A read the page sends by itself, refused every time while both company
+   * reads keep naming the reader (TAS-620): `listRefunds` alone was 28 reads in
+   * 3 s here and 26 on the invoice page, with every recheck succeeding.
    */
   for (const [page, path, method] of [
     ["the billing page", "/company/billing", "listRefunds"],
-    ["the invoice page", "/company/billing/inv-renewal", "getInvoice"],
-  ] as const) it(`${page}: a read refused after every successful recheck is sent twice, then once per press`, async () => {
+    ["the billing page", "/company/billing", "listInvoices"],
+    ["the billing page", "/company/billing", "listDisputes"],
+    ["the billing page", "/company/billing", "getSubscription"],
+    ["the invoice page", "/company/billing/inv-initial", "getInvoice"],
+    ["the invoice page", "/company/billing/inv-initial", "listRefunds"],
+  ] as const) it(`${page}: ${method} refused after every successful recheck is sent twice, then once per press`, async () => {
     const api = fakeApi as unknown as Record<string, unknown>;
     const original = api[method];
     let reads = 0;
-    api[method] = async () => {
+    let refused = true;
+    api[method] = async (...sent: unknown[]) => {
       reads += 1;
-      setTimeout(() => denyBillingAccess(harness.client, "n", method, "rid-read"), 0);
+      if (!refused) return (original as (...args: unknown[]) => Promise<unknown>)(...sent);
       throw Object.assign(new Error("not the owner"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-read" });
     };
-    const harness = companiesHarness({ companyId: "n", path });
     try {
-      render(<App />, { wrapper: harness.wrapper });
+      renderAt(path);
       await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
       await quiet();
       expect(reads).toBe(2);
       expect(screen.getByText(HIDDEN)).toBeVisible();
-      expect(count("getTenant")).toBeLessThanOrEqual(5);
-      const companyReads = count("getTenant");
-      await quiet();
-      expect(count("getTenant")).toBe(companyReads);
+      expect(screen.getByRole("button", { name: "Copy request id rid-read" })).toBeVisible();
+      // The page's own read and the one recheck.
+      expect(count("getTenant")).toBe(2);
       fireEvent.click(screen.getByRole("button", { name: "Check access" }));
       await waitFor(() => expect(reads).toBe(3));
       await quiet();
       expect(reads).toBe(3);
+      expect(count("getTenant")).toBe(3);
       expect(screen.getByText(HIDDEN)).toBeVisible();
+      // Answered at last: the page is back and stays.
+      refused = false;
+      fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+      await waitFor(() => expect(reads).toBe(4));
+      await quiet();
+      expect(reads).toBe(4);
+      expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument();
     } finally {
       api[method] = original;
     }

@@ -1,5 +1,5 @@
 import { brand } from "../../lib/brand";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { taskaApi } from "../../api/client";
 import { readAllDisputes, readAllInvoices, readAllRefunds, type Checkout, type Invoice, type ReturnTarget } from "../../api/billing";
@@ -15,7 +15,7 @@ import {
 } from "../../api/checkoutAttempt";
 import { apiErrorFacts, refusalCode } from "../../api/errors";
 import { ForeignCompanyAnswerError } from "../../api/tenants";
-import { automaticCheckDue, billingAccessSnapshot, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
+import { automaticCheckDue, billingAccessSnapshot, confirmBillingAccess, denyBillingAccess, denyBillingRead, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
 import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
@@ -40,6 +40,34 @@ export const COMPANY_INVOICES_KEY = ["company-invoices"] as const;
 export const companyInvoiceKey = (invoiceId: string) => ["company-invoice", invoiceId] as const;
 export const companyCheckoutKey = (checkoutId: string) => ["company-checkout", checkoutId] as const;
 
+/*
+ * The billing reads as the access latch names them (`billingAccess`). A press
+ * refused `OWNER_REQUIRED` goes under the read its page stands on, so that
+ * read's next answer settles it.
+ */
+export const SUBSCRIPTION_READ = "subscription";
+export const INVOICES_READ = "invoices";
+export const REFUNDS_READ = "refunds";
+export const DISPUTES_READ = "disputes";
+export const invoiceRead = (invoiceId: string) => `invoice:${invoiceId}`;
+export const invoiceRefundsRead = (invoiceId: string) => `invoice-refunds:${invoiceId}`;
+
+/** Ties a query to the latch: its `OWNER_REQUIRED` hides Billing, its next answer from the server confirms access. */
+export function useBillingAccessRead(companyId: string, read: string, query: Pick<UseQueryResult, "error" | "isSuccess" | "isFetchedAfterMount" | "dataUpdatedAt">): void {
+  const queryClient = useQueryClient();
+  const accountClient = useAccountQueryClient();
+  const client = accountClient ?? queryClient;
+  const { error, dataUpdatedAt } = query;
+  // An answer already in the cache when the page came is no new proof.
+  const answered = query.isSuccess && query.isFetchedAfterMount;
+  useEffect(() => {
+    denyBillingRead(client, companyId, read, error);
+  }, [client, companyId, read, error]);
+  useEffect(() => {
+    if (answered) confirmBillingAccess(client, companyId, read);
+  }, [client, companyId, read, answered, dataUpdatedAt]);
+}
+
 /** Every invoice, all pages (B3). */
 export const companyInvoicesOptions = (companyId: string) =>
   queryOptions({
@@ -60,7 +88,7 @@ export const companyInvoiceOptions = (companyId: string, invoiceId: string) =>
 export const COMPANY_REFUNDS_KEY = ["company-refunds"] as const;
 export const COMPANY_DURATIONS_KEY = ["company-durations"] as const;
 
-/** Every refund, all pages (B11) — the owner's; no refund is ever joined to an invoice (A81). */
+/** Every refund, all pages (B11) — the owner's. TAS-620 reads scoped invoice history separately. */
 export const companyRefundsOptions = (companyId: string) =>
   queryOptions({
     queryKey: COMPANY_REFUNDS_KEY,
@@ -162,7 +190,7 @@ export interface DownloadRefusal {
  * that it is done; a refusal is said with its id, and an `OWNER_REQUIRED` one
  * re-reads who owns the company. Focus is never moved.
  */
-export function useInvoiceDownload(companyId: string, company: string | null) {
+export function useInvoiceDownload(companyId: string, company: string | null, accessRead: string) {
   const queryClient = useQueryClient();
   const accountClient = useAccountQueryClient();
   const [pending, setPending] = useState<string | null>(null);
@@ -189,6 +217,7 @@ export function useInvoiceDownload(companyId: string, company: string | null) {
         const words = downloadRefusalWords(error, company);
         setRefusal({ ...words, requestId: apiErrorFacts(error).requestId, key: seq.current, invoiceId: invoice.id });
         if (refusalCode(error) === "OWNER_REQUIRED") {
+          denyBillingAccess(accountClient ?? queryClient, companyId, accessRead, apiErrorFacts(error).requestId);
           // Who owns it is the re-read company's to say (§4.39's G6).
           void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
           void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
@@ -198,7 +227,7 @@ export function useInvoiceDownload(companyId: string, company: string | null) {
         setPending(null);
       }
     },
-    [companyId, company, queryClient, accountClient],
+    [companyId, company, accessRead, queryClient, accountClient],
   );
   return { download, pending, status, refusal };
 }
@@ -381,8 +410,10 @@ export function usePayInvoice(options: {
   returnTarget: ReturnTarget;
   company: string | null;
   creationDeadline?: string | null;
+  /** The read a refused press is latched under. */
+  accessRead: string;
 }) {
-  const { companyId, userId, returnTarget, company, creationDeadline } = options;
+  const { companyId, userId, returnTarget, company, creationDeadline, accessRead } = options;
   const queryClient = useQueryClient();
   const accountClient = useAccountQueryClient();
   const [pending, setPending] = useState<string | null>(null);
@@ -466,6 +497,7 @@ export function usePayInvoice(options: {
       reread(invoice.id);
       const code = refusalCode(error);
       if (code === "OWNER_REQUIRED") {
+        denyBillingAccess(accountClient ?? queryClient, companyId, accessRead, apiErrorFacts(error).requestId);
         // Who owns it is the re-read company's to say (§4.39's G6).
         void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
         void accountClient?.invalidateQueries({ queryKey: TENANTS_QUERY_KEY });
