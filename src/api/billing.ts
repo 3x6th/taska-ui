@@ -522,6 +522,11 @@ export interface FullRefundInput {
   reasonCode: "BILLING_ERROR" | "SERVICE_FAILURE" | "MANDATORY";
   reason: string;
 }
+/** `reason` as the server takes it: one line. Each run of line breaks and tabs is one space. */
+export const fullRefundReasonText = (typed: string) => typed.replace(/[\r\n\t]+/g, " ");
+/** An ISO control character (U+0000–U+001F, U+007F–U+009F): `reason` with one is 400 `VALIDATION_FAILED`. */
+export const hasControlCharacter = (value: string) => /\p{Cc}/u.test(value);
+
 export interface ListRefundParams { cursor?: string; limit?: number; invoiceId?: string }
 
 /** A command receipt must identify this company's original invoice and a real full-refund state. */
@@ -654,6 +659,10 @@ export const WIRE_RECONCILIATION_TARGET_MAX_S = 31_536_000;
  * `items`, and **no default**: without it a sentence says no number.
  */
 export interface CompanyDurations {
+  /** Server clock used to measure the non-sliding capability lease. */
+  evaluatedAt?: string | null;
+  /** Actor whose capabilities were evaluated; deletion requires an exact match. */
+  actorUserId?: string | null;
   tenantId: string | null;
   wireReconciliationTargetSeconds: number | null;
   expiresAt: string | null;
@@ -697,6 +706,8 @@ export function toCompanyDurations(wire: unknown): CompanyDurations | null {
   const target = durations?.WIRE_RECONCILIATION_TARGET_SECONDS;
   return {
     tenantId: text(row.tenantId),
+    ...(row.actorUserId === undefined ? {} : { actorUserId: text(row.actorUserId) }),
+    ...(row.evaluatedAt === undefined ? {} : { evaluatedAt: instant(row.evaluatedAt) }),
     wireReconciliationTargetSeconds:
       typeof target === "number" && Number.isInteger(target) && target >= 1 && target <= WIRE_RECONCILIATION_TARGET_MAX_S ? target : null,
     expiresAt: instant(row.expiresAt),

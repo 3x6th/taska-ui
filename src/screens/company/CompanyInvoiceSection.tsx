@@ -12,7 +12,6 @@ import { companyEntitlementOptions } from "./companyPlan";
 import { nowOnText, planChangeInvoiceText } from "./companyPlanChangeText";
 import { planById, planNameParts } from "./companyPlanText";
 import { CompanyInvoiceRefund } from "./CompanyInvoiceRefund";
-import { denyBillingAccess } from "./billingAccess";
 import { PaymentStateBlock } from "./BillingParts";
 import { BankTransferGroup, DownloadPdfButton, InvoiceItems, InvoiceSnapshot } from "./WireParts";
 import {
@@ -53,10 +52,12 @@ import {
   type PaymentState,
 } from "./billingText";
 import {
+  INVOICES_READ,
   closeAttempt,
   companyDurationsOptions,
   companyInvoiceKey,
   companyInvoicesOptions,
+  invoiceRead,
   returnToPayment,
   unresolved,
   useCheckoutAttempts,
@@ -66,6 +67,7 @@ import {
   usePaymentWatch,
   useReadOnReturn,
   useRereadAfterPaid,
+  useBillingAccessRead,
   useBillingReader,
   useRestoredFromCache,
 } from "./companyBilling";
@@ -121,23 +123,20 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
   const watch = usePaymentWatch({ companyId, invoiceId, record, enabled: reader.owner });
   const invoiceQuery = watch.invoiceQuery;
   const invoice = invoiceQuery.data ?? null;
-  const accessClient = useQueryClient();
-  useEffect(() => {
-    if (invoiceQuery.isError && apiErrorFacts(invoiceQuery.error).code === "OWNER_REQUIRED")
-      denyBillingAccess(accountClient ?? accessClient, companyId, apiErrorFacts(invoiceQuery.error).requestId);
-  }, [invoiceQuery.isError, invoiceQuery.error, accountClient, accessClient, companyId]);
+  useBillingAccessRead(companyId, invoiceRead(invoiceId), invoiceQuery);
   // The list only to name the invoice that replaced this one (api-contract-guard F3).
   const endedUnpaid = invoice?.state === "EXPIRED" || invoice?.state === "VOID";
   const list = useQuery({ ...companyInvoicesOptions(companyId), enabled: reader.owner && endedUnpaid });
+  useBillingAccessRead(companyId, INVOICES_READ, list);
   const plans = useQuery(plansQueryOptions(taskaApi), accountClient ?? undefined);
-  const press = usePayInvoice({ companyId, userId: reader.meId, returnTarget: "BILLING", company: reader.company });
+  const press = usePayInvoice({ companyId, userId: reader.meId, returnTarget: "BILLING", company: reader.company, accessRead: invoiceRead(invoiceId) });
   const rereadAfterPaid = useRereadAfterPaid();
   const [outcome, setOutcome] = useState<Outcome>(null);
   /** A wire invoice read open this visit and then PAID: «Paid.» says so (B3), and the company is read again once. */
   const [wireSettled, setWireSettled] = useState(false);
   const wireSeenOpen = useRef(false);
   const queryClient = useQueryClient();
-  const download = useInvoiceDownload(companyId, reader.company);
+  const download = useInvoiceDownload(companyId, reader.company, invoiceRead(invoiceId));
   /** The action row's one refusal slot (B10): the newer of Pay's, «Return to payment»'s and Download's. */
   const [lastRefusal, setLastRefusal] = useState<"pay" | "reopen" | "download" | null>(null);
   /** When this visit saw the payment settle: «is now on» needs an entitlement read after it. */

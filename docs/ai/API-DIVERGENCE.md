@@ -332,6 +332,61 @@ The entry as it stood:
   the fallback columns are also what a project that allows no issue type gets.
   Neither case offers a move.
 
+### TAS-530 · Administrative account deletion after reload (2026-12-24)
+
+- **Source.** In [the gateway contract](../contract/openapi.yml#L6510) at `a5afe23b`,
+  `POST /api/v1/admin/accounts/{userId}/deletion` accepts a command and returns an operation.
+  There is no administrative read by operation ID to recover its state after reload.
+- **Impact.** Show acceptance and the supplied operation details in the current view.
+  Losing the view leaves completion unverified. A blocked login or a missing account cannot
+  establish that cleanup finished. The self-service deletion endpoint belongs to another actor.
+- **Compensation: none.** Do not resubmit a deletion or infer its result. Remove this entry
+  when administrators can read the operation and a reload test verifies the final state.
+
+### TAS-530 · Business flags in Taska Admin (2026-12-21)
+
+- **Source check at backend `a5afe23b`.** The published gateway has the account and company
+  operations. It omits the list and update routes for platform flags in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3786). The service's gRPC implementation in
+  `PlatformFlags.java` handles boolean values and durations in seconds. A gRPC method does not
+  provide a browser route.
+- **Invitation lifetime.** The seed in `0003-platform-flags.sql` is only the initial registry.
+  At `a5afe23b`, `tenant-service/src/main/resources/db/changelog/db.changelog-master.yaml:662`
+  includes `0021-tenant-invitations.sql`. Lines 60–62 register `INVITATION_TTL_SECONDS` as a
+  duration from 60 to 2592000 seconds, default 604800, with initial version one.
+  `tenant-service/src/main/java/ru/taska/tenant/TenantInvitations.java:467–481` reads the
+  effective value for new invitations. The mock models that behavior. This does not expose
+  flag management through the public gateway.
+- **Versions for flags and plan drafts.** The blueprint allows reading a zero version. Both
+  `0003-platform-flags.sql` and `0001-catalog.sql` require positive versions. The update in
+  `PlatformFlags` rejects a zero precondition. Publication in `BillingCatalog` needs the current
+  draft version, starting at one. Show zero as read-only and require a positive server version
+  before offering a change. Recheck these preconditions when the REST surface is published.
+- **UI.** Exercise the target contract on local mocks. In REST mode explain that the service is
+  unavailable and do not send a command. No fallback from a failed REST call. Unknown values
+  cannot be changed. Switch to live reads and versioned updates only after gateway publication
+  and a contract check against TAS-462.
+
+### TAS-530 · Plan draft and publication (2026-12-21)
+
+- **Source check at the same revision.** The two POSTs in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3062) are absent from gateway OpenAPI.
+  The service implements catalog changes in `BillingCatalog.java`. In `PlanTermsCalendar.java`
+  existing subscribers receive terms according to notification and their own subscription dates.
+  `publishedAt` does not provide a universal effective date.
+- **UI.** The REST catalog remains readable through `GET /billing/plans`. Draft and publish
+  against the target on mocks only. In REST, explain why writes are unavailable. Never synthesize
+  a single date or promise immediate application to current subscriptions. Revisit when TAS-313
+  and TAS-483 have public gateway operations and clarify any need for an effective-date input.
+  These are source and local UI checks. No platform flag or price has been changed on the stand.
+- **Choosing a published FREE plan.** Publishing a different plan code creates a new choice.
+  For an explicit switch, `SubscriptionPlanChanges.choose` uses the selected version id.
+  A different version of the same code still requires notice. Without a pending change, choosing
+  the current FREE version leaves the subscription version unchanged. The bound actor can reuse
+  FREE in the same company (`FreeEligibilityLedger.java`). The client remembers this binding
+  in memory only after an immediate switch. A refusal alone cannot identify the bound company.
+  The server remains authoritative for every selection.
+
 ### Closed by TAS-173: the UI's status keys are open too
 
 - **Endpoint:** `GET /api/v1/projects/{projectId}/context`, its
@@ -2335,6 +2390,45 @@ Everything below is the entry as it stood, in the past tense.
   acceptance) has an older separate mock validator. It is outside the shared five-form helper;
   recorded in BACKLOG.md for separate frontend alignment. This entry does not claim parity there.
 
+### TAS-506 — owner deletion, operation reads and the D244 administrative exception
+
+- **Source.** Gateway snapshot from backend develop `a5afe23b`, checked against that commit on 2026-12-21.
+  The blueprint blob is unchanged since `38459ba2`. The snapshot also carries intervening changes to
+  OAuth, invitations, exports, sessions and deletion markers. This story covers company deletion only.
+  No deletion command was sent to the stand.
+- **Owner path.** `createTenantDeletionChallenge` and `deleteTenant` belong to a company web session.
+  The first takes a channel. There is no separate company-deletion channel discovery endpoint.
+  `auth-service/.../TenantConfirmationRpc.java` checks current delivery readiness and channel binding.
+  Account deletion prerequisites cannot establish either for a company. The returned challenge must have
+  purpose `DELETE_TENANT`. The second request binds the exact company name, confirmation, code and
+  challenge ID to the company version. Each POST has its own UUID idempotency key.
+- **D244 gap.** The story mentions a `GLOBAL_ADMIN` exception. At this revision
+  [TenantDeletions.java](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/tenant-service/src/main/java/ru/taska/tenant/TenantDeletions.java#L37-L109)
+  requires a non-administrative `WEB_TENANT` session, the current owner and active admin membership.
+  The service rejects a platform block, payment dispute or pending first payment. Its ordinary owner
+  path permits a voluntary pause and financial read-only when the server allows `tenant.delete`.
+  No separate administrative deletion path is exposed. An exception requires server support and a
+  defined entry point. The UI cannot grant it or claim acceptance of that part.
+- **After acceptance.** The operation endpoint's OpenAPI note names provisioning and project deletion.
+  [TenantProvisioning.get](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/tenant-service/src/main/java/ru/taska/tenant/TenantProvisioning.java#L113-L166)
+  also looks up a deletion by tenant, operation and original actor with a global web session. The response
+  type is `DELETE_TENANT`. A 202 is acceptance. Poll the returned ID after the company closes. Without an
+  ID the API offers no lookup by idempotency key. A lost response, 403 or 404 cannot prove completion.
+- **Recovery without an operation ID.** A fresh owner read of the same ACTIVE company permits
+  an explicit restart with a new challenge. No command is replayed on reload. At `a5afe23b`,
+  [TenantDeletions.java](https://github.com/VladislavYurin/taska-backend/blob/a5afe23b/tenant-service/src/main/java/ru/taska/tenant/TenantDeletions.java#L222-L232)
+  conditions acceptance on the owner, expected version and ACTIVE lifecycle in one update.
+  A competing request cannot start a second deletion. A failed read gives no such recovery path.
+- **Acceptance limits for TAS-506.** Check a second, already open tab during `DELETING` on an
+  isolated backend fixture before rollout. The normal project path and the member directory must close.
+  A mock run cannot establish when pre-existing credentials stop working for personal tokens or payment
+  operations. The source has distinct checks for `pat.create` (`GLOBAL_SELF` in
+  `grpc-common-lib/src/main/resources/capability/actions.json`) and `HostedCheckouts` in billing.
+  Also check an owner after another member's changes. At this revision `TenantCapabilities` looks up
+  the owner's membership version and supplies the company's membership version to the evaluator.
+  If they differ, a capability refusal remains a refusal. Neither case was exercised on the stand.
+- **Compensation: none.** Do not recreate the operation on reload or use a different company's session.
+
 ### TAS-592: the gateway at develop `38459ba2` — sign-out through the gateway, the TAS-565/566/567/573 answers, and the paid operations deliberately not built
 
 - **Pinned:** `docs/contract/openapi.yml` and the blueprint at `38459ba2` (develop, 2026-12-14, PR #441), from `13e240d2`.
@@ -2349,8 +2443,8 @@ Everything below is the entry as it stood, in the past tense.
   availability and limits (R10); `export.create` (R11); Taska Admin's `X-Admin-Scope` and block/unblock through
   `changeGlobalAccount` in its web-session build (R12); the six company routes TAS-573 published, the export routes and
   the activity read checked against the gateway's definitions.
-- **On the gateway, not built here, each with its own frontend story:** `createTenantDeletionChallenge`, `deleteTenant`
-  (TAS-506); `listAdministrativeTenants` and the administrative company session `AccessSessionDto.administrative`
+- **On the gateway, outside the TAS-592 pass:** `createTenantDeletionChallenge`, `deleteTenant`
+  (owner flow covered separately in TAS-506 above); `listAdministrativeTenants` and the administrative company session `AccessSessionDto.administrative`
   (TAS-521); `getGlobalAccount` / `changeGlobalAccount` beyond block and unblock, `adminDeleteAccount` (TAS-530);
   `listAdminIntegrationGrants`, `createAdminIntegrationGrant`, `replaceAdminIntegrationGrant`,
   `revokeAdminIntegrationGrant` (TAS-511); `createAdminAvatarUploadUrl`, `confirmAdminAvatarUpload` (no story yet);
@@ -2988,8 +3082,8 @@ Everything below is the entry as it stood, in the past tense.
   client keys on the reason or the code `PAYMENT_PENDING`, never on the status, so either answer with the reason shows
   the card; the mock's 403 `CAPABILITY_DISABLED` changes when paid creation comes back (outside the MVP). Still open.
 - **What the UI assumes where the blueprint is silent — each removable:**
-  - FREE eligibility is unknown until createTenant answers 409 `FREE_ELIGIBILITY_USED`; the free plan is always
-    offered, and the refusal is remembered in memory until sign-out (the right never comes back). The story's
+  - For a new company, offer FREE until a 409 `FREE_ELIGIBILITY_USED` or a confirmed immediate
+    switch to FREE in another company. Remember this in memory until sign-out (TAS-530). The story's
     «получить eligibility FREE от backend» cannot be met against this contract. Removal: ask A10 (TAS-472/313).
   - createTenant goes with the account session (WEB_GLOBAL), from inside a company too; getTenant,
     getTenantOperation and cancelTenantCreation with the company session minted right after. Removal: asks A9,
@@ -3435,6 +3529,11 @@ an earlier receipt or identify a request already active for the invoice under a 
 `listRefunds` for current state. Only match the company's own SUBSCRIPTION_FULL entries for this invoice.
 Keep overpayment returns in the general history. No administrative action or actual payment is part of this flow.
 
+`RefundRequestDto.reason` states only a length of 1 to 1000, while billing-service (`SubscriptionRefunds.text()`)
+refuses any control character with `VALIDATION_FAILED`. The form turns line breaks and tabs into spaces and names any
+other such character at the field; the mock refuses them like the server. Read in code, not measured on a stand.
+Removed by stating the rule in the contract (BACKLOG «Left by the review of #187»).
+
 **Mock storage boundary.** The owner form never persists the free-text reason. The synthetic server
 retains a digest for idempotency and keeps the original text only in memory. A fresh mock instance
 returns an empty string for that field when it cannot recover the original. The UI displays the public
@@ -3506,7 +3605,28 @@ reason code. This local limitation does not change the gateway payload or the li
   LOST_PARTIAL_COVERAGE_REVOKED leaves no coverage and says a new payment is needed; a WON keeps the remainder with
   autopay off; a non-owner's `listDisputes` is 403.
 
-### TAS-514: wire invoices, documents and refunds ship ahead of the gateway, on the B2B blueprint
+### TAS-619 · Buyer details for future invoices (TAS-514, A77)
+
+The gateway at `a5afe23b` implements TAS-356. GET and PUT on `/api/v1/tenants/{tenantId}/billing/profile` work
+on the current buyer. An issued invoice and its PDF keep the details at the time of issue. The product keeps
+the existing owner-only Billing entry point. The gateway independently authorizes access to the tenant.
+The mock profile also permits an MFA-verified administrative session scoped to that company. The ordinary
+company administrator role alone does not grant access. Newly issued mock invoices copy the buyer at issue time.
+
+The profile may have no buyer even at a positive version after a transfer. PUT uses the quoted GET version and
+a UUID idempotency key. A repeat with the original content and key can return the original result. A new
+decision uses a fresh version and key. `policyUnavailable` concerns market options. A saved address is not proof
+that a particular payment method will be offered for the next invoice.
+
+At `a5afe23b`, billing-service's `BillingProfiles` can refuse either operation with
+`OWNERSHIP_TRANSFER_PENDING` during a transfer. The gateway's pinned `ErrorCodeDto` does not list that
+name. The UI recognises the service code on both operations. Removed by adding the code to `ErrorCodeDto` and to the
+409 of both operations (contract only, see BACKLOG «Left by the review of #186»). A78 concerns changing an invoice's payment method. These are
+contract and code checks. A shared environment has not been verified for this change.
+
+### TAS-514: original wire invoice, document and refund checks (2026-11-11)
+
+The following notes describe the November baseline. TAS-619 above supersedes its A77 limitation.
 
 - **Endpoints** (blueprint at develop `43d6c89d`, none in `openapi.yml`): `GET …/billing/invoices/{invoiceId}` now read
   whole (buyer, seller, lines, FX, `wireInstructions`); `GET …/billing/invoices/{invoiceId}/document` (PDF, authenticated
@@ -3523,9 +3643,7 @@ reason code. This local limitation does not change the gateway payload or the li
 - **Compensation: one, small.** Behind `VITE_TASKA_TENANTS`. The never-opened card reads every refund page and keeps
   only LATE_FIRST_PAYMENT ones on the client, because `listRefunds` has no filter (+1 read, decision 7). Removal: a
   `?invoiceId=` (A81) or `?reasonCode=` filter.
-- **Not delivered, because the backend has no operation:** the story's «edit the billing profile for future invoices»
-  (How 1). No route, proto or table exists; the mock invents none and nothing is stored in the browser. The invoice shows
-  its immutable buyer and seller snapshot read-only. Removal: A77 (TAS-356). «Pay by bank transfer instead» on a PSP
+- **At the time of TAS-514** the buyer profile was missing (A77, now covered by TAS-619). «Pay by bank transfer instead» on a PSP
   invoice is not offered either: another method for the same obligation silently returns the existing invoice on
   develop, and checkout is PSP only. Removal: A78.
 - **What the UI assumes where the blueprint is silent — each removable:**
@@ -3580,13 +3698,15 @@ reason code. This local limitation does not change the gateway payload or the li
     evidence; CONFIRMED and REJECTED are terminal; CONFIRMED lowers `matchedUnallocated` and recomputes `remaining`. SLA:
     5 business dates Mon–Fri in UTC, no holidays, calendar `MOCK-ES-BANKING` / `mock-2026-1`, digest all zeros.
     `listRefunds` orders by `requestedAt` desc, then id desc.
-  - **Capabilities:** any ACTIVE member; `WIRE_RECONCILIATION_TARGET_SECONDS` 86400 and `UNPAID_CREATION_WINDOW_SECONDS`
-    2592000; `expiresAt` now + 30 s; `items` empty; invented `policyVersion` / `flagVersion`. A
-    `reconciliationTargetSeconds` hook changes the target, `null` omits it.
+  - **Capabilities.** The mock defaults to 86400 seconds for `WIRE_RECONCILIATION_TARGET_SECONDS`
+    and 2592000 for `UNPAID_CREATION_WINDOW_SECONDS`. The `reconciliationTargetSeconds` hook overrides
+    the target and `null` omits it. The response includes the export decision and expires after 30 seconds.
+    `policyVersion` is a fixture. For TAS-530, `flagVersion` is an opaque digest of the mock flag registry.
+    Changes to flag values or versions invalidate it. It cannot be compared to the gateway's digest.
   - **Document:** `application/pdf`, no `Content-Disposition`, a one-page PDF marked «MOCK — not a tax document»; DRAFT
     404; a `documentOff` hook gives 503 POLICY_NOT_CONFIGURED, `documentType` swaps the content type.
 - **Turning the flag on** additionally needs TAS-357, 358 and 482 behind a gateway REST route, asks A78, A79 and A80
-  answered, and the vendored gateway contract re-vendored (capabilities); «edit billing details» needs A77. A97 (money
+  answered, and the vendored gateway contract re-vendored (capabilities). A97 (money
   matched to an invoice that expires: RETURN_REQUIRED at expiry, never combined with money that arrived after the due
   date; money that arrived by the due date and reaches the total pays the invoice even if confirmed after expiry, unless
   its return has started — that case is open; D247 needs a fresh full payment; the late remainder returned as
@@ -3672,8 +3792,9 @@ reason code. This local limitation does not change the gateway payload or the li
   forfeits it), and a later NEXT_PERIOD is scheduled after the paid period (`boundary()` takes the max GRANTED end). Also invented: the AFTER_PAYMENT invoice is due 7 days after the command; cancel
   needs a current paid period and resume accepts an ended one (else 409 `INVALID_STATE`), and both move the version
   even when nothing changes (A72); a withdrawal is IMMEDIATE, drops the schedule and VOIDs the older PLAN_CHANGE invoice
-  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED; FREE → FREE
-  is a no-op that skips the ledger, and FREE is allowed again for the company the ledger already names; a refused FREE
+  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED.
+  Only the same FREE id without a pending change is a no-op. A different FREE plan uses the selected
+  version and the same tenant binding (TAS-530). A refused FREE
   change is stored in the receipt (receipts keyed `{tenant}:{actor}:{key}`, hash over operation, `If-Match` and body);
   `setAutopayConsent` is refused `READ_ONLY` under OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE and
   PENDING_FIRST_PAYMENT, 403 `CAPABILITY_DISABLED` behind `autopayConsentEnabled: false`, 400 `VALIDATION_FAILED` for

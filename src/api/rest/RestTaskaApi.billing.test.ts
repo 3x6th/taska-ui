@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
-import { UnreadableAnswerError } from "../billing";
+import { fullRefundReasonText, UnreadableAnswerError } from "../billing";
 import { TenancyUnavailableError, WorkspaceClosedError, apiErrorFacts, refusalCode } from "../errors";
 import { MOCK_TENANT_IDS } from "../mock/MockTenantServer";
 import type { WorkspaceClosedEvent } from "../TaskaApi";
@@ -67,6 +67,7 @@ interface Sent {
   idempotencyKey: string | undefined;
   body: string | undefined;
   accept?: string | undefined;
+  ifMatch?: string | undefined;
 }
 
 let answers: Record<string, () => Response> = {};
@@ -84,6 +85,7 @@ function gateway() {
       idempotencyKey: headers["Idempotency-Key"],
       body: init.body === undefined ? undefined : String(init.body),
       accept: headers.Accept,
+      ifMatch: headers["If-Match"],
     });
     const path = url.replace(/^\/api\/v1/, "");
     const override = answers[`${method} ${path}`];
@@ -255,6 +257,13 @@ describe("TAS-620 full subscription refund on the public gateway", () => {
     await expect(api.requestFullSubscriptionRefund(GLOBEX, input, crypto.randomUUID())).rejects.toBeInstanceOf(WorkspaceClosedError);
     expect(sent).toHaveLength(before);
   });
+  it("details typed over several lines leave as one line in the body", async () => {
+    const { sent } = gateway();
+    answers[`POST ${path}`] = () => json(201, result());
+    const { api } = await inNorthwind();
+    await api.requestFullSubscriptionRefund(NORTHWIND, { ...input, reason: fullRefundReasonText("Paid twice.\r\n\r\n\tPlease check") }, crypto.randomUUID());
+    expect(sent.at(-1)?.body).toBe(JSON.stringify({ ...input, reason: "Paid twice. Please check", confirmed: true }));
+  });
   it("uses the server invoice filter and keeps the invoice association", async () => {
     const { sent } = gateway();
     answers[`GET ${path}?invoiceId=${INVOICE}&cursor=page-2&limit=100`] = () => json(200, { items: [result()] });
@@ -311,6 +320,7 @@ describe("the document, the refunds and the durations on the wire (TAS-514)", ()
     // TAS-592 (§4.59 R11): `items` read too — none on this wire.
     expect(await api.getTenantCapabilities(NORTHWIND)).toEqual({
       tenantId: NORTHWIND,
+      actorUserId: ANNA,
       wireReconciliationTargetSeconds: 86400,
       expiresAt: "2026-11-11T09:00:30Z",
       capabilities: [],
@@ -376,5 +386,66 @@ describe("the document, the refunds and the durations on the wire (TAS-514)", ()
     expect(detail.wireInstructions).toEqual(bank);
     expect(detail.buyer?.name).toBe("Northwind");
     expect(detail.lines).toBeNull();
+  });
+});
+
+
+describe("TAS-619 billing profile REST", () => {
+  const buyer = { kind: "BUSINESS" as const, name: "Example", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example 1" } };
+  const profile = (version: string, configured = true) => ({ tenantId: NORTHWIND, version, ...(configured ? { buyer } : {}), configuredOptions: [], policyUnavailable: false });
+  it("GET and PUT use the selected company credential and exact headers/body including zero; same-key retry is byte identical", async () => {
+    const { sent } = gateway();
+    const path = `/tenants/${NORTHWIND}/billing/profile`;
+    answers[`GET ${path}`] = () => json(200, profile("0", false));
+    answers[`PUT ${path}`] = () => json(200, profile("1"));
+    const { api } = await inNorthwind();
+    expect((await api.getBillingProfile(NORTHWIND)).version).toBe("0");
+    const key = crypto.randomUUID();
+    await api.putBillingProfile(NORTHWIND, buyer, "0", key);
+    await api.putBillingProfile(NORTHWIND, buyer, "0", key);
+    const requests = sent.filter((r) => r.url.endsWith("/billing/profile"));
+    expect(requests.map((r) => [r.method, r.authorization, r.ifMatch, r.idempotencyKey, r.body])).toEqual([
+      ["GET", "Bearer t1-access", undefined, undefined, undefined],
+      ["PUT", "Bearer t1-access", '"0"', key, JSON.stringify({ buyer })],
+      ["PUT", "Bearer t1-access", '"0"', key, JSON.stringify({ buyer })],
+    ]);
+  });
+  it("rejects 202 for both profile operations even with a fully valid response body", async () => {
+    gateway();
+    const { api } = await inNorthwind();
+    const path = `/tenants/${NORTHWIND}/billing/profile`;
+    answers[`GET ${path}`] = () => json(202, profile("0", false));
+    answers[`PUT ${path}`] = () => json(202, profile("1"));
+    await expect(api.getBillingProfile(NORTHWIND)).rejects.toBeInstanceOf(UnreadableAnswerError);
+    await expect(api.putBillingProfile(NORTHWIND, buyer, "0", crypto.randomUUID())).rejects.toBeInstanceOf(UnreadableAnswerError);
+  });
+  it("rejects malformed, foreign, or unconfirmed saves and returns real refusals with their request ID", async () => {
+    gateway(); const { api } = await inNorthwind(); const path = `/tenants/${NORTHWIND}/billing/profile`;
+    for (const response of [profile("0", false), profile("0"), profile("2"), { ...profile("1"), buyer: { ...buyer, name: "Different" } }]) {
+      answers[`PUT ${path}`] = () => json(200, response);
+      await expect(api.putBillingProfile(NORTHWIND, buyer, "0", crypto.randomUUID())).rejects.toThrow();
+    }
+    answers[`GET ${path}`] = () => json(200, { ...profile("1"), tenantId: GLOBEX });
+    await expect(api.getBillingProfile(NORTHWIND)).rejects.toBeInstanceOf(ForeignCompanyAnswerError);
+    answers[`GET ${path}`] = () => json(200, { ...profile("1"), policyUnavailable: null });
+    await expect(api.getBillingProfile(NORTHWIND)).rejects.toBeInstanceOf(UnreadableAnswerError);
+    answers[`PUT ${path}`] = () => problem(412, "VERSION_CONFLICT");
+    await expect(api.putBillingProfile(NORTHWIND, buyer, "0", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).requestId === "rid-VERSION_CONFLICT");
+  });
+  it("drops an answer after leaving the company and makes no request for a foreign company", async () => {
+    const { sent } = gateway(); const { api } = await inNorthwind();
+    await expect(api.getBillingProfile(GLOBEX)).rejects.toBeInstanceOf(WorkspaceClosedError);
+    expect(sent.filter((r) => r.url.includes("/billing/profile"))).toHaveLength(0);
+    let release!: () => void;
+    const fetch = vi.mocked(globalThis.fetch);
+    const original = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (...args) => {
+      if (String(args[0]).endsWith("/billing/profile")) { await new Promise<void>((resolve) => { release = resolve; }); return json(200, profile("0", false)); }
+      return original(...args);
+    });
+    const pending = api.getBillingProfile(NORTHWIND);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await api.leaveCompany(); release();
+    await expect(pending).rejects.toBeInstanceOf(WorkspaceClosedError);
   });
 });

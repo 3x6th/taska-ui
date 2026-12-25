@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { toTenant, type Tenant } from "../api/tenants";
 import {
   OUTSIDE_COMPANY_ROUTES,
+  markFreeUsed, freeUsedKnown, forgetFreeUsed,
   chooseCompanyRoute,
   closedCompanyReason,
   closedCompanyWords,
@@ -269,7 +270,52 @@ describe("the closed company's words (§4.35)", () => {
 });
 
 
+describe("the account's confirmed Free binding", () => {
+  afterEach(forgetFreeUsed);
+  it("permits only another plan in the successfully bound company, never another creation or account", () => {
+    markFreeUsed("a", { boundTenantId: "first" });
+    expect(freeUsedKnown("a")).toBe(true);
+    expect(freeUsedKnown("a", "first")).toBe(false);
+    expect(freeUsedKnown("a", "other")).toBe(true);
+    expect(freeUsedKnown("b", "first")).toBe(false);
+    expect(freeUsedKnown(null, "first")).toBe(false);
+  });
+  it("keeps a positive binding after another company's 409, but honors a refusal for the bound company", () => {
+    markFreeUsed("a", { boundTenantId: "first" });
+    markFreeUsed("a", { deniedTenantId: "other" });
+    expect(freeUsedKnown("a", "first")).toBe(false);
+    expect(freeUsedKnown("a", "other")).toBe(true);
+    markFreeUsed("a", { deniedTenantId: "first" });
+    expect(freeUsedKnown("a", "first")).toBe(true);
+  });
+  it("an unbound creation refusal does not deny an existing company or erase a confirmed binding", () => {
+    markFreeUsed("a");
+    expect(freeUsedKnown("a", "first")).toBe(false);
+    markFreeUsed("b", { boundTenantId: "second" });
+    markFreeUsed("b");
+    expect(freeUsedKnown("b", "second")).toBe(false);
+    expect(freeUsedKnown("b")).toBe(true);
+  });
+  it("forgets all hints at sign-out", () => {
+    markFreeUsed("a", { boundTenantId: "first" });
+    markFreeUsed("b", { deniedTenantId: "second" });
+    forgetFreeUsed();
+    expect(freeUsedKnown("a")).toBe(false);
+    expect(freeUsedKnown("b", "second")).toBe(false);
+  });
+});
+
 it("preserves a platform-catalog link across sign-in rather than opening the sole membership", () => {
   expect(chooseCompanyRoute({ remembered: "/companies/platform", hint: "n", tenants: [], refusedThisVisit: new Set() }))
     .toEqual({ route: "/companies/platform" });
+});
+
+it("a creation refusal with no known Free binding leaves an existing company's choice to the server", () => {
+  forgetFreeUsed(); markFreeUsed("owner");
+  expect(freeUsedKnown("owner")).toBe(true);
+  expect(freeUsedKnown("owner", "eligible-company")).toBe(false);
+  markFreeUsed("owner", { deniedTenantId: "denied-company" });
+  expect(freeUsedKnown("owner", "denied-company")).toBe(true);
+  expect(freeUsedKnown("owner", "eligible-company")).toBe(false);
+  forgetFreeUsed();
 });

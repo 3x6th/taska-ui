@@ -2,20 +2,19 @@ import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { taskaApi } from "../../api/client";
-import type { FullRefundInput, Invoice, Refund } from "../../api/billing";
+import { fullRefundReasonText, hasControlCharacter, type FullRefundInput, type Invoice, type Refund } from "../../api/billing";
 import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors";
 import { ErrorNote } from "../../components/ErrorNote";
 import { Modal } from "../../components/Modal";
 import { useAccountQueryClient } from "../../lib/companyAddress";
 import { focusLost } from "../../lib/focusTrap";
-import { denyBillingAccess } from "./billingAccess";
-import { COMPANY_REFUNDS_KEY } from "./companyBilling";
+import { denyBillingAccess, denyBillingRead } from "./billingAccess";
+import { COMPANY_REFUNDS_KEY, invoiceRefundsRead, useBillingAccessRead } from "./companyBilling";
 import { companyTenantKey, companyTenantOptions } from "./companyGeneral";
 import { formatInvoiceMoney, invoiceTitle } from "./billingText";
 import { listedRefunds } from "./wireText";
 import { RefundsGroup } from "./WireParts";
 import { blocksFullRefund, FULL_REFUND_REASONS, readInvoiceRefunds, unansweredRefund } from "./refundRequest";
-import "./invoiceRefund.css";
 
 interface Failure { error: unknown; text: string; seq: number }
 interface Sent { key: string; input: FullRefundInput; prior: Set<string>; receiptId?: string; receiptReason?: string | null; postError?: unknown; refusal?: Failure }
@@ -37,11 +36,13 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     refetchOnMount: "always" as const,
   };
   const history = useQuery(options);
+  const accessRead = invoiceRefundsRead(invoice.id);
+  useBillingAccessRead(companyId, accessRead, history);
   const [open, setOpen] = useState(false);
   const [reasonCode, setReasonCode] = useState<FullRefundInput["reasonCode"] | "">("");
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [inputError, setInputError] = useState(false);
+  const [inputError, setInputError] = useState<"length" | "control" | null>(null);
   const details = useRef<HTMLTextAreaElement>(null);
   const reasonSelect = useRef<HTMLSelectElement>(null);
   const [focusReason, setFocusReason] = useState(0);
@@ -57,6 +58,8 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   const notice = useRef<HTMLParagraphElement>(null);
   const result = useRef<HTMLElement>(null);
   const recovery = useRef<HTMLButtonElement>(null);
+  /** The history's «Try again» as pressed: it leaves with the failure it stood under. */
+  const historyRetry = useRef<HTMLElement | null>(null);
   const lastFocused = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const track = (event: FocusEvent) => {
@@ -83,7 +86,7 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     if (!focusLost() || previous === null || previous.isConnected) return;
     // Restore only focus lost with our removed control. A reader who moved elsewhere keeps it.
     if (open) recovery.current?.focus();
-    else if (blocker) (notice.current ?? result.current)?.focus();
+    else if (blocker || previous === historyRetry.current) (notice.current ?? result.current)?.focus();
   });
   useLayoutEffect(() => {
     const button = recovery.current;
@@ -104,12 +107,9 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   }), []);
   const denied = (error: unknown) => {
     if (refusalCode(error) !== "OWNER_REQUIRED") return false;
-    denyBillingAccess(accountClient ?? client, companyId, apiErrorFacts(error).requestId);
+    denyBillingRead(accountClient ?? client, companyId, accessRead, error);
     return true;
   };
-  useEffect(() => {
-    if (history.isError && refusalCode(history.error) === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? client, companyId, apiErrorFacts(history.error).requestId);
-  }, [history.isError, history.error, accountClient, client, companyId]);
 
   const active = (pending: Operation) => alive.current && operation.current === pending;
   const begin = (phase: Operation["phase"], unresolved: boolean) => {
@@ -203,7 +203,9 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
   };
   const submit = async () => {
     if (operation.current !== null || sent?.refusal || (!uncertain && (history.isError || history.isFetching)) || !confirmed || reasonCode === "") return;
-    if (!reason.trim() || reason.length > 1000) { setInputError(true); details.current?.focus(); return; }
+    const text = fullRefundReasonText(reason);
+    const invalid = !text.trim() || text.length > 1000 ? "length" : hasControlCharacter(text) ? "control" : null;
+    if (invalid !== null) { setInputError(invalid); details.current?.focus(); return; }
     const pending = begin("preflight", uncertain);
     if (pending === null) return;
     let command = sent;
@@ -215,12 +217,12 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
       const tenant = await client.fetchQuery({ ...companyTenantOptions(companyId), networkMode: "always", staleTime: 0, retry: false });
       if (!active(pending)) return;
       requireOnline();
-      if (tenant.id !== companyId || tenant.ownerId !== meId) { denyBillingAccess(accountClient ?? client, companyId); return; }
+      if (tenant.id !== companyId || tenant.ownerId !== meId) { denyBillingAccess(accountClient ?? client, companyId, accessRead, null); return; }
       if (!uncertain) {
         const current = await freshHistory();
         if (!active(pending)) return;
         if (current.some(blocksFullRefund)) { finish(EXISTING_REQUEST, true); return; }
-        const input: FullRefundInput = { invoiceId: invoice.id, reasonCode, reason };
+        const input: FullRefundInput = { invoiceId: invoice.id, reasonCode, reason: text };
         command = { input, key: crypto.randomUUID(), prior: new Set(current.map(row => row.id)) };
         setSent(command);
       }
@@ -267,25 +269,26 @@ export function CompanyInvoiceRefund({ companyId, company, invoice, meId }: { co
     if (!uncertain) setConfirmed(false);
   };
   return <section className="company-invoice-refund" aria-label="Subscription refund" ref={result} tabIndex={-1}>
-    {!blocker || uncertain ? <button className="secondary-button compact-button" type="button" onClick={() => {
+    {/* Offered once the history is known: a button that a late answer takes away is a false promise. */}
+    {uncertain || (history.data !== undefined && !blocker) ? <button className="secondary-button compact-button" type="button" onClick={() => {
       setOpen(true); setStatus(null); if (!uncertain) void readForForm();
     }}>{uncertain ? "Continue refund request" : "Request full refund"}</button> : null}
     {status !== null ? <p className="company-refund-notice" ref={notice} tabIndex={-1} role="status">{status}</p> : null}
     {history.isError && !open ? <div className="company-plan-failure">
       <ErrorNote requestId={apiErrorFacts(history.error).requestId}>Refunds for this invoice could not be loaded.</ErrorNote>
-      <button aria-disabled={history.isFetching || undefined} className="secondary-button compact-button company-plan-retry" type="button" onClick={() => { if (!history.isFetching) void history.refetch(); }}>Try again</button>
+      <button aria-disabled={history.isFetching || undefined} className="secondary-button compact-button company-plan-retry" type="button" onClick={event => { if (!history.isFetching) { historyRetry.current = event.currentTarget; void history.refetch(); } }}>Try again</button>
     </div> : null}
     <RefundsGroup refunds={listedRefunds(rows)} />
     {rows.length ? <Link className="admin-note-link" to="/company/billing" state={{ focusHeading: true }}>See all refunds</Link> : null}
     {open ? <Modal title="Request full refund" onClose={close} busy={posting} describedBy={`${id}-context`}>
       <form className="company-refund-form" id={formId} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <p className="company-refund-context" id={`${id}-context`}>{company ?? "This company"} · {invoiceTitle(invoice)}{invoice.total ? ` · ${formatInvoiceMoney(invoice.total)}` : ""}. The server determines the full refundable amount. This requests a review; it does not approve or send money.</p>
-        <p className="company-refund-context">A confirmed full refund withdraws the whole subscription period paid for by this invoice, including any unused time. Automatic payments then turn off and need new consent to restart. Money goes back to its original source; bank crediting time is not guaranteed.</p>
+        <p className="company-refund-context">A confirmed full refund withdraws the whole subscription period paid for by this invoice, including any unused time. If this period is the current one, automatic payments turn off and need new consent to restart. Money goes back to its original source; bank crediting time is not guaranteed.</p>
         <div className="field"><label htmlFor={`${id}-reason`}>Reason</label><select ref={reasonSelect} id={`${id}-reason`} required value={reasonCode} disabled={locked} onChange={event => { setReasonCode(event.target.value as FullRefundInput["reasonCode"] | ""); setSent(null); }}>
           <option value="" disabled>Choose a reason</option>{FULL_REFUND_REASONS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select></div>
-        <div className="field"><label htmlFor={`${id}-details`}>Details</label><textarea ref={details} aria-invalid={inputError || undefined} id={`${id}-details`} value={reason} onChange={event => { setReason(event.target.value); setSent(null); setInputError(false); }} maxLength={1000} required readOnly={locked} data-unsaved-text={reason !== "" || undefined} rows={4} aria-describedby={`${id}-limit`} />
-          <p className="admin-field-hint" id={`${id}-limit`} role={inputError ? "alert" : undefined}>{inputError ? "Enter 1–1000 nonblank characters. " : "1–1000 characters. "}Do not include bank details or payment credentials.</p></div>
+        <div className="field"><label htmlFor={`${id}-details`}>Details</label><textarea ref={details} aria-invalid={inputError !== null || undefined} id={`${id}-details`} value={reason} onChange={event => { setReason(event.target.value); setSent(null); setInputError(null); }} maxLength={1000} required readOnly={locked} data-unsaved-text={reason !== "" || undefined} rows={4} aria-describedby={`${id}-limit`} />
+          <p className="admin-field-hint" id={`${id}-limit`} role={inputError !== null ? "alert" : undefined}>{inputError === "control" ? "This text has a hidden character that can’t be sent, usually from pasted text. Delete it or type the text again. " : inputError === "length" ? "Enter 1–1000 nonblank characters. " : "1–1000 characters. "}Do not include bank details or payment credentials.</p></div>
         <label className="company-refund-consent"><input type="checkbox" checked={confirmed} disabled={locked} required onChange={event => setConfirmed(event.target.checked)} />I understand that a confirmed full refund withdraws the whole subscription period paid for by this invoice.</label>
         {uncertain ? <p className="company-refund-context" role="status">The earlier result is unresolved. These details stay locked until its status is checked; any permitted retry sends the same request.</p> : history.isFetching ? <p role="status" className="company-refund-context">Checking existing refund requests…</p> : null}
         {history.isError ? <div className="company-plan-failure">

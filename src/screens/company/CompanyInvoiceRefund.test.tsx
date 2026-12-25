@@ -52,6 +52,64 @@ describe("full refund form", () => {
     expect(screen.getByLabelText("Details")).toHaveAttribute("maxLength", "1000");
     expect(screen.queryByLabelText(/amount|payment id/i)).not.toBeInTheDocument();
   });
+  it("offers the request only once the history is known; a failed history says so instead, and focus is not lost on its retry", async () => {
+    let answer!: () => void;
+    api.listRefunds.mockImplementationOnce(() => new Promise((_done, refuse) => { answer = () => refuse(denied(503, "DEPENDENCY_UNAVAILABLE")); }));
+    mount();
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    await act(async () => { answer(); });
+    expect(await screen.findByText("Refunds for this invoice could not be loaded.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Request full refund" })).not.toBeInTheDocument();
+    activate(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Request full refund" })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Subscription refund" })).toHaveFocus());
+  });
+  it("lines and tabs in Details become single spaces in the command, and a retry sends the same body", async () => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response"));
+    mount(); await openForm();
+    const typed = "Paid twice.\n\n\tSee both\ninvoices";
+    fireEvent.change(screen.getByLabelText("Details"), { target: { value: typed } });
+    submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByLabelText("Details")).toHaveValue(typed);
+    activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    const [first, second] = api.requestFullSubscriptionRefund.mock.calls;
+    expect(first![1]).toMatchObject({ reason: "Paid twice. See both invoices" });
+    expect(second).toEqual(first);
+  });
+  it("another control character is named at the field and sends nothing; editing clears it", async () => {
+    mount(); await openForm();
+    const field = screen.getByLabelText("Details");
+    fireEvent.change(field, { target: { value: "Pasted\u0007text" } });
+    submit();
+    expect(screen.getByRole("alert")).toHaveTextContent("This text has a hidden character that can’t be sent");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveFocus();
+    expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "Pasted text" } });
+    expect(field).not.toHaveAttribute("aria-invalid");
+    submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1));
+  });
+  it("a page that comes back over a cached refusal does not report it again; a new refusal is reported", async () => {
+    const first = mount();
+    await screen.findByRole("button", { name: "Request full refund" });
+    const generation = () => billingAccessSnapshot(account, "company").generation;
+    api.listRefunds.mockImplementationOnce(async () => { throw denied(403, "OWNER_REQUIRED"); });
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(generation()).toBe(1));
+    first.unmount();
+    let refuse!: () => void;
+    api.listRefunds.mockImplementationOnce(() => new Promise((_done, reject) => { refuse = () => reject(denied(403, "OWNER_REQUIRED")); }));
+    mount();
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(3));
+    expect(generation()).toBe(1);
+    await act(async () => { refuse(); });
+    await waitFor(() => expect(generation()).toBe(2));
+  });
   it("updates from server history, distinguishes review from money returned, and focuses the result", async () => {
     mount(); await openForm(); submit();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -249,7 +307,7 @@ describe("TAS-620 review regressions", () => {
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1);
   });
   it("opening-history reads leave Reason in the keyboard order while submission stays blocked", async () => {
-    mount(); await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    mount(); await screen.findByRole("button", { name: "Request full refund" });
     let resolve: (value: { items: Refund[]; nextCursor: null }) => void = () => {};
     api.listRefunds.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
@@ -262,7 +320,7 @@ describe("TAS-620 review regressions", () => {
   });
   it("failed history on open exposes an explanation and a working retry inside the modal", async () => {
     mount();
-    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: "Request full refund" });
     api.listRefunds.mockRejectedValueOnce(denied(503, "DEPENDENCY_UNAVAILABLE"));
     fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
     const dialog = screen.getByRole("dialog");
@@ -275,7 +333,7 @@ describe("TAS-620 review regressions", () => {
     expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
   });
   it("a fresh blocker from opening the dialog ends the form and focuses an accessible server result", async () => {
-    mount(); await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    mount(); await screen.findByRole("button", { name: "Request full refund" });
     rows = [row()]; fireEvent.click(screen.getByRole("button", { name: "Request full refund" }));
     const notice = await screen.findByText(/This invoice already has a refund request/);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -329,7 +387,7 @@ describe("TAS-620 r2 focus and command-error regressions", () => {
   it.each([false, true])("a late blocking GET after Cancel restores only lost trigger focus, moved=%s", async moved => {
     let resolve: (value: { items: Refund[]; nextCursor: null }) => void = () => {};
     const view = mount();
-    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: "Request full refund" });
     api.listRefunds.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     const trigger = screen.getByRole("button", { name: "Request full refund" }); activate(trigger);
     await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(2));

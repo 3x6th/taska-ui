@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
-import type { Checkout } from "../billing";
+import { fullRefundReasonText, type Checkout } from "../billing";
 import { checkoutAttemptKey } from "../checkoutAttempt";
 import { apiErrorFacts, refusalCode, refusalReasons } from "../errors";
 import { createLocalLockManager } from "../webSession";
@@ -323,6 +323,12 @@ describe("TAS-620 owner's full refund requests", () => {
       expect(await request.mock.results[1]!.value).toEqual(wire);
       request.mockRestore(); list.mockRestore();
     } finally { factory.mockRestore(); }
+  });
+  it.each([["a line break", "\n"], ["a tab", "\t"], ["a NUL", "\u0000"], ["a C1 control", "\u0085"]])("details with %s are 400 VALIDATION_FAILED, as the server answers, and create nothing", async (_name, character) => {
+    const { api } = await inCompany("tom@example.com", tenantId);
+    expect(facts(await caught(api.requestFullSubscriptionRefund(tenantId, { ...input, reason: `First${character}second` }, key())))).toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+    expect((await api.listRefunds(tenantId, { invoiceId })).items.filter(row => row.kind === "SUBSCRIPTION_FULL")).toHaveLength(0);
+    await api.requestFullSubscriptionRefund(tenantId, { ...input, reason: fullRefundReasonText("First\r\n\n\tsecond") }, key());
   });
   it("a lost answer is recovered from server history and by the same key without a duplicate", async () => {
     const { api, setHooks } = await inCompany("tom@example.com", tenantId);

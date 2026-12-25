@@ -1,3 +1,4 @@
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import {
   financeCommandPath,
   financeHeaders,
@@ -16,6 +17,7 @@ import {
 import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
+import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, managementRow, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
 import type {
   AcceptInvitationInput,
   AddIssueWorklogInput,
@@ -200,6 +202,7 @@ import type {
   Refund,
   ReturnTarget,
 } from "../billing";
+import type { BillingBuyer, BillingProfile } from "../billingProfile";
 import { toTenantId } from "../accessTokens";
 import type {
   AccessToken,
@@ -1748,6 +1751,7 @@ export class RestTaskaApi implements TaskaApi {
     return this.webSession?.currentAccountId() ?? null;
   }
 
+
   /*
    * Creating a company (TAS-501): the session layer chooses each route's
    * credential — none for the plans, the account's for `createTenant`, the
@@ -1764,6 +1768,18 @@ export class RestTaskaApi implements TaskaApi {
 
   async getTenant(tenantId: string): Promise<Tenant> {
     return this.companies("getTenant").getTenant(tenantId);
+  }
+
+  assertTenantDeletionContext(): void { this.companies("assertTenantDeletionContext").assertTenantDeletionContext(); }
+
+  async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
+    return this.companies("createTenantDeletionChallenge").createTenantDeletionChallenge(tenantId, channel, key);
+  }
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options?: DeleteTenantOptions): Promise<TenantOperation> {
+    return this.companies("deleteTenant").deleteTenant(tenantId, body, version, key, options);
+  }
+  async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
+    return this.companies("getTenantDeletionOperation").getTenantDeletionOperation(tenantId, operationId);
   }
 
   async getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
@@ -1874,6 +1890,12 @@ export class RestTaskaApi implements TaskaApi {
    * `CheckoutRedirect`, and only an `https:` one is kept.
    */
 
+  async getBillingProfile(tenantId: string): Promise<BillingProfile> {
+    return this.companies("getBillingProfile").getBillingProfile(tenantId);
+  }
+  async putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<BillingProfile> {
+    return this.companies("putBillingProfile").putBillingProfile(tenantId, buyer, version, key);
+  }
   async listInvoices(tenantId: string, params?: ListCompanyPageParams): Promise<InvoicePage> {
     return this.companies("listInvoices").listInvoices(tenantId, params);
   }
@@ -2100,6 +2122,13 @@ export class RestTaskaApi implements TaskaApi {
     const key = (idempotencyKey: string) => ({ "Idempotency-Key": idempotencyKey });
     const ifMatch = (version: string) => ({ "If-Match": `"${version}"` });
     const tenantPath = (tenantId: string) => `/tenants/${this.segment(tenantId)}`;
+    // TAS-356 publishes only 200 for either profile operation. A 202 body is
+    // not evidence that a replacement was committed, even when it echoes the command.
+    const sendBillingProfile = async (tenantId: string, options: RequestOptions, bearer: string | null, signal: AbortSignal) => {
+      const answer = await this.transmit<unknown>(`${tenantPath(tenantId)}/billing/profile`, options, bearer, signal);
+      if (answer.status !== 200) throw Object.assign(new UnreadableAnswerError(), { requestId: answer.requestId });
+      return answer.data;
+    };
     const page = (params: ListCompanyPageParams | ListInvitationPageParams) => {
       const search = new URLSearchParams();
       // `GET …/invitations`' filter (develop `38459ba2`); the other lists have none.
@@ -2166,6 +2195,10 @@ export class RestTaskaApi implements TaskaApi {
           bearer,
         ),
       getTenant: (bearer, tenantId, signal) => send(`/tenants/${this.segment(tenantId)}`, {}, bearer, signal),
+      createTenantDeletionChallenge: (bearer, tenantId, channel, idempotencyKey) =>
+        send(`/tenants/${this.segment(tenantId)}/deletion-challenges`, { method: "POST", body: { channel }, headers: key(idempotencyKey) }, bearer),
+      deleteTenant: (bearer, tenantId, body, version, idempotencyKey) =>
+        send(`/tenants/${this.segment(tenantId)}/deletion`, { method: "POST", body, headers: { ...key(idempotencyKey), "If-Match": `"${version}"` } }, bearer),
       getTenantOperation: (bearer, tenantId, operationId, signal) =>
         send(`/tenants/${this.segment(tenantId)}/operations/${this.segment(operationId)}`, {}, bearer, signal),
       cancelTenantCreation: (bearer, tenantId, version, idempotencyKey) =>
@@ -2257,6 +2290,10 @@ export class RestTaskaApi implements TaskaApi {
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
       // TAS-513. The checkout body is the two fields exactly, in the
       // blueprint's order, so a retry with the same key sends the same bytes.
+      getBillingProfile: (bearer, tenantId, signal) => sendBillingProfile(tenantId, {}, bearer, signal),
+      putBillingProfile: (bearer, tenantId, buyer, version, idempotencyKey, signal) => sendBillingProfile(tenantId, {
+        method: "PUT", body: { buyer }, headers: { ...key(idempotencyKey), ...ifMatch(version) },
+      }, bearer, signal),
       listInvoices: (bearer, tenantId, params, signal) =>
         send(`${tenantPath(tenantId)}/billing/invoices${page(params)}`, {}, bearer, signal),
       getInvoice: (bearer, tenantId, invoiceId, signal) =>
@@ -4189,6 +4226,37 @@ export class RestTaskaApi implements TaskaApi {
       // that does not put a truncation notice over a complete list.
       notAllShown: response.notAllShown === true,
     };
+  }
+
+  async readAdminManagement(query: ManagementQuery) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("readAdminManagement");
+    validateManagementQuery(query);
+    if (query.resource === "flags") return { items: [], nextCursor: null, unavailable: new ManagementUnavailableError().message };
+    if (query.resource === "plans") {
+      const page = managementPage(query, await this.request(`/billing/plans?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`, { skipAuth: true }));
+      return { ...page, unavailable: "Plans are read-only here. Creating and publishing versions isn’t available yet." };
+    }
+    if (query.resource === "companies" && !query.target) {
+      if (this.currentAccountId() !== query.actor || !this.currentAccountSessionId()) throw new WorkspaceClosedError();
+      const page = await this.listAdministrativeTenants({ ...(query.cursor ? { cursor: query.cursor } : {}), limit: 50 });
+      return { items: page.items.map(row => managementRow("companies", row)), nextCursor: page.nextCursor };
+    }
+    const path = query.resource === "accounts" ? `/admin/accounts/${this.segment(query.target ?? "")}`
+      : `/tenants/${this.segment(query.target ?? "")}`;
+    return managementPage(query, await this.request(path, { expectedAccountId: query.actor }));
+  }
+
+  async executeAdminManagement(command: ManagementCommand) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("executeAdminManagement");
+    validateManagementCommand(command);
+    if (command.resource === "flags" || command.resource === "plans") throw new ManagementUnavailableError();
+    const answer = await this.exchange<unknown>(managementPath(command), {
+      method: command.resource === "companies" ? "PUT" : "POST", body: command.body,
+      expectedAccountId: command.actor,
+      headers: { "Idempotency-Key": command.key, ...(command.version ? { "If-Match": `"${command.version}"` } : {}) },
+    });
+    if (answer.status !== (command.action === "DELETE_ACCOUNT" ? 202 : 200)) throw new ManagementAnswerError();
+    return managementResult(command, answer.data);
   }
 
   /**

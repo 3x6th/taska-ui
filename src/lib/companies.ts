@@ -1,3 +1,4 @@
+import { COMPANY_DELETION_ROUTE } from "./tenantDeletion";
 import { brand } from "./brand";
 import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
@@ -74,6 +75,7 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/invite",
   "/auth/callback",
   COMPANIES_ROUTE,
+  COMPANY_DELETION_ROUTE,
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,
   DELETE_ACCOUNT_ROUTE,
@@ -373,26 +375,27 @@ export function upsertTenant(list: readonly Tenant[] | undefined, tenant: Tenant
   return rows.some((row) => row.id === tenant.id) ? rows.map((row) => (row.id === tenant.id ? tenant : row)) : allowInsert ? [...rows, tenant] : [...rows];
 }
 
-/**
- * Whether the reader's one FREE company is known to be used (§4.36): learnt
- * only from a 409 `FREE_ELIGIBILITY_USED` (the contract has no read for it,
- * ask A10), and kept **in memory until the account signs out** — never in
- * storage: the right does not come back, but nothing about it is the client's
- * to persist. Keyed by the account, so another account in the same page
- * knows nothing of it.
- */
-let freeUsedBy: string | null = null;
+/** A server-confirmed Free usage hint, held only until sign-out and isolated by account. */
+const freeUsage = new Map<string, { boundTenantId: string | null; deniedTenants: Set<string> }>();
 
-export function markFreeUsed(userId: string): void {
-  freeUsedBy = userId;
+export function markFreeUsed(userId: string, outcome?: { boundTenantId: string } | { deniedTenantId: string }): void {
+  const known = freeUsage.get(userId) ?? { boundTenantId: null, deniedTenants: new Set<string>() };
+  if (outcome && "boundTenantId" in outcome) {
+    known.boundTenantId = outcome.boundTenantId;
+    known.deniedTenants.delete(outcome.boundTenantId);
+  } else if (outcome && "deniedTenantId" in outcome) known.deniedTenants.add(outcome.deniedTenantId);
+  freeUsage.set(userId, known);
 }
 
-export function freeUsedKnown(userId: string | null): boolean {
-  return userId !== null && freeUsedBy === userId;
+/** Creation remains blocked; only a known successful binding permits another plan in that same company. */
+export function freeUsedKnown(userId: string | null, tenantId?: string): boolean {
+  const known = userId === null ? undefined : freeUsage.get(userId);
+  if (!known) return false;
+  return tenantId === undefined || (known.boundTenantId !== null && known.boundTenantId !== tenantId) || known.deniedTenants.has(tenantId);
 }
 
 export function forgetFreeUsed(): void {
-  freeUsedBy = null;
+  freeUsage.clear();
 }
 
 /* ------------------------------------------------- the account-level list */

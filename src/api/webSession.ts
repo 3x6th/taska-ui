@@ -1,3 +1,6 @@
+import { forgetDeletion, readDeletion, rememberAcceptedDeletion } from "../lib/tenantDeletion";
+import { TenantDeletionContextChangedError, tenantDeletionChallenge, tenantDeletionOperation } from "./tenantDeletion";
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import { MismatchedApprovalError, checkApprovalAnswer, oauthOrigin, type ApprovedOAuthGrant } from "../lib/connectRequest";
 import { clearLastCompany, readLastCompany, writeLastCompany } from "../lib/lastCompany";
 import type { IssuedAccessToken } from "../domain/types";
@@ -91,6 +94,7 @@ import {
   fullRefundAnswer,
   type ReturnTarget,
 } from "./billing";
+import { billingBuyerBody, billingProfileVersion, toBillingProfile, type BillingBuyer, type BillingProfile } from "./billingProfile";
 import { clearCheckoutAttempts } from "./checkoutAttempt";
 import {
   ofCompanyActivity,
@@ -279,6 +283,9 @@ export interface B2bTransport {
   getTenant(bearer: string | null, tenantId: string, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/operations/{operationId}` with that company's WEB_TENANT. */
   getTenantOperation(bearer: string | null, tenantId: string, operationId: string, signal: AbortSignal): Promise<unknown>;
+  createTenantDeletionChallenge(bearer: string | null, tenantId: string, channel: DeletionChannelName, key: string): Promise<unknown>;
+  deleteTenant(bearer: string | null, tenantId: string, body: DeleteTenantBody, version: string, key: string): Promise<unknown>;
+
   /** `POST /tenants/{tenantId}/cancel-creation` with WEB_TENANT, `Idempotency-Key` and `If-Match: "{version}"`. */
   cancelTenantCreation(bearer: string | null, tenantId: string, version: string, idempotencyKey: string): Promise<unknown>;
 
@@ -361,6 +368,8 @@ export interface B2bTransport {
    */
 
   /** `GET /tenants/{tenantId}/billing/invoices?cursor&limit` — 200 `InvoicePage`. */
+  getBillingProfile(bearer: string | null, tenantId: string, signal: AbortSignal): Promise<unknown>;
+  putBillingProfile(bearer: string | null, tenantId: string, buyer: BillingBuyer, version: string, key: string, signal: AbortSignal): Promise<unknown>;
   listInvoices(bearer: string | null, tenantId: string, params: ListCompanyPageParams, signal: AbortSignal): Promise<unknown>;
   /** `GET /tenants/{tenantId}/billing/invoices/{invoiceId}` — 200 `Invoice`. */
   getInvoice(bearer: string | null, tenantId: string, invoiceId: string, signal: AbortSignal): Promise<unknown>;
@@ -787,6 +796,8 @@ export interface RequestOptions {
   membershipBound?: boolean;
   read?: boolean;
   content?: boolean;
+  /** Confirmation flows may veto a fresh company selection after their original family changed. */
+  canReselect?: () => boolean;
 }
 
 /** Something that never got an answer from a server: no HTTP status (`fetch`'s `TypeError`, an abort). */
@@ -858,7 +869,7 @@ export class WebSessionClient {
   /** The company a switch has been asked for and not finished — one transition per company at a time. */
   private entering: { tenantId: string; promise: Promise<Workspace> } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
-  private renewing: Promise<RenewOutcome> | null = null;
+  private renewing: { promise: Promise<RenewOutcome>; guards: Set<() => boolean> } | null = null;
   private rotating: Promise<RotateOutcome> | null = null;
   private readonly names = new Map<string, string>();
   /** The companies of the reader's own list as last read (`listTenants`) — never the platform directory's. */
@@ -1306,6 +1317,11 @@ export class WebSessionClient {
           (typeof row.nextCursor !== "string" || row.nextCursor.length === 0 || row.nextCursor.length > 2048)) {
         throw new Error("The company directory response could not be verified.");
       }
+      if (row.items.some(item => typeof item !== "object" || item === null ||
+          !Array.isArray((item as { restrictions?: unknown }).restrictions) ||
+          ((item as { restrictions: unknown[] }).restrictions).some(value => typeof value !== "string" || value === ""))) {
+        throw new Error("The company directory response could not be verified.");
+      }
       const page = toTenantPage(answer);
       if (page.items.length !== row.items.length || new Set(page.items.map((item) => item.id)).size !== page.items.length ||
           (params.cursor !== undefined && page.nextCursor === params.cursor)) {
@@ -1516,6 +1532,121 @@ export class WebSessionClient {
   }
 
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
+  assertTenantDeletionContext(): void {
+    if (this.owned?.record.administrative === true) throw new TenancyUnavailableError("company deletion in an administrative session");
+    this.deletionAccount();
+  }
+
+  async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
+    if (this.owned?.record.administrative === true) throw new TenancyUnavailableError("company deletion in an administrative session");
+    const account = this.deletionAccount();
+    let sent = false;
+    try {
+      const answer = await this.inCompany(tenantId, async bearer => {
+        this.ensureDeletionAccount(account, sent);
+        sent = true;
+        try {
+          return await this.transport.createTenantDeletionChallenge(bearer, tenantId, channel, key);
+        } catch (error) {
+          this.ensureDeletionAccount(account, sent);
+          throw error;
+        }
+      }, { canReselect: () => this.holdsDeletionAccount(account) });
+      this.ensureDeletionAccount(account, sent);
+      return tenantDeletionChallenge(answer, channel);
+    } catch (error) {
+      if ((!sent && isWorkspaceClosed(error)) || !this.holdsDeletionAccount(account))
+        throw new TenantDeletionContextChangedError(sent);
+      throw error;
+    }
+  }
+
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options: DeleteTenantOptions = {}): Promise<TenantOperation> {
+    const request: DeleteTenantBody = { challengeId: body.challengeId, code: body.code, confirmed: true, confirmedName: body.confirmedName };
+    if (this.owned?.record.administrative === true) throw new TenancyUnavailableError("company deletion in an administrative session");
+    const account = this.deletionAccount();
+    const userId = account.userId;
+    const accountEpoch = this.accountEpoch;
+    const companyEpoch = this.epoch;
+    const source = this.owned;
+    let requestSent = false;
+    let accepted: TenantOperation | null = null;
+    try {
+      return await this.inCompany(tenantId, async bearer => {
+        this.ensureDeletionAccount(account, requestSent);
+        let wire: unknown;
+        try {
+          requestSent = true;
+          wire = await this.transport.deleteTenant(bearer, tenantId, request, version, key);
+        } catch (error) {
+          // Record a definite first refusal before answerFor cuts off A's
+          // epoch. A delayed 422 must not strand its actor in unknown forever.
+          // After a previously lost response, however, this refusal cannot
+          // disprove an earlier acceptance of the same frozen request.
+          const status = apiErrorFacts(error).status;
+          if (!options.afterUnknown && userId !== null && status !== null &&
+              ([400, 403, 404, 409, 412, 422, 428, 429].includes(status) ||
+                (status >= 500 && isDefiniteDeletionRefusal(error)))) {
+            const record = readDeletion(this.local, userId, tenantId);
+            if (record?.key === key) {
+              try { forgetDeletion(this.local, record); } catch { /* Keep the conservative record when storage refuses. */ }
+            }
+          }
+          this.ensureDeletionAccount(account, requestSent);
+          throw error;
+        }
+        const op = tenantDeletionOperation(wire, tenantId);
+        // A parallel read may have closed A, or the tab may now hold B. Keep
+        // the actor's proven 202 before answerFor cuts off the company epoch.
+        accepted = op;
+        if (userId !== null) {
+          const record = readDeletion(this.local, userId, tenantId);
+          if (record?.key === key) rememberAcceptedDeletion(this.local, { ...record, operationId: op.id });
+        }
+        // Preserve the receipt above, but never let A's result act in a newer family.
+        if (accountEpoch !== this.accountEpoch || !this.holdsDeletionAccount(account, true))
+          throw new TenantDeletionContextChangedError(requestSent);
+        if (source !== null && this.owned === source && this.epoch === companyEpoch) {
+          this.moveEpoch();
+          this.liftRestriction();
+          this.dropOwned();
+          if (userId !== null && readLastCompany(this.local, userId) === tenantId) clearLastCompany(this.local);
+          void this.revokeQuietly(source.record.tenantSessionId);
+          this.notifyChange();
+        }
+        return op;
+      }, { canReselect: () => this.holdsDeletionAccount(account) });
+    } catch (error) {
+      if (accepted !== null && accountEpoch === this.accountEpoch && this.holdsDeletionAccount(account, true)) return accepted;
+      if ((!requestSent && isWorkspaceClosed(error)) || !this.holdsDeletionAccount(account, accepted !== null))
+        throw new TenantDeletionContextChangedError(requestSent);
+      throw error;
+    }
+  }
+
+  /** Pin only the destructive company flow; ordinary company requests keep their existing lifecycle. */
+  private deletionAccount(): AccountRecord {
+    const account = this.readAccount();
+    if (account === null || account.userId !== this.accountUserId || account.sessionId !== this.accountFamilyId)
+      throw new TenantDeletionContextChangedError(false);
+    return account;
+  }
+
+  private holdsDeletionAccount(account: AccountRecord, allowDetached = false): boolean {
+    const current = this.readAccount();
+    return current === null ? allowDetached : current.userId === account.userId && current.sessionId === account.sessionId &&
+      this.accountUserId === account.userId && this.accountFamilyId === account.sessionId;
+  }
+
+  private ensureDeletionAccount(account: AccountRecord, requestSent: boolean): void {
+    if (!this.holdsDeletionAccount(account)) throw new TenantDeletionContextChangedError(requestSent);
+  }
+
+  async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
+    // Account epoch, never the tab's WEB_TENANT (which may already belong to B).
+    return tenantDeletionOperation(await this.accountCommand(bearer => this.transport.getTenantOperation(bearer, tenantId, operationId, new AbortController().signal)), tenantId, operationId);
+  }
+
   async getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
     const operation = toTenantOperation(
       await this.call("session", (bearer, signal) => this.transport.getTenantOperation(bearer, tenantId, operationId, signal)),
@@ -1819,6 +1950,16 @@ export class WebSessionClient {
    * (`ForeignCompanyAnswerError`).
    */
 
+  async getBillingProfile(tenantId: string): Promise<BillingProfile> {
+    return toBillingProfile(await this.inCompany(tenantId, (bearer, signal) => this.transport.getBillingProfile(bearer, tenantId, signal)), tenantId);
+  }
+  async putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<BillingProfile> {
+    if (!billingProfileVersion(version)) throw new TypeError("Invalid billing profile version.");
+    const body = billingBuyerBody(buyer);
+    const answer = toBillingProfile(await this.inCompany(tenantId, (bearer, signal) => this.transport.putBillingProfile(bearer, tenantId, body, version, key, signal)), tenantId);
+    if (!answer.buyer || BigInt(answer.version) !== BigInt(version) + 1n || JSON.stringify(answer.buyer) !== JSON.stringify(body)) throw new Error("The save could not be confirmed.");
+    return answer;
+  }
   async listInvoices(tenantId: string, params: ListCompanyPageParams = {}): Promise<InvoicePage> {
     const page = toInvoicePage(
       await this.inCompany(tenantId, (bearer, signal) => this.transport.listInvoices(bearer, tenantId, params, signal)),
@@ -2653,7 +2794,7 @@ export class WebSessionClient {
         if (isWorkspaceClosed(error)) throw error;
         const { status, requestId, message } = apiErrorFacts(error);
         if (status === 401 && !isRetry) {
-          const outcome = await this.renewCompany(owned, sent);
+          const outcome = await this.renewCompany(owned, sent, options.canReselect);
           if (epoch !== this.epoch) throw new WorkspaceClosedError();
           if (outcome === "renewed") return this.withCredential(epoch, send, true, options, expectedSessionId);
           throw error;
@@ -2751,18 +2892,26 @@ export class WebSessionClient {
   /* ------------------------------------------------------- the company family */
 
   /** Renews the tab's company family once per stale token; re-selects the company when the renewal is refused. */
-  private renewCompany(owned: Owned, staleAccessToken: string): Promise<RenewOutcome> {
-    if (this.renewing) return this.renewing;
+  private renewCompany(owned: Owned, staleAccessToken: string, canReselect?: () => boolean): Promise<RenewOutcome> {
+    if (this.renewing) {
+      if (canReselect) this.renewing.guards.add(canReselect);
+      return this.renewing.promise;
+    }
+    const guards = new Set(canReselect ? [canReselect] : []);
+    // A confirmation can join a read's existing refresh: its family veto belongs to that same flight.
+    const allowed = () => [...guards].every(check => check());
     const run = (async (): Promise<RenewOutcome> => {
       if (owned !== this.owned) return "closed";
       if (owned.record.accessToken !== staleAccessToken) return "renewed";
       const refreshed = await this.refreshCompany(owned);
       if (refreshed !== "refused") return refreshed;
-      return this.reselect(owned);
+      if (!allowed()) return "closed";
+      return this.reselect(owned, allowed);
     })();
-    this.renewing = run;
+    const renewal = { promise: run, guards };
+    this.renewing = renewal;
     void run.finally(() => {
-      if (this.renewing === run) this.renewing = null;
+      if (this.renewing === renewal) this.renewing = null;
     });
     return run;
   }
@@ -2803,21 +2952,21 @@ export class WebSessionClient {
    * `TRANSPORT_FAILURE`; a dead account signs every tab out. Either way the
    * request that asked is answered `WorkspaceClosedError`.
    */
-  private async reselect(owned: Owned): Promise<RenewOutcome> {
+  private async reselect(owned: Owned, canReselect?: () => boolean): Promise<RenewOutcome> {
     const { tenantId, tenantName } = owned.record;
     try {
-      const session = await this.createSession(tenantId);
+      const session = await this.createSession(tenantId, canReselect);
       if (owned !== this.owned) {
         void this.revokeQuietly(session.sessionId);
         return "closed";
       }
       this.moveEpoch();
       this.dropOwned();
-      await this.install(session, tenantName);
+      await this.install(session, tenantName, canReselect);
       this.notifyChange();
       return "closed";
     } catch (error) {
-      if (owned !== this.owned) return "closed";
+      if (owned !== this.owned || (canReselect && !canReselect())) return "closed";
       if (error instanceof AccountGone) {
         if (error.refused) this.expireAccount();
         else {
@@ -2845,9 +2994,13 @@ export class WebSessionClient {
   }
 
   /** `POST /auth/tenant-sessions`, checked: a session for exactly this company and this account. */
-  private async createSession(tenantId: string): Promise<AccessSession> {
+  private async createSession(tenantId: string, canReselect?: () => boolean): Promise<AccessSession> {
     const key = this.newKey();
-    const answer = await this.withAccount((bearer) => this.transport.createTenantSession(bearer, tenantId, key));
+    const answer = await this.withAccount((bearer) => {
+      if (canReselect && !canReselect()) throw new WorkspaceClosedError();
+      return this.transport.createTenantSession(bearer, tenantId, key);
+    });
+    if (canReselect && !canReselect()) throw new WorkspaceClosedError();
     const session = toAccessSession(answer);
     const account = this.readAccount();
     if (account === null) throw new AccountGone(false);
@@ -2867,14 +3020,14 @@ export class WebSessionClient {
     await this.install(session, tenantName);
   }
 
-  private async install(session: AccessSession, tenantName: string | null): Promise<void> {
+  private async install(session: AccessSession, tenantName: string | null, canInstall?: () => boolean): Promise<void> {
     const tenantId = session.tenantId as string;
     // A brand-new id: nobody else can hold its lock, so this does not wait.
     const epoch = this.accountEpoch;
     const family = this.readAccount()?.sessionId;
     const release = await this.acquire(session.sessionId);
     const account = this.readAccount();
-    if (epoch !== this.accountEpoch || account?.userId !== session.userId || account.sessionId !== family) {
+    if (epoch !== this.accountEpoch || account?.userId !== session.userId || account.sessionId !== family || (canInstall && !canInstall())) {
       release?.();
       throw new WorkspaceClosedError();
     }

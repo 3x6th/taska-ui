@@ -1,3 +1,4 @@
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import type {
   FinanceCollection,
   FinanceCommand,
@@ -9,6 +10,7 @@ import type {
 } from "./adminFinance";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "./adminGrants";
 import type { ApprovedOAuthGrant } from "../lib/connectRequest";
+import type { ManagementQuery, ManagementPage, ManagementCommand, ManagementResult } from "./adminManagement";
 import type { AccessTokenScopes } from "./accessTokens";
 import type {
   AutopayConsentResult,
@@ -26,6 +28,7 @@ import type {
   Refund,
   ReturnTarget,
 } from "./billing";
+import type { BillingBuyer, BillingProfile } from "./billingProfile";
 import type { DeliveryAcknowledgement, EmailChangeChallenge } from "./accountCredentials";
 import type { AdminMfaChallenge } from "./adminMfa";
 import type {
@@ -1355,6 +1358,8 @@ export interface WorkspaceRestrictedEvent {
 }
 
 export interface TaskaApi {
+  readAdminManagement(query: ManagementQuery): Promise<ManagementPage>;
+  executeAdminManagement(command: ManagementCommand): Promise<ManagementResult>;
   /** Full WEB_GLOBAL console only; no tenant session or platform-scope header. */
   listAdminFinance<K extends FinanceCollection>(query: FinanceQuery & { collection: K }): Promise<FinancePage<FinanceRows[K]>>;
   getAdminFinanceInvoice(tenantId: string, invoiceId: string): Promise<FinanceInvoice>;
@@ -1802,6 +1807,14 @@ export interface TaskaApi {
   getTenant(tenantId: string): Promise<Tenant>;
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
   getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
+  /** Validate the frozen owner session before refreshing destructive confirmation reads. No HTTP. */
+  assertTenantDeletionContext(): void;
+  /** TAS-506: company owner, WEB_TENANT, distinct challenge and deletion keys. */
+  createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, idempotencyKey: string): Promise<TenantDeletionChallenge>;
+  deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, idempotencyKey: string, options?: DeleteTenantOptions): Promise<TenantOperation>;
+  /** Actor's operation with WEB_GLOBAL, independent of the currently open company. */
+  getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
+
   /**
    * `POST /tenants/{tenantId}/cancel-creation` with the company session,
    * `Idempotency-Key` and `If-Match: "{version}"`; 200 `Tenant`
@@ -2216,6 +2229,11 @@ export interface TaskaApi {
    */
   acceptTenantInvitation(input: AcceptTenantInvitationInput, idempotencyKey: string): Promise<TenantInvitationAcceptance>;
 
+  /** Current buyer for future invoices only (TAS-356); version 0 before creation. */
+  getBillingProfile(tenantId: string): Promise<BillingProfile>;
+  /** Replace the profile with its GET version and one stable UUID per command. */
+  putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, idempotencyKey: string): Promise<BillingProfile>;
+
   /*
    * A company's invoices and their hosted checkout (TAS-513), on the B2B
    * blueprint's routes — none of them on the stand (docs/ai/API-DIVERGENCE.md
@@ -2232,6 +2250,8 @@ export interface TaskaApi {
    * nothing switches an issued invoice's method either (A78). Today's build
    * refuses all of them without a request (`TenancyUnavailableError`).
    */
+
+
 
   /**
    * `GET /tenants/{tenantId}/billing/invoices` — one page, as sent

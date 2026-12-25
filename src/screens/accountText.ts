@@ -388,12 +388,12 @@ export const companiesCountText = (n: string) => (n === "1" ? "1 company" : `${n
  * company is still `PROVISIONING` (§4.56 S7: develop `55021b13` names no way
  * out for one), which says so with no place to go.
  */
-export type OwnedResolution = { text: string | null; to: "/company/general" | "/projects" | null };
+export type OwnedResolution = { text: string | null; to: "/company/general" | "/company/delete" | "/projects" | null };
 const OWNED_RESOLUTIONS: ReadonlyArray<readonly [string, OwnedResolution]> = [
   ["TRANSFER", { text: "Transfer ownership in Company\u00a0›\u00a0General.", to: "/company/general" }],
   ["CANCEL_CREATION", { text: "Cancel its creation — it hasn’t opened yet.", to: "/projects" }],
   ["WAIT_FOR_DELETION", { text: "It’s being deleted. Check again once it’s gone.", to: null }],
-  ["DELETE", { text: `It has to be deleted, and this version of ${brand().name} can’t delete companies yet.`, to: null }],
+  ["DELETE", { text: "Delete it in Company\u00a0›\u00a0Delete company.", to: "/company/delete" }],
 ];
 /** §4.56 S7: an owned company still being set up, with no known way out. */
 export const OWNED_PROVISIONING_TEXT = "It’s still being set up. Check again once it’s ready.";

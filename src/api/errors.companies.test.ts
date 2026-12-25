@@ -148,14 +148,16 @@ describe("the B2B refusal classifier (B6)", () => {
     );
   });
 
-  it("knows the blueprint's 36 codes (TAS-562, develop 55021b13), the admin code's four (TAS-510) and TAS-592's four, and none of the gateway's gRPC names", () => {
-    expect(B2B_ERROR_CODES).toHaveLength(44);
+  it("knows 45 domain codes, including implementation-only billing refusal, and none of the gateway's gRPC names", () => {
+    expect(B2B_ERROR_CODES).toHaveLength(45);
     for (const code of [
       // TAS-592: `ErrorCodeDto` at develop `38459ba2`.
       "ACCOUNT_LOCKED",
       "MFA_ALREADY_VERIFIED",
       "PROJECT_DELETING",
       "ISSUE_TYPE_OPERATION_PENDING",
+      // BillingProfiles.load/replay at a5afe23b; absent from ErrorCodeDto.
+      "OWNERSHIP_TRANSFER_PENDING",
       "TENANT_REQUIRED",
       "EMAIL_IN_USE",
       "OPERATOR_REQUIRED",
@@ -174,6 +176,9 @@ describe("the B2B refusal classifier (B6)", () => {
     }
     // A refusal a 409 ACCOUNT_DELETING answers is read by its code.
     expect(refusalCode(failure({ code: "ACCOUNT_DELETING", status: 409 }))).toBe("ACCOUNT_DELETING");
+    // CatalogErrors.fail(ABORTED, code) preserves the billing code in details.
+    expect(refusalCode(failure({ code: "ABORTED", status: 409, details: { code: "OWNERSHIP_TRANSFER_PENDING" } }))).toBe("OWNERSHIP_TRANSFER_PENDING");
+    expect(refusalCode(failure({ code: "ABORTED", status: 409, message: "OWNERSHIP_TRANSFER_PENDING" }))).toBeNull();
   });
 
   it("names a subresource refusal by its code, else details.code — never by its words (TAS-562 S9)", () => {

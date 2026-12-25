@@ -39,6 +39,7 @@ import {
 import {
   closeAttempt,
   companyDurationsOptions,
+  INVOICES_READ,
   companyInvoicesOptions,
   companyRefundsOptions,
   returnToPayment,
@@ -110,13 +111,13 @@ export function CreationPaySlot({
   const watch = usePaymentWatch({ companyId, invoiceId, record, enabled: invoiceId !== null, readUnwatched: false });
   const listRow = invoiceId !== null ? (listed.find((invoice) => invoice.id === invoiceId) ?? null) : null;
   const invoice: Invoice | null = watch.invoiceQuery.data ?? listRow;
-  const press = usePayInvoice({ companyId, userId, returnTarget: "CREATION", company, creationDeadline });
+  const press = usePayInvoice({ companyId, userId, returnTarget: "CREATION", company, creationDeadline, accessRead: INVOICES_READ });
   const [outcome, setOutcome] = useState<Outcome>(null);
   // TAS-514: the refunds (+1, decision 7) and, for an open wire invoice, the durations (Q3).
   const refunds = useQuery(companyRefundsOptions(companyId));
   const wireOpen = invoice !== null && isWireOpen(invoice);
   const durations = useQuery({ ...companyDurationsOptions(companyId), enabled: wireOpen });
-  const download = useInvoiceDownload(companyId, company);
+  const download = useInvoiceDownload(companyId, company, INVOICES_READ);
   // Never polled (B3): read again on return to the tab and once when the clock passes its due date.
   useReadOnReturn(wireOpen && !unresolved(record), () => void invoices.refetch());
   usePassedAt(wireOpen ? (invoice?.dueAt ?? null) : null, () => void invoices.refetch());

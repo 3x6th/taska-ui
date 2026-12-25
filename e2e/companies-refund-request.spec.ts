@@ -254,3 +254,21 @@ test("r1: a fresh blocking request closes the open form and focuses its server s
   await expect(page.getByText(/^This invoice already has a refund request/)).toBeFocused();
   await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toHaveCount(0);
 });
+
+test("details written over several lines are accepted by the server as one line", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await dialog.getByLabel("Details").fill("Charged twice.\n\nSee both invoices");
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await records(page)).toHaveLength(1);
+});
+
+test("a history that could not be read offers no request until it is read again", async ({ page }) => {
+  await paidInvoice(page);
+  await setHooks(page, { refuseNext: { listRefunds: { status: 403, code: "SCOPE_DENIED" } } });
+  await page.reload();
+  await expect(page.getByText("Refunds for this invoice could not be loaded.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toBeVisible();
+});
