@@ -6,8 +6,10 @@ import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors"
 import { ErrorNote } from "../../components/ErrorNote";
 import { companyTenantKey } from "./companyGeneral";
 import { useAccountQueryClient } from "../../lib/companyAddress";
-import { denyBillingAccess } from "./billingAccess";
+import { confirmBillingAccess, denyBillingAccess } from "./billingAccess";
 
+/** This group's name in the Billing access latch. */
+const BILLING_PROFILE_READ = "profile";
 const empty = (): BillingBuyer => ({ kind: "BUSINESS", name: "", email: "", address: { country: "", postalCode: "", city: "", line1: "" } });
 type Intent = { buyer: BillingBuyer; version: string; key: string };
 type Failure = { text: string; error: unknown; kind: "read" | "write" | "unknown" | "conflict" | "denied" };
@@ -73,7 +75,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   function handleFailure(error: unknown, reading: boolean) {
     const code = refusalCode(error);
     const http = apiErrorFacts(error).status;
-    if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId, apiErrorFacts(error).requestId);
+    if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId, BILLING_PROFILE_READ, apiErrorFacts(error).requestId);
     if (http === 401 || http === 403 || http === 404) {
       setProfile(null); setDraft(empty()); setEditing(false); intent.current = null; confirmed.current = null; latestVerified.current = null;
       setFailure({ error, kind: "denied", text: "Billing details are no longer available to this session. Reopen Billing to check your access." });
@@ -95,6 +97,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
     }
   }
   function verifyCurrent(current: BillingProfile): boolean {
+    confirmBillingAccess(accountClient ?? queryClient, companyId, BILLING_PROFILE_READ);
     const saved = confirmed.current;
     const previous = latestVerified.current;
     const floor = previous && (!saved || BigInt(previous.version) > BigInt(saved.version)) ? previous : saved;

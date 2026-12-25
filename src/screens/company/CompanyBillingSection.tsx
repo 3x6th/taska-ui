@@ -235,7 +235,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
         ) : showGroup && sub !== null && reader.meId !== null ? (
           <AutopayGroup companyId={companyId} company={reader.company} meId={reader.meId} say={say} subscription={sub} />
         ) : null}
-        <CompanyBillingProfile companyId={companyId} key={`${companyId}:${reader.meId}:${reader.tenant?.ownerId}:${reader.tenant?.ownerVersion}:${profileSession}`} />
+        <CompanyBillingProfile companyId={companyId} key={`${companyId}:${reader.meId}:${reader.ownership?.ownerId}:${reader.ownership?.ownerVersion}:${profileSession}`} />
         {disputesFailure !== null ? (
           <div className="company-plan-failure company-billing-failure">
             <ErrorNote key={disputesFailure.at} requestId={apiErrorFacts(disputesFailure.error).requestId}>

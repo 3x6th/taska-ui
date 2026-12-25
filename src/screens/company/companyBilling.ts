@@ -15,7 +15,7 @@ import {
 } from "../../api/checkoutAttempt";
 import { apiErrorFacts, refusalCode } from "../../api/errors";
 import { ForeignCompanyAnswerError } from "../../api/tenants";
-import { billingAccessSnapshot, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
+import { automaticCheckDue, billingAccessSnapshot, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
 import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
 import { TENANTS_QUERY_KEY } from "../../lib/companies";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
@@ -207,7 +207,9 @@ export function useInvoiceDownload(companyId: string, company: string | null) {
  * The reader and the company, and whether the reader owns it — `getTenant()
  * .ownerId` = the reader, read first (api-contract-guard §7): no billing
  * request goes out before it says so. Only when the company read failed does
- * the reader's list row decide.
+ * the reader's list row decide — and it keeps deciding while that read is
+ * asked again (`isFetched`: a failed read without data goes back to `pending`),
+ * so a return to the tab does not take the page, and a draft on it, away.
  */
 export function useBillingReader(companyId: string) {
   const client = useQueryClient();
@@ -223,13 +225,16 @@ export function useBillingReader(companyId: string) {
   const tenantQuery = useQuery(companyTenantOptions(companyId));
   const tenant = tenantQuery.data ?? null;
   const meId = me.data?.id ?? null;
-  const ownerId = tenant !== null ? tenant.ownerId : tenantQuery.isError ? (row?.ownerId ?? null) : null;
-  const known = meId !== null && (tenant !== null || tenantQuery.isError);
+  const ownership = tenant ?? (tenantQuery.isFetched ? row : null);
+  const ownerId = ownership?.ownerId ?? null;
+  const known = meId !== null && (tenant !== null || tenantQuery.isFetched);
   const checkAccess = useCallback(() => { void recheckBillingAccess(client, accountClient, companyId, meId); }, [client, accountClient, companyId, meId]);
-  useEffect(() => { if (access.blocked && !access.attempted) checkAccess(); }, [access.blocked, access.attempted, checkAccess]);
+  useEffect(() => { if (automaticCheckDue(access, client)) checkAccess(); }, [access, client, checkAccess]);
   return {
     meId,
     tenant,
+    /** The company, or its list row, as `owner` was decided from. */
+    ownership,
     tenantQuery,
     company: tenant?.name ?? listedName,
     known,

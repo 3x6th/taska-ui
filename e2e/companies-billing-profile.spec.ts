@@ -81,8 +81,10 @@ test("a revoked owner's access removes details and drafts; non-owners have no gr
   }, { key: MOCK_SERVER_KEY, tenantId: COMPANY.umbrella });
   await setHooks(page, { refuseNext: { putBillingProfile: { status: 403, code: "OWNER_REQUIRED" } } });
   await group(page).getByRole("button", { name: "Save billing details" }).click();
-  await expect(page.getByRole("alert")).toContainText("Billing is hidden because access could not be confirmed. Check access to try again.");
-  await expect(page.getByRole("button", { name: /^Copy request id [0-9a-f-]{36}$/ })).toBeVisible();
+  // Both fresh reads name the new owner: the usual owner-only line, with nothing left to check.
+  await expect(page.getByText("Invoices and payments for Umbrella are shown only to its owner.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check access" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   await expect(group(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pay", exact: true })).toHaveCount(0);
   await expect(page.getByText("Example Buyer", { exact: true })).toHaveCount(0);
