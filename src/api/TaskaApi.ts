@@ -1,3 +1,4 @@
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "./tenantDeletion";
 import type {
   FinanceCollection,
   FinanceCommand,
@@ -1799,6 +1800,14 @@ export interface TaskaApi {
   getTenant(tenantId: string): Promise<Tenant>;
   /** `GET /tenants/{tenantId}/operations/{operationId}` with the tab's company session. */
   getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
+  /** Validate the frozen owner session before refreshing destructive confirmation reads. No HTTP. */
+  assertTenantDeletionContext(): void;
+  /** TAS-506: company owner, WEB_TENANT, distinct challenge and deletion keys. */
+  createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, idempotencyKey: string): Promise<TenantDeletionChallenge>;
+  deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, idempotencyKey: string, options?: DeleteTenantOptions): Promise<TenantOperation>;
+  /** Actor's operation with WEB_GLOBAL, independent of the currently open company. */
+  getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation>;
+
   /**
    * `POST /tenants/{tenantId}/cancel-creation` with the company session,
    * `Idempotency-Key` and `If-Match: "{version}"`; 200 `Tenant`

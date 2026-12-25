@@ -1,3 +1,4 @@
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import {
   financeCommandPath,
   financeHeaders,
@@ -1762,6 +1763,18 @@ export class RestTaskaApi implements TaskaApi {
     return this.companies("getTenant").getTenant(tenantId);
   }
 
+  assertTenantDeletionContext(): void { this.companies("assertTenantDeletionContext").assertTenantDeletionContext(); }
+
+  async createTenantDeletionChallenge(tenantId: string, channel: DeletionChannelName, key: string): Promise<TenantDeletionChallenge> {
+    return this.companies("createTenantDeletionChallenge").createTenantDeletionChallenge(tenantId, channel, key);
+  }
+  async deleteTenant(tenantId: string, body: DeleteTenantBody, version: string, key: string, options?: DeleteTenantOptions): Promise<TenantOperation> {
+    return this.companies("deleteTenant").deleteTenant(tenantId, body, version, key, options);
+  }
+  async getTenantDeletionOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
+    return this.companies("getTenantDeletionOperation").getTenantDeletionOperation(tenantId, operationId);
+  }
+
   async getTenantOperation(tenantId: string, operationId: string): Promise<TenantOperation> {
     return this.companies("getTenantOperation").getTenantOperation(tenantId, operationId);
   }
@@ -2158,6 +2171,10 @@ export class RestTaskaApi implements TaskaApi {
           bearer,
         ),
       getTenant: (bearer, tenantId, signal) => send(`/tenants/${this.segment(tenantId)}`, {}, bearer, signal),
+      createTenantDeletionChallenge: (bearer, tenantId, channel, idempotencyKey) =>
+        send(`/tenants/${this.segment(tenantId)}/deletion-challenges`, { method: "POST", body: { channel }, headers: key(idempotencyKey) }, bearer),
+      deleteTenant: (bearer, tenantId, body, version, idempotencyKey) =>
+        send(`/tenants/${this.segment(tenantId)}/deletion`, { method: "POST", body, headers: { ...key(idempotencyKey), "If-Match": `"${version}"` } }, bearer),
       getTenantOperation: (bearer, tenantId, operationId, signal) =>
         send(`/tenants/${this.segment(tenantId)}/operations/${this.segment(operationId)}`, {}, bearer, signal),
       cancelTenantCreation: (bearer, tenantId, version, idempotencyKey) =>
