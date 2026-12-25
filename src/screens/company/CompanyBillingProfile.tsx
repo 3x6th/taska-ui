@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { taskaApi } from "../../api/client";
 import { billingBuyerBody, hasBillingControlCharacters, validBillingBuyer, type BillingBuyer, type BillingProfile } from "../../api/billingProfile";
@@ -7,11 +7,41 @@ import { ErrorNote } from "../../components/ErrorNote";
 import { companyTenantKey } from "./companyGeneral";
 import { useAccountQueryClient } from "../../lib/companyAddress";
 import { confirmBillingAccess, denyBillingAccess } from "./billingAccess";
+import { COUNTRY_CODES, COUNTRY_OPTIONS } from "./countries";
+import { countryName } from "./wireText";
 
 /** This group's name in the Billing access latch. */
 const BILLING_PROFILE_READ = "profile";
-const empty = (): BillingBuyer => ({ kind: "BUSINESS", name: "", email: "", address: { country: "", postalCode: "", city: "", line1: "" } });
+const OWNER_CHANGING = "The company's owner is changing. Reopen Billing after the transfer finishes.";
+/** The form's own copy: a new profile starts with no buyer type chosen. */
+type Draft = Omit<BillingBuyer, "kind"> & { kind: BillingBuyer["kind"] | "" };
+const empty = (): Draft => ({ kind: "", name: "", email: "", address: { country: "", postalCode: "", city: "", line1: "" } });
 type Intent = { buyer: BillingBuyer; version: string; key: string };
+/** The fields in the order the form shows them. */
+const FIELD_ORDER = ["kind", "name", "email", "taxId", "country", "postalCode", "city", "line1", "line2"] as const;
+type FieldKey = (typeof FIELD_ORDER)[number];
+const FIELD_MAX: Partial<Record<FieldKey, number>> = { name: 200, email: 254, taxId: 80, postalCode: 32, city: 120, line1: 200, line2: 200 };
+
+/** Why each field can't be saved, `null` when it can: the rules of `validBillingBuyer`, one field at a time. */
+function draftReasons(draft: Draft): Record<FieldKey, string | null> {
+  const text = (key: FieldKey, value: string, missing: string) => {
+    const max = FIELD_MAX[key] ?? Infinity;
+    return !value.trim() ? missing : hasBillingControlCharacters(value) ? "Remove control characters." : value.length > max ? `Use no more than ${max} characters.` : null;
+  };
+  const optional = (key: FieldKey, value: string | undefined) => (value === undefined ? null : text(key, value, "Enter a value or leave this field empty."));
+  const { address } = draft;
+  return {
+    kind: draft.kind === "" ? "Choose a buyer type." : null,
+    name: text("name", draft.name, "Enter name."),
+    email: text("email", draft.email, "Enter billing email.") ?? (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.email) ? null : "Enter an email address, for example billing@example.com."),
+    taxId: optional("taxId", draft.taxId),
+    country: /^[A-Z]{2}$/.test(address.country) ? null : "Choose a country.",
+    postalCode: text("postalCode", address.postalCode, "Enter postal code."),
+    city: text("city", address.city, "Enter city."),
+    line1: text("line1", address.line1, "Enter address line 1."),
+    line2: optional("line2", address.line2),
+  };
+}
 type Failure = { text: string; error: unknown; kind: "read" | "write" | "unknown" | "conflict" | "denied" };
 
 /** Private memory only. The parent keys this boundary by company, owner version, reader and session. */
@@ -30,13 +60,13 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   const intent = useRef<Intent | null>(null);
   const [opened, setOpened] = useState(false);
   const [profile, setProfile] = useState<BillingProfile | null>(null);
-  const [draft, setDraft] = useState<BillingBuyer>(empty);
+  const [draft, setDraft] = useState<Draft>(empty);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [reading, setReading] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [status, setStatus] = useState("");
-  const [touched, setTouched] = useState<Set<string>>(() => new Set());
+  const [touched, setTouched] = useState<Set<FieldKey>>(() => new Set());
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; intent.current = null; confirmed.current = null; latestVerified.current = null; };
@@ -75,17 +105,19 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   function handleFailure(error: unknown, reading: boolean) {
     const code = refusalCode(error);
     const http = apiErrorFacts(error).status;
+    // The server looks for a replay, then for the policy, then writes: this 503 is a definite refusal, not a lost answer.
+    const notConfigured = http === 503 && code === "POLICY_NOT_CONFIGURED";
     if (code === "OWNER_REQUIRED") denyBillingAccess(accountClient ?? queryClient, companyId, BILLING_PROFILE_READ, apiErrorFacts(error).requestId);
     if (http === 401 || http === 403 || http === 404) {
       setProfile(null); setDraft(empty()); setEditing(false); intent.current = null; confirmed.current = null; latestVerified.current = null;
       setFailure({ error, kind: "denied", text: "Billing details are no longer available to this session. Reopen Billing to check your access." });
       void queryClient.invalidateQueries({ queryKey: companyTenantKey(companyId) });
     } else if (reading) {
-      setFailure({ error, kind: "read", text: confirmed.current ? "The saved billing details could not be verified. Reload the current details to try again." : "Billing details could not be loaded." });
+      setFailure({ error, kind: "read", text: code === "OWNERSHIP_TRANSFER_PENDING" ? OWNER_CHANGING : confirmed.current ? "The saved billing details could not be verified. Reload the current details to try again." : "Billing details could not be loaded." });
     } else if (code === "VERSION_CONFLICT" || http === 412 || code === "IDEMPOTENCY_CONFLICT" || http === 428) {
       intent.current = null;
       setFailure({ error, kind: "conflict", text: "Billing details changed. Reload the current details before editing again. Reloading discards this draft." });
-    } else if (http === null || http === undefined || http >= 500 || http === 408 || http === 429) {
+    } else if (!notConfigured && (http === null || http === undefined || http >= 500 || http === 408 || http === 429)) {
       setFailure({ error, kind: "unknown", text: "The save could not be confirmed. Retry this save to check its result. Your original details will be sent again. Reloading current details discards this draft." });
     } else {
       if (intent.current && failure?.kind === "unknown") {
@@ -93,7 +125,7 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
         return;
       }
       intent.current = null;
-      setFailure({ error, kind: "write", text: code === "CAPABILITY_DISABLED" ? "These details have no available billing market. Check the country and buyer type before trying again." : code === "OWNERSHIP_TRANSFER_PENDING" ? "The company's owner is changing. Reopen Billing after the transfer finishes." : "Billing details were not saved. Check the fields and try again." });
+      setFailure({ error, kind: "write", text: notConfigured ? "Billing details can't be saved for this company yet. Nothing was changed." : code === "CAPABILITY_DISABLED" ? "These details have no available billing market. Check the country and buyer type before trying again." : code === "OWNERSHIP_TRANSFER_PENDING" ? OWNER_CHANGING : "Billing details were not saved. Check the fields and try again." });
     }
   }
   function verifyCurrent(current: BillingProfile): boolean {
@@ -109,8 +141,8 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
   }
   const save = async () => {
     if (busy.current || !profile || failure?.kind === "conflict" || failure?.kind === "denied") return;
-    if (!intent.current && !validBillingBuyer(draft)) return;
-    const command = intent.current ?? { buyer: billingBuyerBody(draft), version: profile.version, key: crypto.randomUUID() };
+    const command = intent.current ?? (validBillingBuyer(draft) ? { buyer: billingBuyerBody(draft), version: profile.version, key: crypto.randomUUID() } : null);
+    if (command === null) return;
     intent.current = command;
     setReading(false);
     busy.current = true;
@@ -145,35 +177,52 @@ export function CompanyBillingProfile({ companyId }: { companyId: string }) {
     }
   };
   const locked = pending || failure?.kind === "unknown" || failure?.kind === "conflict";
-  const field = (label: string, value: string, maxLength: number, change: (value: string) => void, optional = false, type = "text") => {
-    const reason = !optional && !value.trim() ? `Enter ${label.toLowerCase()}.` : hasBillingControlCharacters(value) ? "Remove control characters." : value.length > maxLength ? `Use no more than ${maxLength} characters.` : type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? "Enter an email address, for example billing@example.com." : optional && value !== "" && !value.trim() ? "Enter a value or leave this field empty." : null;
-    const error = touched.has(label) ? reason : null;
-    const fieldId = `${id}-${label.replaceAll(" ", "-")}`;
-    return <label className="billing-profile-field"><span id={`${fieldId}-label`}>{label}{optional ? " (optional)" : ""}</span><input aria-labelledby={`${fieldId}-label`} aria-describedby={error ? `${fieldId}-error` : undefined} aria-invalid={error ? true : undefined} autoComplete="off" className="settings-name-input" maxLength={maxLength} onBlur={() => setTouched((current) => new Set(current).add(label))} onChange={(event) => change(event.target.value)} readOnly={locked} required={!optional} type={type} value={value} />{error ? <span className="billing-profile-hint" id={`${fieldId}-error`}>{error}</span> : null}</label>;
+  const reasons = draftReasons(draft);
+  /** A saved code outside the list stays choosable, as it came. */
+  const savedCountry = profile?.buyer?.address.country;
+  const inputId = (key: FieldKey) => `${id}-${key}`;
+  const touch = (key: FieldKey) => setTouched((current) => new Set(current).add(key));
+  /** What every field shares: its name, its reason once touched, and the id Save's first invalid field is focused by. */
+  const wired = (key: FieldKey) => {
+    const error = touched.has(key) && reasons[key] !== null;
+    return { id: inputId(key), "aria-labelledby": `${inputId(key)}-label`, "aria-describedby": error ? `${inputId(key)}-error` : undefined, "aria-invalid": error ? true : undefined, className: "settings-name-input", onBlur: () => touch(key) };
+  };
+  const labelled = (key: FieldKey, label: string, control: ReactNode) => (
+    <label className="billing-profile-field"><span id={`${inputId(key)}-label`}>{label}</span>{control}{touched.has(key) && reasons[key] !== null ? <span className="billing-profile-hint" id={`${inputId(key)}-error`}>{reasons[key]}</span> : null}</label>
+  );
+  const field = (key: FieldKey, label: string, value: string, change: (value: string) => void, optional = false, type = "text") =>
+    labelled(key, optional ? `${label} (optional)` : label, <input {...wired(key)} autoComplete="off" maxLength={FIELD_MAX[key]} onChange={(event) => change(event.target.value)} readOnly={locked} required={!optional} type={type} value={value} />);
+  const submit = () => {
+    // A retry sends the original command, whatever the fields hold.
+    const firstInvalid = intent.current ? undefined : FIELD_ORDER.find((key) => reasons[key] !== null);
+    if (firstInvalid === undefined) { void save(); return; }
+    if (busy.current || locked) return;
+    setTouched(new Set(FIELD_ORDER));
+    document.getElementById(inputId(firstInvalid))?.focus();
   };
   const address = (key: keyof BillingBuyer["address"], value: string) => setDraft((current) => ({ ...current, address: { ...current.address, [key]: value } }));
   return (
     <section aria-labelledby={`${id}-title`} className="company-group company-billing-group billing-profile">
       <h2 className="company-group-title" id={`${id}-title`} ref={title} tabIndex={-1}>Billing details</h2>
       <p className="company-billing-empty">Used for future invoices. Issued invoices and their documents stay unchanged.</p>
-      {!opened ? <button className="secondary-button compact-button" onClick={() => { setOpened(true); void read(); }} type="button">View billing details</button> : <>
+      {!opened ? <button className="secondary-button compact-button" onClick={() => { title.current?.focus(); setOpened(true); void read(); }} type="button">View billing details</button> : <>
         {pending && !profile && !failure ? <p className="company-billing-empty" role="status">Loading billing details…</p> : null}
         {profile ? <>
           {profile.policyUnavailable ? <p className="company-billing-empty" role="status">Your billing details are available, but current market rules could not be loaded. Availability will be checked when saving or issuing an invoice.</p> : profile.buyer && profile.configuredOptions.length === 0 ? <p className="company-billing-empty">No billing market is currently available for these details.</p> : null}
-          {editing ? <form aria-label="Billing details" autoComplete="off" className="billing-profile-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-            <label className="billing-profile-field"><span>Buyer type</span><select className="settings-name-input" disabled={locked} onChange={(event) => setDraft({ ...draft, kind: event.target.value as BillingBuyer["kind"] })} ref={first} value={draft.kind}><option value="BUSINESS">Business</option><option value="CONSUMER">Individual</option></select></label>
-            {field("Name", draft.name, 200, (name) => setDraft({ ...draft, name }))}
-            {field("Billing email", draft.email, 254, (email) => setDraft({ ...draft, email }), false, "email")}
-            {field("Tax ID", draft.taxId ?? "", 80, (taxId) => setDraft(({ taxId: _old, ...current }) => taxId === "" ? current : { ...current, taxId }), true)}
-            <label className="billing-profile-field"><span id={`${id}-country-label`}>Country code</span><input aria-labelledby={`${id}-country-label`} aria-invalid={touched.has("country") && !/^[A-Z]{2}$/.test(draft.address.country) ? true : undefined} onBlur={() => setTouched((current) => new Set(current).add("country"))} autoComplete="off" aria-describedby={`${id}-country`} className="settings-name-input" maxLength={2} onChange={(event) => address("country", event.target.value.toUpperCase())} pattern="[A-Z]{2}" readOnly={locked} required value={draft.address.country} /><span className="billing-profile-hint" id={`${id}-country`}>Two letters, for example ES.</span></label>
-            {field("Postal code", draft.address.postalCode, 32, (value) => address("postalCode", value))}
-            {field("City", draft.address.city, 120, (value) => address("city", value))}
-            {field("Address line 1", draft.address.line1, 200, (value) => address("line1", value))}
-            {field("Address line 2", draft.address.line2 ?? "", 200, (line2) => setDraft((current) => { const { line2: _old, ...rest } = current.address; return { ...current, address: line2 === "" ? rest : { ...rest, line2 } }; }), true)}
-            {!validBillingBuyer(draft) ? <p className="billing-profile-hint">Complete the required fields. Use a valid email address and avoid blank values or control characters.</p> : null}
-            <div className="settings-name-actions"><button aria-disabled={pending || !validBillingBuyer(draft) || failure?.kind === "conflict" || undefined} className={`primary-button compact-button${!pending && (!validBillingBuyer(draft) || failure?.kind === "conflict") ? " is-unavailable" : ""}`} type="submit">{failure?.kind === "unknown" ? "Retry this save" : "Save billing details"}</button><button aria-disabled={locked || undefined} className={`secondary-button compact-button${locked && !pending ? " is-unavailable" : ""}`} onClick={() => { if (locked) return; setEditing(false); setFailure(null); setDraft(profile.buyer ? billingBuyerBody(profile.buyer) : empty()); title.current?.focus(); }} type="button">Cancel</button></div>
+          {editing ? <form aria-label="Billing details" autoComplete="off" className="billing-profile-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
+            {labelled("kind", "Buyer type", <select {...wired("kind")} disabled={locked} onChange={(event) => setDraft({ ...draft, kind: event.target.value as BillingBuyer["kind"] })} ref={first} required value={draft.kind}><option disabled value="">Choose a buyer type</option><option value="BUSINESS">Business</option><option value="CONSUMER">Individual</option></select>)}
+            {field("name", "Name", draft.name, (name) => setDraft({ ...draft, name }))}
+            {field("email", "Billing email", draft.email, (email) => setDraft({ ...draft, email }), false, "email")}
+            {field("taxId", "Tax ID", draft.taxId ?? "", (taxId) => setDraft(({ taxId: _old, ...current }) => taxId === "" ? current : { ...current, taxId }), true)}
+            {labelled("country", "Country", <select {...wired("country")} autoComplete="off" disabled={locked} onChange={(event) => address("country", event.target.value)} required value={draft.address.country}><option disabled value="">Choose a country</option>{savedCountry !== undefined && !COUNTRY_CODES.includes(savedCountry) ? <option value={savedCountry}>{savedCountry}</option> : null}{COUNTRY_OPTIONS.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}</select>)}
+            {field("postalCode", "Postal code", draft.address.postalCode, (value) => address("postalCode", value))}
+            {field("city", "City", draft.address.city, (value) => address("city", value))}
+            {field("line1", "Address line 1", draft.address.line1, (value) => address("line1", value))}
+            {field("line2", "Address line 2", draft.address.line2 ?? "", (line2) => setDraft((current) => { const { line2: _old, ...rest } = current.address; return { ...current, address: line2 === "" ? rest : { ...rest, line2 } }; }), true)}
+            {/* The press keeps focus in the field: its blur would add a reason above, move the button and lose the click. */}
+            <div className="settings-name-actions" onMouseDown={(event) => event.preventDefault()}><button aria-disabled={pending || failure?.kind === "conflict" || undefined} className={`secondary-button compact-button${!pending && failure?.kind === "conflict" ? " is-unavailable" : ""}`} type="submit">{failure?.kind === "unknown" ? "Retry this save" : "Save billing details"}</button><button aria-disabled={locked || undefined} className={`secondary-button compact-button${locked && !pending ? " is-unavailable" : ""}`} onClick={() => { if (locked) return; setEditing(false); setFailure(null); setDraft(profile.buyer ? billingBuyerBody(profile.buyer) : empty()); title.current?.focus(); }} type="button">Cancel</button></div>
           </form> : <>
-            {profile.buyer ? <dl className="settings-details billing-profile-facts"><div><dt>Buyer</dt><dd>{profile.buyer.name}</dd></div><div><dt>Type</dt><dd>{profile.buyer.kind === "BUSINESS" ? "Business" : "Individual"}</dd></div><div><dt>Billing email</dt><dd>{profile.buyer.email}</dd></div>{profile.buyer.taxId ? <div><dt>Tax ID</dt><dd>{profile.buyer.taxId}</dd></div> : null}<div><dt>Address</dt><dd>{[profile.buyer.address.line1, profile.buyer.address.line2, profile.buyer.address.postalCode, profile.buyer.address.city, profile.buyer.address.country].filter(Boolean).join(", ")}</dd></div></dl> : <p className="company-billing-empty">No billing details saved yet.</p>}
+            {profile.buyer ? <dl className="settings-details billing-profile-facts"><div><dt>Buyer</dt><dd>{profile.buyer.name}</dd></div><div><dt>Type</dt><dd>{profile.buyer.kind === "BUSINESS" ? "Business" : "Individual"}</dd></div><div><dt>Billing email</dt><dd>{profile.buyer.email}</dd></div>{profile.buyer.taxId ? <div><dt>Tax ID</dt><dd>{profile.buyer.taxId}</dd></div> : null}<div><dt>Address</dt><dd>{[profile.buyer.address.line1, profile.buyer.address.line2, profile.buyer.address.postalCode, profile.buyer.address.city, countryName(profile.buyer.address.country)].filter(Boolean).join(", ")}</dd></div></dl> : <p className="company-billing-empty">No billing details saved yet.</p>}
             <button className="secondary-button compact-button" onClick={() => { confirmed.current = null; setEditing(true); setTouched(new Set()); setStatus(""); }} type="button">{profile.buyer ? "Edit billing details" : "Add billing details"}</button>
           </>}
         </> : null}

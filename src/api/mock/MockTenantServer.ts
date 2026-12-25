@@ -635,6 +635,8 @@ export interface MockRefusalHook {
 
 export interface MockTenantHooks {
   billingProfilePolicyUnavailable?: boolean;
+  /** TAS-619: no commercial profile is published — a new `putBillingProfile` is 503 `POLICY_NOT_CONFIGURED`, after the replay check and before any write. */
+  billingProfileNotConfigured?: boolean;
   billingProfileOptions?: BillingProfile["configuredOptions"];
   suspend?: Array<{ tenantId: string; userId: string }>;
   accessTtlSeconds?: number;
@@ -6957,6 +6959,7 @@ export class MockTenantServer {
       try { body = billingBuyerBody(buyer); } catch { throw problem(400, "VALIDATION_FAILED", "Invalid billing details"); }
       const receipt = this.billingReceipt(state, tenantId, session.userId, key, { operation: "putBillingProfile", version, buyer: body });
       if (receipt.replay !== undefined) return receipt.replay;
+      if (this.hooks().billingProfileNotConfigured) throw problem(503, "POLICY_NOT_CONFIGURED", "No commercial profile is published");
       if (this.hooks().billingProfilePolicyUnavailable) throw problem(503, "DEPENDENCY_UNAVAILABLE", "Market rules unavailable");
       const options = this.hooks().billingProfileOptions ?? [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }];
       if (options.length === 0) throw problem(400, "CAPABILITY_DISABLED", "No configured market");

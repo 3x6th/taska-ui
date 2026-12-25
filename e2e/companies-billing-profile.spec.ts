@@ -10,9 +10,10 @@ async function open(page: Page) {
 }
 async function fill(page: Page, name = "Example Buyer") {
   const form = group(page).getByRole("form", { name: "Billing details" });
+  await form.getByLabel("Buyer type").selectOption("BUSINESS");
   await form.getByLabel("Name", { exact: true }).fill(name);
   await form.getByLabel("Billing email").fill("billing@example.test");
-  await form.getByLabel("Country code").fill("ES");
+  await form.getByLabel("Country").selectOption({ label: "Spain" });
   await form.getByLabel("Postal code").fill("28001");
   await form.getByLabel("City").fill("Madrid");
   await form.getByLabel("Address line 1").fill("Example Street 1");
@@ -39,6 +40,34 @@ for (const theme of ["light", "dark"]) test(`create, edit, reopen and preserve i
   await group(page).getByRole("button", { name: "View billing details" }).click();
   await expect(group(page).getByText("Updated Buyer", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+test("Save on an incomplete form focuses the first invalid field with its label in view", async ({ page }) => {
+  await open(page);
+  const form = group(page).getByRole("form", { name: "Billing details" });
+  await form.getByRole("button", { name: "Save billing details" }).click();
+  await expect(form.getByLabel("Buyer type")).toBeFocused();
+  await expect(form.getByText("Choose a country.")).toBeVisible();
+  await form.getByLabel("Buyer type").selectOption("CONSUMER");
+  await form.getByLabel("Name", { exact: true }).fill("Example Buyer");
+  // The field starts above the fold: focusing it has to bring its label back out from under the header.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
+  await form.getByLabel("Address line 2").scrollIntoViewIfNeeded();
+  await form.getByRole("button", { name: "Save billing details" }).click();
+  await expect(form.getByLabel("Billing email")).toBeFocused();
+  await expect.poll(() => form.getByText("Billing email", { exact: true }).evaluate((label) => {
+    const box = label.getBoundingClientRect();
+    const hit = (y: number) => label.contains(document.elementFromPoint(box.left + 4, y));
+    return hit(box.top + 1) && hit(box.bottom - 1);
+  })).toBe(true);
+});
+test("a save the platform has no commercial profile for changes nothing and keeps the draft editable", async ({ page }) => {
+  await open(page); await fill(page);
+  await setHooks(page, { billingProfileNotConfigured: true });
+  await group(page).getByRole("button", { name: "Save billing details" }).click();
+  await expect(group(page).getByRole("alert")).toContainText("Billing details can't be saved for this company yet. Nothing was changed.");
+  await expect(group(page).getByLabel("Name", { exact: true })).toBeEditable();
+  await expect(group(page).getByLabel("Name", { exact: true })).toHaveValue("Example Buyer");
+  expect(await profile(page)).toBeUndefined();
 });
 test("lost reply retries one original command, then reads the current profile", async ({ page }) => {
   await open(page); await fill(page);

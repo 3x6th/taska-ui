@@ -32,6 +32,15 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - A late page takes focus back from a reader who has moved on. The house rule in §4.9, so change it for every pager together or not at all.
 - The mock lets an administrator read the activity of a company that is not `ACTIVE`; the backend answers `INVALID_STATE`.
 
+## Left by the review of #186 (TAS-619, 2026-12-25)
+
+- Backend ask, contract only: `OWNERSHIP_TRANSFER_PENDING` is missing from `ErrorCodeDto` and from the 409 of GET and
+  PUT `/billing/profile`.
+- The mock issues an invoice with a made-up buyer when the company has no saved one (`buyerOf(tenant)`); the server
+  answers `BILLING_PROFILE_REQUIRED`.
+- A saved country code `UK` reads as "United Kingdom" in the view: `Intl.DisplayNames` resolves the alias.
+- If the one-recheck rule of `billingAccess.ts` is ever removed, its tests hang instead of failing.
+
 ## Left by the review of #181 (TAS-506, 2026-12-25)
 
 - `/company/delete` opened for a company that is already `DELETING` says deletion is not allowed by the current

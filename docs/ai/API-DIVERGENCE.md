@@ -3543,7 +3543,8 @@ that a particular payment method will be offered for the next invoice.
 
 At `a5afe23b`, billing-service's `BillingProfiles` can refuse either operation with
 `OWNERSHIP_TRANSFER_PENDING` during a transfer. The gateway's pinned `ErrorCodeDto` does not list that
-name. The UI recognises the service code when supplied. A78 concerns changing an invoice's payment method. These are
+name. The UI recognises the service code on both operations. Removed by adding the code to `ErrorCodeDto` and to the
+409 of both operations (contract only, see BACKLOG «Left by the review of #186»). A78 concerns changing an invoice's payment method. These are
 contract and code checks. A shared environment has not been verified for this change.
 
 ### TAS-514: original wire invoice, document and refund checks (2026-11-11)

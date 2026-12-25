@@ -15665,8 +15665,10 @@ a.settings-account-trigger {
 .billing-profile-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin-top: 16px; }
 .billing-profile-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--fg); font-size: 12.5px; }
 .billing-profile-field .settings-name-input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+/* The label above and the reason below stay on screen when Save focuses a field. */
+.billing-profile-field .settings-name-input { scroll-margin-block: 32px 28px; }
 .billing-profile-hint { color: var(--fg-2); font-size: 12px; }
-.billing-profile-form > .billing-profile-hint, .billing-profile-form > .settings-name-actions { grid-column: 1 / -1; }
+.billing-profile-form > .settings-name-actions { grid-column: 1 / -1; }
 .billing-profile-facts { margin-top: 14px; }
 .billing-profile-facts dd { overflow-wrap: anywhere; }
 .billing-profile > [role="status"]:empty { display: none; }

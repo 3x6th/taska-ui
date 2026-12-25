@@ -36,7 +36,7 @@ describe("private billing details group", () => {
     api.getBillingProfile.mockResolvedValueOnce(absent).mockResolvedValueOnce({ ...saved, version: "3", buyer: { ...buyer, name: "Other tab" } });
     api.putBillingProfile.mockResolvedValueOnce(saved);
     mount(); await open();
-    const values: Record<string, string> = { Name: "Example", "Billing email": buyer.email, "Country code": "ES", "Postal code": "28001", City: "Madrid", "Address line 1": "Example 1" };
+    const values: Record<string, string> = { "Buyer type": "BUSINESS", Name: "Example", "Billing email": buyer.email, Country: "ES", "Postal code": "28001", City: "Madrid", "Address line 1": "Example 1" };
     for (const [label, value] of Object.entries(values)) fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
     fireEvent.submit(screen.getByRole("form"));
     expect(await screen.findByText("Other tab", { exact: true })).toBeVisible();
@@ -182,4 +182,77 @@ describe("private billing details group", () => {
     expect(screen.queryByText("Billing details saved for future invoices.")).not.toBeInTheDocument();
   });
 
+  it("a new profile starts with nothing chosen; Save is never dimmed, names every reason and focuses the first invalid field", async () => {
+    api.getBillingProfile.mockReset().mockResolvedValue(absent);
+    mount(); await open();
+    const kind = screen.getByLabelText("Buyer type");
+    expect(kind).toHaveValue(""); expect(kind).toHaveDisplayValue("Choose a buyer type");
+    expect(screen.getByRole("option", { name: "Choose a buyer type" })).toBeDisabled();
+    expect(screen.getByLabelText("Country")).toHaveDisplayValue("Choose a country");
+    expect(screen.getByRole("option", { name: "Choose a country" })).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save billing details" });
+    expect(save).not.toHaveAttribute("aria-disabled"); expect(save).not.toHaveClass("is-unavailable"); expect(save).toHaveClass("secondary-button");
+    save.focus(); fireEvent.click(save);
+    expect(kind).toHaveFocus(); expect(kind).toHaveAccessibleDescription("Choose a buyer type.");
+    expect(screen.getByLabelText("Country")).toHaveAccessibleDescription("Choose a country.");
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveAccessibleDescription("Enter name.");
+    fireEvent.change(kind, { target: { value: "CONSUMER" } });
+    fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Example" } });
+    fireEvent.change(screen.getByLabelText("Billing email"), { target: { value: buyer.email } });
+    fireEvent.click(save);
+    expect(screen.getByLabelText("Country")).toHaveFocus();
+    expect(api.putBillingProfile).not.toHaveBeenCalled();
+  });
+  it("Country lists names, never an alias; the view prints the name", async () => {
+    mount(); await open(false);
+    expect(screen.getByText("Example 1, 28001, Madrid, Spain")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Edit billing details" }));
+    expect(screen.getByLabelText("Buyer type")).toHaveValue("BUSINESS");
+    expect(screen.getByLabelText("Country")).toHaveDisplayValue("Spain");
+    expect(screen.getByRole("option", { name: "United Kingdom" })).toHaveValue("GB");
+    expect(screen.queryByRole("option", { name: "UK" })).not.toBeInTheDocument();
+  });
+  it("a saved code outside the list stays as its own option, also after another choice", async () => {
+    api.getBillingProfile.mockReset().mockResolvedValue({ ...saved, buyer: { ...buyer, address: { ...buyer.address, country: "XQ" } } });
+    mount(); await open();
+    expect(screen.getByLabelText("Country")).toHaveDisplayValue("XQ");
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "ES" } });
+    expect(screen.getByRole("option", { name: "XQ" })).toBeEnabled();
+  });
+  it("503 POLICY_NOT_CONFIGURED is a definite refusal: the draft stays editable and the next save is a new command", async () => {
+    api.putBillingProfile.mockRejectedValueOnce(problem(503, "POLICY_NOT_CONFIGURED"));
+    mount(); await open();
+    fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Draft name" } });
+    fireEvent.submit(screen.getByRole("form"));
+    await screen.findByText("Billing details can't be saved for this company yet. Nothing was changed.");
+    expect(screen.queryByRole("button", { name: "Retry this save" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reload current details" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Name", { exact: true })).toHaveValue("Draft name");
+    expect(screen.getByLabelText("Name", { exact: true })).not.toHaveAttribute("readonly");
+    fireEvent.change(screen.getByLabelText("Name", { exact: true }), { target: { value: "Second draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save billing details" }));
+    await waitFor(() => expect(api.putBillingProfile).toHaveBeenCalledTimes(2));
+    const [first, second] = api.putBillingProfile.mock.calls;
+    expect(second?.[1]).toMatchObject({ name: "Second draft" }); expect(second?.[3]).not.toBe(first?.[3]);
+    await screen.findByText("Billing details saved for future invoices.");
+  });
+  it("503 POLICY_NOT_CONFIGURED on the retry of a lost save leaves the original unconfirmed", async () => {
+    api.putBillingProfile.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(problem(503, "POLICY_NOT_CONFIGURED"));
+    mount(); await open(); fireEvent.submit(screen.getByRole("form"));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry this save" }));
+    await screen.findByText(/original save is still unconfirmed/);
+    expect(screen.getByRole("button", { name: "Retry this save" })).toBeVisible();
+    expect(screen.queryByText(/Nothing was changed/)).not.toBeInTheDocument();
+  });
+  it("a read refused while ownership moves says so; opening keeps focus in the group", async () => {
+    let refuse!: (error: unknown) => void;
+    api.getBillingProfile.mockReset().mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    mount();
+    const view = screen.getByRole("button", { name: "View billing details" });
+    view.focus(); fireEvent.click(view);
+    expect(screen.getByRole("heading", { name: "Billing details" })).toHaveFocus();
+    await act(async () => refuse(problem(409, "OWNERSHIP_TRANSFER_PENDING")));
+    expect(screen.getByText("The company's owner is changing. Reopen Billing after the transfer finishes.")).toBeVisible();
+    expect(screen.queryByText("Billing details could not be loaded.")).not.toBeInTheDocument();
+  });
 });

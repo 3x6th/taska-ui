@@ -45,6 +45,14 @@ describe("billing profile mock and shared session", () => {
     expect(read.buyer).toEqual(buyer); expect(read.policyUnavailable).toBe(true);
     await expect(api.putBillingProfile(T.umbrella, buyer, "1", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 503);
   });
+  it("no commercial profile: a new save is 503 POLICY_NOT_CONFIGURED and writes nothing, while a replay still answers", async () => {
+    const { api, hooks } = await setup(); const key = crypto.randomUUID();
+    await api.putBillingProfile(T.umbrella, buyer, "0", key);
+    hooks({ billingProfileNotConfigured: true });
+    await expect(api.putBillingProfile(T.umbrella, { ...buyer, name: "Must not be saved" }, "1", crypto.randomUUID())).rejects.toSatisfy((e: unknown) => apiErrorFacts(e).status === 503 && refusalCode(e) === "POLICY_NOT_CONFIGURED");
+    expect((await api.putBillingProfile(T.umbrella, buyer, "0", key)).version).toBe("1");
+    expect(await api.getBillingProfile(T.umbrella)).toMatchObject({ version: "1", buyer });
+  });
   it("refuses a market with no options as 400 CAPABILITY_DISABLED without changing the saved buyer or version", async () => {
     const { api, hooks } = await setup();
     await api.putBillingProfile(T.umbrella, buyer, "0", crypto.randomUUID());
