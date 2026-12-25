@@ -17,6 +17,7 @@ import {
 import { adminGrantBody, grantVersion, toAdminGrant, toAdminGrantCreated, toAdminGrantPage } from "../adminGrants";
 import type { AdminCursorPage, AdminGrant, AdminGrantCreated, AdminGrantPage, AdminGrantRequest } from "../adminGrants";
 import type { ApprovedOAuthGrant } from "../../lib/connectRequest";
+import { validateManagementQuery, validateManagementCommand, managementPage, managementPath, managementResult, managementRow, ManagementAnswerError, ManagementUnavailableError, type ManagementQuery, type ManagementCommand } from "../adminManagement";
 import type {
   AcceptInvitationInput,
   AddIssueWorklogInput,
@@ -1744,6 +1745,7 @@ export class RestTaskaApi implements TaskaApi {
   currentAccountId(): string | null {
     return this.webSession?.currentAccountId() ?? null;
   }
+
 
   /*
    * Creating a company (TAS-501): the session layer chooses each route's
@@ -4186,6 +4188,37 @@ export class RestTaskaApi implements TaskaApi {
       // that does not put a truncation notice over a complete list.
       notAllShown: response.notAllShown === true,
     };
+  }
+
+  async readAdminManagement(query: ManagementQuery) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("readAdminManagement");
+    validateManagementQuery(query);
+    if (query.resource === "flags") return { items: [], nextCursor: null, unavailable: new ManagementUnavailableError().message };
+    if (query.resource === "plans") {
+      const page = managementPage(query, await this.request(`/billing/plans?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`, { skipAuth: true }));
+      return { ...page, unavailable: "Plans are read-only here. Creating and publishing versions isn’t available yet." };
+    }
+    if (query.resource === "companies" && !query.target) {
+      if (this.currentAccountId() !== query.actor || !this.currentAccountSessionId()) throw new WorkspaceClosedError();
+      const page = await this.listAdministrativeTenants({ ...(query.cursor ? { cursor: query.cursor } : {}), limit: 50 });
+      return { items: page.items.map(row => managementRow("companies", row)), nextCursor: page.nextCursor };
+    }
+    const path = query.resource === "accounts" ? `/admin/accounts/${this.segment(query.target ?? "")}`
+      : `/tenants/${this.segment(query.target ?? "")}`;
+    return managementPage(query, await this.request(path, { expectedAccountId: query.actor }));
+  }
+
+  async executeAdminManagement(command: ManagementCommand) {
+    if (!this.webSession || this.web) throw new TenancyUnavailableError("executeAdminManagement");
+    validateManagementCommand(command);
+    if (command.resource === "flags" || command.resource === "plans") throw new ManagementUnavailableError();
+    const answer = await this.exchange<unknown>(managementPath(command), {
+      method: command.resource === "companies" ? "PUT" : "POST", body: command.body,
+      expectedAccountId: command.actor,
+      headers: { "Idempotency-Key": command.key, ...(command.version ? { "If-Match": `"${command.version}"` } : {}) },
+    });
+    if (answer.status !== (command.action === "DELETE_ACCOUNT" ? 202 : 200)) throw new ManagementAnswerError();
+    return managementResult(command, answer.data);
   }
 
   /**

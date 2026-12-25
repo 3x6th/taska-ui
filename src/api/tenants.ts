@@ -59,13 +59,15 @@ export const isKnownRestrictionCode = (value: unknown): value is KnownRestrictio
  * Every field the schema requires is still read as optional: a field that is
  * not what the schema promises is `null` (or dropped from `restrictions`)
  * rather than an exception, and a value outside this build's unions is kept
- * as its string. `ownerVersion` is not read — nothing in TAS-500 uses it.
+ * as its string. Owner version is retained when supplied for administrative facts.
  */
 export interface Tenant {
   id: string;
   /** 1–128 code points on the wire — more than a request's 120 only for a name stored before that rule; `null` when absent. */
   name: string | null;
   ownerId: string | null;
+  /** Preserved for the administrative company directory; never guessed. */
+  ownerVersion?: string | null;
   lifecycle: TenantLifecycle | null;
   restrictions: RestrictionCode[];
   createdAt: string | null;
@@ -111,6 +113,7 @@ export function toTenant(wire: unknown): Tenant | null {
     id,
     name: text(row.name),
     ownerId: text(row.ownerId),
+    ...(row.ownerVersion === undefined ? {} : { ownerVersion: text(row.ownerVersion) }),
     lifecycle: text(row.lifecycle),
     restrictions: Array.isArray(row.restrictions)
       ? row.restrictions.filter((item): item is string => typeof item === "string" && item !== "")

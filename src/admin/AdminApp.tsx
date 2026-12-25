@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import type { TaskaApi } from "../api/TaskaApi";
 import type { AuthShellEntrance } from "../components/AuthShell";
@@ -51,8 +51,36 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
   const [expired, setExpired] = useState(false);
   /** Moved when a session is dropped under the sign-in card, so the card is drawn afresh — its step forgotten. */
   const [signInRound, setSignInRound] = useState(0);
-  const host = useMemo<AdminHost>(() => ({ api }), [api]);
+  const [accountRound, setAccountRound] = useState(0);
+  const [managementReceipt, setManagementReceipt] = useState<string | null>(null);
+  const host = useMemo<AdminHost>(() => ({ api, onManagementAccessEnded: (actor, receipt) => {
+    if (api.currentAccountId() !== actor) return;
+    setManagementReceipt(receipt);
+    queryClient.clear();
+    setSession("none");
+    void api.logout(actor).catch(() => undefined);
+  } }), [api, queryClient]);
   const me = useMemo(() => meQueryOptions(api), [api]);
+  const displayedSession = useRef(session);
+  useLayoutEffect(() => { displayedSession.current = session; }, [session]);
+  useEffect(() => {
+    let previous = api.currentAccountId();
+    let family = api.currentAccountSessionId();
+    return api.onWorkspaceChange(() => {
+      const next = api.currentAccountId();
+      const nextFamily = api.currentAccountSessionId();
+      if (next === previous && nextFamily === family) return;
+      const was = previous;
+      previous = next;
+      family = nextFamily;
+      if (was === null && displayedSession.current === "none") return;
+      if (next !== null) setManagementReceipt(null);
+      queryClient.clear();
+      setAccountRound(round => round + 1);
+      setSession(api.hasSession() ? "stored" : "none");
+    });
+  }, [api, queryClient]);
+
 
   // A session the server rejected and could not refresh: everything read under
   // it goes, and the form says why it is back. The address stays, so signing in
@@ -82,7 +110,7 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
   }, [api, queryClient]);
 
   const signOut = useMutation({
-    mutationFn: () => api.logout(),
+    mutationFn: () => api.logout(api.currentAccountId() ?? undefined),
     onSuccess: (result) => {
       // A web session's end the server did not confirm (TAS-592, §4.59 R2–R3):
       // the sign-in card says so, from memory, until the next sign-in.
@@ -104,13 +132,14 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
 
   if (session === "none") {
     return (
-      <AdminSignIn
+      <>{managementReceipt ? <p className="admin-note" role="status">{managementReceipt}</p> : null}<AdminSignIn
         api={api}
         expired={expired}
         key={signInRound}
         onSignedIn={() => {
           setExpired(false);
           forgetSignOutNotice();
+          setManagementReceipt(null);
           setSession("opened");
         }}
         // Into the gate's own key, so the gate opens on the answer — or on the
@@ -127,18 +156,20 @@ export function AdminApp({ api, productUrl = "/" }: { api: TaskaApi; productUrl?
         }
         theme={theme}
         toggleTheme={toggleTheme}
-      />
+      /></>
     );
   }
 
   return (
     <AdminHostContext.Provider value={host}>
       <AdminGate
+        key={accountRound}
         cardProps={cardProps}
         me={me}
         onMfaRequired={dropUncoded}
         opened={session === "opened"}
         productUrl={productUrl}
+        management={api.getTenancy().adminConsole && !api.getTenancy().providerSignIn && !api.getTenancy().companies}
       />
     </AdminHostContext.Provider>
   );
@@ -161,7 +192,9 @@ function AdminGate({
   cardProps,
   onMfaRequired,
   productUrl,
+  management,
 }: {
+  management: boolean;
   me: ReturnType<typeof meQueryOptions>;
   /** The role read answered 403 `MFA_REQUIRED` (R8): the app drops the session. */
   onMfaRequired: () => void;
@@ -242,7 +275,7 @@ function AdminGate({
   return (
     <Routes>
       <Route element={<AdminShell {...cardProps} focusHeadingOnArrival={afterCard} productUrl={productUrl} user={user} />}>
-        <Route element={<AdminSections />}>{adminSectionRoutes()}</Route>
+        <Route element={<AdminSections management={management} />}>{adminSectionRoutes(management)}</Route>
         <Route path="*" element={<AdminNotFound />} />
       </Route>
     </Routes>

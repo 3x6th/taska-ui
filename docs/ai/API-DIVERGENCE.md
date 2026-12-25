@@ -332,6 +332,61 @@ The entry as it stood:
   the fallback columns are also what a project that allows no issue type gets.
   Neither case offers a move.
 
+### TAS-530 · Administrative account deletion after reload (2026-12-24)
+
+- **Source.** In [the gateway contract](../contract/openapi.yml#L6510) at `a5afe23b`,
+  `POST /api/v1/admin/accounts/{userId}/deletion` accepts a command and returns an operation.
+  There is no administrative read by operation ID to recover its state after reload.
+- **Impact.** Show acceptance and the supplied operation details in the current view.
+  Losing the view leaves completion unverified. A blocked login or a missing account cannot
+  establish that cleanup finished. The self-service deletion endpoint belongs to another actor.
+- **Compensation: none.** Do not resubmit a deletion or infer its result. Remove this entry
+  when administrators can read the operation and a reload test verifies the final state.
+
+### TAS-530 · Business flags in Taska Admin (2026-12-21)
+
+- **Source check at backend `a5afe23b`.** The published gateway has the account and company
+  operations. It omits the list and update routes for platform flags in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3786). The service's gRPC implementation in
+  `PlatformFlags.java` handles boolean values and durations in seconds. A gRPC method does not
+  provide a browser route.
+- **Invitation lifetime.** The seed in `0003-platform-flags.sql` is only the initial registry.
+  At `a5afe23b`, `tenant-service/src/main/resources/db/changelog/db.changelog-master.yaml:662`
+  includes `0021-tenant-invitations.sql`. Lines 60–62 register `INVITATION_TTL_SECONDS` as a
+  duration from 60 to 2592000 seconds, default 604800, with initial version one.
+  `tenant-service/src/main/java/ru/taska/tenant/TenantInvitations.java:467–481` reads the
+  effective value for new invitations. The mock models that behavior. This does not expose
+  flag management through the public gateway.
+- **Versions for flags and plan drafts.** The blueprint allows reading a zero version. Both
+  `0003-platform-flags.sql` and `0001-catalog.sql` require positive versions. The update in
+  `PlatformFlags` rejects a zero precondition. Publication in `BillingCatalog` needs the current
+  draft version, starting at one. Show zero as read-only and require a positive server version
+  before offering a change. Recheck these preconditions when the REST surface is published.
+- **UI.** Exercise the target contract on local mocks. In REST mode explain that the service is
+  unavailable and do not send a command. No fallback from a failed REST call. Unknown values
+  cannot be changed. Switch to live reads and versioned updates only after gateway publication
+  and a contract check against TAS-462.
+
+### TAS-530 · Plan draft and publication (2026-12-21)
+
+- **Source check at the same revision.** The two POSTs in
+  [the B2B contract](../contract/b2b/b2b-openapi.yaml#L3062) are absent from gateway OpenAPI.
+  The service implements catalog changes in `BillingCatalog.java`. In `PlanTermsCalendar.java`
+  existing subscribers receive terms according to notification and their own subscription dates.
+  `publishedAt` does not provide a universal effective date.
+- **UI.** The REST catalog remains readable through `GET /billing/plans`. Draft and publish
+  against the target on mocks only. In REST, explain why writes are unavailable. Never synthesize
+  a single date or promise immediate application to current subscriptions. Revisit when TAS-313
+  and TAS-483 have public gateway operations and clarify any need for an effective-date input.
+  These are source and local UI checks. No platform flag or price has been changed on the stand.
+- **Choosing a published FREE plan.** Publishing a different plan code creates a new choice.
+  For an explicit switch, `SubscriptionPlanChanges.choose` uses the selected version id.
+  A different version of the same code still requires notice. Without a pending change, choosing
+  the current FREE version leaves the subscription version unchanged. The bound actor can reuse
+  FREE in the same company (`FreeEligibilityLedger.java`). The client remembers this binding
+  in memory only after an immediate switch. A refusal alone cannot identify the bound company.
+  The server remains authoritative for every selection.
+
 ### Closed by TAS-173: the UI's status keys are open too
 
 - **Endpoint:** `GET /api/v1/projects/{projectId}/context`, its
@@ -3027,8 +3082,8 @@ Everything below is the entry as it stood, in the past tense.
   client keys on the reason or the code `PAYMENT_PENDING`, never on the status, so either answer with the reason shows
   the card; the mock's 403 `CAPABILITY_DISABLED` changes when paid creation comes back (outside the MVP). Still open.
 - **What the UI assumes where the blueprint is silent — each removable:**
-  - FREE eligibility is unknown until createTenant answers 409 `FREE_ELIGIBILITY_USED`; the free plan is always
-    offered, and the refusal is remembered in memory until sign-out (the right never comes back). The story's
+  - For a new company, offer FREE until a 409 `FREE_ELIGIBILITY_USED` or a confirmed immediate
+    switch to FREE in another company. Remember this in memory until sign-out (TAS-530). The story's
     «получить eligibility FREE от backend» cannot be met against this contract. Removal: ask A10 (TAS-472/313).
   - createTenant goes with the account session (WEB_GLOBAL), from inside a company too; getTenant,
     getTenantOperation and cancelTenantCreation with the company session minted right after. Removal: asks A9,
@@ -3602,9 +3657,11 @@ Everything below is the entry as it stood, in the past tense.
     evidence; CONFIRMED and REJECTED are terminal; CONFIRMED lowers `matchedUnallocated` and recomputes `remaining`. SLA:
     5 business dates Mon–Fri in UTC, no holidays, calendar `MOCK-ES-BANKING` / `mock-2026-1`, digest all zeros.
     `listRefunds` orders by `requestedAt` desc, then id desc.
-  - **Capabilities:** any ACTIVE member; `WIRE_RECONCILIATION_TARGET_SECONDS` 86400 and `UNPAID_CREATION_WINDOW_SECONDS`
-    2592000; `expiresAt` now + 30 s; `items` empty; invented `policyVersion` / `flagVersion`. A
-    `reconciliationTargetSeconds` hook changes the target, `null` omits it.
+  - **Capabilities.** The mock defaults to 86400 seconds for `WIRE_RECONCILIATION_TARGET_SECONDS`
+    and 2592000 for `UNPAID_CREATION_WINDOW_SECONDS`. The `reconciliationTargetSeconds` hook overrides
+    the target and `null` omits it. The response includes the export decision and expires after 30 seconds.
+    `policyVersion` is a fixture. For TAS-530, `flagVersion` is an opaque digest of the mock flag registry.
+    Changes to flag values or versions invalidate it. It cannot be compared to the gateway's digest.
   - **Document:** `application/pdf`, no `Content-Disposition`, a one-page PDF marked «MOCK — not a tax document»; DRAFT
     404; a `documentOff` hook gives 503 POLICY_NOT_CONFIGURED, `documentType` swaps the content type.
 - **Turning the flag on** additionally needs TAS-357, 358 and 482 behind a gateway REST route, asks A78, A79 and A80
@@ -3694,8 +3751,9 @@ Everything below is the entry as it stood, in the past tense.
   forfeits it), and a later NEXT_PERIOD is scheduled after the paid period (`boundary()` takes the max GRANTED end). Also invented: the AFTER_PAYMENT invoice is due 7 days after the command; cancel
   needs a current paid period and resume accepts an ended one (else 409 `INVALID_STATE`), and both move the version
   even when nothing changes (A72); a withdrawal is IMMEDIATE, drops the schedule and VOIDs the older PLAN_CHANGE invoice
-  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED; FREE → FREE
-  is a no-op that skips the ledger, and FREE is allowed again for the company the ledger already names; a refused FREE
+  but not a RENEWAL; VOIDing an invoice expires its open checkouts; Paid → FREE also lifts PAYMENT_EXPIRED.
+  Only the same FREE id without a pending change is a no-op. A different FREE plan uses the selected
+  version and the same tenant binding (TAS-530). A refused FREE
   change is stored in the receipt (receipts keyed `{tenant}:{actor}:{key}`, hash over operation, `If-Match` and body);
   `setAutopayConsent` is refused `READ_ONLY` under OWNER_PAUSE, PLATFORM_BLOCK, PAYMENT_DISPUTE and
   PENDING_FIRST_PAYMENT, 403 `CAPABILITY_DISABLED` behind `autopayConsentEnabled: false`, 400 `VALIDATION_FAILED` for

@@ -15,6 +15,7 @@ import type { TaskaApi } from "../api/TaskaApi";
  */
 export interface AdminHost {
   api: TaskaApi;
+  onManagementAccessEnded?: (actor: string, receipt: string) => void;
 }
 
 export const AdminHostContext = createContext<AdminHost | null>(null);

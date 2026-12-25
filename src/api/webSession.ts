@@ -1309,6 +1309,11 @@ export class WebSessionClient {
           (typeof row.nextCursor !== "string" || row.nextCursor.length === 0 || row.nextCursor.length > 2048)) {
         throw new Error("The company directory response could not be verified.");
       }
+      if (row.items.some(item => typeof item !== "object" || item === null ||
+          !Array.isArray((item as { restrictions?: unknown }).restrictions) ||
+          ((item as { restrictions: unknown[] }).restrictions).some(value => typeof value !== "string" || value === ""))) {
+        throw new Error("The company directory response could not be verified.");
+      }
       const page = toTenantPage(answer);
       if (page.items.length !== row.items.length || new Set(page.items.map((item) => item.id)).size !== page.items.length ||
           (params.cursor !== undefined && page.nextCursor === params.cursor)) {

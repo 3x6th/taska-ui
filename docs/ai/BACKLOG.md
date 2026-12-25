@@ -10,6 +10,20 @@ stop mattering get deleted with a line of why.
 
 Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
+## Left by the review of #185 (TAS-530, 2026-12-25)
+
+- Taska Admin: a row at the bottom edge opens its card below the fold (320×700: row ends at 686, card starts at 702).
+- Taska Admin: UUIDs inside a card use the UI font, and its dates are raw ISO.
+- Taska Admin: when a retry of an unconfirmed request meets a version conflict, the dialog says both "Close, check the
+  new values" and that the outcome is unknown. New actions stay disabled, so it is safe, but the advice misleads.
+- The mock's last-company-admin check ignores another admin whose own deletion is under way; the backend discounts them.
+
+## Publishing administrative operations (TAS-530, 2026-12-21)
+
+- Verify the flag read and update routes from TAS-462 and the version creation and publication routes from TAS-313 and TAS-483 when the gateway publishes them. See [contract notes](API-DIVERGENCE.md).
+- A shared date for applying new terms cannot be derived from publication time. Check any future subscriber-specific effective dates against the server's notification calendar.
+- The accepted account deletion has an operation ID and a state. A later authoritative completion check needs a supported read for that administrative operation.
+
 ## Evidence gaps in administrative finance (TAS-517, 2026-12-21)
 
 - For D251, the final dispute outcome does not establish whether independent paid coverage remains. A definitive answer needs a server result at a known time.

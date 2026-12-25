@@ -129,7 +129,7 @@ export function ChangePlanModal({
   const restrictions = tenant.data?.restrictions ?? [];
   const current = catalogue && entitlement.data ? planById(catalogue, entitlement.data.planVersionId) : null;
   const choices = catalogue
-    ? planChoices({ catalogue, entitlement: entitlement.data ?? null, subscription: sub, restrictions, freeUsed: freeUsedKnown(meId) })
+    ? planChoices({ catalogue, entitlement: entitlement.data ?? null, subscription: sub, restrictions, freeUsed: freeUsedKnown(meId, companyId) })
     : [];
   const chosen = choices.find((choice) => choice.plan.id === chosenId && choice.selectable) ?? null;
   const covered = hasCurrentPeriod(sub, restrictions);
@@ -201,8 +201,8 @@ export function ChangePlanModal({
       return { effect: answer.effect, target, effectiveAt: answer.effectiveAt, invoice, withdrawal, answeredAt };
     },
     onSuccess: (outcome) => {
-      // Free once taken is known to be used until sign-out, as a refusal is (release-reviewer L4).
-      if (outcome.target.kind === "FREE" && outcome.effect === "IMMEDIATE" && meId !== null) markFreeUsed(meId);
+      // The confirmed binding permits another Free plan only for this account and company.
+      if (outcome.target.kind === "FREE" && outcome.effect === "IMMEDIATE" && meId !== null) markFreeUsed(meId, { boundTenantId: companyId });
       onChanged(outcome);
     },
     onError: (error, sent) => {
@@ -220,7 +220,7 @@ export function ChangePlanModal({
       setRefusal((previous) => ({ ...words, requestId, seq: (previous?.seq ?? 0) + 1, live: true }));
       if (code === "FREE_ELIGIBILITY_USED") {
         // Known until sign-out (TAS-501's precedent); the row says so, and nothing is chosen.
-        if (meId !== null) markFreeUsed(meId);
+        if (meId !== null) markFreeUsed(meId, { deniedTenantId: companyId });
         setChosenId(null);
       }
       if (code === "RESOURCE_NOT_FOUND" || status === 404 || code === "VALIDATION_FAILED") setChosenId(null);

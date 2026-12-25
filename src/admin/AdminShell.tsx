@@ -96,12 +96,12 @@ function AdminTopBar({ user, theme, toggleTheme, onSignOut, signingOut, productU
  * console's crumb and `read-only` marker, and no rail exit — there are no
  * projects in this app to go back to, and the product is in the top bar.
  */
-export function AdminSections() {
+export function AdminSections({ management = false }: { management?: boolean }) {
   const location = useLocation();
   // The app's root renders for the single tick before its index route
   // redirects into Data, and captioning that tick with nothing would make the
   // heading flicker.
-  const sections = availableAdminSections();
+  const sections = availableAdminSections(undefined, management);
   const section = sectionForPath(location.pathname, sections) ?? sections[0];
   return (
     <SectionArea

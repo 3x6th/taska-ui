@@ -1,6 +1,7 @@
 import type { DeletionChannelName } from "../accountDeletion";
 import type { DeleteTenantBody } from "../tenantDeletion";
 import { brand } from "../../lib/brand";
+import { MANAGEMENT_MOCK_KEY } from "../adminManagement";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, ConnectedApp, ConnectedApps } from "../../domain/types";
 import { normalizeDisplayName } from "../../lib/displayName";
 import { apiErrorFacts, toFieldViolations, type ErrorDetails, type FieldViolation } from "../errors";
@@ -31,6 +32,7 @@ import {
 } from "../tenantInvitations";
 import type { B2bTransport, TenantOAuthConsentBody, TenantPersonalTokenBody } from "../webSession";
 import { sha256Hex } from "./digest";
+import { DEFAULT_MOCK_FLAGS } from "./mockPlatformFlags";
 import type { MockNotificationChannel } from "./MockNotificationPreferences";
 import {
   MOCK_ACCOUNT_IDS,
@@ -2268,8 +2270,8 @@ function randomToken(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 /** One limit of a plan of this mock's catalogue, a decimal string — `null` for an unlimited one or a kind it does not name. */
-const planLimitOf = (planId: string, kind: string): string | null => {
-  const limit = MOCK_PLANS.find((plan) => plan.id === planId)?.limits.find((item) => item.kind === kind);
+const planLimitOf = (planId: string, kind: string, plans: readonly MockPlan[] = MOCK_PLANS): string | null => {
+  const limit = plans.find((plan) => plan.id === planId)?.limits.find((item) => item.kind === kind);
   return limit && !limit.unlimited && limit.limit ? limit.limit : null;
 };
 /** The SEAT limit of a plan of this mock's catalogue, a decimal string — `null` for unlimited. */
@@ -2322,8 +2324,8 @@ const DISPUTE_OUTCOME_STATE: Readonly<Record<string, string>> = {
 
 const money = (amountMinor: string, currency = "EUR", exponent = 2): StoredMoney => ({ amountMinor, currency, exponent });
 const zeroOf = (total: StoredMoney): StoredMoney => ({ ...total, amountMinor: "0" });
-const planPrice = (planVersionId: string): StoredMoney => {
-  const price = MOCK_PLANS.find((plan) => plan.id === planVersionId)?.price;
+const planPrice = (planVersionId: string, plans: readonly MockPlan[] = MOCK_PLANS): StoredMoney => {
+  const price = plans.find((plan) => plan.id === planVersionId)?.price;
   return price ? { ...price } : money("0");
 };
 const invoiceNumber = (seq: number) => `TSK-2026-${String(seq).padStart(5, "0")}`;
@@ -2575,8 +2577,8 @@ const MOCK_SELLER: StoredSeller = {
 };
 
 /** One line, the plan by its catalogue name at issuance, no tax. */
-function planLines(planVersionId: string, total: StoredMoney): StoredLine[] {
-  const plan = MOCK_PLANS.find((item) => item.id === planVersionId);
+function planLines(planVersionId: string, total: StoredMoney, plans: readonly MockPlan[] = MOCK_PLANS): StoredLine[] {
+  const plan = plans.find((item) => item.id === planVersionId);
   return [{ description: `${plan?.name ?? "Plan"} plan`, quantity: 1, net: { ...total }, taxes: [], total: { ...total } }];
 }
 
@@ -2660,9 +2662,6 @@ const unpaid = (planVersionId: string): StoredSubscription => ({
   renewalCancelled: false,
   autopayState: "DISABLED",
 });
-
-/** Whether a plan of this mock's catalogue is FREE — its `kind`, never its price; the server's knowledge, never the client's (B3). */
-const isFreePlan = (planVersionId: string) => MOCK_PLANS.find((plan) => plan.id === planVersionId)?.kind === "FREE";
 
 /**
  * The order a refusal names a company's restrictions in, and the order they
@@ -4155,6 +4154,113 @@ export class MockTenantServer {
     if (session.kind === "WEB_GLOBAL" && platformRoute) throw adminScopeDenied();
   }
 
+  applyManagementAccounts(store: MockTaskaStore): void {
+    try {
+      const management = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}");
+      for (const [id, row] of Object.entries(management.accounts ?? {})) {
+        store.applyManagementAccount(id, row as { role: string; state: string; version: string }, management.blockedFrom?.[id]);
+      }
+    } catch { /* An unreadable optional mock record never grants access. */ }
+  }
+
+  managementRevokeAccess(userId: string): void {
+    this.write(state => {
+      for (const session of state.sessions.filter(row => row.userId === userId && row.parentId === undefined)) this.revokeFamily(state, session);
+    });
+  }
+
+  /** Management and product share immutable plan versions in the mock backend storage. */
+  private configuration(): { plans?: MockPlan[]; flags?: Array<Record<string, unknown>> } {
+    return JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}");
+  }
+
+  private plans(): readonly MockPlan[] {
+    const versions = new Map(MOCK_PLANS.map(plan => [plan.id, plan]));
+    for (const plan of this.configuration().plans ?? []) versions.set(plan.id, plan);
+    return [...versions.values()];
+  }
+
+  private selectablePlans(): readonly MockPlan[] {
+    const latest = new Map<string, MockPlan>();
+    for (const plan of this.plans().filter(plan => plan.state === "PUBLISHED")) {
+      const previous = latest.get(plan.code);
+      if (!previous || BigInt(plan.version) > BigInt(previous.version)) latest.set(plan.code, plan);
+    }
+    return [...latest.values()];
+  }
+
+  private planLimitOf(planId: string, kind: string): string | null {
+    return planLimitOf(planId, kind, this.plans());
+  }
+
+  private seatLimitOf(planId: string): string | null {
+    return this.planLimitOf(planId, "SEAT");
+  }
+
+  private planPrice(planId: string): StoredMoney {
+    return planPrice(planId, this.plans());
+  }
+
+  private planLines(planId: string, total: StoredMoney): StoredLine[] {
+    return planLines(planId, total, this.plans());
+  }
+
+  /** The stored kind decides FREE, never its price. */
+  private isFreePlan(planId: string): boolean {
+    return this.plans().find(plan => plan.id === planId)?.kind === "FREE";
+  }
+
+  private booleanFlag(key: string, fallback: boolean): boolean {
+    const flag = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).find(flag => flag.key === key);
+    return flag?.type === "BOOLEAN" && typeof flag.booleanValue === "boolean" ? flag.booleanValue : fallback;
+  }
+
+  private durationFlag(key: string, fallback: number): number {
+    const flag = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).find(flag => flag.key === key);
+    return flag?.type === "DURATION_SECONDS" && typeof flag.integerValue === "string" ? Number(flag.integerValue) : fallback;
+  }
+
+  /** Digest the complete versioned public snapshot, without exposing flag names. */
+  private flagConfigurationVersion(): string {
+    const flags = (this.configuration().flags ?? DEFAULT_MOCK_FLAGS).map(flag => Object.fromEntries(
+      Object.entries(flag).sort(([left], [right]) => left.localeCompare(right)),
+    )).sort((left, right) => String(left.key).localeCompare(String(right.key)));
+    return sha256Hex(JSON.stringify(flags));
+  }
+
+  private exportEnabled(): boolean {
+    return this.hooks().exportEnabled ?? this.booleanFlag("EXPORT", true);
+  }
+
+  private creationWindowMs(): number {
+    return this.durationFlag("UNPAID_CREATION_WINDOW_SECONDS", CREATION_WINDOW_MS / 1000) * 1000;
+  }
+
+  managementPlans(): Record<string, unknown>[] {
+    return MOCK_PLANS.filter(plan => plan.state === "PUBLISHED").map(plan => structuredClone(plan) as unknown as Record<string, unknown>);
+  }
+
+  managementCompanies(): Record<string, unknown>[] {
+    return this.read(state => state.tenants.map(tenant => this.wireTenant(tenant) as Record<string, unknown>));
+  }
+
+  /** The self-service deletion's own check (`deletionBlockers`), for the administrative one: the only active admin of a company. */
+  managementLastCompanyAdmin(userId: string): boolean {
+    return this.read(state => this.deletionBlockers(state, userId).lastAdmin.length > 0);
+  }
+
+  managementPlatformBlock(id: string, enabled: boolean): Record<string, unknown> {
+    return this.write(state => {
+      const tenant = state.tenants.find(row => row.id === id);
+      if (!tenant || tenant.lifecycle === "DELETED") throw problem(404, "TENANT_NOT_FOUND", "Company not found");
+      if (tenant.lifecycle === "DELETING") throw problem(409, "INVALID_STATE", "Company is being deleted");
+      if (tenant.restrictions.includes("PLATFORM_BLOCK") !== enabled) {
+        setRestriction(tenant, "PLATFORM_BLOCK", enabled);
+      }
+      return this.wireTenant(tenant) as Record<string, unknown>;
+    });
+  }
+
   /**
    * `GET /admin/accounts/{userId}` (TAS-592, §4.59 R12) over Taska Admin's
    * store: `AdminAccountDto`, or 404 `RESOURCE_NOT_FOUND`. The session's check
@@ -4169,6 +4275,10 @@ export class MockTenantServer {
   getGlobalAccount(store: MockTaskaStore, userId: string): { userId: string; role: string; state: string; version: string } {
     const account = UUID_PATTERN.test(userId) ? store.globalAccount(userId) : null;
     if (account === null) throw problem(404, "RESOURCE_NOT_FOUND", "Account not found");
+    try {
+      const row = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}").accounts?.[userId];
+      if (row?.state === "DELETED") return { ...account, state: "DELETED", version: row.version };
+    } catch { /* Optional management state does not create an account. */ }
     return account;
   }
 
@@ -4199,9 +4309,21 @@ export class MockTenantServer {
     const refused = this.takeRefusal("changeGlobalAccount");
     if (refused) throw refused;
     if (quoted[1] !== before.version) throw problem(412, "VERSION_CONFLICT", "VERSION_CONFLICT");
+    if (before.state === "DELETED") throw problem(409, "INVALID_STATE", "The account was deleted");
     const refusal = store.changeGlobalAccountState(userId, body.action);
     if (refusal !== null) throw problem(409, refusal, refusal);
-    return this.getGlobalAccount(store, userId);
+    const after = this.getGlobalAccount(store, userId);
+    this.managementRevokeAccess(userId);
+    const raw = this.storage.getItem(MANAGEMENT_MOCK_KEY);
+    if (raw) {
+      const management = JSON.parse(raw);
+      management.accounts[userId] = after;
+      management.blockedFrom ??= {};
+      if (body.action === "BLOCK") management.blockedFrom[userId] = before.state;
+      else delete management.blockedFrom[userId];
+      this.storage.setItem(MANAGEMENT_MOCK_KEY, JSON.stringify(management));
+    }
+    return after;
   }
 
   /**
@@ -4352,7 +4474,7 @@ export class MockTenantServer {
     }
     this.read((state) => {
       const planVersionId = state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
-      const limit = planLimitOf(planVersionId, "TASK_LIFETIME");
+      const limit = this.planLimitOf(planVersionId, "TASK_LIFETIME");
       const used = this.lifetimeCount(state, tenantId, projectId);
       // A `Problem` since develop `55021b13`: 422 `QUOTA_EXCEEDED`, the counter in `details`.
       if (limit !== null && BigInt(used) >= BigInt(limit)) {
@@ -4438,7 +4560,7 @@ export class MockTenantServer {
     const planOf = (state: ServerState) => state.tenants.find((item) => item.id === tenantId)?.subscription.planVersionId ?? "";
     if (operation === "createProject") {
       this.read((state) => {
-        const limit = planLimitOf(planOf(state), "PROJECT");
+        const limit = this.planLimitOf(planOf(state), "PROJECT");
         if (!administrative && limit !== null && BigInt(store.projectCount()) + 1n > BigInt(limit)) throw exceeded("The tenant has reached its plan's project limit");
       });
       return () => this.bumpQuotaVersion(tenantId);
@@ -4447,7 +4569,7 @@ export class MockTenantServer {
       const input = typeof args[2] === "object" && args[2] !== null ? (args[2] as { sizeBytes?: unknown }) : {};
       const size = typeof input.sizeBytes === "number" && Number.isInteger(input.sizeBytes) && input.sizeBytes > 0 ? BigInt(input.sizeBytes) : 0n;
       this.read((state) => {
-        const limit = planLimitOf(planOf(state), "STORAGE_BYTES");
+        const limit = this.planLimitOf(planOf(state), "STORAGE_BYTES");
         const usage = store.storageUsage();
         if (!administrative && limit !== null && usage.used + usage.reserved + size > BigInt(limit)) throw exceeded("The tenant has reached its plan's storage limit");
       });
@@ -4938,9 +5060,12 @@ export class MockTenantServer {
     const limit = params.limit ?? 50;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw problem(400, "VALIDATION_FAILED", "limit must be 1–100");
     const offset = params.cursor === undefined ? 0 : this.readCursor(params.cursor, "billing-plans");
-    const items = MOCK_PLANS.slice(offset, offset + limit).map((plan) => structuredClone(plan));
+    // Keep the inherited RETIRED fixture visible, but only the latest publication is selectable.
+    const selectable = new Set(this.selectablePlans().map(plan => plan.id));
+    const plans = this.plans().filter(plan => plan.state === "RETIRED" || selectable.has(plan.id));
+    const items = plans.slice(offset, offset + limit).map(plan => structuredClone(plan));
     const next = offset + limit;
-    return next < MOCK_PLANS.length ? { items, nextCursor: this.writeCursor(next, "billing-plans") } : { items };
+    return next < plans.length ? { items, nextCursor: this.writeCursor(next, "billing-plans") } : { items };
   }
 
   /**
@@ -4981,7 +5106,7 @@ export class MockTenantServer {
       if (typeof input.name !== "string" || tenantNameProblem(input.name) !== null) {
         throw problem(400, "VALIDATION_FAILED", "Invalid request");
       }
-      const plan = MOCK_PLANS.find((item) => item.id === input.planVersionId && item.state === "PUBLISHED");
+      const plan = this.selectablePlans().find(item => item.id === input.planVersionId);
       if (!plan) throw problem(400, "VALIDATION_FAILED", "Invalid request");
       const free = plan.kind === "FREE";
       if (free && !this.freeAddressConfirmed(grant.userId)) {
@@ -4999,12 +5124,12 @@ export class MockTenantServer {
         lifecycle: free ? "PROVISIONING" : "AWAITING_PAYMENT",
         restrictions: free ? [] : ["PENDING_FIRST_PAYMENT"],
         createdAt,
-        ...(free ? {} : { creationDeadline: new Date(createdMs + CREATION_WINDOW_MS).toISOString() }),
+        ...(free ? {} : { creationDeadline: new Date(createdMs + this.creationWindowMs()).toISOString() }),
         version: "1",
         ownerVersion: "1",
         // FREE, or a paid plan before its first payment: no paid period yet (TAS-504).
         subscription: unpaid(plan.id),
-        seatLimit: seatLimitOf(plan.id),
+        seatLimit: this.seatLimitOf(plan.id),
         quotaVersion: 1,
         generation: 1,
         entitlementVersion: 1,
@@ -5036,7 +5161,7 @@ export class MockTenantServer {
       // company — the blueprint names no issuer (A53); due at its deadline —
       // TAS-514: by bank transfer, a week on, never after it.
       if (!free) {
-        const deadline = Date.parse(tenant.creationDeadline ?? new Date(createdMs + CREATION_WINDOW_MS).toISOString());
+        const deadline = Date.parse(tenant.creationDeadline ?? new Date(createdMs + this.creationWindowMs()).toISOString());
         const wire = this.methodFor(tenant) === "WIRE";
         this.issueInvoice(state, tenant, "INITIAL", plan.id, createdMs, wire ? Math.min(createdMs + WIRE_DUE_MS, deadline) : deadline);
       }
@@ -5479,7 +5604,7 @@ export class MockTenantServer {
         role: input.role,
         state: "PENDING",
         issuedAt: new Date(issued).toISOString(),
-        expiresAt: new Date(issued + INVITATION_TTL_MS).toISOString(),
+        expiresAt: new Date(issued + this.durationFlag("INVITATION_TTL_SECONDS", INVITATION_TTL_MS / 1000) * 1000).toISOString(),
         createdBy: session.userId,
         projectGrants: grants.map((grant) => ({ projectId: grant.projectId, role: grant.role })),
         version: 1,
@@ -5648,12 +5773,12 @@ export class MockTenantServer {
         quotas: [
           // `QuotaUsage` requires `version` and `unlimited` (api-contract-guard N3).
           { kind: "SEAT", used: seats.used.toString(), reserved: seats.reserved.toString(), ...limitOf(tenant.seatLimit), version },
-          { kind: "PROJECT", used: String(store.projectCount()), reserved: "0", ...limitOf(planLimitOf(plan, "PROJECT")), version },
+          { kind: "PROJECT", used: String(store.projectCount()), reserved: "0", ...limitOf(this.planLimitOf(plan, "PROJECT")), version },
           {
             kind: "STORAGE_BYTES",
             used: storage.used.toString(),
             reserved: storage.reserved.toString(),
-            ...limitOf(planLimitOf(plan, "STORAGE_BYTES")),
+            ...limitOf(this.planLimitOf(plan, "STORAGE_BYTES")),
             version,
           },
         ],
@@ -6107,7 +6232,7 @@ export class MockTenantServer {
       const companyAdmin = actor.role === "TENANT_ADMIN" || tenant.ownerId === session.userId;
       if (!store.canReadProject(projectId, companyAdmin)) throw problem(404, "RESOURCE_NOT_FOUND", "Project not found");
       const count = this.lifetimeCount(state, tenantId, projectId);
-      const limit = planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
+      const limit = this.planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
       return {
         kind: "TASK_LIFETIME",
         projectId,
@@ -6438,7 +6563,7 @@ export class MockTenantServer {
       const flags = this.hooks().platformFlags ?? {};
       const tokensOn = flags.PERSONAL_API_TOKENS !== false;
       const freeOn = flags.FREE_PERSONAL_API_TOKENS === true;
-      if (!tokensOn || (isFreePlan(tenant.subscription.planVersionId) && !freeOn)) {
+      if (!tokensOn || (this.isFreePlan(tenant.subscription.planVersionId) && !freeOn)) {
         throw problem(403, "CAPABILITY_DISABLED", "Personal API tokens are not available");
       }
       const trimmed = name.trim();
@@ -6571,7 +6696,7 @@ export class MockTenantServer {
       const flags = this.hooks().platformFlags ?? {};
       const disabled = [
         ...(flags.MCP === false ? ["MCP"] : []),
-        ...(isFreePlan(tenant.subscription.planVersionId) && flags.FREE_MCP !== true ? ["FREE_MCP"] : []),
+        ...(this.isFreePlan(tenant.subscription.planVersionId) && flags.FREE_MCP !== true ? ["FREE_MCP"] : []),
       ];
       if (disabled.length > 0) {
         throw new MockProblemError(403, "CAPABILITY_DISABLED", "MCP is not available", [], null, [], {
@@ -6857,7 +6982,7 @@ export class MockTenantServer {
       }
       const through = tenant.subscription.paidThrough;
       const covered = through !== undefined && Date.parse(through) > this.lifecycleNow();
-      if (isFreePlan(tenant.subscription.planVersionId) || !covered) {
+      if (this.isFreePlan(tenant.subscription.planVersionId) || !covered) {
         throw problem(409, "INVALID_STATE", "The tenant has no current paid coverage");
       }
       const receipt = this.memberReceipt(state, session.userId, "transferTenantOwnership", key, { newOwnerUserId, confirmed: true, version });
@@ -7139,7 +7264,7 @@ export class MockTenantServer {
       const { session, tenant } = this.authorizeControl(state, bearer, tenantId, "getTenantCapabilities");
       const membership = state.memberships.find((item) => item.tenantId === tenantId && item.userId === session.userId);
       const hook = this.hooks().reconciliationTargetSeconds;
-      const target = hook === undefined ? DEFAULT_RECONCILIATION_TARGET_S : hook;
+      const target = hook === undefined ? this.durationFlag("WIRE_RECONCILIATION_TARGET_SECONDS", DEFAULT_RECONCILIATION_TARGET_S) : hook;
       const now = this.now();
       return {
         tenantId,
@@ -7147,10 +7272,10 @@ export class MockTenantServer {
         policyVersion: "mock-policy-1",
         entitlementVersion: String(tenant.entitlementVersion),
         membershipVersion: String(membership?.version ?? 1),
-        flagVersion: "mock-flags-1",
+        flagVersion: this.flagConfigurationVersion(),
         evaluatedAt: new Date(now).toISOString(),
         durationsSeconds: {
-          UNPAID_CREATION_WINDOW_SECONDS: CREATION_WINDOW_MS / 1000,
+          UNPAID_CREATION_WINDOW_SECONDS: this.creationWindowMs() / 1000,
           ...(target === null ? {} : { WIRE_RECONCILIATION_TARGET_SECONDS: target }),
         },
         expiresAt: new Date(now + 30_000).toISOString(),
@@ -7266,7 +7391,7 @@ export class MockTenantServer {
     const restricted = restrictions.includes("OWNER_PAUSE") || restrictions.includes("PLATFORM_BLOCK");
     const element = { action: "export.create", allowed: false, denialCodes: [] as string[], restrictions: [] as string[] };
     if (tenant.lifecycle !== "ACTIVE" || (restricted && !this.contentReadUnderRestriction())) return { ...element, denialCodes: ["SCOPE_DENIED"] };
-    if (this.hooks().exportEnabled === false) return { ...element, denialCodes: ["CAPABILITY_DISABLED"], disabledFlags: ["EXPORT"] };
+    if (!this.exportEnabled()) return { ...element, denialCodes: ["CAPABILITY_DISABLED"], disabledFlags: ["EXPORT"] };
     return { ...element, allowed: true };
   }
 
@@ -7332,12 +7457,12 @@ export class MockTenantServer {
       if (typeof input.planVersionId !== "string" || !UUID_PATTERN.test(input.planVersionId)) {
         throw invalid("Invalid request", [{ field: "planVersionId", code: "INVALID", message: "planVersionId must be a UUID" }]);
       }
-      const target = MOCK_PLANS.find((plan) => plan.id === input.planVersionId);
+      const target = this.plans().find((plan) => plan.id === input.planVersionId);
       const latest = target
-        ? MOCK_PLANS.filter((plan) => plan.code === target.code && plan.state === "PUBLISHED").sort((a, b) => Number(b.version) - Number(a.version))[0]
+        ? this.plans().filter((plan) => plan.code === target.code && plan.state === "PUBLISHED").sort((a, b) => BigInt(a.version) < BigInt(b.version) ? 1 : BigInt(a.version) > BigInt(b.version) ? -1 : 0)[0]
         : undefined;
       if (!target || target.state !== "PUBLISHED" || latest?.id !== target.id) throw problem(404, "RESOURCE_NOT_FOUND", "Plan version not found");
-      const current = MOCK_PLANS.find((plan) => plan.id === sub.planVersionId);
+      const current = this.plans().find((plan) => plan.id === sub.planVersionId);
       if (current && current.code === target.code && current.id !== target.id) {
         // PLAN_TERMS_CHANGE_REQUIRES_NOTICE, mapped to the blueprint's code (A70).
         throw problem(409, "INVALID_STATE", "Another version of the same plan needs a notice");
@@ -7348,7 +7473,7 @@ export class MockTenantServer {
       const effect =
         target.kind === "FREE"
           ? "IMMEDIATE"
-          : target.id === sub.planVersionId && (covered || isFreePlan(sub.planVersionId))
+          : target.id === sub.planVersionId && (covered || this.isFreePlan(sub.planVersionId))
             ? "IMMEDIATE"
             : covered && price(target) > price(current)
               ? "NEXT_PERIOD"
@@ -7359,9 +7484,12 @@ export class MockTenantServer {
       const operationId = uuid();
       let invoiceId: string | undefined;
       let effectiveAt: string | undefined;
-      if (target.kind === "FREE" && isFreePlan(sub.planVersionId)) {
-        // Already on FREE: a no-op, the ledger untouched (SPC 164-173).
-        tenant.subscription = { ...sub, version: nextVersion(sub.version) };
+      if (target.kind === "FREE" && target.id === sub.planVersionId) {
+        // The same FREE version is a no-op; another FREE version is a real selection (SPC 164-173).
+        if (sub.activeChange !== undefined) {
+          this.supersede(state, tenant, false);
+          tenant.subscription = { ...tenant.subscription, version: nextVersion(sub.version) };
+        }
         effectiveAt = new Date(now).toISOString();
       } else if (target.kind === "FREE") {
         const used = state.freeLedger[session.userId];
@@ -7372,7 +7500,7 @@ export class MockTenantServer {
           receipt.refuse(refusal);
           throw problem(refusal.status, refusal.code, refusal.title);
         }
-        this.toFree(state, tenant, session.userId);
+        this.toFree(state, tenant, session.userId, target.id);
         effectiveAt = new Date(now).toISOString();
       } else if (effect === "IMMEDIATE") {
         // The plan it is on: an unpaid scheduled change is dropped (SPC 221-247); a paid one is kept —
@@ -7430,7 +7558,7 @@ export class MockTenantServer {
       if (receipt.replay !== undefined) return receipt.replay;
       const sub = tenant.subscription;
       this.checkVersion(version, sub.version);
-      const paid = sub.paidThrough !== undefined && !isFreePlan(sub.planVersionId);
+      const paid = sub.paidThrough !== undefined && !this.isFreePlan(sub.planVersionId);
       if (!paid || (cancel && Date.parse(sub.paidThrough ?? "") <= this.lifecycleNow())) {
         throw problem(409, "INVALID_STATE", "A paid subscription is required");
       }
@@ -7561,17 +7689,17 @@ export class MockTenantServer {
    * breached — `OVER_QUOTA`, never a refusal. With an actor, its FREE
    * allowance is spent on this company.
    */
-  private toFree(state: ServerState, tenant: StoredTenant, actorId: string | null): void {
+  private toFree(state: ServerState, tenant: StoredTenant, actorId: string | null, planVersionId: string): void {
     this.supersede(state, tenant, true);
     const sub = tenant.subscription;
     tenant.subscription = {
-      planVersionId: MOCK_PLAN_IDS.free,
+      planVersionId,
       version: nextVersion(sub.version),
       renewalCancelled: sub.renewalCancelled,
       autopayState: sub.autopayState === "CONSENTED" ? "DISABLED" : sub.autopayState,
       ...(sub.mandateVersion === undefined ? {} : { mandateVersion: sub.mandateVersion }),
     };
-    this.switchPlan(state, tenant, MOCK_PLAN_IDS.free);
+    this.switchPlan(state, tenant, planVersionId);
     setRestriction(tenant, "PAYMENT_EXPIRED", false);
     if (actorId !== null) state.freeLedger[actorId] = tenant.id;
     this.reconcileBreaches(state, tenant);
@@ -7580,7 +7708,7 @@ export class MockTenantServer {
   /** The subscription's plan moved to `planVersionId`: its seat limit, the entitlement's version, and every kind now over its limit. */
   private switchPlan(state: ServerState, tenant: StoredTenant, planVersionId: string): void {
     tenant.subscription = { ...tenant.subscription, planVersionId };
-    tenant.seatLimit = seatLimitOf(planVersionId);
+    tenant.seatLimit = this.seatLimitOf(planVersionId);
     tenant.entitlementVersion += 1;
     tenant.quotaBreach = BREACH_KINDS.filter((kind) => !this.withinLimit(state, tenant, kind));
   }
@@ -7603,7 +7731,7 @@ export class MockTenantServer {
     options: { replacesInvoiceId?: string; method?: string } = {},
   ): StoredInvoice {
     const { replacesInvoiceId } = options;
-    const total = planPrice(planVersionId);
+    const total = this.planPrice(planVersionId);
     const number = invoiceNumber(state.invoiceSeq);
     // A plan change's request names its method (TAS-515's always PSP); everything else is the server's pick.
     const method = options.method === "WIRE" || options.method === "PSP" ? options.method : this.methodFor(tenant);
@@ -7625,7 +7753,7 @@ export class MockTenantServer {
       ...(replacesInvoiceId === undefined ? {} : { replacesInvoiceId }),
       buyer: buyerOf(tenant),
       seller: { ...MOCK_SELLER, address: { ...MOCK_SELLER.address } },
-      lines: planLines(planVersionId, total),
+      lines: this.planLines(planVersionId, total),
       ...(wire ? { wireInstructions: wireDetails(number, this.hooks().wireDetailsVariant) } : {}),
       matchedUnallocated: zeroOf(total),
     };
@@ -7786,7 +7914,7 @@ export class MockTenantServer {
   private ownerControlGate(tenant: StoredTenant, pause: boolean): void {
     const reason = OWNER_CONTROL_REFUSED.find((code) => tenant.restrictions.includes(code));
     if (reason !== undefined) throw problem(403, "CAPABILITY_DISABLED", "The action is not available for this tenant", [reason]);
-    if (pause && this.hooks().ownerPauseEnabled === false) {
+    if (pause && (this.hooks().ownerPauseEnabled ?? this.booleanFlag("OWNER_PAUSE", true)) === false) {
       throw problem(403, "CAPABILITY_DISABLED", "Pausing a company is not available");
     }
   }
@@ -9107,7 +9235,7 @@ export class MockTenantServer {
         if (!replayed) throw problem(404, "RESOURCE_NOT_FOUND", "Export not found");
         return this.wireExport(replayed);
       }
-      if (this.hooks().exportEnabled === false) throw problem(403, "CAPABILITY_DISABLED", "Exports are not available");
+      if (!this.exportEnabled()) throw new MockProblemError(403, "CAPABILITY_DISABLED", "Exports are not available", [], null, [], { disabledFlags: "EXPORT" });
       if (typeof input.includeAttachments !== "boolean") {
         throw invalid("Invalid request", [{ field: "includeAttachments", code: "INVALID", message: "includeAttachments must be a boolean" }]);
       }
@@ -9379,7 +9507,7 @@ export class MockTenantServer {
     if (operation === "createIssue") {
       const details: Record<string, string> = first === undefined ? { code: "READ_ONLY" } : { code: "READ_ONLY", reason: first };
       if (restrictions.length === 1 && first === "OVER_QUOTA") {
-        const limit = planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
+        const limit = this.planLimitOf(tenant.subscription.planVersionId, "TASK_LIFETIME");
         const used = Object.values(state.taskLifetime)
           .filter((entry) => entry.tenantId === tenant.id)
           .reduce((max, entry) => (entry.count > max ? entry.count : max), 0);
@@ -9472,10 +9600,10 @@ export class MockTenantServer {
     } = tenant.subscription;
     // TAS-556: the plan version in full, as develop's `SubscriptionStore.view`
     // joins it from the catalogue whenever the version is there.
-    const current = MOCK_PLANS.find((plan) => plan.id === planVersionId);
+    const current = this.plans().find((plan) => plan.id === planVersionId);
     const notice =
       announced !== undefined && announced.fromPlanVersionId === planVersionId
-        ? MOCK_PLANS.find((plan) => plan.id === announced.planVersionId)
+        ? this.plans().find((plan) => plan.id === announced.planVersionId)
         : undefined;
     return {
       tenantId: tenant.id,
@@ -9513,7 +9641,7 @@ export class MockTenantServer {
    * its capabilities as `features`, issued now.
    */
   private wireEntitlement(tenant: StoredTenant): unknown {
-    const plan = MOCK_PLANS.find((item) => item.id === tenant.subscription.planVersionId);
+    const plan = this.plans().find((item) => item.id === tenant.subscription.planVersionId);
     const through = tenant.subscription.paidThrough;
     return {
       tenantId: tenant.id,
@@ -9542,7 +9670,7 @@ export class MockTenantServer {
       const seats = this.seatCounts(state, tenant);
       return seats.used + seats.reserved <= BigInt(tenant.seatLimit);
     }
-    const limit = planLimitOf(tenant.subscription.planVersionId, kind);
+    const limit = this.planLimitOf(tenant.subscription.planVersionId, kind);
     if (limit === null) return true;
     if (kind === "PROJECT") return BigInt(this.tenantStore(tenant.id).projectCount()) <= BigInt(limit);
     if (kind === "STORAGE_BYTES") return this.tenantStore(tenant.id).storageUsage().used <= BigInt(limit);
@@ -9582,8 +9710,8 @@ export class MockTenantServer {
    */
   private applyPlan(state: ServerState, tenant: StoredTenant, planVersionId: string): void {
     tenant.appliedPlan = planVersionId;
-    if (isFreePlan(planVersionId)) {
-      this.toFree(state, tenant, null);
+    if (this.isFreePlan(planVersionId)) {
+      this.toFree(state, tenant, null, planVersionId);
       return;
     }
     this.supersede(state, tenant, false);
@@ -9660,6 +9788,10 @@ export class MockTenantServer {
   }
 
   private alive(state: ServerState, session: StoredSession): boolean {
+    try {
+      const managed = JSON.parse(this.storage.getItem(MANAGEMENT_MOCK_KEY) ?? "{}").accounts?.[session.userId];
+      if (managed && ["DELETED", "BLOCKED"].includes(managed.state)) return false;
+    } catch { /* Optional mock state cannot create a session. */ }
     if (session.revokedAt !== undefined || session.expiresAt <= this.now()) return false;
     if (session.parentId === undefined) return true;
     const parent = state.sessions.find((item) => item.id === session.parentId);
@@ -9866,6 +9998,7 @@ export class MockTenantServer {
   private load(): ServerState {
     const state = this.stored();
     this.applyAccounts(state);
+    this.applyManagementAccounts(this.accountStore);
     // Time and the hooks are read on every load (no timers): what changed is written back.
     const moved = this.evaluate(state);
     if (this.advanceProjectDeletions(state) || moved) this.save(state);
@@ -9955,7 +10088,7 @@ export class MockTenantServer {
       delete tenant.creationDeadline;
       tenant.version = nextVersion(tenant.version);
       // A first payment confirmed: the paid period starts (TAS-504).
-      if (paidAt !== undefined && !isFreePlan(tenant.subscription.planVersionId)) {
+      if (paidAt !== undefined && !this.isFreePlan(tenant.subscription.planVersionId)) {
         const through = new Date(paidAt + PAID_PERIOD_MS);
         tenant.subscription = {
           ...tenant.subscription,
@@ -10082,7 +10215,7 @@ export class MockTenantServer {
     for (const tenant of state.tenants) {
       if (this.passBoundary(state, tenant, now)) changed = true;
       const wanted = plans[tenant.id];
-      if (typeof wanted === "string" && wanted !== tenant.appliedPlan && MOCK_PLANS.some((plan) => plan.id === wanted)) {
+      if (typeof wanted === "string" && wanted !== tenant.appliedPlan && this.plans().some((plan) => plan.id === wanted)) {
         this.applyPlan(state, tenant, wanted);
         changed = true;
       }
@@ -10179,7 +10312,7 @@ export class MockTenantServer {
     const sub = tenant.subscription;
     const through = sub.paidThrough === undefined ? Number.NaN : Date.parse(sub.paidThrough);
     if (tenant.lifecycle !== "ACTIVE" || !Number.isFinite(through) || sub.renewalCancelled || sub.activeChange !== undefined) return false;
-    if (isFreePlan(sub.planVersionId) || sub.renewalIssuedFor === sub.paidThrough || now < through - RENEWAL_LEAD_MS || now >= through) return false;
+    if (this.isFreePlan(sub.planVersionId) || sub.renewalIssuedFor === sub.paidThrough || now < through - RENEWAL_LEAD_MS || now >= through) return false;
     if (state.invoices.some((invoice) => invoice.tenantId === tenant.id && invoice.purpose === "RENEWAL" && invoice.state === "OPEN")) return false;
     this.issueInvoice(state, tenant, "RENEWAL", sub.planVersionId, through - RENEWAL_LEAD_MS, through);
     tenant.subscription = { ...sub, renewalIssuedFor: sub.paidThrough };
@@ -10606,7 +10739,7 @@ export class MockTenantServer {
       if (period.paymentId === paymentId && period.tenantId === tenant.id) period.state = "REVOKED";
     }
     const sub = tenant.subscription;
-    if (isFreePlan(sub.planVersionId)) return;
+    if (this.isFreePlan(sub.planVersionId)) return;
     const latest = state.periods
       .filter((period) => period.tenantId === tenant.id && period.state === "GRANTED" && Date.parse(period.startsAt) <= now)
       .reduce<StoredPeriod | null>((found, period) => (found === null || Date.parse(period.endsAt) > Date.parse(found.endsAt) ? period : found), null);
@@ -10740,7 +10873,7 @@ export class MockTenantServer {
   }
 
   /** `loseAnswer` holds `operation`: taken once. */
-  private takeLostAnswer(operation: string): boolean {
+  takeLostAnswer(operation: string): boolean {
     const hooks = this.hooks();
     if (!Array.isArray(hooks.loseAnswer) || !hooks.loseAnswer.includes(operation)) return false;
     hooks.loseAnswer = hooks.loseAnswer.filter((item) => item !== operation);
