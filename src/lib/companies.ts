@@ -1,3 +1,4 @@
+import { COMPANY_DELETION_ROUTE } from "./tenantDeletion";
 import { brand } from "./brand";
 import type { QueryClient } from "@tanstack/react-query";
 import { refusalCode, refusalReasons } from "../api/errors";
@@ -74,6 +75,7 @@ export const OUTSIDE_COMPANY_ROUTES: readonly string[] = [
   "/invite",
   "/auth/callback",
   COMPANIES_ROUTE,
+  COMPANY_DELETION_ROUTE,
   FORGOT_PASSWORD_ROUTE,
   RESET_PASSWORD_ROUTE,
   DELETE_ACCOUNT_ROUTE,

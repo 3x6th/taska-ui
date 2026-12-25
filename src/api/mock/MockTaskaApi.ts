@@ -1,3 +1,4 @@
+import type { DeleteTenantBody, DeleteTenantOptions, TenantDeletionChallenge } from "../tenantDeletion";
 import type {
   FinanceCollection,
   FinanceCommand,
@@ -10723,6 +10724,18 @@ export class MockTaskaApi implements TaskaApi {
 
   async getTenant(_tenantId: string): Promise<Tenant> {
     throw new TenancyUnavailableError("getTenant");
+  }
+
+  assertTenantDeletionContext(): void { throw new TenancyUnavailableError("assertTenantDeletionContext"); }
+
+  async createTenantDeletionChallenge(_tenantId: string, _channel: DeletionChannelName, _key: string): Promise<TenantDeletionChallenge> {
+    throw new TenancyUnavailableError("createTenantDeletionChallenge");
+  }
+  async deleteTenant(_tenantId: string, _body: DeleteTenantBody, _version: string, _key: string, _options?: DeleteTenantOptions): Promise<TenantOperation> {
+    throw new TenancyUnavailableError("deleteTenant");
+  }
+  async getTenantDeletionOperation(_tenantId: string, _operationId: string): Promise<TenantOperation> {
+    throw new TenancyUnavailableError("getTenantDeletionOperation");
   }
 
   async getTenantOperation(_tenantId: string, _operationId: string): Promise<TenantOperation> {

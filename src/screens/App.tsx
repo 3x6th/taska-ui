@@ -1,3 +1,6 @@
+import { COMPANY_DELETION_ROUTE } from "../lib/tenantDeletion";
+import { CompanyDeletionScreen } from "./CompanyDeletionScreen";
+import { CompanyDeletionSection } from "./company/CompanyDeletionSection";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useMutation } from "../hooks/useMutation";
 import { holdSignOutOutcome } from "../lib/signOutNotice";
@@ -290,6 +293,7 @@ export function App() {
                   </RequireSession>
                 }
               />
+              <Route path={COMPANY_DELETION_ROUTE} element={<RequireSession><CompanyDeletionScreen theme={theme} toggleTheme={toggleTheme} /></RequireSession>} />
               <Route path={ACCOUNT_DELETED_ROUTE} element={<AccountDeletedScreen theme={theme} toggleTheme={toggleTheme} />} />
               {/* TAS-501, §4.36: the same card, its contents changed in place. */}
               <Route
@@ -429,6 +433,7 @@ export function App() {
                 <Route path="/company/billing" element={<CompanyBillingSection />} />
                 <Route path="/company/billing/:invoiceId" element={<CompanyInvoiceSection />} />
                 <Route path="/company/export" element={<CompanyExportSection />} />
+                <Route path="/company/delete" element={<CompanyDeletionSection />} />
                 {/* TAS-524 (§4.41): the company's log. Not gated or redirected by
                     the client — a member who opens it gets the server's 403. */}
                 <Route path="/company/activity" element={<CompanyActivitySection />} />

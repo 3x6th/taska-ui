@@ -38,6 +38,13 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - A late page takes focus back from a reader who has moved on. The house rule in §4.9, so change it for every pager together or not at all.
 - The mock lets an administrator read the activity of a company that is not `ACTIVE`; the backend answers `INVALID_STATE`.
 
+## Left by the review of #181 (TAS-506, 2026-12-25)
+
+- `/company/delete` opened for a company that is already `DELETING` says deletion is not allowed by the current
+  permissions. It should say the company is being deleted.
+- After a 409 conflict, a second press of "Delete company" stops at the permission check and replaces the conflict
+  text with "Company deletion was not accepted". Nothing is sent.
+
 ## Conscious decisions to revisit
 
 - ~~Native signup accepted three requests without delivering activation mail during TAS-537.~~ Filed as [TAS-601](https://jira.ozero.dev/browse/TAS-601) on 2026-12-14. See API-DIVERGENCE.md.
