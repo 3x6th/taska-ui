@@ -14,6 +14,8 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 - Taska Admin: a row at the bottom edge opens its card below the fold (320×700: row ends at 686, card starts at 702).
 - Taska Admin: UUIDs inside a card use the UI font, and its dates are raw ISO.
+- Taska Admin: when a retry of an unconfirmed request meets a version conflict, the dialog says both "Close, check the
+  new values" and that the outcome is unknown. New actions stay disabled, so it is safe, but the advice misleads.
 - The mock's last-company-admin check ignores another admin whose own deletion is under way; the backend discounts them.
 
 ## Publishing administrative operations (TAS-530, 2026-12-21)

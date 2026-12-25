@@ -104,10 +104,11 @@ export class MockAdminManagement {
       if (state.deletions[c.target]) refuse(c.action === "DELETE_ACCOUNT" ? "ACCOUNT_DELETING" : "INVALID_STATE");
       if (c.action === "DELETE_ACCOUNT") {
         if (body.expectedAccountVersion !== c.version) refuse("VALIDATION_FAILED", 400);
+        // auth-service checks the account and the platform before it asks the companies (AdministrativeDeletion.check, then confirm).
+        if (before.state === "DELETED") refuse("ACCOUNT_DELETING");
+        if (before.role === "GLOBAL_ADMIN" && before.state === "ACTIVE" && this.store.managementAdminCount() <= 1) refuse("LAST_ADMIN");
         if (this.companies().some(row => row.ownerId === c.target && !["DELETED", "OWNER_CANCELLED"].includes(String(row.lifecycle)))) refuse("OWNER_MEMBERSHIP_PROTECTED");
         if (this.lastCompanyAdmin(c.target)) refuse("LAST_ADMIN");
-        if (before.state === "DELETED") refuse("INVALID_STATE");
-        if (before.role === "GLOBAL_ADMIN" && before.state === "ACTIVE" && this.store.managementAdminCount() <= 1) refuse("LAST_ADMIN");
         const operation = { id: crypto.randomUUID(), type: "DELETE_ACCOUNT", state: "RUNNING", createdAt: now, updatedAt: now };
         state.accounts[c.target] = { ...before, state: "DELETED", version: String(BigInt(String(before.version)) + 1n) };
         this.store.applyManagementAccount(c.target, state.accounts[c.target] as { role: string; state: string; version: string });

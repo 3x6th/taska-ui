@@ -431,6 +431,8 @@ async function expectRefusalInsideBody(dialog: Locator, field = false) {
   if (field) {
     expect(bounds.fieldTop).toBeGreaterThanOrEqual(bounds.bodyTop);
     expect(bounds.fieldBottom).toBeLessThanOrEqual(bounds.bodyBottom + 1);
+    // The note is sticky, so being inside the body is not enough: it must not cover the field either.
+    expect(Math.min(bounds.fieldBottom!, bounds.bottom) - Math.max(bounds.fieldTop!, bounds.top)).toBeLessThanOrEqual(1);
   }
 }
 for (const adverse of [false, true]) {
@@ -479,6 +481,39 @@ test(`field refusal keeps the focused input and whole note inside the body at 32
   await expect(reason).toBeFocused();
   await expect(dialog.locator(".error-note").getByRole("button", { name: /^Copy request id / })).toBeVisible();
 });
+for (const refusal of ["local", "server"] as const) {
+test(`a ${refusal} refusal of the plan code keeps the field and the whole note inside the body at 320 by 700${adverse ? " with fractional compact geometry" : ""}`, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, "Plans");
+  if (adverse) await page.addStyleTag({ content: ".management-dialog { max-height: 490.5px; } .management-dialog .modal-body { padding-block: 15.5px; }" });
+  await page.getByRole("button", { name: "Create draft", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const code = dialog.getByLabel("Plan code", { exact: true });
+  await dialog.getByLabel("Plan name", { exact: true }).fill("Pilot");
+  if (refusal === "server") {
+    await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ refuseNext: { executeAdminManagement: {
+      status: 400, code: "VALIDATION_FAILED", requestId: "management-plan-code-refusal",
+      violations: [{ field: "code", code: "INVALID", message: "Use another plan code." }],
+    } } })));
+    await code.fill("PILOT");
+    await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+    await dialog.getByRole("checkbox").check();
+    await dialog.getByRole("button", { name: "Create draft", exact: true }).click();
+  } else await dialog.getByRole("button", { name: "Review action", exact: true }).click();
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription(refusal === "server" ? "Use another plan code." : /^Plan code: use capital letters/);
+  await expectRefusalInsideBody(dialog, true);
+  await page.addStyleTag({ content: ".management-dialog .error-note-sentence { line-height: 2; }" });
+  await expectRefusalInsideBody(dialog, true);
+  // Tabbing on down the form never puts the focused field under the sticky note.
+  for (const label of ["Plan name", "Price in EUR minor units", "Seats limit", "Projects limit"]) {
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByLabel(label, { exact: true })).toBeFocused();
+    await expectRefusalInsideBody(dialog, true);
+  }
+});
+}
 }
 
 test("plan actions have a real wrapping gap on desktop and phones", async ({ page }) => {

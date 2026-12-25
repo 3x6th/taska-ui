@@ -87,6 +87,32 @@ describe("platform management mock contracts", () => {
     local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
     expect(remove().operation?.type).toBe("DELETE_ACCOUNT");
   });
+  it("names the platform's last administrator before company ownership, as auth-service does", () => {
+    const { api, local, account, command } = setup();
+    const remove = () => {
+      const c = command(ids.mark, "DELETE_ACCOUNT", { expectedAccountVersion: account(ids.mark).version });
+      delete c.body.action;
+      return api.execute(c);
+    };
+    const company = api.read({ resource: "companies", actor: ids.mark, target: MOCK_TENANT_IDS.initech }).items[0];
+    api.execute({ resource: "companies", actor: ids.mark, target: company.id, action: "PLATFORM_BLOCK", version: company.version, key: crypto.randomUUID(), review: [], body: { enabled: true, reason: "Verified", confirmed: true } });
+    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!) as { tenants: Array<Record<string, unknown>> };
+    state.tenants.find(row => row.id === company.id)!.ownerId = ids.mark;
+    local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+    expect(remove).toThrowError(expect.objectContaining({ status: 409, code: "LAST_ADMIN" }));
+    api.execute(command(ids.nina, "UNBLOCK"));
+    api.execute(command(ids.nina, "SET_GLOBAL_ADMIN_ROLE"));
+    expect(remove).toThrowError(expect.objectContaining({ status: 409, code: "OWNER_MEMBERSHIP_PROTECTED" }));
+  });
+  it("answers ACCOUNT_DELETING for an account that was already deleted elsewhere", () => {
+    const { api, store, account, command } = setup();
+    store.applyManagementAccount(ids.anna, { role: "USER", state: "DELETED", version: "2" });
+    expect(account(ids.anna).fields.state).toBe("DELETED");
+    const c = command(ids.anna, "DELETE_ACCOUNT", { expectedAccountVersion: account(ids.anna).version });
+    delete c.body.action;
+    // Anna owns a company too: the account's own state answers first.
+    expect(() => api.execute(c)).toThrowError(expect.objectContaining({ status: 409, code: "ACCOUNT_DELETING" }));
+  });
   it("platform block moves one version and removing it preserves the owner's pause", () => {
     const { api } = setup();
     const read = () => api.read({ resource: "companies", actor: ids.mark, target: MOCK_TENANT_IDS.initech }).items[0];

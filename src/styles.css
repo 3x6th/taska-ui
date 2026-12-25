@@ -15589,6 +15589,10 @@ a.settings-account-trigger {
 .management-error-field { display: block; }
 .admin-management > .admin-note, .admin-management > .error-note { margin-block: 12px; }
 .admin-management .error-note, .management-form .error-note { scroll-margin-block: 14px; }
+/* The refusal stays in view when the refused field is far above it. The shared note's --surface keeps it opaque. */
+.management-form > .error-note { position: sticky; bottom: 0; z-index: 1; }
+/* Tabbing on past the refusal must not put the focused field underneath the note (up to 170 tall at 320 wide). */
+.management-dialog .modal-body:has(.management-form > .error-note) { scroll-padding-bottom: 200px; }
 .management-form .management-hint { color: var(--fg-2); font-size: 11.5px; line-height: 1.5; }
 .management-form .field-error { margin: 0; color: var(--danger); font-size: 11.5px; line-height: 1.5; }
 .management-form [aria-invalid="true"] { border-color: var(--danger); }
