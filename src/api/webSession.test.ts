@@ -234,6 +234,8 @@ function fakeTransport() {
       requestId: "rid-201",
     })),
     // TAS-513.
+    getBillingProfile: vi.fn(async () => ({})),
+    putBillingProfile: vi.fn(async () => ({})),
     listInvoices: vi.fn<B2bTransport["listInvoices"]>(async () => ({ items: [] })),
     getInvoice: vi.fn<B2bTransport["getInvoice"]>(async (_bearer, tenantId, invoiceId) => ({ id: invoiceId, tenantId, state: "OPEN" })),
     createCheckout: vi.fn<B2bTransport["createCheckout"]>(async (_bearer, _tenantId, invoiceId) => ({ id: "checkout-1", invoiceId, state: "CREATED" })),

@@ -198,6 +198,8 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "../billing";
+import { UnreadableAnswerError } from "../billing";
+import type { BillingBuyer, BillingProfile } from "../billingProfile";
 import { toTenantId } from "../accessTokens";
 import type {
   AccessToken,
@@ -1885,6 +1887,12 @@ export class RestTaskaApi implements TaskaApi {
    * `CheckoutRedirect`, and only an `https:` one is kept.
    */
 
+  async getBillingProfile(tenantId: string): Promise<BillingProfile> {
+    return this.companies("getBillingProfile").getBillingProfile(tenantId);
+  }
+  async putBillingProfile(tenantId: string, buyer: BillingBuyer, version: string, key: string): Promise<BillingProfile> {
+    return this.companies("putBillingProfile").putBillingProfile(tenantId, buyer, version, key);
+  }
   async listInvoices(tenantId: string, params?: ListCompanyPageParams): Promise<InvoicePage> {
     return this.companies("listInvoices").listInvoices(tenantId, params);
   }
@@ -2107,6 +2115,13 @@ export class RestTaskaApi implements TaskaApi {
     const key = (idempotencyKey: string) => ({ "Idempotency-Key": idempotencyKey });
     const ifMatch = (version: string) => ({ "If-Match": `"${version}"` });
     const tenantPath = (tenantId: string) => `/tenants/${this.segment(tenantId)}`;
+    // TAS-356 publishes only 200 for either profile operation. A 202 body is
+    // not evidence that a replacement was committed, even when it echoes the command.
+    const sendBillingProfile = async (tenantId: string, options: RequestOptions, bearer: string | null, signal: AbortSignal) => {
+      const answer = await this.transmit<unknown>(`${tenantPath(tenantId)}/billing/profile`, options, bearer, signal);
+      if (answer.status !== 200) throw Object.assign(new UnreadableAnswerError(), { requestId: answer.requestId });
+      return answer.data;
+    };
     const page = (params: ListCompanyPageParams | ListInvitationPageParams) => {
       const search = new URLSearchParams();
       // `GET …/invitations`' filter (develop `38459ba2`); the other lists have none.
@@ -2268,6 +2283,10 @@ export class RestTaskaApi implements TaskaApi {
       getEntitlement: (bearer, tenantId, signal) => send(`${tenantPath(tenantId)}/billing/entitlement`, {}, bearer, signal),
       // TAS-513. The checkout body is the two fields exactly, in the
       // blueprint's order, so a retry with the same key sends the same bytes.
+      getBillingProfile: (bearer, tenantId, signal) => sendBillingProfile(tenantId, {}, bearer, signal),
+      putBillingProfile: (bearer, tenantId, buyer, version, idempotencyKey, signal) => sendBillingProfile(tenantId, {
+        method: "PUT", body: { buyer }, headers: { ...key(idempotencyKey), ...ifMatch(version) },
+      }, bearer, signal),
       listInvoices: (bearer, tenantId, params, signal) =>
         send(`${tenantPath(tenantId)}/billing/invoices${page(params)}`, {}, bearer, signal),
       getInvoice: (bearer, tenantId, invoiceId, signal) =>

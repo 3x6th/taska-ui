@@ -1,3 +1,5 @@
+import { BillingAccessNotice } from "./BillingAccessNotice";
+import { CompanyBillingProfile } from "./CompanyBillingProfile";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -99,6 +101,7 @@ type BillingRead = "subscription" | "disputes" | "invoices" | "refunds";
 
 function CompanyBilling({ companyId }: { companyId: string }) {
   const reader = useBillingReader(companyId);
+  const profileSession = useWorkspace()?.tenantSessionId ?? "";
   const invoices = useQuery({ ...companyInvoicesOptions(companyId), enabled: reader.owner });
   // The owner's only, beside the list (guard §7: +1 read, depth 2).
   const subscription = useQuery({ ...companySubscriptionOptions(companyId), enabled: reader.owner });
@@ -159,6 +162,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
   const [opened, setOpened] = useState(false);
   if (!opened && settled(invoices) && settled(subscription) && settled(refunds) && settled(disputes)) setOpened(true);
 
+  if (reader.accessBlocked) return <BillingAccessNotice checking={reader.accessChecking} onCheck={reader.checkAccess} requestId={reader.accessRequestId} />;
   if (!reader.known) return <BillingLoading />;
   if (!reader.owner) {
     return (
@@ -231,6 +235,7 @@ function CompanyBilling({ companyId }: { companyId: string }) {
         ) : showGroup && sub !== null && reader.meId !== null ? (
           <AutopayGroup companyId={companyId} company={reader.company} meId={reader.meId} say={say} subscription={sub} />
         ) : null}
+        <CompanyBillingProfile companyId={companyId} key={`${companyId}:${reader.meId}:${reader.ownership?.ownerId}:${reader.ownership?.ownerVersion}:${profileSession}`} />
         {disputesFailure !== null ? (
           <div className="company-plan-failure company-billing-failure">
             <ErrorNote key={disputesFailure.at} requestId={apiErrorFacts(disputesFailure.error).requestId}>

@@ -126,6 +126,7 @@ import type {
   RefundPage,
   ReturnTarget,
 } from "../billing";
+import type { BillingBuyer, BillingProfile } from "../billingProfile";
 import type { ProjectList } from "../projectList";
 import type { CompanyActivityPage, ListTenantActivityParams } from "../tenantActivity";
 import type { AcceptTenantInvitationInput, TenantInvitationAcceptance, TenantInvitationPreview } from "../tenantInvitations";
@@ -10831,6 +10832,8 @@ export class MockTaskaApi implements TaskaApi {
   }
 
   // TAS-513: the companies build's invoices and checkout — `MockTenantServer`'s, never this store's.
+  async getBillingProfile(_tenantId: string): Promise<BillingProfile> { throw new TenancyUnavailableError("getBillingProfile"); }
+  async putBillingProfile(_tenantId: string, _buyer: BillingBuyer, _version: string, _key: string): Promise<BillingProfile> { throw new TenancyUnavailableError("putBillingProfile"); }
   async listInvoices(_tenantId: string, _params?: ListCompanyPageParams): Promise<InvoicePage> {
     throw new TenancyUnavailableError("listInvoices");
   }

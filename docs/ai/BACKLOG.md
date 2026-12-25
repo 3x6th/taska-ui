@@ -46,6 +46,15 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 - A late page takes focus back from a reader who has moved on. The house rule in §4.9, so change it for every pager together or not at all.
 - The mock lets an administrator read the activity of a company that is not `ACTIVE`; the backend answers `INVALID_STATE`.
 
+## Left by the review of #186 (TAS-619, 2026-12-25)
+
+- Backend ask, contract only: `OWNERSHIP_TRANSFER_PENDING` is missing from `ErrorCodeDto` and from the 409 of GET and
+  PUT `/billing/profile`.
+- The mock issues an invoice with a made-up buyer when the company has no saved one (`buyerOf(tenant)`); the server
+  answers `BILLING_PROFILE_REQUIRED`.
+- A saved country code `UK` reads as "United Kingdom" in the view: `Intl.DisplayNames` resolves the alias.
+- If the one-recheck rule of `billingAccess.ts` is ever removed, its tests hang instead of failing.
+
 ## Left by the review of #181 (TAS-506, 2026-12-25)
 
 - `/company/delete` opened for a company that is already `DELETING` says deletion is not allowed by the current
@@ -5056,8 +5065,8 @@ Rulings in `docs/ai/reviews/TAS-513-*.md` (git-ignored); the divergence entries 
 
 Rulings in `docs/ai/reviews/TAS-515-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-515».
 
-- **«Turn on» automatic payments** waits for a payment-method source and a terms version (A67, TAS-355); the consent
-  dialog is ruled (art-director B10) and not built.
+- ~~**«Turn on» automatic payments**~~ — [TAS-621](https://jira.ozero.dev/browse/TAS-621) tracks verification of
+  the payment method and terms version source before implementing explicit consent (A67, TAS-355).
 - **An AFTER_PAYMENT change is invisible after a reload** (A63): Plan shows no Pending change, and a new selection can
   supersede it unnoticed.
 - ~~The renewal row is hidden when renewal is on but the paid period has ended~~ — **ruled at build review**: keep it
@@ -5086,9 +5095,8 @@ Rulings in `docs/ai/reviews/TAS-515-*.md` (git-ignored); divergence in `API-DIVE
 
 Rulings in `docs/ai/reviews/TAS-514-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-514».
 
-- **Billing details editor** — the story's How 1 «edit the billing profile for future invoices» is not delivered: no
-  backend operation exists (A77, TAS-356). The art-director's B12 (group, page `/company/billing/details`, the B12a form
-  and its refusal table) is ruled and waits for A77.
+- ~~**Billing details editor** (A77)~~ — [TAS-619](https://jira.ozero.dev/browse/TAS-619). TAS-356 supplies the buyer
+  profile. The editor opens within Billing so the invoice route and the issued snapshot remain independent.
 - **«Pay by bank transfer instead»** on a PSP invoice — not offered (A78); the art-director's B13 page and the §4.40
   «Pay by» choice wait for it.
 - **Re-vendor the gateway `openapi.yml`** — now needed: TAS-514 calls `GET …/tenants/{tenantId}/capabilities`, which the
@@ -5129,9 +5137,8 @@ Build reviews in `docs/ai/reviews/TAS-514-*-build.md`, `TAS-514-release-reviewer
 
 Rulings in `docs/ai/reviews/TAS-516-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-516».
 
-- **The owner's refund request** — not delivered: no owner `paymentId` source; by-payment is ill-defined for a
-  multi-payment invoice (A83, A89, A90 on TAS-358). Re-run api-contract-guard when TAS-358 merges or A83 is answered;
-  the error table and key rules for the command are in the guard's ruling §3.
+- ~~**The owner's refund request**~~ — [TAS-620](https://jira.ozero.dev/browse/TAS-620) tracks full subscription
+  refunds. TAS-358 now accepts an invoice ID or a payment ID (A83, A89, A90). The request form remains pending.
 - **Dispute rows name no invoice or amount** (A91); when `Dispute.invoiceId` / `amount` land, line 1 becomes «Invoice
   {number}» as a link and the grid gains an amount column (art-director N4).
 - **A WIRE refund waiting for bank details** says nothing yet (no owner state, A87; art-director N2).

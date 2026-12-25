@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,6 +6,8 @@ import type { TaskaApi } from "../../api/TaskaApi";
 import { checkoutAttemptKey } from "../../api/checkoutAttempt";
 import { companiesHarness } from "../../test/companiesHarness";
 import { App } from "../App";
+import { CompanyBillingSection } from "./CompanyBillingSection";
+import { denyBillingAccess } from "./billingAccess";
 import { CompanyStateBlock } from "./CompanyStateBlock";
 import { CreationPaySlot } from "./CreationPaySlot";
 
@@ -19,6 +22,16 @@ const { fakeApi, state } = vi.hoisted(() => {
   const EUR = (amountMinor: string) => ({ amountMinor, currency: "EUR", exponent: 2 });
   const state = {
     me: "tom",
+    owner: "tom",
+    tenantReadsFail: false,
+    /** The company read waits for it. */
+    tenantHeld: null as null | Promise<void>,
+    companyListReadsFail: false,
+    profilePut: null as null | ((...sent: unknown[]) => Promise<unknown>),
+    profileRefused: false,
+    ownerVersion: "1",
+    workspace: { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" },
+    workspaceListeners: new Set<() => void>(),
     calls: [] as string[],
     invoices: [] as Array<Record<string, unknown>>,
     checkout: null as null | (() => Promise<unknown>),
@@ -36,24 +49,25 @@ const { fakeApi, state } = vi.hoisted(() => {
     /** TAS-516: the owner's disputes, read beside the list; none by default. */
     disputes: [] as Array<Record<string, unknown>>,
   };
-  const workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
-  const tenant = () => ({ id: "n", name: "Northwind", ownerId: "tom", lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
+  const tenant = () => ({ id: "n", name: "Northwind", ownerId: state.owner, ownerVersion: state.ownerVersion, lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
   const known: Record<string, unknown> = {
     accountContextVersion: () => 0,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     enterCompany: async () => undefined,
-    settleWorkspace: async () => workspace,
+    settleWorkspace: async () => state.workspace,
     lastCompanyHint: () => null,
-    currentWorkspace: () => workspace,
-    onWorkspaceChange: () => () => {},
+    currentWorkspace: () => state.workspace,
+    onWorkspaceChange: (listener: () => void) => { state.workspaceListeners.add(listener); return () => state.workspaceListeners.delete(listener); },
     onWorkspaceClosed: () => () => {},
     onWorkspaceLeft: () => () => {},
     onWorkspacePending: () => () => {},
     onWorkspaceRestricted: () => () => {},
     onAccountChanged: () => () => {},
-    listTenants: async () => ({ items: [tenant()], nextCursor: null }),
-    getTenant: async () => tenant(),
+    listTenants: async () => { state.calls.push("listTenants"); if (state.companyListReadsFail) throw new TypeError("Failed to fetch"); return { items: [tenant()], nextCursor: null }; },
+    getTenant: async () => { state.calls.push("getTenant"); await state.tenantHeld; if (state.tenantReadsFail) throw new TypeError("Failed to fetch"); return tenant(); },
+    getBillingProfile: async () => { state.calls.push("getBillingProfile"); if (state.profileRefused) throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-profile-read" }); return { tenantId: "n", version: "1", buyer: { kind: "BUSINESS", name: "Private buyer", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example 1" } }, configuredOptions: [], policyUnavailable: false }; },
+    putBillingProfile: async (...sent: unknown[]) => state.profilePut ? state.profilePut(...sent) : new Promise(() => {}),
     listBillingPlans: async () => ({ items: [], nextCursor: null }),
     getCurrentUser: async () => ({ id: state.me, email: `${state.me}@example.com`, displayName: state.me, status: "ACTIVE", globalRole: "USER", avatarUrl: null, avatarUnavailable: false }),
     getMeta: async () => ({ issueTypes: null, priorities: null, linkTypes: null, notificationTypes: null, userStatuses: null }),
@@ -165,6 +179,14 @@ const block = () => document.querySelector(".company-payment-state") as HTMLElem
 
 beforeEach(() => {
   state.me = "tom";
+  state.owner = "tom";
+  state.tenantReadsFail = false;
+  state.tenantHeld = null;
+  state.companyListReadsFail = false;
+  state.profilePut = null;
+  state.profileRefused = false;
+  state.ownerVersion = "1";
+  state.workspace = { tenantId: "n", tenantName: "Northwind", tenantSessionId: "s-n" };
   state.calls = [];
   state.invoices = [invoice(), invoice({ id: "inv-initial", number: "TSK-2026-01002", purpose: "INITIAL", state: "PAID", issuedAt: "2026-05-04T09:00:00Z", allocated: state.EUR("2000"), remaining: state.EUR("0") })];
   state.checkout = null;
@@ -190,7 +212,7 @@ describe("the rail and who sees Billing (B1, §7)", () => {
     await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Export", "Delete company", "Activity", "Back to projects"]));
     expect(within(rail()).getByRole("link", { name: "Billing" })).toHaveAttribute("aria-current", "page");
     // The lead and «Invoices» stand above the skeleton already (NB3); the count comes with the list.
-    await waitFor(() => expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Invoices 2"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Invoices 2" })).toHaveTextContent("Invoices 2"));
     expect(screen.getByText("Invoices for Northwind and how they were paid.")).toBeInTheDocument();
     const rows = screen.getAllByRole("listitem").filter((item) => item.classList.contains("company-invoice-row"));
     expect(rows.map((row) => within(row).getByRole("link").textContent)).toEqual(["TSK-2026-01008", "TSK-2026-01002"]);
@@ -228,7 +250,7 @@ describe("the rail and who sees Billing (B1, §7)", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Company ›\s*Billing/);
     renderAt("/company/billing/inv-renewal");
     await waitFor(() => expect(screen.getAllByText("Invoices and payments for Northwind are shown only to its owner.")).toHaveLength(2));
-    expect(state.calls).toEqual([]);
+    expect(state.calls.filter((call) => call !== "getTenant" && call !== "listTenants")).toEqual([]);
   });
 });
 
@@ -249,7 +271,7 @@ describe("«Automatic payments» (TAS-515, art-director B8, decision 1)", () => 
     state.subscription = paid("CONSENTED");
     renderAt("/company/billing");
     expect(await screen.findByRole("heading", { level: 2, name: "Automatic payments" })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Invoices 2"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Billing details", "Invoices 2"]);
     expect(screen.getByText("Automatic payments and invoices for Northwind.")).toBeInTheDocument();
     expect(group()).toHaveTextContent("OnLadzu takes Northwind’s payments automatically. You can still pay any invoice here yourself.");
     expect(within(group()).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Turn off automatic payments"]);
@@ -753,7 +775,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     state.refunds = [fullRefund()];
     renderAt("/company/billing");
     await screen.findByRole("region", { name: /^Disputes/ });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Disputes 2", "Invoices 2", "Refunds 1"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Automatic payments", "Billing details", "Disputes 2", "Invoices 2", "Refunds 1"]);
     const rows = [...disputes().querySelectorAll(".company-dispute-row")] as HTMLElement[];
     // Newest opened first.
     expect(rows[0]).toHaveTextContent("Disputed paymentOpened Nov 3");
@@ -1012,5 +1034,198 @@ describe("TAS-514 fix round 1", () => {
     state.invoices = [invoice({ id: "inv-empty", lines: [] })];
     renderAt("/company/billing/inv-empty");
     expect(await screen.findByText("This invoice lists no items.")).toBeInTheDocument();
+  });
+});
+
+
+describe("TAS-619 ownership refusal closes all financial data", () => {
+  it("keeps Billing closed across a remount and failed proofs; restores only after both fresh sources confirm ownership", async () => {
+    const harness = companiesHarness({ companyId: "n", path: "/company/billing" });
+    const view = render(<App key="first" />, { wrapper: harness.wrapper });
+    await screen.findByRole("heading", { name: "Invoices 2" });
+    fireEvent.click(screen.getByRole("button", { name: "View billing details" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit billing details" }));
+    state.profilePut = async () => {
+      state.owner = "priya";
+      state.tenantReadsFail = true;
+      state.companyListReadsFail = true;
+      throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-owner-profile" });
+    };
+    fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
+    await screen.findByText("Billing is hidden because access could not be confirmed. Check access to try again.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByText("TSK-2026-01008")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Private buyer")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy request id rid-owner-profile" })).toBeVisible();
+    view.rerender(<App key="remounted" />);
+    expect(await screen.findByRole("button", { name: "Check access" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy request id rid-owner-profile" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
+    state.owner = "tom";
+    state.tenantReadsFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
+    state.companyListReadsFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    expect(await screen.findByRole("heading", { name: "Invoices 2" })).toBeVisible();
+  });
+});
+
+describe("TAS-619 fix round: the draft, the latch and who owns the company", () => {
+  const HIDDEN = "Billing is hidden because access could not be confirmed. Check access to try again.";
+  const OWNER_ONLY = "Invoices and payments for Northwind are shown only to its owner.";
+  const count = (call: string) => state.calls.filter((made) => made === call).length;
+  const nameField = () => screen.getByLabelText("Name", { exact: true });
+  const quiet = () => act(() => new Promise<void>((done) => setTimeout(done, 150)));
+
+  async function openDraft(page = <App />) {
+    const harness = companiesHarness({ companyId: "n", path: "/company/billing" });
+    render(page, { wrapper: harness.wrapper });
+    // A company read that fails is asked once more, a second later.
+    fireEvent.click(await screen.findByRole("button", { name: "View billing details" }, { timeout: 5_000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit billing details" }));
+    fireEvent.change(nameField(), { target: { value: "Typed draft" } });
+    return harness;
+  }
+  /** Back to the tab: the failed company read goes out again, and answers — the form there all the while. */
+  async function refocus() {
+    const before = count("getTenant");
+    state.tenantReadsFail = false;
+    let answer!: () => void;
+    state.tenantHeld = new Promise((done) => { answer = done; });
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(count("getTenant")).toBe(before + 1));
+    await quiet();
+    expect(screen.getByRole("form", { name: "Billing details" })).toBeInTheDocument();
+    answer();
+    await quiet();
+  }
+  afterEach(() => focusManager.setFocused(undefined));
+
+  it("a typed draft survives the failed company read being asked again on return to the tab", async () => {
+    state.tenantReadsFail = true;
+    await openDraft();
+    const field = nameField();
+    await refocus();
+    expect(nameField()).toBe(field);
+    expect(field).toHaveValue("Typed draft");
+  });
+
+  it("…and so does a save whose answer was lost: «Retry this save» sends the same body, version and key", async () => {
+    state.tenantReadsFail = true;
+    const sent: unknown[][] = [];
+    state.profilePut = async (...command) => { sent.push(command); throw new TypeError("Failed to fetch"); };
+    await openDraft();
+    fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
+    await screen.findByRole("button", { name: "Retry this save" });
+    await refocus();
+    fireEvent.click(screen.getByRole("button", { name: "Retry this save" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toEqual(["n", expect.objectContaining({ name: "Typed draft" }), "1", expect.any(String)]);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("the same owner under a new ownerVersion (handed over and back): the draft is dropped", async () => {
+    const { client } = await openDraft(<CompanyBillingSection />);
+    state.ownerVersion = "3";
+    await act(() => client.invalidateQueries({ queryKey: ["tenant", "n"] }));
+    expect(await screen.findByRole("button", { name: "View billing details" })).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Billing details" })).not.toBeInTheDocument();
+  });
+
+  it("a new company session: the draft is dropped by the section itself, not only by the gate above it", async () => {
+    await openDraft(<CompanyBillingSection />);
+    act(() => {
+      state.workspace = { ...state.workspace, tenantSessionId: "s-n-2" };
+      for (const listener of state.workspaceListeners) listener();
+    });
+    expect(await screen.findByRole("button", { name: "View billing details" })).toBeVisible();
+    expect(screen.queryByRole("form", { name: "Billing details" })).not.toBeInTheDocument();
+  });
+
+  it("the profile refused again after a recheck that named the reader: hidden until «Check access», afresh once it has answered", async () => {
+    state.profileRefused = true;
+    renderAt("/company/billing");
+    const view = async () => fireEvent.click(await screen.findByRole("button", { name: "View billing details" }));
+    await view();
+    // The one automatic recheck opens Billing again.
+    await waitFor(() => expect(count("getBillingProfile")).toBe(1));
+    await waitFor(() => expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument());
+    await view();
+    expect(await screen.findByText(HIDDEN)).toBeVisible();
+    const companyReads = count("getTenant");
+    await quiet();
+    expect(screen.getByText(HIDDEN)).toBeVisible();
+    expect(count("getTenant")).toBe(companyReads);
+    expect(count("getBillingProfile")).toBe(2);
+    // The press is one attempt; this time the profile answers.
+    state.profileRefused = false;
+    screen.getByRole("button", { name: "Check access" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    await waitFor(() => expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await view();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit billing details" }));
+    // A refusal after that is a new one: rechecked without a press.
+    state.profilePut = async () => { throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-later" }); };
+    fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
+    await screen.findByText(HIDDEN);
+    expect(await screen.findByRole("button", { name: "View billing details" })).toBeVisible();
+  });
+
+  /*
+   * A read the page sends by itself, tied to the latch as the profile is (TAS-620's
+   * reads will be): refused every time while both company reads keep naming the reader.
+   */
+  for (const [page, path, method] of [
+    ["the billing page", "/company/billing", "listRefunds"],
+    ["the invoice page", "/company/billing/inv-renewal", "getInvoice"],
+  ] as const) it(`${page}: a read refused after every successful recheck is sent twice, then once per press`, async () => {
+    const api = fakeApi as unknown as Record<string, unknown>;
+    const original = api[method];
+    let reads = 0;
+    api[method] = async () => {
+      reads += 1;
+      setTimeout(() => denyBillingAccess(harness.client, "n", method, "rid-read"), 0);
+      throw Object.assign(new Error("not the owner"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-read" });
+    };
+    const harness = companiesHarness({ companyId: "n", path });
+    try {
+      render(<App />, { wrapper: harness.wrapper });
+      await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+      await quiet();
+      expect(reads).toBe(2);
+      expect(screen.getByText(HIDDEN)).toBeVisible();
+      expect(count("getTenant")).toBeLessThanOrEqual(5);
+      const companyReads = count("getTenant");
+      await quiet();
+      expect(count("getTenant")).toBe(companyReads);
+      fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+      await waitFor(() => expect(reads).toBe(3));
+      await quiet();
+      expect(reads).toBe(3);
+      expect(screen.getByText(HIDDEN)).toBeVisible();
+    } finally {
+      api[method] = original;
+    }
+  });
+
+  it("both fresh reads name another owner: the owner-only line, no button, no billing request", async () => {
+    await openDraft();
+    state.profilePut = async () => {
+      state.owner = "priya";
+      throw Object.assign(new Error("Owner changed"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-former" });
+    };
+    state.calls = [];
+    fireEvent.submit(screen.getByRole("form", { name: "Billing details" }));
+    expect(await screen.findByText(OWNER_ONLY)).toBeVisible();
+    expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check access" })).not.toBeInTheDocument();
+    expect(screen.queryByText("TSK-2026-01008")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await quiet();
+    expect(state.calls.filter((call) => call !== "getTenant" && call !== "listTenants")).toEqual([]);
   });
 });

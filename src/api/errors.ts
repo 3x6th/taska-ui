@@ -492,15 +492,18 @@ export function isAccountLocked(error: unknown): boolean {
 }
 
 /**
- * The blueprint's `ErrorCode` (TAS-500, `docs/contract/b2b/b2b-openapi.yaml`;
- * TAS-562 at develop `55021b13`): all 36 of its codes — the `code` of a
- * `Problem` — and, since TAS-510, the gateway's four codes of the admin's
- * emailed sign-in code (`ErrorCodeDto` at develop `13e240d2`), 40 in all. At `55021b13` the gateway contract keeps two lists that each lack
- * some of these (ask NEW-5): `ErrorCodeDto` has `ACCOUNT_MISMATCH` and not the
- * last four, `CapabilityDenialCode` the last four and not `ACCOUNT_MISMATCH`;
- * the server answers every one of them, so this list is their union. Disjoint
- * from the gRPC names the gateway's legacy envelope carries (`NOT_FOUND`,
- * `PERMISSION_DENIED`, …), so a code is one or the other and never both.
+ * Recognised domain refusal codes: the blueprint's 36 (TAS-562), four admin
+ * sign-in codes (TAS-510), four added by TAS-592, and one implementation-only
+ * billing code (TAS-619): 45 in total. The contract lists are not exhaustive:
+ * ErrorCodeDto and CapabilityDenialCode historically cover different subsets.
+ *
+ * OWNERSHIP_TRANSFER_PENDING is absent from ErrorCodeDto at backend a5afe23b,
+ * but BillingProfiles.load/replay actually throw it as DomainStatus.ABORTED.
+ * CatalogErrors.fail also puts it in details.code, which refusalCode reads
+ * independently of the legacy envelope's top-level gRPC name.
+ *
+ * These domain names remain disjoint from legacy gRPC names such as NOT_FOUND
+ * and PERMISSION_DENIED; recognising one does not infer a transport envelope.
  */
 export const B2B_ERROR_CODES = [
   "AUTHENTICATION_REQUIRED",
@@ -521,6 +524,7 @@ export const B2B_ERROR_CODES = [
   "CAPABILITY_DISABLED",
   "READ_ONLY",
   "OWNER_REQUIRED",
+  "OWNERSHIP_TRANSFER_PENDING",
   "LAST_ADMIN",
   "OWNER_MEMBERSHIP_PROTECTED",
   "INVITATION_EXPIRED",

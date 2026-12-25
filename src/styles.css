@@ -15716,3 +15716,24 @@ a.settings-account-trigger {
 .company-row.is-static:hover {
   background: transparent;
 }
+
+/* TAS-619: the private future-invoice profile, on the Billing plane. */
+.billing-profile > .secondary-button { margin-top: 12px; }
+.billing-profile-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin-top: 16px; }
+.billing-profile-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--fg); font-size: 12.5px; }
+.billing-profile-field .settings-name-input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+/* The label above and the reason below stay on screen when Save focuses a field. */
+.billing-profile-field .settings-name-input { scroll-margin-block: 32px 28px; }
+.billing-profile-hint { color: var(--fg-2); font-size: 12px; }
+.billing-profile-form > .settings-name-actions { grid-column: 1 / -1; }
+.billing-profile-facts { margin-top: 14px; }
+.billing-profile-facts dd { overflow-wrap: anywhere; }
+.billing-profile > [role="status"]:empty { display: none; }
+.billing-profile .company-group-title:focus { outline-offset: 2px; width: fit-content; }
+@media (max-width: 820px) { .billing-profile button, .billing-profile input, .billing-profile select { min-height: 44px; } }
+@media (max-width: 560px) { .billing-profile-form { grid-template-columns: minmax(0, 1fr); } .billing-profile .settings-name-actions { flex-wrap: wrap; } }
+
+.billing-profile .company-plan-failure { margin-top: 12px; }
+.billing-profile .company-plan-failure > button { margin-top: 8px; }
+.billing-profile > p[role="status"]:not(:empty) { margin-top: 12px; }
+.billing-profile .settings-name-actions .is-unavailable { cursor: not-allowed; opacity: .5; }

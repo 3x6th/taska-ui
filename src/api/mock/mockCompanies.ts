@@ -161,6 +161,8 @@ export const MOCK_COMPANY_ROUTES: Readonly<Record<keyof TaskaApi, MockRoute>> = 
   listAdminFinance: "withheld",
   getAdminFinanceInvoice: "withheld",
   executeAdminFinance: "withheld",
+  getBillingProfile: "session",
+  putBillingProfile: "session",
   listInvoices: "session",
   getInvoice: "session",
   createCheckout: "session",
@@ -371,6 +373,8 @@ type SessionMethods = Pick<
   | "transferTenantOwnership"
   | "getSubscription"
   | "getEntitlement"
+  | "getBillingProfile"
+  | "putBillingProfile"
   | "listInvoices"
   | "getInvoice"
   | "createCheckout"
@@ -499,6 +503,8 @@ export function createCompaniesMockApi(options: CompaniesMockOptions = {}): Task
       web.transferTenantOwnership(tenantId, newOwnerUserId, version, key),
     getSubscription: (tenantId) => web.getSubscription(tenantId),
     getEntitlement: (tenantId) => web.getEntitlement(tenantId),
+    getBillingProfile: (tenantId) => web.getBillingProfile(tenantId),
+    putBillingProfile: (tenantId, buyer, version, key) => web.putBillingProfile(tenantId, buyer, version, key),
     listInvoices: (tenantId, params) => web.listInvoices(tenantId, params),
     getInvoice: (tenantId, invoiceId) => web.getInvoice(tenantId, invoiceId),
     createCheckout: (tenantId, invoiceId, returnTarget, key) => web.createCheckout(tenantId, invoiceId, returnTarget, key),
