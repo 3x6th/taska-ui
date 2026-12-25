@@ -10,6 +10,12 @@ stop mattering get deleted with a line of why.
 
 Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
+## Left by the review of #185 (TAS-530, 2026-12-25)
+
+- Taska Admin: a row at the bottom edge opens its card below the fold (320×700: row ends at 686, card starts at 702).
+- Taska Admin: UUIDs inside a card use the UI font, and its dates are raw ISO.
+- The mock's last-company-admin check ignores another admin whose own deletion is under way; the backend discounts them.
+
 ## Publishing administrative operations (TAS-530, 2026-12-21)
 
 - Verify the flag read and update routes from TAS-462 and the version creation and publication routes from TAS-313 and TAS-483 when the gateway publishes them. See [contract notes](API-DIVERGENCE.md).
