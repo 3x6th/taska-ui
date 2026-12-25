@@ -256,6 +256,7 @@ describe("the document, the refunds and the durations on the wire (TAS-514)", ()
     // TAS-592 (§4.59 R11): `items` read too — none on this wire.
     expect(await api.getTenantCapabilities(NORTHWIND)).toEqual({
       tenantId: NORTHWIND,
+      actorUserId: ANNA,
       wireReconciliationTargetSeconds: 86400,
       expiresAt: "2026-11-11T09:00:30Z",
       capabilities: [],

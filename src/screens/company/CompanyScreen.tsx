@@ -61,7 +61,8 @@ export function CompanyScreen({ theme, toggleTheme, onLogout, logoutPending }: S
   const [headingDescribedBy, setHeadingDescribedBy] = useState<string | null>(null);
   const outlet = useMemo<CompanyZoneOutlet>(() => ({ setHeadingItem, setHeadingDescribedBy }), []);
   // One list per answer, so the rail's scroll-into-view runs when Billing or Activity joins it and not on every render (N7).
-  const rail = useMemo(() => railSections({ owner, activity }), [owner, activity]);
+  const administrative = taskaApi.currentWorkspace()?.administrative === true;
+  const rail = useMemo(() => railSections({ administrative, owner, activity }), [owner, activity, administrative]);
 
   return (
     <main className="page-shell">

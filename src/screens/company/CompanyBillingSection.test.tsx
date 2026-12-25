@@ -209,7 +209,7 @@ afterEach(() => {
 describe("the rail and who sees Billing (B1, §7)", () => {
   it("the owner has Billing fourth in the rail — before Export and Activity — and its list: newest first, the marker's words, Pay on the open one", async () => {
     renderAt("/company/billing");
-    await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Export", "Activity", "Back to projects"]));
+    await waitFor(() => expect(within(rail()).getAllByRole("link").map((link) => link.textContent)).toEqual(["General", "Members", "Plan", "Billing", "Export", "Delete company", "Activity", "Back to projects"]));
     expect(within(rail()).getByRole("link", { name: "Billing" })).toHaveAttribute("aria-current", "page");
     // The lead and «Invoices» stand above the skeleton already (NB3); the count comes with the list.
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Invoices 2" })).toHaveTextContent("Invoices 2"));

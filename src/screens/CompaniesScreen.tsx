@@ -1,3 +1,4 @@
+import { CompanyDeletionLinks } from "./CompanyDeletionScreen";
 import { usePlatformAccount } from "../hooks/usePlatformAccount";
 import { brand } from "../lib/brand";
 import { useQuery } from "@tanstack/react-query";
@@ -176,6 +177,7 @@ export function CompaniesScreen({ theme, toggleTheme, onLogout, logoutPending }:
           {leftSaid ?? ""}
         </p>
 
+        <CompanyDeletionLinks />
         {platform.allowed ? (
           <AddressLink className="company-create-row" path={PLATFORM_COMPANIES_ROUTE} state={{ focusHeading: true }}>
             <Building2 aria-hidden="true" className="company-create-icon" size={15} />
