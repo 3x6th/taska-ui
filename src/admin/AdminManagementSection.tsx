@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject, type Ref } from "react";
 import type { TaskaApi } from "../api/TaskaApi";
 import { apiErrorFacts, refusalCode, refusalViolations } from "../api/errors";
 import { MANAGEMENT_UUID, managementVersion, type ManagementCommand, type ManagementResource, type ManagementRow, type ManagementResult } from "../api/adminManagement";
@@ -69,6 +69,37 @@ const wireFieldKeys: Record<string, string> = {
   "limits[3].unlimited": "unlimited",
   ...Object.fromEntries(quotaKinds.map((kind, index) => [`limits[${index}].limit`, kind])),
 };
+const MAX_WHOLE = 9223372036854775807n;
+/** What is wrong with a whole number in its wire form, or `null` when it can be sent. */
+const wholeNumberProblem = (value: string): string | null => {
+  if (!/^[0-9]+$/.test(value)) return "enter a whole number, digits only";
+  if (/^0[0-9]/.test(value)) return "remove the leading zeros";
+  return BigInt(value) > MAX_WHOLE ? `enter ${MAX_WHOLE} or less` : null;
+};
+/** The first plan field that cannot be sent, in form order, and what to change in it. */
+function planProblem(values: Record<string, string>, unlimited: boolean, capabilities: string[]): { key: string; text: string } | null {
+  const say = (key: string, text: string) => ({ key, text: `${key === "capabilities" ? "Capabilities" : formFieldLabels[key]}: ${text}.` });
+  if (!/^[A-Z][A-Z0-9_]*$/.test(values.code)) return say("code", "use capital letters, digits and underscores, starting with a letter");
+  if (values.code.length > 64) return say("code", "use no more than 64 characters");
+  if (!values.name.trim()) return say("name", "enter a name");
+  if ([...values.name].length > 120) return say("name", "use no more than 120 characters");
+  if (values.name.includes("\0")) return say("name", "remove the unsupported character");
+  const price = wholeNumberProblem(values.amountMinor)
+    ?? (values.kind === "FREE" ? values.amountMinor !== "0" ? "enter 0 for a free plan" : null
+      : values.amountMinor === "0" ? "enter more than 0 for a paid plan" : null);
+  if (price) return say("amountMinor", price);
+  for (const kind of quotaKinds) {
+    if (kind === "TASK_LIFETIME" && unlimited) continue;
+    const limit = wholeNumberProblem(values[kind]) ?? (["SEAT", "PROJECT"].includes(kind) && values[kind] === "0" ? "enter 1 or more" : null);
+    if (limit) return say(kind, limit);
+  }
+  if (capabilities.length > 100) return say("capabilities", "list no more than 100");
+  if (capabilities.some(value => value.length > 80)) return say("capabilities", "use no more than 80 characters in each");
+  const malformed = capabilities.find(value => !/^[a-z][a-z0-9_.:-]*$/.test(value));
+  if (malformed) return say("capabilities", `change “${malformed}”. Use lowercase letters, digits and _ . : - only, starting with a letter`);
+  const repeated = capabilities.find((value, index) => capabilities.indexOf(value) !== index);
+  return repeated ? say("capabilities", `remove the repeated “${repeated}”`) : null;
+}
 const quotaText = (value: unknown) => Array.isArray(value) ? value.map(row => {
   const quota = row as { kind?: string; unlimited?: boolean; limit?: string };
   return `${quotaNames[quota.kind ?? ""] ?? quota.kind ?? "Unknown quota"}: ${quota.unlimited === true ? "Unlimited" : quota.limit ?? "Not supplied"}`;
@@ -94,6 +125,8 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
+/** The record moved on under this command: nothing was changed, and its new values have to be read first. */
+const isVersionConflict = (error: unknown) => refusalCode(error) === "VERSION_CONFLICT" || [412, 428].includes(apiErrorFacts(error).status ?? 0);
 function Failure({ error, resource, ref, violationId, fieldLabel, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; violationId?: (index: number) => string; fieldLabel?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
   const facts = apiErrorFacts(error);
   const explanations: Record<string, string> = {
@@ -104,7 +137,9 @@ function Failure({ error, resource, ref, violationId, fieldLabel, violations = r
     INVALID_STATE: "The current state does not allow this action.",
     IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
-  const explanation = violations.length ? "Check the details below." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
+  const explanation = isVersionConflict(error)
+    ? `This record changed since you opened it. Close, check the new values, then try again.${resource === "plans" ? " This draft must be checked again before publication." : ""}`
+    : violations.length ? "Check the details below." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
     {explanation}{violations.map((violation, index) => <span className="management-error-field" id={violationId?.(index)} key={`${violation.field}:${index}`}>
       {violations.length > 1 ? `${fieldLabel?.(violation.field) ?? "Other field"}: ` : ""}{violation.message}
@@ -242,10 +277,10 @@ function Workspace({ actor, resource }: { actor: string | null; resource: Manage
       {discarded ? <p>The retry was forgotten. This did not undo any server action. Check the server record before making a new decision.</p> : result?.operation ? <>
         <p>Deletion request accepted. Account access closed.</p>
         <p>{cleanupText(result.operation.state)}</p>
-        <p>Operation UUID: {result.operation.id}.</p></> : result?.row ? <><p>Command confirmed by the server. This receipt may describe the original request; use refreshed data for another decision.</p><Facts fields={result.row.fields} /></> : null}
+        <p>Operation UUID: {result.operation.id}.</p></> : result?.row ? <><p>Done. The values below are from the server’s answer.</p><Facts fields={result.row.fields} /></> : null}
     </div></section> : null;
   return <section className="admin-management">
-    {resource !== "plans" || (query.data && !unavailable) ? <p>{resource === "accounts" ? "Look up an account by its UUID to manage its role and access."
+    {(resource !== "plans" && resource !== "flags") || (query.data && !unavailable) ? <p>{resource === "accounts" ? "Look up an account by its UUID to manage its role and access."
       : resource === "companies" ? "A platform block closes company access. Removing it keeps the owner’s pause and other restrictions."
       : resource === "flags" ? "Changes apply as soon as they’re saved. Durations are in seconds."
       : "Create a draft, then publish it. Subscribers get notice before new terms apply."}</p> : null}
@@ -318,6 +353,8 @@ function ManagementDialog(p: DialogProps) {
   const [error, setError] = useState<unknown>(null);
   const [problem, setProblem] = useState("");
   const [problemField, setProblemField] = useState<string | null>(null);
+  // A repeated refusal can leave every other state equal; each attempt still has to place focus and the note.
+  const [attempt, setAttempt] = useState(0);
   const errorNote = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const alive = useRef(true);
@@ -363,22 +400,23 @@ function ManagementDialog(p: DialogProps) {
         (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) && !element.disabled);
       (first ?? (problemField ? document.getElementById(`${id}-${problemField}`) : null) ?? heading.current)?.focus({ preventScroll: true });
     }
-  }, [command, error, problem, problemField, id, violations]);
+  }, [attempt, command, error, problem, problemField, id, violations]);
   useLayoutEffect(() => {
     if ((!error && !problem) || !errorNote.current) return;
     const active = document.activeElement;
     const field = active instanceof HTMLInputElement || active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement ? active : undefined;
     return keepManagementRefusalVisible(errorNote.current, field);
-  }, [error, problem]);
-  const field = (key: string, required = true) => <div className="field" key={key}>
+  }, [attempt, error, problem]);
+  const labelled = (key: string, control: ReactNode) => <div className="field" key={key}>
     <label htmlFor={`${id}-${key}`}>{formFieldLabels[key]}</label>
-    {key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
-      : <input id={`${id}-${key}`} autoComplete="off" inputMode={key === "integerValue" || key === "amountMinor" || quotaKinds.includes(key) ? "numeric" : undefined} value={values[key] ?? ""} required={required} {...fieldProps(key)}
-        onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />}
-
+    {control}
   </div>;
+  const field = (key: string, required = true) => labelled(key, key === "capabilities" ? <textarea id={`${id}-${key}`} value={values[key] ?? ""} {...fieldProps(key)} onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />
+      : <input id={`${id}-${key}`} autoComplete="off" inputMode={key === "integerValue" || key === "amountMinor" || quotaKinds.includes(key) ? "numeric" : undefined} value={values[key] ?? ""} required={required} {...fieldProps(key)}
+        onChange={event => setValues(old => ({ ...old, [key]: event.target.value }))} />);
   const prepare = () => {
     focus.current = "error";
+    setAttempt(old => old + 1);
     setError(null); setProblem(""); setProblemField(null);
     let body: Record<string, unknown>;
     if (p.resource === "accounts" || p.resource === "companies") {
@@ -389,12 +427,10 @@ function ManagementDialog(p: DialogProps) {
     } else if (p.resource === "flags") {
       if (p.row?.fields.type === "BOOLEAN") body = { booleanValue: values.booleanValue === "true" };
       else {
-        const min = p.row?.fields.minimumValue;
-        const max = p.row?.fields.maximumValue;
-        if (!/^(0|[1-9][0-9]{0,18})$/.test(values.integerValue) || BigInt(values.integerValue) > 9223372036854775807n ||
-            (typeof min === "string" && BigInt(values.integerValue) < BigInt(min)) ||
-            (typeof max === "string" && BigInt(values.integerValue) > BigInt(max))) {
-          setProblem("Enter whole seconds within the server bounds.");
+        const min = BigInt(String(p.row?.fields.minimumValue ?? 0));
+        const max = BigInt(String(p.row?.fields.maximumValue ?? MAX_WHOLE));
+        if (wholeNumberProblem(values.integerValue) || BigInt(values.integerValue) < min || BigInt(values.integerValue) > max) {
+          setProblemField("integerValue"); setProblem(`Enter whole seconds from ${min} to ${max}.`);
           return;
         }
         body = { integerValue: values.integerValue };
@@ -407,17 +443,8 @@ function ManagementDialog(p: DialogProps) {
         unlimited: kind === "TASK_LIFETIME" && unlimited,
         ...((kind === "TASK_LIFETIME" && unlimited) ? {} : { limit: values[kind] }),
       }));
-      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(values.code) || !values.name.trim() || [...values.name].length > 120 ||
-          values.name.includes("\0") || !/^(0|[1-9][0-9]{0,18})$/.test(values.amountMinor) ||
-          BigInt(values.amountMinor) > 9223372036854775807n ||
-          (values.kind === "FREE" ? values.amountMinor !== "0" : BigInt(values.amountMinor) === 0n) ||
-          limits.some(limit => !limit.unlimited && (!/^(0|[1-9][0-9]{0,18})$/.test(limit.limit ?? "") ||
-            BigInt(limit.limit!) > 9223372036854775807n || (["SEAT", "PROJECT"].includes(limit.kind) && limit.limit === "0"))) ||
-          capabilities.length > 100 || new Set(capabilities).size !== capabilities.length ||
-          capabilities.some(value => !/^[a-z][a-z0-9_.:-]{0,79}$/.test(value))) {
-        setProblem("Check the code, name, exact EUR minor units, four quota limits and unique capability names.");
-        return;
-      }
+      const invalid = planProblem(values, unlimited, capabilities);
+      if (invalid) { setProblemField(invalid.key); setProblem(invalid.text); return; }
       body = {
         kind: values.kind, code: values.code, name: values.name,
         price: { amountMinor: values.amountMinor, currency: "EUR", exponent: 2 },
@@ -431,7 +458,7 @@ function ManagementDialog(p: DialogProps) {
     const summary = [...(displayName && displayName !== identifier ? [`Target: ${displayName}`, `Identifier: ${identifier}`] : [`Target: ${identifier}`]), ...(p.row ? [`Expected version: ${p.row.version}`] : [])];
     if (p.resource === "accounts") {
       summary.push(`Role: ${valueText(before?.role)} → ${p.action === "SET_USER_ROLE" ? "User" : p.action === "SET_GLOBAL_ADMIN_ROLE" ? "Global admin" : "unchanged"}`);
-      summary.push(`State: ${valueText(before?.state)} → ${p.action === "BLOCK" ? "Blocked" : p.action === "UNBLOCK" ? "the previous account state, confirmed by the server" : p.action === "DELETE_ACCOUNT" ? "deletion requested; completion requires the server operation" : "unchanged"}`);
+      summary.push(`State: ${valueText(before?.state)} → ${p.action === "BLOCK" ? "Blocked" : p.action === "UNBLOCK" ? "the previous account state, confirmed by the server" : p.action === "DELETE_ACCOUNT" ? "Deleted" : "unchanged"}`);
     } else if (p.resource === "companies") {
       summary.push(`Platform block: ${(before?.restrictions as string[]).includes("PLATFORM_BLOCK") ? "Present" : "Absent"} → ${body.enabled ? "Present" : "Removed"}`);
       summary.push(`Other restrictions remain: ${(before?.restrictions as string[]).filter(code => code !== "PLATFORM_BLOCK").map(valueText).join(", ") || "None"}`);
@@ -468,14 +495,13 @@ function ManagementDialog(p: DialogProps) {
         setConfirmed(false);
         focus.current = "error";
       } else {
-        const conflict = refusalCode(caught) === "VERSION_CONFLICT" || status === 412 || status === 428;
+        const conflict = isVersionConflict(caught);
         p.onUnknown(null);
         if (conflict || command.action === "PUBLISH_PLAN") p.onConflict(command);
         setBlocked(true);
         focus.current = "error";
-        setProblem(conflict
-          ? `This record changed since you opened it. Close, check the new values, then try again.${p.resource === "plans" ? " This draft must be checked again before publication." : ""}`
-          : "The server refused this command. Close and check the target before a new action.");
+        // A conflict's own sentence is the refusal's (`Failure`), so it needs no second line.
+        if (!conflict) setProblem("The server refused this command. Close and check the target before a new action.");
       }
     } finally { sending.current = false; if (current()) setBusy(false); }
   }
@@ -505,10 +531,10 @@ function ManagementDialog(p: DialogProps) {
 
     </> : <>
       {p.resource === "accounts" || p.resource === "companies" ? field("reason") : null}
-      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? <label className="field">{formFieldLabels.booleanValue}<select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select></label>
+      {p.resource === "flags" ? p.row?.fields.type === "BOOLEAN" ? labelled("booleanValue", <select id={`${id}-booleanValue`} {...fieldProps("booleanValue")} value={values.booleanValue} onChange={event => setValues(old => ({ ...old, booleanValue: event.target.value }))}><option value="true">true</option><option value="false">false</option></select>)
         : <>{field("integerValue")}<p>Minimum: {String(p.row?.fields.minimumValue ?? "not supplied")}. Maximum: {String(p.row?.fields.maximumValue ?? "not supplied")}.</p></> : null}
       {p.action === "CREATE_PLAN" ? <>
-        <label className="field">{formFieldLabels.kind}<select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select></label>
+        {labelled("kind", <select id={`${id}-kind`} {...fieldProps("kind")} value={values.kind} onChange={event => { setValues(old => ({ ...old, kind: event.target.value, amountMinor: event.target.value === "FREE" ? "0" : "" })); setUnlimited(false); }}><option value="FREE">Free</option><option value="PAID">Paid</option></select>)}
         {field("code")}{field("name")}{field("amountMinor")}
         <p className="management-hint" id={`${id}-price-preview`}>{/^(0|[1-9][0-9]{0,18})$/.test(values.amountMinor) ? `${values.amountMinor} = ${priceText({ amountMinor: values.amountMinor, currency: "EUR", exponent: 2 })}` : "100 cents = €1"}. {values.kind === "FREE" ? "No recurring charge." : "Charged monthly."}</p>
         {quotaKinds.map(kind => kind === "TASK_LIFETIME" && unlimited ? null : field(kind))}

@@ -161,6 +161,24 @@ test("server field violations preserve values, focus and one accessible message"
   await confirm(page, "Block account");
   await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
 });
+test("a local refusal pressed twice keeps every typed character", async ({ page }) => {
+  await open(page, "Plans");
+  await page.getByRole("button", { name: "Create draft", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const review = dialog.getByRole("button", { name: "Review action", exact: true });
+  await dialog.getByLabel("Plan name", { exact: true }).fill("Pilot");
+  await review.click(); await review.click();
+  const code = dialog.getByLabel("Plan code", { exact: true });
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription("Plan code: use capital letters, digits and underscores, starting with a letter.");
+  await page.keyboard.type("PILOT_1");
+  await expect(code).toHaveValue("PILOT_1");
+  await dialog.getByLabel("Plan name", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" plan");
+  await expect(dialog.getByLabel("Plan name", { exact: true })).toHaveValue("Pilot plan");
+});
 test("a definitive permission refusal removes the dialog and all old platform data", async ({ page }) => {
   await open(page, "Accounts");
   await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);

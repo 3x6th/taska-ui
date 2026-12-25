@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { MANAGEMENT_MOCK_KEY, type ManagementCommand } from "../adminManagement";
 import { MOCK_ACCOUNT_IDS as ids, MockTaskaStore } from "./MockTaskaApi";
-import { MockTenantServer, MOCK_TENANT_IDS } from "./MockTenantServer";
+import { MOCK_SERVER_KEY, MockTenantServer, MOCK_TENANT_IDS } from "./MockTenantServer";
 import { MockAdminManagement } from "./MockAdminManagement";
 const leo = "b0e3d1c4-1f24-4a1a-9a3e-2ad0c9f7b511";
 function setup(local = new MemoryStorage()) {
   const store = new MockTaskaStore();
   store.restoreSession(ids.mark);
   const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
-  const api = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled));
+  const api = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementLastCompanyAdmin(id));
   const account = (target: string) => api.read({ resource: "accounts", actor: ids.mark, target }).items[0];
   const command = (target: string, action: string, body: Record<string, unknown> = {}): ManagementCommand => ({
     resource: "accounts", actor: ids.mark, target, action, version: account(target).version, key: crypto.randomUUID(), review: ["Private review not to be stored"],
@@ -61,6 +61,31 @@ describe("platform management mock contracts", () => {
     expect(() => api.execute(c)).toThrowError(expect.objectContaining({ code: "OWNER_MEMBERSHIP_PROTECTED" }));
     expect(() => api.execute({ ...command(ids.sofia, "BLOCK"), version: "2" })).toThrowError(expect.objectContaining({ code: "VERSION_CONFLICT" }));
     expect(account(ids.sofia).fields.state).toBe("ACTIVE");
+  });
+  it("does not delete a company's only active administrator, as the self-service deletion does not", () => {
+    const { api, local, account, command } = setup();
+    const remove = () => {
+      const c = command(ids.nina, "DELETE_ACCOUNT", { expectedAccountVersion: account(ids.nina).version });
+      delete c.body.action;
+      return api.execute(c);
+    };
+    // Not a seeded state (an owner is always an admin): the roles are set directly, as MockTenantServer.deletion.test.ts does.
+    // The mock stores its companies on the first write, so one is made.
+    const company = api.read({ resource: "companies", actor: ids.mark, target: MOCK_TENANT_IDS.initech }).items[0];
+    api.execute({ resource: "companies", actor: ids.mark, target: company.id, action: "PLATFORM_BLOCK", version: company.version, key: crypto.randomUUID(), review: [], body: { enabled: true, reason: "Verified", confirmed: true } });
+    const state = JSON.parse(local.getItem(MOCK_SERVER_KEY)!) as { memberships: Array<Record<string, unknown>> };
+    const tenantId = MOCK_TENANT_IDS.initech;
+    const others = state.memberships.filter(row => row.tenantId === tenantId && row.userId !== ids.nina);
+    const roles = others.map(row => row.role);
+    others.forEach(row => { row.role = "MEMBER"; });
+    state.memberships = [...state.memberships.filter(row => row.tenantId !== tenantId), ...others,
+      { ...others[0], userId: ids.nina, role: "TENANT_ADMIN", state: "ACTIVE" }];
+    local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+    expect(remove).toThrowError(expect.objectContaining({ status: 409, code: "LAST_ADMIN" }));
+    expect(account(ids.nina).fields.state).not.toBe("DELETED");
+    others.forEach((row, index) => { row.role = roles[index]; });
+    local.setItem(MOCK_SERVER_KEY, JSON.stringify(state));
+    expect(remove().operation?.type).toBe("DELETE_ACCOUNT");
   });
   it("platform block moves one version and removing it preserves the owner's pause", () => {
     const { api } = setup();

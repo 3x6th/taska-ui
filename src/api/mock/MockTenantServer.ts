@@ -4238,6 +4238,11 @@ export class MockTenantServer {
     return this.read(state => state.tenants.map(tenant => this.wireTenant(tenant) as Record<string, unknown>));
   }
 
+  /** The self-service deletion's own check (`deletionBlockers`), for the administrative one: the only active admin of a company. */
+  managementLastCompanyAdmin(userId: string): boolean {
+    return this.read(state => this.deletionBlockers(state, userId).lastAdmin.length > 0);
+  }
+
   managementPlatformBlock(id: string, enabled: boolean): Record<string, unknown> {
     return this.write(state => {
       const tenant = state.tenants.find(row => row.id === id);

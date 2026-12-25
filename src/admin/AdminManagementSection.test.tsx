@@ -38,7 +38,7 @@ beforeEach(() => {
   const local = new MemoryStorage();
   const store = new MockTaskaStore(); store.restoreSession(ids.mark);
   const server = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
-  model = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled));
+  model = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementLastCompanyAdmin(id));
   execute = vi.fn(async (command: ManagementCommand) => model.execute(command));
   api = { currentAccountId: () => who, currentAccountSessionId: () => "test-family", onWorkspaceChange: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
     readAdminManagement: vi.fn(async (query: ManagementQuery) => model.read(query)), executeAdminManagement: execute,
@@ -99,7 +99,10 @@ describe("administrative management UI", () => {
   it("a version conflict needs a refresh and a new confirmation", async () => {
     execute.mockImplementationOnce(async command => { model.execute(command); throw Object.assign(new Error("Changed"), { status: 412, details: { code: "VERSION_CONFLICT" } }); });
     setup(); await lookup(); fireEvent.click(await review());
-    await screen.findByText(/This record changed since you opened it/);
+    const refused = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(refused).toHaveTextContent(/^This record changed since you opened it\. Close, check the new values, then try again\.$/);
+    expect(screen.getAllByText(/This record changed since you opened it/)).toHaveLength(1);
+    expect(screen.getByRole("dialog").querySelector(".error-note-detail")).toHaveTextContent("VERSION_CONFLICT");
     expect(screen.getByRole("dialog").querySelector(".primary-button")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -123,6 +126,7 @@ describe("administrative management UI", () => {
     vi.mocked(api.readAdminManagement).mockResolvedValue({ items: [], nextCursor: null, unavailable: "Administrative plan commands are unavailable." });
     setup("plans");
     await screen.findByText("Administrative plan commands are unavailable.");
+    expect(screen.queryByText(/Create a draft, then publish it/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Create draft" })).not.toBeInTheDocument();
     expect(screen.queryByText("No plans on this page.")).not.toBeInTheDocument();
     expect(execute).not.toHaveBeenCalled();
@@ -187,7 +191,11 @@ it.each([412, 409, 404])("does not recover an unverified draft after a definite 
   fireEvent.click(screen.getByRole("button", { name: "Review action" }));
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish version" }));
-  expect(await screen.findByText(status === 412 ? /This record changed since you opened it/ : /The server refused this command/)).toBeVisible();
+  if (status === 412) {
+    const refused = await within(screen.getByRole("dialog")).findByRole("alert");
+    expect(refused).toHaveTextContent("This record changed since you opened it. Close, check the new values, then try again. This draft must be checked again before publication.");
+    expect(screen.queryByText(/The server refused this command/)).toBeNull();
+  } else expect(await screen.findByText(/The server refused this command/)).toBeVisible();
   await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Publish version" })).toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   ui.rerender("flags");
@@ -556,4 +564,105 @@ it("keeps quota error IDs and labels stable when the lifetime input becomes visi
   expect(screen.getByLabelText("Lifetime tasks limit")).toHaveAccessibleDescription("Lifetime tasks limit: Check the lifetime limit.");
   expect(unlimited).toHaveAttribute("aria-describedby", unlimitedId);
   expect(new Set([...document.querySelectorAll("[id]")].map(element => element.id)).size).toBe(document.querySelectorAll("[id]").length);
+});
+
+it.each([["VERSION_CONFLICT", 409], ["PRECONDITION_FAILED", 412], ["PRECONDITION_REQUIRED", 428]] as const)("announces %s (%i) as the changed record, with the code on the detail line", async (code, status) => {
+  execute.mockRejectedValueOnce(Object.assign(new Error(code), { status, code, requestId: "conflict-id" }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const dialog = screen.getByRole("dialog");
+  const note = await within(dialog).findByRole("alert");
+  expect(note).toHaveTextContent(/^This record changed since you opened it\. Close, check the new values, then try again\.$/);
+  expect(dialog.querySelector(".error-note-detail")).toHaveTextContent(code);
+  expect(within(dialog).queryByText(/The server refused this command/)).toBeNull();
+});
+it("a conflict reads the record again and keeps commands closed until a read succeeds", async () => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("VERSION_CONFLICT"), { status: 412, code: "VERSION_CONFLICT" }));
+  setup(); await lookup(); const send = await review();
+  const reads = vi.mocked(api.readAdminManagement).mock.calls.length;
+  vi.mocked(api.readAdminManagement).mockRejectedValueOnce(new TypeError("offline"));
+  fireEvent.click(send);
+  const required = await screen.findByText(/Fresh server data is required before another command/);
+  await waitFor(() => expect(api.readAdminManagement).toHaveBeenCalledTimes(reads + 1));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(required).toBeVisible();
+  expect(screen.getByRole("button", { name: "Block account" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryByText(/Fresh server data is required/)).toBeNull());
+  expect(api.readAdminManagement).toHaveBeenCalledTimes(reads + 2);
+  expect(screen.getByRole("button", { name: "Block account" })).toBeEnabled();
+});
+
+async function openDraft() {
+  setup("plans");
+  const create = await screen.findByRole("button", { name: "Create draft" });
+  await waitFor(() => expect(create).toBeEnabled()); fireEvent.click(create);
+  field("Plan code", "PILOT"); field("Plan name", "Pilot");
+}
+async function openDuration() {
+  setup("flags");
+  fireEvent.click(await screen.findByRole("button", { name: /INVITATION_TTL_SECONDS/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Change flag" }));
+}
+const pressReview = () => fireEvent.click(screen.getByRole("button", { name: "Review action" }));
+it.each(["", "abc", "59", "2592001", "99999999999999999999"])("marks and focuses a duration of %j and names the real bounds", async value => {
+  await openDuration();
+  field("New duration in seconds", value); pressReview();
+  const input = screen.getByLabelText("New duration in seconds");
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveFocus();
+  expect(input).toHaveAccessibleDescription("Enter whole seconds from 60 to 2592000.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter whole seconds from 60 to 2592000.");
+  expect(execute).not.toHaveBeenCalled();
+});
+it.each([
+  ["Plan code", "pilot", "Plan code: use capital letters, digits and underscores, starting with a letter."],
+  ["Plan code", "P".repeat(65), "Plan code: use no more than 64 characters."],
+  ["Plan name", " ", "Plan name: enter a name."],
+  ["Plan name", "n".repeat(121), "Plan name: use no more than 120 characters."],
+  ["Price in EUR minor units", "1.50", "Price in EUR minor units: enter a whole number, digits only."],
+  ["Price in EUR minor units", "100", "Price in EUR minor units: enter 0 for a free plan."],
+  ["Seats limit", "0", "Seats limit: enter 1 or more."],
+  ["Projects limit", "", "Projects limit: enter a whole number, digits only."],
+  ["Storage, bytes limit", "9223372036854775808", "Storage, bytes limit: enter 9223372036854775807 or less."],
+  ["Lifetime tasks limit", "050", "Lifetime tasks limit: remove the leading zeros."],
+  ["Capabilities (comma or newline separated)", "projects.basic, Export", "Capabilities: change “Export”. Use lowercase letters, digits and _ . : - only, starting with a letter."],
+  ["Capabilities (comma or newline separated)", "export, export", "Capabilities: remove the repeated “export”."],
+])("marks, focuses and names only %s for %j", async (label, value, text) => {
+  await openDraft();
+  field(label, value); pressReview();
+  const input = screen.getByLabelText(label);
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveFocus();
+  expect(input).toHaveAccessibleDescription(text);
+  expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(1);
+  expect(execute).not.toHaveBeenCalled();
+});
+it("asks a paid plan for a price above zero and starts from the first failing field", async () => {
+  await openDraft();
+  field("Plan kind", "PAID"); field("Price in EUR minor units", "0"); field("Seats limit", "0"); pressReview();
+  expect(screen.getByLabelText("Price in EUR minor units")).toHaveAccessibleDescription("Price in EUR minor units: enter more than 0 for a paid plan.");
+  field("Price in EUR minor units", "4000"); pressReview();
+  expect(screen.getByLabelText("Price in EUR minor units")).not.toHaveAttribute("aria-invalid");
+  expect(screen.getByLabelText("Seats limit")).toHaveFocus();
+});
+it("a refusal repeated unchanged leaves the next keystrokes where they are typed", async () => {
+  await openDraft();
+  field("Plan code", ""); pressReview(); pressReview();
+  expect(screen.getByLabelText("Plan code")).toHaveFocus();
+  const name = screen.getByLabelText("Plan name");
+  name.focus();
+  field("Plan name", "Pilot p"); expect(name).toHaveFocus();
+  field("Plan name", "Pilot pl"); expect(name).toHaveFocus();
+});
+it("a repeated refusal takes focus back to its field from the button", async () => {
+  await openDuration();
+  field("New duration in seconds", "1"); pressReview();
+  screen.getByRole("button", { name: "Review action" }).focus(); pressReview();
+  expect(screen.getByLabelText("New duration in seconds")).toHaveFocus();
+});
+it("hides the Flags introduction while flags are unavailable", async () => {
+  vi.mocked(api.readAdminManagement).mockResolvedValue({ items: [], nextCursor: null, unavailable: "Flags are unavailable." });
+  setup("flags");
+  await screen.findByText("Flags are unavailable.");
+  expect(screen.queryByText(/Changes apply as soon as/)).toBeNull();
 });

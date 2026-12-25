@@ -620,7 +620,7 @@ export function createAccountSessionMockApi(options: AccountSessionMockOptions):
       ),
       { expectedAccountId },
     );
-  const management = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementRevokeAccess(id));
+  const management = new MockAdminManagement(local, store, () => server.managementCompanies(), () => server.managementPlans(), (id, enabled) => server.managementPlatformBlock(id, enabled), id => server.managementLastCompanyAdmin(id), id => server.managementRevokeAccess(id));
   const finance = new MockAdminFinance(() => server.administrativeFinanceCompanies(), () => store.currentUser());
   const financeCall = async <T,>(operation: string, answer: () => T, args: readonly unknown[], expectedAccountId = web.currentAccountId()) => {
     if (!expectedAccountId) throw new TenancyUnavailableError("adminFinance");

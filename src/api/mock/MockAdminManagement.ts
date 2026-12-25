@@ -20,7 +20,8 @@ const initial = (): State => ({ accounts: {}, blockedFrom: {}, deletions: {}, pl
 /** A shared mock backend; no request, reason or receipt is persisted by the UI. */
 export class MockAdminManagement {
   constructor(private storage: Storage, private store: MockTaskaStore,
-    private companies: () => Row[], private published: () => Row[], private block: (id: string, enabled: boolean) => Row, private revoke: (id: string) => void = () => {}) {}
+    private companies: () => Row[], private published: () => Row[], private block: (id: string, enabled: boolean) => Row,
+    private lastCompanyAdmin: (userId: string) => boolean, private revoke: (id: string) => void = () => {}) {}
   private state(): State {
     const raw = this.storage.getItem(MANAGEMENT_MOCK_KEY);
     const state = raw ? JSON.parse(raw) as State : { ...initial(), plans: this.published() };
@@ -104,6 +105,7 @@ export class MockAdminManagement {
       if (c.action === "DELETE_ACCOUNT") {
         if (body.expectedAccountVersion !== c.version) refuse("VALIDATION_FAILED", 400);
         if (this.companies().some(row => row.ownerId === c.target && !["DELETED", "OWNER_CANCELLED"].includes(String(row.lifecycle)))) refuse("OWNER_MEMBERSHIP_PROTECTED");
+        if (this.lastCompanyAdmin(c.target)) refuse("LAST_ADMIN");
         if (before.state === "DELETED") refuse("INVALID_STATE");
         if (before.role === "GLOBAL_ADMIN" && before.state === "ACTIVE" && this.store.managementAdminCount() <= 1) refuse("LAST_ADMIN");
         const operation = { id: crypto.randomUUID(), type: "DELETE_ACCOUNT", state: "RUNNING", createdAt: now, updatedAt: now };

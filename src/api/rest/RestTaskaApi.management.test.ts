@@ -65,7 +65,7 @@ describe("published administrative management transport", () => {
     const { api, command, sent } = await setup();
     await expect(api.readAdminManagement({ resource: "flags", actor: ids.mark })).resolves.toHaveProperty("unavailable");
     expect(sent).toHaveLength(1);
-    await expect(api.readAdminManagement({ resource: "plans", actor: ids.mark })).resolves.toHaveProperty("unavailable");
+    await expect(api.readAdminManagement({ resource: "plans", actor: ids.mark })).resolves.toHaveProperty("unavailable", "Plans are read-only here. Creating and publishing versions isn’t available yet.");
     expect(sent[1].path).toBe("/api/v1/billing/plans?limit=50");
     await expect(api.executeAdminManagement({ ...command, resource: "flags", action: "UPDATE_FLAG", target: "OWNER_PAUSE", body: { booleanValue: false } })).rejects.toThrow(/unavailable on this server/);
     await expect(api.executeAdminManagement({ ...command, resource: "plans", action: "CREATE_PLAN", target: "PILOT", version: undefined, body: {} })).rejects.toThrow(/unavailable on this server/);

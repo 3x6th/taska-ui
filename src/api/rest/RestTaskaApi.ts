@@ -4179,7 +4179,7 @@ export class RestTaskaApi implements TaskaApi {
     if (query.resource === "flags") return { items: [], nextCursor: null, unavailable: new ManagementUnavailableError().message };
     if (query.resource === "plans") {
       const page = managementPage(query, await this.request(`/billing/plans?limit=50${query.cursor ? `&cursor=${encodeURIComponent(query.cursor)}` : ""}`, { skipAuth: true }));
-      return { ...page, unavailable: "This gateway publishes the plan catalog, but administrative draft creation and publication are unavailable. No command will be sent." };
+      return { ...page, unavailable: "Plans are read-only here. Creating and publishing versions isn’t available yet." };
     }
     if (query.resource === "companies" && !query.target) {
       if (this.currentAccountId() !== query.actor || !this.currentAccountSessionId()) throw new WorkspaceClosedError();
