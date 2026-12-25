@@ -149,7 +149,7 @@ test("a full refund of a bank-transfer payment, step by step: approval and sendi
 }) => {
   const id = "9a3c2e77-6f4d-4e3a-9b5c-0000000009e1";
   const refund = { subscriptionRefund: { [id]: { tenantId: CY, invoiceId: INVOICE.cyberdyneInitial, reasonCode: "SERVICE_FAILURE" } } };
-  const ends = "If the refund goes through, the period this payment paid for ends and automatic payments turn off.";
+  const ends = "If the refund goes through, the period this payment paid for ends. If that period is the current one, automatic payments turn off.";
   const fee = "Ladzu pays the bank fee — it isn’t taken out of the refund.";
   await inCompany(page, "Cyberdyne Systems", CY, "tom@example.com");
   await setHooks(page, refund);

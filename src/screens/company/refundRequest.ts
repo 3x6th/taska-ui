@@ -1,17 +1,22 @@
 import { UnreadableAnswerError, type ListRefundParams, type Refund, type RefundPage } from "../../api/billing";
-import { apiErrorFacts } from "../../api/errors";
+import { apiErrorFacts, refusalCode } from "../../api/errors";
+import { isUnanswered, isUnreadAnswer } from "./companyPlanChangeText";
+import { refundReasonText } from "./wireText";
 
-export const FULL_REFUND_REASONS = [
-  ["BILLING_ERROR", "Billing error"],
-  ["SERVICE_FAILURE", "Service failure"],
-  ["MANDATORY", "Mandatory refund"],
-] as const;
+/** The form names a reason in the words of the history row it becomes. */
+export const FULL_REFUND_REASONS = (["BILLING_ERROR", "SERVICE_FAILURE", "MANDATORY"] as const).map(code => [code, refundReasonText(code)] as const);
 
 /** An unknown state is not permission for another financial command. */
 export const blocksFullRefund = (refund: Refund) => refund.kind === "SUBSCRIPTION_FULL" && refund.state !== "FAILED" && refund.state !== "REJECTED";
-export const unansweredRefund = (error: unknown) => {
-  const status = apiErrorFacts(error).status;
-  return status === null || status === 408 || status >= 500;
+/**
+ * Whether `error` leaves the command's outcome unknown, so its key and body stay (`keepsIntent`'s rule).
+ * `POLICY_NOT_CONFIGURED` and a 429 refuse this attempt before anything is recorded: a refusal of a first
+ * attempt, but no word about an earlier one whose answer was lost (`earlierUnknown`).
+ */
+export const unansweredRefund = (error: unknown, earlierUnknown: boolean) => {
+  if (isUnreadAnswer(error) || isUnanswered(error)) return true;
+  const code = refusalCode(error);
+  return earlierUnknown && (code === "POLICY_NOT_CONFIGURED" || code === "RATE_LIMITED" || apiErrorFacts(error).status === 429);
 };
 
 /** Complete, scoped history is required before deciding whether another request can be sent. */

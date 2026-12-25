@@ -272,3 +272,73 @@ test("a history that could not be read offers no request until it is read again"
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByRole("button", { name: "Request full refund", exact: true })).toBeVisible();
 });
+
+test("a first send in flight is a send: no unresolved wording and no retry", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  await setHooks(page, { count: [OP], delayMs: { [OP]: 1500 } });
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(dialog.getByText("Sending your refund request…")).toBeVisible();
+  const state = await dialog.evaluate(element => ({
+    text: element.textContent ?? "",
+    submit: [...element.querySelectorAll("button")].find(button => button.type === "submit")?.getAttribute("aria-disabled"),
+    page: document.querySelector(".company-invoice-refund > button")?.textContent,
+  }));
+  expect(state.text).not.toMatch(/unresolved|Retry same request|Check request status/);
+  expect(state).toMatchObject({ submit: "true", page: "Request full refund" });
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/^A refund request exists for this invoice\./)).toBeFocused();
+});
+
+for (const size of [null, { width: 1280, height: 800 }, { width: 320, height: 700 }]) {
+  test(`after a lost answer the note and the whole button row are in the dialog, ${size ? `${size.width}×${size.height}` : "the project's viewport"}`, async ({ page }) => {
+    if (size) await page.setViewportSize(size);
+    await paidInvoice(page);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const dialog = await fill(page);
+    await setHooks(page, { refuseNext: { [OP]: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+    await dialog.getByRole("button", { name: "Submit refund request" }).click();
+    const retry = dialog.getByRole("button", { name: "Retry same request" });
+    await expect(retry).not.toHaveAttribute("aria-disabled");
+    await expect(dialog.getByText(/^No matching result has been confirmed/)).toBeVisible();
+    await expect(retry).toBeFocused();
+    const box = await dialog.evaluate(async element => {
+      await document.fonts.ready;
+      const body = element.querySelector(".modal-body")!.getBoundingClientRect();
+      const note = element.querySelector(".error-note")!.getBoundingClientRect();
+      const row = element.querySelector(".company-refund-buttons")!.getBoundingClientRect();
+      return { top: Math.max(body.top, 0), bottom: Math.min(body.bottom, innerHeight), noteTop: note.top, rowTop: row.top, rowBottom: row.bottom };
+    });
+    expect(box.noteTop).toBeGreaterThanOrEqual(box.top);
+    expect(box.rowTop).toBeGreaterThan(box.noteTop);
+    expect(box.rowBottom).toBeLessThanOrEqual(box.bottom);
+  });
+}
+
+test("an empty Details takes the danger edge once focus leaves it, and a failed history stands 12 under the action", async ({ page }) => {
+  await paidInvoice(page); const dialog = await fill(page);
+  const details = dialog.getByLabel("Details");
+  await details.fill("   ");
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(details).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: "Cancel" }).focus();
+  await expect.poll(() => details.evaluate(element => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--danger)";
+    const danger = getComputedStyle(probe).color; probe.remove();
+    return getComputedStyle(element).borderTopColor === danger;
+  })).toBe(true);
+  await details.fill(PRIVATE);
+  await setHooks(page, { refuseNext: { [OP]: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+  await dialog.getByRole("button", { name: "Submit refund request" }).click();
+  await expect(dialog.getByRole("button", { name: "Retry same request" })).not.toHaveAttribute("aria-disabled");
+  await setHooks(page, { refuseNext: { listRefunds: { status: 503, code: "DEPENDENCY_UNAVAILABLE" } } });
+  await dialog.getByRole("button", { name: "Check request status" }).click();
+  await expect(dialog.getByText("Refunds for this invoice could not be loaded.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  const gap = await page.locator(".company-invoice-refund").evaluate(async element => {
+    await document.fonts.ready;
+    return element.querySelector(".company-plan-failure")!.getBoundingClientRect().top - element.querySelector(":scope > button")!.getBoundingClientRect().bottom;
+  });
+  expect(gap).toBeCloseTo(12, 0);
+});

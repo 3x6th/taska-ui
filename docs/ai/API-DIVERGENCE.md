@@ -3520,7 +3520,7 @@ Everything below is the entry as it stood, in the past tense.
 ### TAS-620 · Owner request for a full subscription refund
 
 The gateway contract at backend develop `a5afe23b` supersedes the invoice and request limitations recorded
-under TAS-516 below. The UI uses `requestFullSubscriptionRefund` with the paid invoice's `invoiceId`,
+under TAS-514 and TAS-516 below: `listRefunds` filters by `invoiceId`, and a refund names its invoice. The UI uses `requestFullSubscriptionRefund` with the paid invoice's `invoiceId`,
 `reasonCode` (BILLING_ERROR, SERVICE_FAILURE or MANDATORY), `reason` and `confirmed: true`. The server
 determines the refundable balance. Financial READ_ONLY still permits the owner to make this request.
 

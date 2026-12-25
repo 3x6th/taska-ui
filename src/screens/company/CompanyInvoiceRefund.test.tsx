@@ -44,7 +44,7 @@ describe("full refund form", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Submit refund request" })).not.toHaveAttribute("aria-disabled"));
     fireEvent.submit(form);
     expect(api.requestFullSubscriptionRefund).not.toHaveBeenCalled();
-    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["Choose a reason", "Billing error", "Service failure", "Mandatory refund"]);
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["Choose a reason", "Billing error", "Service problem", "Required refund"]);
     fireEvent.change(screen.getByLabelText("Reason", { exact: true }), { target: { value: "MANDATORY" } });
     fireEvent.change(screen.getByLabelText("Details"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("checkbox")); fireEvent.submit(form);
@@ -420,10 +420,7 @@ describe("TAS-620 r2 focus and command-error regressions", () => {
 
 
 describe("TAS-620 r3 focused recovery and acknowledged retry", () => {
-  it.each([
-    { retrying: false, moved: false }, { retrying: true, moved: false },
-    { retrying: false, moved: true }, { retrying: true, moved: true },
-  ])("scrolls only the already focused recovery control when the final error appears: %j", async ({ retrying, moved }) => {
+  it.each([false, true].flatMap(retrying => (["kept", "Cancel", "outside"] as const).map(focus => ({ retrying, focus }))))("scrolls the whole button row back when the final error appears, only while focus is in it: %j", async ({ retrying, focus }) => {
     let historyPending = false;
     let rejectHistory: (error: unknown) => void = () => {};
     api.listRefunds.mockImplementation(() => historyPending
@@ -436,21 +433,18 @@ describe("TAS-620 r3 focused recovery and acknowledged retry", () => {
       const retry = await screen.findByRole("button", { name: "Retry same request" });
       await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
     }
-    const check = await screen.findByRole("button", { name: "Check request status" });
-    await waitFor(() => expect(check).toHaveFocus());
-    const scroll = vi.spyOn(check, "scrollIntoView").mockImplementation(() => {});
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(retrying ? 5 : 4));
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    if (moved) cancel.focus();
+    const outside = screen.getByRole("button", { name: "Close" });
+    if (focus !== "kept") (focus === "Cancel" ? cancel : outside).focus();
+    const scroll = vi.spyOn(cancel.parentElement!, "scrollIntoView").mockImplementation(() => {});
     await act(async () => { rejectHistory(Object.assign(denied(503, "DEPENDENCY_UNAVAILABLE"), { requestId: "final-history-503-id" })); });
     await screen.findByText("final-history-503-id");
+    const check = screen.getByRole("button", { name: "Check request status" });
     await waitFor(() => expect(check).not.toHaveAttribute("aria-disabled"));
-    if (moved) {
-      expect(cancel).toHaveFocus();
-      expect(scroll).not.toHaveBeenCalled();
-    } else {
-      expect(check).toHaveFocus();
-      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
-    }
+    expect(focus === "kept" ? check : focus === "Cancel" ? cancel : outside).toHaveFocus();
+    if (focus === "outside") expect(scroll).not.toHaveBeenCalled();
+    else expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
   });
   it("a valid retry receipt clears the earlier POST error before reconciling empty history", async () => {
     const postError = Object.assign(denied(503, "DEPENDENCY_UNAVAILABLE"), { requestId: "old-post-503-id" });
@@ -472,5 +466,124 @@ describe("TAS-620 r3 focused recovery and acknowledged retry", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Check request status" })).not.toHaveAttribute("aria-disabled"));
     expect(screen.queryByText("old-post-503-id")).not.toBeInTheDocument();
     expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe("TAS-620 r4 what a first send says", () => {
+  const UNRESOLVED = /earlier result is unresolved/;
+  const heldPost = () => {
+    const held: { answer: (value: Refund) => void; lose: (error: unknown) => void } = { answer: () => {}, lose: () => {} };
+    api.requestFullSubscriptionRefund.mockImplementationOnce(() => new Promise<Refund>((resolve, reject) => { held.answer = resolve; held.lose = reject; }));
+    return held;
+  };
+  const expectSending = () => {
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Sending your refund request…");
+    expect(dialog).not.toHaveTextContent(UNRESOLVED);
+    expect(screen.getByRole("button", { name: "Submit refund request" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Check request status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry same request" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue refund request" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Reason", { exact: true })).toBeDisabled();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+  };
+  it("a held POST and the check of its receipt are a send, never an unresolved result", async () => {
+    const post = heldPost();
+    mount(); await openForm(); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1));
+    expectSending();
+    let list!: () => void;
+    api.listRefunds.mockImplementationOnce(() => new Promise(done => { list = () => done({ items: [row()], nextCursor: null }); }));
+    await act(async () => { post.answer(row()); });
+    await waitFor(() => expect(list).toBeDefined());
+    expectSending();
+    await act(async () => { list(); });
+    expect(await screen.findByText(/^A refund request exists/)).toHaveFocus();
+  });
+  it("a lost answer is said to be unresolved, and a held retry keeps saying so", async () => {
+    const first = heldPost();
+    mount(); await openForm(); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1));
+    await act(async () => { first.lose(new TypeError("Lost response")); });
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByRole("dialog")).toHaveTextContent(UNRESOLVED);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Sending your refund request…");
+    expect(screen.getByRole("button", { name: "Continue refund request" })).toBeInTheDocument();
+    const second = heldPost(); activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog")).toHaveTextContent(UNRESOLVED);
+    rows = [row()];
+    await act(async () => { second.answer(row()); });
+    expect(await screen.findByText(/^A refund request exists/)).toBeInTheDocument();
+  });
+  it("closing is refused while the POST is held; after a lost answer the same key and body are retried", async () => {
+    const post = heldPost();
+    mount(); await openForm(); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(1));
+    for (const name of ["Cancel", "Close", "Close modal"]) fireEvent.click(screen.getByRole("button", { name }));
+    expectSending();
+    await act(async () => { post.lose(new TypeError("Lost response")); });
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    expect(api.requestFullSubscriptionRefund.mock.calls[1]).toEqual(api.requestFullSubscriptionRefund.mock.calls[0]);
+  });
+  it("closing during the check of a receipt leaves the same command to continue", async () => {
+    mount(); await openForm();
+    api.requestFullSubscriptionRefund.mockImplementationOnce(async () => {
+      api.listRefunds.mockImplementationOnce(() => new Promise(() => {}));
+      return row();
+    });
+    submit();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveAttribute("aria-disabled"));
+    await waitFor(() => expect(api.listRefunds).toHaveBeenCalledTimes(4));
+    expectSending();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue refund request" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(UNRESOLVED);
+    expect(screen.getByLabelText("Details")).toHaveValue("Private detail held in memory");
+    activate(screen.getByRole("button", { name: "Retry same request" }));
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    expect(api.requestFullSubscriptionRefund.mock.calls[1]).toEqual(api.requestFullSubscriptionRefund.mock.calls[0]);
+  });
+  it.each([
+    ["INVALID_STATE", "A full refund is not available for this invoice. Your request was refused."],
+    ["IDEMPOTENCY_CONFLICT", "Your request was refused, and this invoice has no active refund request."],
+    ["CONFIRMATION_REQUIRED", "Your request was refused. Your details are kept"],
+  ])("%s is said in the reader's words", async (code, text) => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(denied(409, code));
+    mount(); await openForm(); submit();
+    expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/command|request key/i);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(UNRESOLVED);
+  });
+  it.each([[429, "RATE_LIMITED"], [503, "POLICY_NOT_CONFIGURED"]])("%s %s refuses a first attempt: the next request has a new key", async (status, code) => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(denied(status, code));
+    mount(); await openForm(); submit();
+    expect(await screen.findByText(/^Your request was refused\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry same request" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Details")).not.toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("checkbox")); submit();
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    const [first, second] = api.requestFullSubscriptionRefund.mock.calls;
+    expect(second![2]).not.toBe(first![2]);
+  });
+  it.each([[429, "RATE_LIMITED"], [503, "POLICY_NOT_CONFIGURED"]])("%s %s on a retry of a lost answer keeps the key and body and stays unresolved", async (status, code) => {
+    api.requestFullSubscriptionRefund.mockRejectedValueOnce(new TypeError("Lost response")).mockRejectedValueOnce(denied(status, code));
+    mount(); await openForm(); submit();
+    const retry = await screen.findByRole("button", { name: "Retry same request" });
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled")); activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(retry).not.toHaveAttribute("aria-disabled"));
+    expect(screen.getByRole("dialog")).toHaveTextContent(UNRESOLVED);
+    expect(screen.getByLabelText("Details")).toHaveAttribute("readonly");
+    activate(retry);
+    await waitFor(() => expect(api.requestFullSubscriptionRefund).toHaveBeenCalledTimes(3));
+    const [first, second, third] = api.requestFullSubscriptionRefund.mock.calls;
+    expect(second).toEqual(first);
+    expect(third).toEqual(first);
   });
 });

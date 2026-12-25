@@ -710,7 +710,8 @@ input::-webkit-calendar-picker-indicator {
 
 /* The field takes the refusal's mark when the server named the password
    (§4.27). The edge only: the sentence under the button says what is wrong. */
-.field input[aria-invalid="true"] {
+.field input[aria-invalid="true"],
+.field textarea[aria-invalid="true"] {
   border-color: var(--danger);
 }
 
@@ -5764,6 +5765,11 @@ h1 {
   margin-top: 14px;
 }
 
+/* A read that failed, under the action or the result: its note does not touch it. */
+.company-invoice-refund > * + .company-plan-failure {
+  margin-top: 12px;
+}
+
 .company-refund-form {
   display: flex;
   flex-direction: column;
@@ -5822,7 +5828,8 @@ h1 {
   gap: 8px;
 }
 
-.company-refund-buttons button {
+/* The focused row is scrolled back whole; 8 leaves room for its ring. */
+.company-refund-buttons {
   scroll-margin-block: 8px;
 }
 

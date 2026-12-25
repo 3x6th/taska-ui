@@ -48,10 +48,12 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 ## Left by the review of #187 (TAS-620, 2026-12-25)
 
+- Refund request: if the connection drops while the history of a refused request is being checked, the offline text still
+  says "retry the same request", though only the check is offered.
 - Backend ask, contract only: `RefundRequestDto.reason` does not say that control characters, line breaks included, are
   refused.
-- The Refunds row (TAS-516) promises for every refund on its way that "automatic payments turn off". That is true only
-  when the refunded period is the current one. Use the wording of the request form.
+- The never-opened company card still reads every refund page (`CreationPaySlot.tsx`); `listRefunds` now takes
+  `?invoiceId=`, so that compensation (TAS-514) can go.
 - `getCheckout` refused with `OWNER_REQUIRED` does not hide Billing by itself; the invoice read polled beside it does.
 
 ## Left by the review of #186 (TAS-619, 2026-12-25)
@@ -5152,7 +5154,8 @@ See DESIGN §4.52 and the TAS-620 contract notes for the implementation.
 Rulings in `docs/ai/reviews/TAS-516-*.md` (git-ignored); divergence in `API-DIVERGENCE.md` «TAS-516».
 
 - ~~**The owner's refund request**~~ — [TAS-620](https://jira.ozero.dev/browse/TAS-620) tracks full subscription
-  refunds. TAS-358 now accepts an invoice ID or a payment ID (A83, A89, A90). The request form remains pending.
+  refunds. TAS-358 now accepts an invoice ID or a payment ID (A83, A89, A90). Delivered by
+  PR #187.
 - **Dispute rows name no invoice or amount** (A91); when `Dispute.invoiceId` / `amount` land, line 1 becomes «Invoice
   {number}» as a link and the grid gains an amount column (art-director N4).
 - **A WIRE refund waiting for bank details** says nothing yet (no owner state, A87; art-director N2).

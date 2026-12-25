@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fullRefundAnswer, toRefund, UnreadableAnswerError } from "../../api/billing";
-import { blocksFullRefund, readInvoiceRefunds, unansweredRefund } from "./refundRequest";
+import { blocksFullRefund, FULL_REFUND_REASONS, readInvoiceRefunds, unansweredRefund } from "./refundRequest";
+import { refundReasonText } from "./wireText";
 
 const wire = { id: "refund", tenantId: "company", invoiceId: "invoice", kind: "SUBSCRIPTION_FULL", state: "REQUESTED", amount: { amountMinor: "2000", currency: "EUR", exponent: 2 }, sourceMethod: "WIRE" };
 const refund = fullRefundAnswer(wire, "company", "invoice");
@@ -29,7 +30,19 @@ describe("full refund safety", () => {
       await expect(readInvoiceRefunds(async () => ({ items: [{ ...refund, ...change }], nextCursor: null }), "invoice", "company")).rejects.toThrow(UnreadableAnswerError);
   });
   it("a missing response, 408 and 5xx need reconciliation; a refusal is not acceptance", () => {
-    for (const error of [new TypeError(), Object.assign(new Error(), { status: 408 }), Object.assign(new Error(), { status: 503 })]) expect(unansweredRefund(error)).toBe(true);
-    for (const status of [400, 403, 404, 409, 422, 429]) expect(unansweredRefund(Object.assign(new Error(), { status }))).toBe(false);
+    for (const error of [new TypeError(), Object.assign(new Error(), { status: 408 }), Object.assign(new Error(), { status: 503 }), new UnreadableAnswerError()]) expect(unansweredRefund(error, false)).toBe(true);
+    for (const status of [400, 403, 404, 409, 422, 429]) expect(unansweredRefund(Object.assign(new Error(), { status }), false)).toBe(false);
+  });
+  it("503 POLICY_NOT_CONFIGURED and 429 refuse a first attempt, and say nothing about an earlier unknown one", () => {
+    for (const facts of [{ status: 503, code: "POLICY_NOT_CONFIGURED" }, { status: 429 }, { status: 429, code: "RATE_LIMITED" }]) {
+      const error = Object.assign(new Error(), facts);
+      expect(unansweredRefund(error, false), JSON.stringify(facts)).toBe(false);
+      expect(unansweredRefund(error, true), JSON.stringify(facts)).toBe(true);
+    }
+    for (const status of [400, 403, 404, 409, 422]) expect(unansweredRefund(Object.assign(new Error(), { status }), true)).toBe(false);
+  });
+  it("names each reason in the history row's words", () => {
+    expect(FULL_REFUND_REASONS.map(([, label]) => label)).toEqual(["Billing error", "Service problem", "Required refund"]);
+    for (const [code, label] of FULL_REFUND_REASONS) expect(label).toBe(refundReasonText(code));
   });
 });

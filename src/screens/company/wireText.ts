@@ -451,7 +451,7 @@ export function refundConsequenceText(refund: Refund): string | null {
   const state = refund.state ?? "";
   const sentences: string[] = [];
   if (refund.kind === "SUBSCRIPTION_FULL") {
-    if (LIVE_STATES.has(state)) sentences.push("If the refund goes through, the period this payment paid for ends and automatic payments turn off.");
+    if (LIVE_STATES.has(state)) sentences.push("If the refund goes through, the period this payment paid for ends. If that period is the current one, automatic payments turn off.");
     else if (state === "CONFIRMED") sentences.push("The period this payment paid for no longer counts.");
   }
   if (refund.sourceMethod === "WIRE" && refund.feeBearer === "TASKA" && LIVE_STATES.has(state)) {

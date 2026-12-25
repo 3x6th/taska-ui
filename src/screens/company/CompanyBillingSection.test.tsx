@@ -862,7 +862,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
     const rows = [...group.querySelectorAll(".company-refund-row")] as HTMLElement[];
     expect(rows[0]).toHaveTextContent("Bank transfer · Requested Nov 10");
     expect(rows[0]).toHaveTextContent(
-      "If the refund goes through, the period this payment paid for ends and automatic payments turn off. Ladzu pays the bank fee — it isn’t taken out of the refund.",
+      "If the refund goes through, the period this payment paid for ends. If that period is the current one, automatic payments turn off. Ladzu pays the bank fee — it isn’t taken out of the refund.",
     );
     expect(rows[1]).toHaveTextContent("Bank transfer · Requested Oct 12 · Approved Oct 13 · Sent Oct 14 · Refunded Oct 18");
     expect(rows[1]).toHaveTextContent("The period this payment paid for no longer counts.");
