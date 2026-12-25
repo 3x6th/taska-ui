@@ -315,6 +315,27 @@ it.each([[429, "RATE_LIMITED", /Wait before requesting/], [409, "INVALID_STATE",
   expect(screen.getByText("delivery-refusal")).toBeVisible();
 });
 
+it("a conflict on a freshly started deletion says it may already be under way and links to the companies", async () => {
+  await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(Object.assign(new Error(), { status: 409, code: "IDEMPOTENCY_CONFLICT", requestId: "late-first-command" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This company may already be being deleted. Check its status in your companies.");
+  expect(screen.queryByText(/not accepted/)).toBeNull();
+  expect(screen.getByText("late-first-command")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open your companies" })).toHaveAttribute("href", "/companies");
+  // The record and the next command are handled as for any other refusal.
+  expect(readDeletion(localStorage, state.user, A)).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete company" })).toBeEnabled();
+  expect(api.deleteTenant).toHaveBeenCalledTimes(1);
+});
+it("any other refusal keeps its own words and offers no link", async () => {
+  await codeStep();
+  api.deleteTenant.mockRejectedValueOnce(Object.assign(new Error(), { status: 409, code: "INVALID_STATE" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete company" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Company deletion was not accepted.");
+  expect(screen.queryByRole("link", { name: "Open your companies" })).toBeNull();
+});
+
 it("restores the saved form after an explicit restart without remounting", async () => {
   rememberDeletion(localStorage, { v: 1, userId: state.user, tenantId: A, version: "2", challengeId: state.challengeId, key: crypto.randomUUID(), operationId: null });
   open();

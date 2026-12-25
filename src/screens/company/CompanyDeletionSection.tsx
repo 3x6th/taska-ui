@@ -12,7 +12,7 @@ import { TenantDeletionContextChangedError, deletionCapabilityExpiry, mayDeleteT
 import { newIdempotencyKey } from "../../api/tenantCreation";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
-import { TENANTS_QUERY_KEY } from "../../lib/companies";
+import { COMPANIES_ROUTE, TENANTS_QUERY_KEY } from "../../lib/companies";
 import type { Tenant } from "../../api/tenants";
 import { ME_QUERY_KEY } from "../../lib/ownAvatarLink";
 import { companyDeletionRoute, forgetDeletion, readDeletion, rememberAcceptedDeletion, rememberDeletion, withDeletionLock, type TenantDeletionRecord } from "../../lib/tenantDeletion";
@@ -50,7 +50,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
   const [recovering, setRecovering] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
   const reloadRef = useRef<HTMLButtonElement>(null);
-  const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
+  const [note, setNote] = useState<{ text: string; error?: unknown; checkCompanies?: boolean } | null>(null);
   const [intent, setIntent] = useState<TenantDeletionRecord | null>(null);
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -205,7 +205,12 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
       if (unknown && press) setUnknownCode(code);
       if (mounted.current) {
         const codeRefused = ["CONFIRMATION_EXPIRED", "RESOURCE_NOT_FOUND"].includes(refusalCode(error) ?? "");
-        setNote({ text: unknown ? "The request’s outcome is unknown. Retry the same request; reloading only opens its saved status and never starts another deletion."
+        // Another command got there first, such as an earlier one that landed
+        // after a restart. The list says "Being deleted"; this address would
+        // only say that deletion is not allowed.
+        const conflict = !unknown && refusalCode(error) === "IDEMPOTENCY_CONFLICT";
+        setNote({ checkCompanies: conflict, text: unknown ? "The request’s outcome is unknown. Retry the same request; reloading only opens its saved status and never starts another deletion."
+          : conflict ? "This company may already be being deleted. Check its status in your companies."
           : codeRefused ? "The code was not accepted. Check it and try again. It may be incorrect, expired or no longer available; if needed, cancel and request a new code."
           : [412, 428].includes(apiErrorFacts(error).status ?? 0) ? "The company changed. Cancel and review it before trying again."
           : "Company deletion was not accepted. Check the code and your current permission, then try again.", error });
@@ -352,7 +357,7 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
               aria-disabled={pending || undefined}
             >Cancel</button>
             <button
-              className="secondary-button compact-button member-confirm-accept deletion-submit"
+              className="secondary-button compact-button company-deletion-action member-confirm-accept deletion-submit"
               onClick={() => void deleteCompany()}
               disabled={!canConfirm}
               aria-disabled={pending || undefined}
@@ -367,6 +372,9 @@ function CompanyDeletion({ companyId }: { companyId: string }) {
         <ErrorNote id={`${ids}-error`} live="alert" requestId={apiErrorFacts(note.error).requestId}>
           {note.text}
         </ErrorNote>
+      ) : null}
+      {note?.checkCompanies ? (
+        <a className="company-deletion-recovery-link" href={address?.href(COMPANIES_ROUTE)}>Open your companies</a>
       ) : null}
     </section>
   );

@@ -145,6 +145,30 @@ it.each(["DELETING", "read failure"])("keeps the unknown receipt when company ch
   expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
   expect(readDeletion(localStorage, USER, A)).toEqual(record);
 });
+it.each(["left where it fell", "moved by the reader"])("announces an ACTIVE check and hands focus to Start again only when it was %s", async focus => {
+  rememberDeletion(localStorage, record); open();
+  let release!: () => void;
+  api.getTenant.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return { ownerId: USER, id: A, lifecycle: "ACTIVE" };
+  });
+  const check = await screen.findByRole("button", { name: "Check company" });
+  const said = document.querySelector(".company-deletion-recovery [role=status]")!;
+  expect(said).toBeEmptyDOMElement();
+  expect(document.body).toHaveFocus();
+  check.focus();
+  fireEvent.click(check);
+  await waitFor(() => expect(release).toBeDefined());
+  const elsewhere = screen.getByRole("link", { name: "Back to companies" });
+  if (focus === "moved by the reader") elsewhere.focus();
+  await act(async () => release());
+  const restart = await screen.findByRole("button", { name: "Start again" });
+  await waitFor(() => expect(restart).toBeEnabled());
+  expect(focus === "moved by the reader" ? elsewhere : restart).toHaveFocus();
+  // The same node, so the region existed before its words did.
+  expect(said).toBeInTheDocument();
+  expect(said).toHaveTextContent("The company is still active.");
+});
 it("rechecks before restart and preserves a concurrently accepted operation", async () => {
   rememberDeletion(localStorage, record); open();
   fireEvent.click(await screen.findByRole("button", { name: "Check company" }));

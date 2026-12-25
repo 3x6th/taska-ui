@@ -22,6 +22,12 @@ async function sendCode(page: Page) {
   await page.getByRole("button", { name: "Send code", exact: true }).click();
   await expect(page.getByLabel("Code", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  if ((page.viewportSize()?.width ?? 1920) <= 820) {
+    for (const name of ["Cancel", "Delete company"]) {
+      const target = await page.getByRole("button", { name, exact: true }).boundingBox();
+      expect(target?.height).toBeGreaterThanOrEqual(44);
+    }
+  }
   return page.evaluate(() => {
     const mailbox = JSON.parse(localStorage.getItem("taska.mockMailbox.v1") ?? "[]") as Array<{ kind: string; code?: string }>;
     return mailbox.filter(row => row.kind === "TENANT_DELETION_CODE").at(-1)?.code ?? "";
@@ -119,9 +125,9 @@ test("lost create response stays unknown after reload and never automatically se
   await expect(page.getByRole("alert")).toContainText("The request’s outcome is unknown");
   expect(await count(page)).toBe(1);
   await page.goto(statusPath);
-  await expect(page.getByRole("status")).toContainText("Its operation ID was not received");
+  await expect(page.getByRole("status").first()).toContainText("Its operation ID was not received");
   await page.reload();
-  await expect(page.getByRole("status")).toContainText("Its operation ID was not received");
+  await expect(page.getByRole("status").first()).toContainText("Its operation ID was not received");
   expect(await count(page)).toBe(1);
   await expect(page.getByRole("button", { name: /Delete company|Retry same request/ })).toHaveCount(0);
 });
@@ -252,8 +258,11 @@ test("a command lost before acceptance can explicitly restart with a fresh code 
   await expect(page.getByRole("alert")).toContainText("outcome is unknown");
   await page.goto(statusPath);
   await page.reload();
-  await page.getByRole("button", { name: "Check company", exact: true }).click();
-  await page.getByRole("button", { name: "Start again", exact: true }).click();
+  await page.getByRole("button", { name: "Check company", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Start again", exact: true })).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: "The company is still active." })).toBeVisible();
+  await page.keyboard.press("Enter");
   await expect(page.getByLabel("Company name", { exact: true })).toHaveValue("");
   await expect(page.getByRole("checkbox")).not.toBeChecked();
   await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
@@ -320,6 +329,25 @@ test("recovery and retry share one in-flight action during an ACTIVE check", asy
   await page.getByRole("button", { name: "Start again", exact: true }).click();
   await expect(page.getByLabel("Company name", { exact: true })).toBeFocused();
   await expect(page.getByLabel("Code", { exact: true })).toHaveCount(0);
+});
+
+test("a conflict on a new deletion links to the companies, which show it being deleted", async ({ page }) => {
+  await openForm(page, { count: ["deleteTenant"], refuseNext: { deleteTenant: { status: 409, code: "IDEMPOTENCY_CONFLICT" } } });
+  const code = await sendCode(page);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Delete company", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("This company may already be being deleted.");
+  // The late first command, accepted on the server.
+  await page.evaluate(({ key, companyId }) => {
+    const state = JSON.parse(localStorage.getItem(key)!) as { tenants: Array<{ id: string; lifecycle: string }> };
+    state.tenants.find(tenant => tenant.id === companyId)!.lifecycle = "DELETING";
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, companyId: COMPANY.northwind });
+  const companies = page.getByRole("link", { name: "Open your companies", exact: true });
+  if ((page.viewportSize()?.width ?? 1920) <= 820) expect((await companies.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await companies.click();
+  await expect(page.getByRole("link", { name: /^Northwind/ })).toContainText("Being deleted");
+  expect(await count(page)).toBe(1);
 });
 
 test("a newly issued server code remains usable when the browser clock is eleven minutes ahead", async ({ page }) => {

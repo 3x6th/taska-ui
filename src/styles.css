@@ -15449,6 +15449,8 @@ a.settings-account-trigger {
 }
 .company-deletion-channels legend { margin-bottom: 6px; color: var(--fg-2); }
 .company-deletion-recovery { display: flex; flex-direction: column; gap: 8px; margin-block: 14px; font-size: 12.5px; }
+/* Stays mounted for the announcement; empty, it leaves the flow and its gap. */
+.company-deletion-check-status:empty { position: absolute; }
 
 .company-deletion .auth-field-hint { overflow-wrap: anywhere; }
 .company-deletion .settings-account-code { scroll-margin-block: 8px 44px; }

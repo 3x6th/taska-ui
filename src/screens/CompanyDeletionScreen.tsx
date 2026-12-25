@@ -4,7 +4,7 @@ import { useAccountQueryClient, useCompanyAddress } from "../lib/companyAddress"
 import { TENANTS_QUERY_KEY } from "../lib/companies";
 import type { Tenant } from "../api/tenants";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { taskaApi } from "../api/client";
 import { apiErrorFacts } from "../api/errors";
@@ -173,10 +173,21 @@ export function RestartCompanyDeletion({ record, onRestart, acquireAction, relea
   const [note, setNote] = useState<{ text: string; error?: unknown } | null>(null);
   const mounted = useRef(true);
   const sending = useRef(false);
+  const restartRef = useRef<HTMLButtonElement>(null);
+  const focusRestart = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // "Start again" replaces the pressed "Check company", and focus falls to
+  // <body>. It moves once the button can take it, and only if it did fall.
+  useLayoutEffect(() => {
+    if (!focusRestart.current || !active || pending || busy) return;
+    focusRestart.current = false;
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) restartRef.current?.focus();
+  }, [active, pending, busy]);
   async function check(restart: boolean) {
     if (sending.current || busy || (acquireAction && !acquireAction())) return;
     sending.current = true; setPending(true); setNote(null); setActive(false);
+    focusRestart.current = false;
     try {
       await withDeletionLock(record.userId, record.tenantId, async () => {
         const workspace = taskaApi.currentWorkspace();
@@ -202,17 +213,17 @@ export function RestartCompanyDeletion({ record, onRestart, acquireAction, relea
         if (restart) {
           forgetDeletion(localStorage, record);
           onRestart();
-        } else setActive(true);
+        } else { focusRestart.current = true; setActive(true); }
       });
     } catch (error) {
       if (mounted.current) setNote({ text: "The company couldn’t be checked. Keep the saved request and try again later.", error });
     } finally { sending.current = false; releaseAction?.(); if (mounted.current) setPending(false); }
   }
   return <div className="company-deletion-recovery">
-    {active ? <>
-      <p className="deletion-lead">The company is still active. Starting again requires its name, a new code and a new confirmation.</p>
-      <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(true)}>Start again</button>
-    </> : <button type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(false)}>{pending ? "Checking company…" : "Check company"}</button>}
+    {/* Mounted empty, so the answer to the press is a change and is announced. */}
+    <p className="deletion-lead company-deletion-check-status" role="status">{active ? "The company is still active. Starting again requires its name, a new code and a new confirmation." : null}</p>
+    {active ? <button key="restart" ref={restartRef} type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(true)}>Start again</button>
+      : <button key="check" type="button" className="secondary-button compact-button company-deletion-action" disabled={pending || busy} onClick={() => void check(false)}>{pending ? "Checking company…" : "Check company"}</button>}
     {showCompanyLink ? <AddressLink className="company-deletion-recovery-link" path={`/c/${record.tenantId}/company/delete`}>Open company to check deletion</AddressLink> : null}
     {note ? <ErrorNote live="alert" requestId={apiErrorFacts(note.error).requestId}>{note.text}</ErrorNote> : null}
   </div>;
