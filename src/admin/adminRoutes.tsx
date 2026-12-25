@@ -1,3 +1,5 @@
+import { AdminManagementSection } from "./AdminManagementSection";
+import type { ManagementResource } from "../api/adminManagement";
 import { AdminFinanceSection } from "./AdminFinanceSection";
 import { AdminGrantsSection } from "./AdminGrantsSection";
 import { Navigate, Route } from "react-router-dom";
@@ -18,7 +20,7 @@ import { adminSections } from "./sections";
  * The caller puts them under its shell's layout route, whose `<Outlet />` the
  * section renders in.
  */
-export function adminSectionRoutes() {
+export function adminSectionRoutes(management = false) {
   return (
     <>
       <Route index element={<Navigate to="/data" replace />} />
@@ -55,6 +57,8 @@ export function adminSectionRoutes() {
       {import.meta.env.TASKA_ADMIN_WEB_SESSION === true ? <Route path="/integration-grants" element={<AdminGrantsSection />} /> : null}
       {/* The audit log (TAS-251). No child routes: an entry has no id, so it
           opens in place under its row rather than at an address. */}
+      {management ? (["accounts", "companies", "flags", "plans"] as ManagementResource[]).map(resource =>
+        <Route key={resource} path={`/${resource}`} element={<AdminManagementSection resource={resource} />} />) : null}
       <Route path="/audit" element={<AdminAuditSection />} />
       {/* Every section is drawn, including the ones with no endpoints yet
           (§4.19) — the shape of the area is itself information. */}

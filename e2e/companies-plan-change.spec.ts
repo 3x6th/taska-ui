@@ -506,3 +506,69 @@ test("closed after an answer that never came, «Change plan» reopens on it — 
   const state = await server(page);
   expect(state.invoices.filter((invoice) => invoice.tenantId === COMPANY.umbrella && invoice.purpose === "PLAN_CHANGE")).toHaveLength(1);
 });
+
+test("published FREE plans can be selected successively in the bound company without reload", async ({ page }) => {
+  await page.goto(`${B2B}/login`);
+  await expect(page.getByLabel("Email")).toBeVisible();
+  const published = await page.evaluate(async () => {
+    const module = "/src/api/mock/mockCompanies.ts";
+    const fixtures = "/src/api/mock/MockTenantServer.ts";
+    const { createAccountSessionMockApi } = await import(module) as typeof import("../src/api/mock/mockCompanies");
+    const { MOCK_MAILBOX_KEY } = await import(fixtures) as typeof import("../src/api/mock/MockTenantServer");
+    const admin = createAccountSessionMockApi({
+      profile: { accountKey: "taska.admin.webSession", refreshLock: "free-catalog-publication", companies: false },
+      events: null, latencyMs: 0,
+    });
+    const start = await admin.signIn({ email: "mark@example.com", password: "mock" });
+    if (start.status !== "ADMIN_MFA_REQUIRED") throw new Error("Expected administrator verification");
+    const mail = (JSON.parse(localStorage.getItem(MOCK_MAILBOX_KEY) ?? "[]") as Array<{ kind: string; code?: string }>).filter(row => row.kind === "ADMIN_LOGIN_CODE").at(-1);
+    await admin.verifyAdminMfa(start.challenge.challengeId, mail?.code ?? "");
+    const actor = admin.currentAccountId()!;
+    const ids: string[] = [];
+    for (const [code, name, seats] of [["PILOT_FREE", "Pilot Free Eleven", "11"], ["OTHER_FREE", "Other Free Thirteen", "13"]]) {
+      const draft = (await admin.executeAdminManagement({
+        resource: "plans", action: "CREATE_PLAN", actor, target: code, key: crypto.randomUUID(), review: [],
+        body: {
+          code, name, kind: "FREE", period: "NONE", price: { amountMinor: "0", currency: "EUR", exponent: 2 },
+          limits: [
+            { kind: "SEAT", unlimited: false, limit: seats },
+            { kind: "PROJECT", unlimited: false, limit: "3" },
+            { kind: "STORAGE_BYTES", unlimited: false, limit: "1000000000" },
+            { kind: "TASK_LIFETIME", unlimited: false, limit: "50" },
+          ], capabilities: ["projects.basic"],
+        },
+      })).row!;
+      await admin.executeAdminManagement({
+        resource: "plans", action: "PUBLISH_PLAN", actor, target: draft.id, version: draft.version,
+        key: crypto.randomUUID(), review: [], body: { confirmed: true },
+      });
+      ids.push(draft.id);
+    }
+    return ids;
+  });
+  await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  await openPlan(page, COMPANY.umbrella);
+  const loadedAt = await page.evaluate(() => performance.timeOrigin);
+  for (const [index, name, seats] of [[0, "Pilot Free Eleven", "11"], [1, "Other Free Thirteen", "13"]] as const) {
+    const change = await openChange(page);
+    const option = change.getByRole("radio", { name, exact: true });
+    await expect(option).toBeEnabled();
+    await option.check();
+    await answer(page).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(fact(page, "Plan")).toHaveText(`${name} · version 1`);
+    await expect(fact(page, "Seats")).toContainText(`${seats} allowed`);
+    expect((await subscriptionOf(page, COMPANY.umbrella))?.planVersionId).toBe(published[index]);
+  }
+  const refused = await openChange(page);
+  await refused.getByRole("radio", { name: "Pilot Free Eleven", exact: true }).check();
+  await setHooks(page, { refuseNext: { changeSubscriptionPlan: { status: 409, code: "FREE_ELIGIBILITY_USED" } } });
+  await answer(page).click();
+  await expect(refused.getByRole("alert")).toHaveText("You’ve used your one free company, so Umbrella can’t move to Pilot Free Eleven.");
+  await expect(refused.getByRole("radio", { name: "Pilot Free Eleven", exact: true })).toBeDisabled();
+  await refused.getByRole("button", { name: "Cancel", exact: true }).click();
+  const reopened = await openChange(page);
+  await expect(reopened.getByRole("radio", { name: "Pilot Free Eleven", exact: true })).toBeDisabled();
+  expect((await subscriptionOf(page, COMPANY.umbrella))?.planVersionId).toBe(published[1]);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
+});
