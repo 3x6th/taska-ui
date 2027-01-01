@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { taskaApi } from "../../api/client";
-import { apiErrorFacts } from "../../api/errors";
+import { apiErrorFacts, isWorkspaceClosed, refusalCode } from "../../api/errors";
 import { ErrorNote } from "../../components/ErrorNote";
 import { useAccountQueryClient, useCompanyAddress } from "../../lib/companyAddress";
 import { plansQueryOptions } from "../../lib/plans";
@@ -358,20 +358,21 @@ function CompanyInvoice({ companyId, invoiceId }: { companyId: string; invoiceId
             setReturning(true);
             setReopenFailure(null);
             press.noteLeaving(invoiceId, event.currentTarget);
-            void returnToPayment(companyId, sent.checkoutId, invoiceId).then(
+            void returnToPayment(companyId, sent.checkoutId, invoiceId, { accessClient: accountClient ?? queryClient, onUnavailable: () => { void watch.checkoutQuery.refetch(); } }).then(
               (found) => {
                 if (found === "went") return;
                 setReturning(false);
+                if (found === "stale") return;
                 if (found === "lost") {
                   // Not this invoice's checkout (F5): the watch's not-found path.
                   setOutcome("not-found");
                   closeAttempt(sent.userId, companyId, invoiceId, sent.key);
                   return;
                 }
-                void watch.checkoutQuery.refetch();
               },
               (error: unknown) => {
                 setReturning(false);
+                if (isWorkspaceClosed(error) || refusalCode(error) === "OWNER_REQUIRED") return;
                 setReopenFailure((previous) => ({ error, key: (previous?.key ?? 0) + 1 }));
                 setLastRefusal("reopen");
               },

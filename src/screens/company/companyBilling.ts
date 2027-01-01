@@ -1,5 +1,5 @@
 import { brand } from "../../lib/brand";
-import { queryOptions, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type UseQueryResult, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { taskaApi } from "../../api/client";
 import { readAllDisputes, readAllInvoices, readAllRefunds, type Checkout, type Invoice, type ReturnTarget } from "../../api/billing";
@@ -13,7 +13,7 @@ import {
   withCheckoutAttempt,
   type CheckoutAttempt,
 } from "../../api/checkoutAttempt";
-import { apiErrorFacts, refusalCode } from "../../api/errors";
+import { apiErrorFacts, refusalCode, WorkspaceClosedError } from "../../api/errors";
 import { ForeignCompanyAnswerError } from "../../api/tenants";
 import { automaticCheckDue, billingAccessSnapshot, confirmBillingAccess, denyBillingAccess, denyBillingRead, recheckBillingAccess, subscribeBillingAccess } from "./billingAccess";
 import { useCompanies, useCompanyName } from "../../hooks/useCompanies";
@@ -50,6 +50,7 @@ export const INVOICES_READ = "invoices";
 export const REFUNDS_READ = "refunds";
 export const DISPUTES_READ = "disputes";
 export const invoiceRead = (invoiceId: string) => `invoice:${invoiceId}`;
+export const checkoutRead = (checkoutId: string) => `checkout:${checkoutId}`;
 export const invoiceRefundsRead = (invoiceId: string) => `invoice-refunds:${invoiceId}`;
 
 /** Ties a query to the latch: its `OWNER_REQUIRED` hides Billing, its next answer from the server confirms access. */
@@ -562,15 +563,54 @@ export function useRestoredFromCache(onRestore: () => void): void {
   }, []);
 }
 
-/** What «Return to payment» found (F2, F5): the page opened, no page to open, or a checkout that is not this invoice's. */
-export type ReturnOutcome = "went" | "unavailable" | "lost";
+/** Captured when a request executes, never from a render or a cached answer. */
+function checkoutReadContext(companyId: string, accessClient?: QueryClient, sessionId = taskaApi.currentWorkspace()?.tenantSessionId) {
+  const accountVersion = taskaApi.accountContextVersion();
+  const generation = accessClient ? billingAccessSnapshot(accessClient, companyId).generation : null;
+  const sameSession = () => {
+    const current = taskaApi.currentWorkspace();
+    return sessionId !== undefined && current?.tenantId === companyId && current.tenantSessionId === sessionId && taskaApi.accountContextVersion() === accountVersion;
+  };
+  const canContinue = () => {
+    if (!sameSession()) return false;
+    if (!accessClient) return true;
+    const access = billingAccessSnapshot(accessClient, companyId);
+    return !access.blocked && access.generation === generation;
+  };
+  return { sameSession, canContinue };
+}
 
-/** «Return to payment» (the guard's §4, addendum Q4): the same checkout's page, from a fresh read — never a new checkout. */
-export async function returnToPayment(companyId: string, checkoutId: string, invoiceId: string): Promise<ReturnOutcome> {
-  const checkout = await taskaApi.getCheckout(companyId, checkoutId);
+/** Complete the access bookkeeping even if the checkout observer has left or changed keys. */
+async function readBillingCheckout(companyId: string, checkoutId: string, accessClient?: QueryClient, context = checkoutReadContext(companyId, accessClient)) {
+  if (!context.canContinue()) throw new WorkspaceClosedError();
+  try {
+    const checkout = await taskaApi.getCheckout(companyId, checkoutId);
+    if (!context.sameSession()) throw new WorkspaceClosedError();
+    // A pre-refusal promise reused on re-enable is not a new successful read.
+    if (accessClient && context.canContinue()) confirmBillingAccess(accessClient, companyId, checkoutRead(checkoutId));
+    return checkout;
+  } catch (error) {
+    if (!context.sameSession()) throw new WorkspaceClosedError();
+    if (accessClient) denyBillingRead(accessClient, companyId, checkoutRead(checkoutId), error);
+    throw error;
+  }
+}
+
+/** A stale answer may neither navigate nor restart reads, even after access has reopened. */
+export type ReturnOutcome = "went" | "unavailable" | "lost" | "stale";
+
+/** «Return to payment»: the same checkout, guarded immediately before any navigation or follow-up read. */
+export async function returnToPayment(companyId: string, checkoutId: string, invoiceId: string, options: { accessClient?: QueryClient; onUnavailable: () => void }): Promise<ReturnOutcome> {
+  const context = checkoutReadContext(companyId, options.accessClient);
+  const checkout = await readBillingCheckout(companyId, checkoutId, options.accessClient, context);
+  if (!context.canContinue()) return "stale";
   // Bound to the record's invoice (api-contract-guard F5): another's is a lost checkout, never opened.
   if (checkout.invoiceId !== null && checkout.invoiceId !== invoiceId) return "lost";
-  if (checkout.redirect === null || (checkout.state !== "CREATED" && checkout.state !== "PENDING")) return "unavailable";
+  if (checkout.redirect === null || (checkout.state !== "CREATED" && checkout.state !== "PENDING")) {
+    if (context.canContinue()) options.onUnavailable();
+    return "unavailable";
+  }
+  if (!context.canContinue()) return "stale";
   checkout.redirect.go();
   return "went";
 }
@@ -600,8 +640,14 @@ export function usePaymentWatch(options: {
   enabled: boolean;
   /** `false`: the invoice is read only while a payment of it is watched — the card has its list row (F4). */
   readUnwatched?: boolean;
+  /** The initial-payment card has its own lifecycle, outside the Billing access latch. */
+  billingAccess?: boolean;
 }) {
-  const { companyId, invoiceId, record, enabled, readUnwatched = true } = options;
+  const { companyId, invoiceId, record, enabled, readUnwatched = true, billingAccess = true } = options;
+  const queryClient = useQueryClient();
+  const accountClient = useAccountQueryClient();
+  const accessClient = billingAccess ? (accountClient ?? queryClient) : undefined;
+  const sessionId = taskaApi.currentWorkspace()?.tenantSessionId;
   const checkoutId = unresolved(record) ? record.checkoutId : null;
   const watching = enabled && checkoutId !== null && invoiceId !== null;
   const [startedAt, setStartedAt] = useState(() => Date.now());
@@ -633,7 +679,7 @@ export function usePaymentWatch(options: {
   const ended = INVOICE_ENDED.has(invoiceQuery.data?.state ?? "");
   const checkoutQuery = useQuery({
     queryKey: companyCheckoutKey(checkoutId ?? ""),
-    queryFn: () => taskaApi.getCheckout(companyId, checkoutId as string),
+    queryFn: () => readBillingCheckout(companyId, checkoutId as string, accessClient, checkoutReadContext(companyId, accessClient, sessionId)),
     enabled: watching && !ended,
     retry: retryUnanswered,
     staleTime: 0,

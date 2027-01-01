@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { Invoice } from "../../api/billing";
-import { apiErrorFacts } from "../../api/errors";
+import { apiErrorFacts, isWorkspaceClosed } from "../../api/errors";
 import { ErrorNote } from "../../components/ErrorNote";
 import { PaymentStateBlock } from "./BillingParts";
 import { BankTransferGroup, DownloadPdfButton } from "./WireParts";
@@ -108,7 +108,7 @@ export function CreationPaySlot({
   const invoiceId = outstanding?.invoiceId ?? listChoice?.id ?? null;
   const record = invoiceId !== null ? (attempts.get(invoiceId) ?? null) : null;
   // Read once (F4): without a watch the list row is the invoice; with one, the watch reads it.
-  const watch = usePaymentWatch({ companyId, invoiceId, record, enabled: invoiceId !== null, readUnwatched: false });
+  const watch = usePaymentWatch({ companyId, invoiceId, record, enabled: invoiceId !== null, readUnwatched: false, billingAccess: false });
   const listRow = invoiceId !== null ? (listed.find((invoice) => invoice.id === invoiceId) ?? null) : null;
   const invoice: Invoice | null = watch.invoiceQuery.data ?? listRow;
   const press = usePayInvoice({ companyId, userId, returnTarget: "CREATION", company, creationDeadline, accessRead: INVOICES_READ });
@@ -332,20 +332,21 @@ export function CreationPaySlot({
                 setReturning(true);
                 setReopenFailure(null);
                 press.noteLeaving(sent.invoiceId, event.currentTarget);
-                void returnToPayment(companyId, sent.checkoutId, sent.invoiceId).then(
+                void returnToPayment(companyId, sent.checkoutId, sent.invoiceId, { onUnavailable: () => { void watch.checkoutQuery.refetch(); } }).then(
                   (found) => {
                     if (found === "went") return;
                     setReturning(false);
+                    if (found === "stale") return;
                     if (found === "lost") {
                       // Not this invoice's checkout (F5): the watch's not-found path.
                       setOutcome("not-found");
                       closeAttempt(userId, companyId, sent.invoiceId, sent.key);
                       return;
                     }
-                    void watch.checkoutQuery.refetch();
                   },
                   (error: unknown) => {
                     setReturning(false);
+                    if (isWorkspaceClosed(error)) return;
                     setReopenFailure((previous) => ({ error, key: (previous?.key ?? 0) + 1 }));
                   },
                 );
