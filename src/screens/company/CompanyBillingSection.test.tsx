@@ -1465,7 +1465,7 @@ describe("TAS-633 review: checkout request ordering", () => {
   });
 
   it("initial payment keeps its authorized Return to payment behavior", async () => {
-    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    attempt({ leftAt: "2026-11-11T09:05:00Z", returnTarget: "CREATION" });
     state.invoices = [invoice({ purpose: "INITIAL" })];
     const go = vi.fn();
     state.checkout = async () => ({ ...checkout("PENDING"), redirect: { go } });
