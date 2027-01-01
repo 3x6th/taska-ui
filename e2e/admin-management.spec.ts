@@ -133,6 +133,66 @@ test("unknown Escape preserves replay, restores focus and repeats the unchanged 
   const receipts = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("taska.mockManagement.v1") ?? "{}").receipts ?? {}).length);
   expect(receipts).toBe(1);
 });
+for (const theme of ["light", "dark"] as const) {
+for (const refusal of [
+  { status: 409, code: "VERSION_CONFLICT" },
+  { status: 412, code: "PRECONDITION_FAILED" },
+]) {
+test(`TAS-626 unconfirmed replay conflict ${refusal.status} stays honest and recoverable at 320 by 700 ${theme}`, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, "Accounts"); await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
+  await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
+  await page.evaluate(() => localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ count: ["executeAdminManagement"], loseAnswer: ["executeAdminManagement"] })));
+  await page.getByRole("button", { name: "Block account", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Reason").fill("Verified account review");
+  await dialog.getByRole("button", { name: "Review action" }).click();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Block account", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Retry same request" })).toBeEnabled();
+  const saved = await page.evaluate(() => localStorage.getItem("taska.mockManagement.v1"));
+  expect(Object.keys(JSON.parse(saved!).receipts)).toHaveLength(1);
+  await page.evaluate(refusal => {
+    const hooks = JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}");
+    hooks.refuseNext = { executeAdminManagement: { ...refusal, title: "The expected version is stale." } };
+    localStorage.setItem("taska.mockTenantHooks", JSON.stringify(hooks));
+  }, refusal);
+  await dialog.getByRole("button", { name: "Retry same request" }).click();
+  const note = dialog.locator(".error-note");
+  await expect(note.getByRole("alert")).toHaveText("This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel and refresh the original record. New actions stay blocked.");
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await expect(dialog.getByRole("status").filter({ hasText: /We couldn’t confirm whether this went through/ })).toHaveCount(0);
+  await expect(dialog).not.toContainText("Close, check the new values, then try again");
+  await expect(note.locator(".error-note-detail")).toContainText(refusal.code);
+  await expect(note.locator(".error-note-detail")).toContainText("The expected version is stale.");
+  await expect(note.getByRole("button", { name: /^Copy request id / })).toBeVisible();
+  await expectRefusalInsideBody(dialog);
+  await expect(dialog.getByRole("button", { name: "Back" })).toBeDisabled();
+  expect(await managementCalls(page)).toBe(2);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Resume original request" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Active");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unblock account", exact: true })).toBeDisabled();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Blocked");
+  await page.getByRole("link", { name: "Flags", exact: true }).click();
+  await page.getByRole("button", { name: "Resume original request" }).click();
+  await expect(dialog).toContainText("Reason: Verified account review");
+  await expect(dialog.getByLabel("Reason")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Retry same request" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Back" })).toBeDisabled();
+  await expect(dialog).not.toContainText("Close, check the new values, then try again");
+  expect(await managementCalls(page)).toBe(2);
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Retry same request" }).click();
+  await expect(page.getByRole("heading", { name: "Server response" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Administrative action result" })).toContainText("Blocked");
+  await expect(page.getByRole("button", { name: "Resume original request" })).toHaveCount(0);
+  expect(await managementCalls(page)).toBe(3);
+  expect(await page.evaluate(() => localStorage.getItem("taska.mockManagement.v1")) === saved).toBe(true);
+});
+}
+}
 test("server field violations preserve values, focus and one accessible message", async ({ page }) => {
   await open(page, "Accounts");
   await lookupAccount(page, MOCK_ACCOUNT_IDS.sofia);
