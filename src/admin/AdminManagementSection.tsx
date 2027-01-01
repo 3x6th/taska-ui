@@ -125,10 +125,11 @@ function Facts({ fields }: { fields: Record<string, unknown> }) {
     <dt>{title(key)}</dt><dd>{showField(key, fields[key])}</dd>
   </div>)}</dl>;
 }
-/** The record moved on under this command: nothing was changed, and its new values have to be read first. */
+/** A version refusal describes this attempt; an earlier lost answer may still be unresolved. */
 const isVersionConflict = (error: unknown) => refusalCode(error) === "VERSION_CONFLICT" || [412, 428].includes(apiErrorFacts(error).status ?? 0);
-function Failure({ error, resource, ref, violationId, fieldLabel, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; ref?: Ref<HTMLDivElement>; violationId?: (index: number) => string; fieldLabel?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
+function Failure({ error, resource, unconfirmed = false, ref, violationId, fieldLabel, violations = refusalViolations(error) }: { error: unknown; resource?: ManagementResource; unconfirmed?: boolean; ref?: Ref<HTMLDivElement>; violationId?: (index: number) => string; fieldLabel?: (field: string) => string; violations?: ReturnType<typeof refusalViolations> }) {
   const facts = apiErrorFacts(error);
+  const diagnosticCode = refusalCode(error) ?? (isVersionConflict(error) && ["PRECONDITION_FAILED", "PRECONDITION_REQUIRED"].includes(facts.code ?? "") ? facts.code : null);
   const explanations: Record<string, string> = {
     RESOURCE_NOT_FOUND: resource === "accounts" ? "No account with this UUID." : resource === "companies" ? "No company with this UUID." : "This record could not be found.",
     OWNER_MEMBERSHIP_PROTECTED: "This account still owns a company. Transfer ownership before deleting it.",
@@ -138,9 +139,11 @@ function Failure({ error, resource, ref, violationId, fieldLabel, violations = r
     IDEMPOTENCY_CONFLICT: "This request reference belongs to a different action. Check the original outcome before starting again.",
   };
   const explanation = isVersionConflict(error)
-    ? `This record changed since you opened it. Close, check the new values, then try again.${resource === "plans" ? " This draft must be checked again before publication." : ""}`
+    ? unconfirmed
+      ? "This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel to check the record. New actions stay blocked."
+      : `This record changed since you opened it. Close, check the new values, then try again.${resource === "plans" ? " This draft must be checked again before publication." : ""}`
     : violations.length ? "Check the details below." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
-  return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, refusalCode(error) !== facts.message ? refusalCode(error) : null].filter(Boolean).join(" · ") || undefined}>
+  return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, diagnosticCode !== facts.message ? diagnosticCode : null].filter(Boolean).join(" · ") || undefined}>
     {explanation}{violations.map((violation, index) => <span className="management-error-field" id={violationId?.(index)} key={`${violation.field}:${index}`}>
       {violations.length > 1 ? `${fieldLabel?.(violation.field) ?? "Other field"}: ` : ""}{violation.message}
     </span>)}
@@ -527,7 +530,7 @@ function ManagementDialog(p: DialogProps) {
         : command.resource === "flags" ? `The value changes as soon as it’s saved.${command.body.integerValue !== undefined ? " Duration is measured in seconds." : ""}`
         : "Role and state changes can end sessions and administrative access. No company membership is created."}</p>
       {command.target === p.actor && command.resource === "accounts" ? <p>This is your own account. A downgrade, block or deletion ends access to this console.</p> : null}
-      {unknown ? <p role="status">We couldn’t confirm whether this went through. Retrying repeats the same request, so it won’t be applied twice.</p> : null}
+      {unknown && !isVersionConflict(error) ? <p role="status">We couldn’t confirm whether this went through. Retrying repeats the same request, so it won’t be applied twice.</p> : null}
 
     </> : <>
       {p.resource === "accounts" || p.resource === "companies" ? field("reason") : null}
@@ -544,6 +547,6 @@ function ManagementDialog(p: DialogProps) {
       {p.action === "PUBLISH_PLAN" ? <p>Publish this draft after reviewing its price and limits. Subscribers will receive notice before new terms apply.</p> : null}
     </>}
     {problem && !error ? <ErrorNote id={`${id}-problem`} live="alert" ref={errorNote}>{problem}</ErrorNote> : null}
-    {error ? <><Failure error={error} violations={violations} violationId={violationId} fieldLabel={fieldLabel} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
+    {error ? <><Failure error={error} unconfirmed={unknown} violations={violations} violationId={violationId} fieldLabel={fieldLabel} resource={p.resource} ref={errorNote} />{problem ? <p className="management-hint">{problem}</p> : null}</> : null}
   </div></Modal>;
 }

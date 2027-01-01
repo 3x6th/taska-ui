@@ -567,13 +567,72 @@ it("keeps quota error IDs and labels stable when the lifetime input becomes visi
 });
 
 it.each([["VERSION_CONFLICT", 409], ["PRECONDITION_FAILED", 412], ["PRECONDITION_REQUIRED", 428]] as const)("announces %s (%i) as the changed record, with the code on the detail line", async (code, status) => {
-  execute.mockRejectedValueOnce(Object.assign(new Error(code), { status, code, requestId: "conflict-id" }));
+  execute.mockRejectedValueOnce(Object.assign(new Error("The expected version is stale."), { status, code, requestId: "conflict-id" }));
   setup(); await lookup(); fireEvent.click(await review());
   const dialog = screen.getByRole("dialog");
   const note = await within(dialog).findByRole("alert");
   expect(note).toHaveTextContent(/^This record changed since you opened it\. Close, check the new values, then try again\.$/);
   expect(dialog.querySelector(".error-note-detail")).toHaveTextContent(code);
   expect(within(dialog).queryByText(/The server refused this command/)).toBeNull();
+});
+it.each([
+  { status: 412, code: "UNKNOWN_".repeat(100) },
+  { status: 409, code: "PRECONDITION_FAILED" },
+])("does not add an unrecognised or unrelated diagnostic code for $status", async refusal => {
+  execute.mockRejectedValueOnce(Object.assign(new Error("Server refusal."), refusal, { requestId: "diagnostic-id" }));
+  setup(); await lookup(); fireEvent.click(await review());
+  const dialog = screen.getByRole("dialog");
+  await within(dialog).findByRole("alert");
+  expect(dialog).toHaveTextContent("Server refusal.");
+  expect(dialog).toHaveTextContent("diagnostic-id");
+  expect(dialog).not.toHaveTextContent(refusal.code);
+});
+it.each([
+  { status: 409, code: "ABORTED", details: { code: "VERSION_CONFLICT" } },
+  { status: 409, code: "VERSION_CONFLICT" },
+  { status: 412, code: "PRECONDITION_FAILED" },
+  { status: 428, code: "PRECONDITION_REQUIRED" },
+])("keeps a conflicted unconfirmed replay honest and unchanged after $status $code", async refusal => {
+  execute.mockImplementationOnce(async command => { model.execute(command); throw new TypeError("lost"); });
+  execute.mockRejectedValueOnce(Object.assign(new Error("The expected version is stale."), refusal, { requestId: "replay-conflict-id" }));
+  const ui = setup(); await lookup(); fireEvent.click(await review());
+  const retry = await screen.findByRole("button", { name: "Retry same request" });
+  const original = structuredClone(execute.mock.calls[0][0]);
+  const reads = vi.mocked(api.readAdminManagement).mock.calls.length;
+  fireEvent.click(retry);
+  const dialog = screen.getByRole("dialog");
+  const note = await within(dialog).findByRole("alert");
+  expect(note).toHaveTextContent(/^This retry has a version conflict\. We still can’t confirm the original result\. Retry the same request or Cancel to check the record\. New actions stay blocked\.$/);
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+  expect(within(dialog).queryByText(/We couldn’t confirm whether this went through/)).not.toBeInTheDocument();
+  expect(dialog).not.toHaveTextContent("Close, check the new values, then try again");
+  expect(dialog.querySelector(".error-note-detail")).toHaveTextContent("The expected version is stale.");
+  expect(dialog.querySelector(".error-note-detail")).toHaveTextContent(refusal.details?.code ?? refusal.code);
+  expect(within(dialog).getByRole("button", { name: "Copy request id replay-conflict-id" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Back" })).toBeDisabled();
+  expect(retry).toBeEnabled();
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(execute.mock.calls[1][0]).toEqual(original);
+  expect(api.readAdminManagement).toHaveBeenCalledTimes(reads);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Block account" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Unblock account" })).toBeDisabled());
+  ui.rerender("flags");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume original request" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Reason: Verified reason");
+  expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Retry same request" })).toBeDisabled();
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Close, check the new values, then try again");
+  expect(execute).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Retry same request" }));
+  const result = await screen.findByRole("region", { name: "Administrative action result" });
+  expect(result).toHaveTextContent("Blocked");
+  expect(execute).toHaveBeenCalledTimes(3);
+  expect(execute.mock.calls[2][0]).toEqual(original);
+  expect(screen.queryByRole("button", { name: "Resume original request" })).not.toBeInTheDocument();
 });
 it("a conflict reads the record again and keeps commands closed until a read succeeds", async () => {
   execute.mockRejectedValueOnce(Object.assign(new Error("VERSION_CONFLICT"), { status: 412, code: "VERSION_CONFLICT" }));
