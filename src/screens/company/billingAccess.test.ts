@@ -24,6 +24,29 @@ describe("Billing access proof generations", () => {
     client.clear(); account.clear();
   });
 
+  it("checkout and invoice share the recheck budget; unrelated invoice answers cannot replenish it", async () => {
+    const client = new QueryClient(); const account = new QueryClient();
+    api.getTenant.mockResolvedValue({ id: "t", ownerId: "me" });
+    api.listTenants.mockResolvedValue({ items: [{ id: "t", ownerId: "me" }], nextCursor: null });
+    denyBillingAccess(account, "t", "checkout:co", "checkout-refusal");
+    await recheckBillingAccess(client, account, "t", "me");
+    // The successful parallel invoice never confirms the checkout that refused.
+    confirmBillingAccess(account, "t", "invoice:inv");
+    denyBillingAccess(account, "t", "invoice:inv", "invoice-refusal");
+    expect(automaticCheckDue(billingAccessSnapshot(account, "t"), client)).toBe(false);
+    await recheckBillingAccess(client, account, "t", "me");
+    confirmBillingAccess(account, "t", "invoice:inv");
+    denyBillingAccess(account, "t", "checkout:co", "still-refused");
+    expect(automaticCheckDue(billingAccessSnapshot(account, "t"), client)).toBe(false);
+    await recheckBillingAccess(client, account, "t", "me");
+    confirmBillingAccess(account, "t", "checkout:co");
+    denyBillingAccess(account, "t", "checkout:co", "new-situation");
+    expect(automaticCheckDue(billingAccessSnapshot(account, "t"), client)).toBe(true);
+    expect(billingAccessSnapshot(account, "other").blocked).toBe(false);
+    expect(billingAccessSnapshot(new QueryClient(), "t").blocked).toBe(false);
+    client.clear(); account.clear();
+  });
+
   const names = (tenantOwner: string | null, listedOwner: string | null) => {
     api.getTenant.mockResolvedValue({ id: "t", ownerId: tenantOwner });
     api.listTenants.mockResolvedValue({ items: listedOwner === null ? [] : [{ id: "t", ownerId: listedOwner }], nextCursor: null });

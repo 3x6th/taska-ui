@@ -1,12 +1,13 @@
 import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
 import { checkoutAttemptKey } from "../../api/checkoutAttempt";
 import { companiesHarness } from "../../test/companiesHarness";
 import { App } from "../App";
 import { CompanyBillingSection } from "./CompanyBillingSection";
+import { CompanyInvoiceSection } from "./CompanyInvoiceSection";
 import { CompanyStateBlock } from "./CompanyStateBlock";
 import { CreationPaySlot } from "./CreationPaySlot";
 
@@ -21,6 +22,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   const EUR = (amountMinor: string) => ({ amountMinor, currency: "EUR", exponent: 2 });
   const state = {
     me: "tom",
+    accountVersion: 0,
     owner: "tom",
     tenantReadsFail: false,
     /** The company read waits for it. */
@@ -34,6 +36,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     calls: [] as string[],
     invoices: [] as Array<Record<string, unknown>>,
     checkout: null as null | (() => Promise<unknown>),
+    invoiceRead: null as null | (() => Promise<unknown>),
     restrictions: [] as string[],
     createHangs: false,
     EUR,
@@ -50,7 +53,7 @@ const { fakeApi, state } = vi.hoisted(() => {
   };
   const tenant = () => ({ id: "n", name: "Northwind", ownerId: state.owner, ownerVersion: state.ownerVersion, lifecycle: "ACTIVE", restrictions: state.restrictions, createdAt: "2026-05-01T09:00:00Z", version: "1" });
   const known: Record<string, unknown> = {
-    accountContextVersion: () => 0,
+    accountContextVersion: () => state.accountVersion,
     hasSession: () => true,
     onSessionExpired: () => () => {},
     enterCompany: async () => undefined,
@@ -88,6 +91,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     },
     getInvoice: async (_tenantId: string, invoiceId: string) => {
       state.calls.push("getInvoice");
+      if (state.invoiceRead) return state.invoiceRead();
       return state.invoices.find((invoice) => invoice.id === invoiceId);
     },
     // TAS-514: the refunds beside the list, none by default; the durations of an open wire invoice.
@@ -178,6 +182,7 @@ const block = () => document.querySelector(".company-payment-state") as HTMLElem
 
 beforeEach(() => {
   state.me = "tom";
+  state.accountVersion = 0;
   state.owner = "tom";
   state.tenantReadsFail = false;
   state.tenantHeld = null;
@@ -189,6 +194,7 @@ beforeEach(() => {
   state.calls = [];
   state.invoices = [invoice(), invoice({ id: "inv-initial", number: "TSK-2026-01002", purpose: "INITIAL", state: "PAID", issuedAt: "2026-05-04T09:00:00Z", allocated: state.EUR("2000"), remaining: state.EUR("0") })];
   state.checkout = null;
+  state.invoiceRead = null;
   state.restrictions = [];
   state.createHangs = false;
   state.subscription = null;
@@ -201,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
   document.title = "";
 });
@@ -649,6 +656,7 @@ describe("TAS-514: refunds, the wire invoice and its document", () => {
   });
 
   it("«Refunds» after «Invoices», only when there is one: its reason, amount and marker — UNKNOWN is checked, never sent", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     renderAt("/company/billing");
     await screen.findByRole("link", { name: "TSK-2026-01008" });
     expect(screen.queryByRole("region", { name: /^Refunds/ })).not.toBeInTheDocument();
@@ -763,6 +771,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
   });
 
   it("«Disputes» after Automatic payments and before Invoices, only with a row; each row its own state and nothing more", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     state.subscription = { tenantId: "n", planVersionId: "team", version: "12", paidThrough: "2026-12-26T03:36:00Z", renewalCancelled: false, autopayState: "DISABLED", scheduledPlanVersionId: null, scheduledEffectiveAt: null };
     const none = renderAt("/company/billing");
     await screen.findByRole("link", { name: "TSK-2026-01008" });
@@ -850,6 +859,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
   });
 
   it("a full refund told step by step: line 3 with what it does and the fee, the lead tied to the group, nothing arrived", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     state.refunds = [
       fullRefund({ id: "rf-done", state: "CONFIRMED", requestedAt: "2026-10-12T09:00:00Z", decidedAt: "2026-10-13T09:00:00Z", submittedAt: "2026-10-14T09:00:00Z", confirmedAt: "2026-10-18T09:00:00Z" }),
       fullRefund(),
@@ -1246,4 +1256,238 @@ describe("TAS-619 fix round: the draft, the latch and who owns the company", () 
     await quiet();
     expect(state.calls.filter((call) => call !== "getTenant" && call !== "listTenants")).toEqual([]);
   });
+});
+
+
+describe("TAS-633 checkout ownership refusals", () => {
+  const HIDDEN = "Billing is hidden because access could not be confirmed. Check access to try again.";
+  const count = (call: string) => state.calls.filter((made) => made === call).length;
+  const denied = () => Object.assign(new Error("not the owner"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-checkout" });
+  const quiet = () => act(() => new Promise<void>((done) => setTimeout(done, 150)));
+  function expectHidden() {
+    expect(screen.getByRole("alert")).toHaveTextContent(HIDDEN);
+    expect(screen.getByRole("button", { name: "Copy request id rid-checkout" })).toBeVisible();
+    expect(document.querySelector(".company-invoice-facts")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Pay|Return to payment|Check again|Download PDF)/ })).not.toBeInTheDocument();
+  }
+  for (const held of [false, true]) it(`initial checkout refusal hides Billing with ${held ? "a held" : "a successful"} invoice, and a late invoice cannot restore it`, async () => {
+    attempt();
+    let release!: () => void;
+    if (held) state.invoiceRead = async () => { await new Promise<void>((done) => { release = done; }); return invoice(); };
+    state.checkout = async () => { state.tenantReadsFail = true; throw denied(); };
+    renderAt("/company/billing/inv-renewal");
+    await screen.findByText(HIDDEN);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expectHidden();
+    if (held) await act(async () => release());
+    await quiet();
+    expectHidden();
+    expect(count("getCheckout")).toBe(1);
+    expect(window.localStorage.getItem(checkoutAttemptKey("tom", "n", "inv-renewal"))).toContain('"checkoutId":"co-1"');
+  });
+
+  it("polling checkout refusal hides existing financial data; only fresh ownership proof restores it", async () => {
+    attempt();
+    state.checkout = async () => checkout("PENDING");
+    renderAt("/company/billing/inv-renewal");
+    await screen.findByRole("button", { name: /^Download PDF/ });
+    state.checkout = async () => { state.companyListReadsFail = true; throw denied(); };
+    await screen.findByText(HIDDEN, {}, { timeout: 4_000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expectHidden();
+    state.checkout = async () => checkout("PENDING");
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    expectHidden();
+    state.companyListReadsFail = false;
+    screen.getByRole("button", { name: "Check access" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    expect(await screen.findByRole("button", { name: /^Download PDF/ })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+  });
+
+  it("repeated checkout refusals get one automatic proof, then one per Check access press", async () => {
+    attempt();
+    state.checkout = async () => { throw denied(); };
+    renderAt("/company/billing/inv-renewal");
+    await waitFor(() => expect(count("getCheckout")).toBe(2));
+    await quiet();
+    expectHidden();
+    expect(count("getCheckout")).toBe(2);
+    expect(count("getTenant")).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    await waitFor(() => expect(count("getCheckout")).toBe(3));
+    await quiet();
+    expectHidden();
+    expect(count("getCheckout")).toBe(3);
+    expect(count("getTenant")).toBe(3);
+  });
+
+  it("Return to payment checkout refusal uses the same Billing latch", async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    state.checkout = async () => checkout("PENDING");
+    renderAt("/company/billing/inv-renewal");
+    const reopen = await screen.findByRole("button", { name: "Return to payment" });
+    state.checkout = async () => { state.tenantReadsFail = true; throw denied(); };
+    fireEvent.click(reopen);
+    await screen.findByText(HIDDEN);
+    expectHidden();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    state.tenantReadsFail = false;
+    state.checkout = async () => checkout("PENDING");
+    fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+    expect(await screen.findByRole("button", { name: /^Download PDF/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a checkout network error keeps Billing and its data visible, without rechecking ownership", async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    state.checkout = async () => checkout("PENDING");
+    renderAt("/company/billing/inv-renewal");
+    const reopen = await screen.findByRole("button", { name: "Return to payment" });
+    state.checkout = async () => { throw new TypeError("Failed to fetch"); };
+    fireEvent.click(reopen);
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t reopen the payment page");
+    expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Download PDF/ })).toBeVisible();
+    expect(count("getTenant")).toBe(1);
+  });
+});
+
+
+describe("TAS-633 review: checkout request ordering", () => {
+  const HIDDEN = "Billing is hidden because access could not be confirmed. Check access to try again.";
+  const denied = () => Object.assign(new Error("not the owner"), { status: 403, code: "OWNER_REQUIRED", requestId: "rid-late-checkout" });
+  const count = (call: string) => state.calls.filter((made) => made === call).length;
+  const quiet = () => act(() => new Promise<void>((done) => setTimeout(done, 100)));
+  function open() {
+    const harness = companiesHarness({ companyId: "n", path: "/company/billing/inv-renewal" });
+    // These screens share this explicit client: the full App creates a nested session client.
+    const view = render(<Routes><Route element={<><nav aria-label="Company"><Link to="/company/billing">Billing</Link></nav><Outlet /></>}>
+      <Route path="/company/billing/:invoiceId" element={<CompanyInvoiceSection />} />
+      <Route path="/company/billing" element={<CompanyBillingSection />} />
+    </Route></Routes>, { wrapper: harness.wrapper });
+    return { ...harness, ...view };
+  }
+  for (const terminal of ["PAID", "EXPIRED", "VOID"]) it(`late checkout refusal still hides Billing after ${terminal} removed its attempt`, async () => {
+    attempt();
+    let rejectCheckout!: (error: unknown) => void;
+    let answerInvoice!: () => void;
+    state.checkout = () => new Promise((_resolve, reject) => { rejectCheckout = reject; });
+    state.invoiceRead = async () => { await new Promise<void>((resolve) => { answerInvoice = resolve; }); return invoice({ state: terminal }); };
+    open();
+    await waitFor(() => expect(rejectCheckout).toBeTypeOf("function"));
+    await act(async () => answerInvoice());
+    await waitFor(() => expect(window.localStorage.getItem(checkoutAttemptKey("tom", "n", "inv-renewal"))).toBeNull());
+    state.tenantReadsFail = true;
+    await act(async () => rejectCheckout(denied()));
+    expect(await screen.findByText(HIDDEN)).toBeVisible();
+    expect(document.querySelector(".company-invoice-facts")).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy request id rid-late-checkout" })).toBeVisible();
+  });
+
+  it("a checkout refusal still hides Billing after returning to the invoice list", async () => {
+    attempt();
+    let rejectCheckout!: (error: unknown) => void;
+    state.checkout = () => new Promise((_resolve, reject) => { rejectCheckout = reject; });
+    open();
+    await waitFor(() => expect(rejectCheckout).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("navigation", { name: "Company" }).querySelector('a[href="/company/billing"]')!);
+    expect(await screen.findByRole("heading", { name: "Invoices 2" })).toBeVisible();
+    state.tenantReadsFail = true;
+    await act(async () => rejectCheckout(denied()));
+    expect(await screen.findByText(HIDDEN)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Invoices 2" })).not.toBeInTheDocument();
+  });
+
+  for (const [redirect, restored] of [[true, false], [false, false], [true, true], [false, true]]) it(`a late manual ${redirect ? "redirect" : "unavailable answer"} cannot act after a polling denial (${restored ? "restored" : "hidden"})`, async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    state.checkout = async () => checkout("PENDING");
+    const { client } = open();
+    const reopen = await screen.findByRole("button", { name: "Return to payment" });
+    let answerManual!: (answer: unknown) => void;
+    state.checkout = () => new Promise((resolve) => { answerManual = resolve; });
+    fireEvent.click(reopen);
+    await waitFor(() => expect(answerManual).toBeTypeOf("function"));
+    state.tenantReadsFail = true;
+    state.checkout = async () => { throw denied(); };
+    await act(async () => client.invalidateQueries({ queryKey: ["company-checkout", "co-1"] }));
+    await screen.findByText(HIDDEN);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check access" })).not.toHaveAttribute("aria-disabled"));
+    if (restored) {
+      state.tenantReadsFail = false;
+      state.checkout = async () => checkout("PENDING");
+      fireEvent.click(screen.getByRole("button", { name: "Check access" }));
+      await screen.findByRole("button", { name: "Return to payment" });
+    }
+    const reads = count("getCheckout");
+    const go = vi.fn();
+    await act(async () => answerManual({ ...checkout("PENDING"), redirect: redirect ? { go } : null }));
+    await quiet();
+    expect(go).not.toHaveBeenCalled();
+    expect(count("getCheckout")).toBe(reads);
+    if (restored) {
+      expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Return to payment" })).not.toHaveAttribute("aria-disabled");
+    } else expect(screen.getByText(HIDDEN)).toBeVisible();
+  });
+
+  it("an old poll answered after ownership proof cannot replenish the automatic recheck budget", async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    state.checkout = async () => checkout("PENDING");
+    const { client } = open();
+    await screen.findByRole("button", { name: "Return to payment" });
+    let answerOldPoll!: (answer: unknown) => void;
+    state.checkout = () => new Promise((resolve) => { answerOldPoll = resolve; });
+    act(() => { void client.invalidateQueries({ queryKey: ["company-checkout", "co-1"] }); });
+    await waitFor(() => expect(answerOldPoll).toBeTypeOf("function"));
+    state.checkout = async () => { throw denied(); };
+    fireEvent.click(screen.getByRole("button", { name: "Return to payment" }));
+    await waitFor(() => expect(count("getTenant")).toBe(2));
+    await waitFor(() => expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument());
+    await act(async () => answerOldPoll(checkout("PENDING")));
+    await act(async () => client.invalidateQueries({ queryKey: ["company-checkout", "co-1"] }));
+    await screen.findByText(HIDDEN);
+    await quiet();
+    expect(count("getTenant")).toBe(2);
+    expect(count("listTenants")).toBe(2);
+    expect(screen.getByText(HIDDEN)).toBeVisible();
+  });
+
+  it("an authorized manual return still opens the same checkout once", async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z" });
+    const go = vi.fn();
+    state.checkout = async () => ({ ...checkout("PENDING"), redirect: { go } });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Return to payment" }));
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(count("createCheckout")).toBe(0);
+  });
+
+  it("initial payment keeps its authorized Return to payment behavior", async () => {
+    attempt({ leftAt: "2026-11-11T09:05:00Z", returnTarget: "CREATION" });
+    state.invoices = [invoice({ purpose: "INITIAL" })];
+    const go = vi.fn();
+    state.checkout = async () => ({ ...checkout("PENDING"), redirect: { go } });
+    render(<CreationPaySlot company="Northwind" companyId="n" creationDeadline="2099-12-11T09:00:00Z" factId="fact" onPaid={vi.fn()} userId="tom" />, { wrapper: companiesHarness({ companyId: "n", path: "/projects" }).wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Return to payment" }));
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(count("createCheckout")).toBe(0);
+  });
+
+
+  for (const changed of ["session", "account"] as const) it(`an old raw checkout refusal is ignored after the ${changed} changes`, async () => {
+    attempt();
+    let rejectCheckout!: (error: unknown) => void;
+    state.checkout = () => new Promise((_resolve, reject) => { rejectCheckout = reject; });
+    open();
+    await waitFor(() => expect(rejectCheckout).toBeTypeOf("function"));
+    if (changed === "session") state.workspace = { ...state.workspace, tenantSessionId: "s-n-new" };
+    else state.accountVersion++;
+    await act(async () => rejectCheckout(denied()));
+    expect(screen.queryByText(HIDDEN)).not.toBeInTheDocument();
+    expect(count("getTenant")).toBe(1);
+    expect(screen.getByRole("button", { name: /^Download PDF/ })).toBeVisible();
+  });
+
 });

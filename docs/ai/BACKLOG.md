@@ -54,7 +54,7 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
   refused.
 - The never-opened company card still reads every refund page (`CreationPaySlot.tsx`); `listRefunds` now takes
   `?invoiceId=`, so that compensation (TAS-514) can go.
-- `getCheckout` refused with `OWNER_REQUIRED` does not hide Billing by itself; the invoice read polled beside it does.
+- ~~`getCheckout` refused with `OWNER_REQUIRED` does not hide Billing by itself; the invoice read polled beside it does.~~ Filed as [TAS-633](https://jira.ozero.dev/browse/TAS-633) on 2026-12-25.
 
 ## Left by the review of #186 (TAS-619, 2026-12-25)
 

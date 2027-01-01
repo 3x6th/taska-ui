@@ -26,6 +26,7 @@ const { fakeApi, state } = vi.hoisted(() => {
     cancel: null as null | (() => Promise<unknown>),
     cancels: [] as unknown[][],
     me: "tom",
+    workspace: { tenantId: "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f", tenantSessionId: "ts-setup" } as { tenantId: string; tenantSessionId: string } | null,
     invoices: [] as unknown[],
     checkout: null as null | (() => Promise<unknown>),
     listHangs: false,
@@ -63,7 +64,8 @@ const { fakeApi, state } = vi.hoisted(() => {
       state.reads.push("checkout");
       return { id: "co", invoiceId: "inv-1", state: "PENDING", expiresAt: null, redirect: null };
     },
-    currentWorkspace: () => null,
+    currentWorkspace: () => state.workspace,
+    accountContextVersion: () => 0,
     onWorkspaceChange: () => () => {},
   };
   return { fakeApi: api as unknown as TaskaApi, state };
@@ -117,6 +119,7 @@ beforeEach(() => {
   state.cancel = null;
   state.cancels = [];
   state.me = "tom";
+  state.workspace = { tenantId: ID, tenantSessionId: "ts-setup" };
 });
 
 function renderCard(
@@ -433,4 +436,14 @@ describe("a closed creation", () => {
     fireEvent.click(create);
     expect(go).toHaveBeenCalledWith("/companies/new", { state: { from: `/c/${ID}/projects`, continuedShell: true } });
   });
+});
+
+
+it("without a current workspace the native setup card sends no payment reads or actions", async () => {
+  state.workspace = null;
+  window.localStorage.setItem(checkoutAttemptKey("tom", ID, "inv-1"), JSON.stringify({ v: 1, userId: "tom", tenantId: ID, invoiceId: "inv-1", key: "k", returnTarget: "CREATION", startedAt: "2026-11-11T09:00:00Z", checkoutId: "co" }));
+  renderCard({ session: "none" });
+  await waitFor(() => expect(state.reads).toContain("list"));
+  for (const read of ["invoices", "invoice", "checkout"]) expect(state.reads).not.toContain(read);
+  expect(screen.queryByRole("button", { name: /^(Pay|Return to payment)/ })).not.toBeInTheDocument();
 });
