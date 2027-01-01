@@ -207,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
   document.title = "";
 });
@@ -655,6 +656,7 @@ describe("TAS-514: refunds, the wire invoice and its document", () => {
   });
 
   it("«Refunds» after «Invoices», only when there is one: its reason, amount and marker — UNKNOWN is checked, never sent", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     renderAt("/company/billing");
     await screen.findByRole("link", { name: "TSK-2026-01008" });
     expect(screen.queryByRole("region", { name: /^Refunds/ })).not.toBeInTheDocument();
@@ -769,6 +771,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
   });
 
   it("«Disputes» after Automatic payments and before Invoices, only with a row; each row its own state and nothing more", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     state.subscription = { tenantId: "n", planVersionId: "team", version: "12", paidThrough: "2026-12-26T03:36:00Z", renewalCancelled: false, autopayState: "DISABLED", scheduledPlanVersionId: null, scheduledEffectiveAt: null };
     const none = renderAt("/company/billing");
     await screen.findByRole("link", { name: "TSK-2026-01008" });
@@ -856,6 +859,7 @@ describe("TAS-516: disputes, refunds told step by step, and the dispute's line",
   });
 
   it("a full refund told step by step: line 3 with what it does and the fee, the lead tied to the group, nothing arrived", async () => {
+    vi.setSystemTime(new Date("2026-11-11T12:00:00Z"));
     state.refunds = [
       fullRefund({ id: "rf-done", state: "CONFIRMED", requestedAt: "2026-10-12T09:00:00Z", decidedAt: "2026-10-13T09:00:00Z", submittedAt: "2026-10-14T09:00:00Z", confirmedAt: "2026-10-18T09:00:00Z" }),
       fullRefund(),
