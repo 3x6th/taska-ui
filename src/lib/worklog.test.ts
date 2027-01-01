@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { IssueWorklog, IssueWorklogPage } from "../domain/types";
 import {
   addDays,
@@ -67,6 +67,8 @@ describe("worklog drafts", () => {
 
   // §4.57 R14: a cap that is the server's day, before the reader's today, is named.
   it("past a server's cap, says the day it takes — never «has not come yet»", () => {
+    vi.setSystemTime(new Date("2026-10-10T12:00:00Z"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const server = { day: "2026-10-09", byServer: true };
     expect(worklogDraftProblems(draft("1h", "2026-10-09"), server)).toEqual({});
     expect(worklogDraftProblems(draft("1h", "2026-10-10"), server).workDate).toBe(
