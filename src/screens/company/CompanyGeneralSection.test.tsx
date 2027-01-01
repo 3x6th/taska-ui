@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskaApi } from "../../api/TaskaApi";
 import type { Membership } from "../../api/tenantMembers";
 import type { Tenant } from "../../api/tenants";
@@ -181,8 +181,6 @@ beforeEach(() => {
 
 describe("gating by Tenant.ownerId (B3, B5)", () => {
   it("the owner: the lead, the facts with «You» and Paid until, the pencil and both rows of the zone", async () => {
-    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
-    onTestFinished(() => { vi.useRealTimers(); });
     renderSection();
     expect(await screen.findByText("Only the owner of Umbrella can rename it, pause it or transfer it.")).toBeInTheDocument();
     expect(dd("Name")).toHaveTextContent("Umbrella");

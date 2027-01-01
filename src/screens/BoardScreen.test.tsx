@@ -1695,12 +1695,9 @@ describe("an archived project's board", () => {
     });
 
   beforeEach(() => {
-    vi.setSystemTime(new Date("2026-10-21T12:00:00Z"));
     reset();
     window.localStorage.clear();
   });
-
-  afterEach(() => vi.useRealTimers());
 
   it.each([["ADMIN" as const], ["MEMBER" as const], ["VIEWER" as const]])(
     "reads, and offers no write, to a %s",

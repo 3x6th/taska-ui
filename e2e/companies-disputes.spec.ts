@@ -38,7 +38,6 @@ async function soylentBilling(page: Page, hooks: Record<string, unknown> | null 
 test("the owner's Billing: Automatic payments → Billing details → Disputes → Invoices → Refunds; an open dispute says what a reversal does, never that access comes back", async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date("2026-06-15T12:00:00Z"));
   await inCompany(page, "Soylent Corp", SOY, "tom@example.com");
   await openCompanyZone(page, SOY);
   // The dispute's line, to the owner: no «until it’s settled» — and the way to Billing.
@@ -87,7 +86,6 @@ test("the owner's Billing: Automatic payments → Billing details → Disputes �
 });
 
 test("withdrawn: the restriction goes, only what was left still counts — Paid until unchanged, automatic payments stay off", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2026-06-15T12:00:00Z"));
   await inCompany(page, "Soylent Corp", SOY, "tom@example.com");
   await openCompanyZone(page, SOY, "Plan");
   const before = await paidUntil(page).getAttribute("datetime");

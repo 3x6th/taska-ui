@@ -240,7 +240,6 @@ describe("the state table on arrival (§4.46 «Состояния»)", () => {
   });
 
   it("FAILED, EXPIRED and a state outside the dictionary: their line, a primary «Start a new export», no poll", async () => {
-    vi.setSystemTime(new Date("2026-11-22T12:00:00Z"));
     for (const [answer, text] of [
       [wire({ state: "FAILED" }), "Failed. Ladzu couldn’t prepare this export."],
       [wire({ state: "EXPIRED", expiresAt: "2026-11-21T21:04:02Z" }), /^Expired\. It could be downloaded until Nov 2[12], \d\d:\d\d\.$/],

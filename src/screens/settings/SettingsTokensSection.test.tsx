@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccessToken, AccessTokenList, AccessTokenPolicy, IssuedAccessToken } from "../../domain/types";
 import { SettingsTokensSection } from "./SettingsTokensSection";
 
@@ -122,9 +122,6 @@ afterEach(() => {
 
 describe("the list of access tokens", () => {
   it("draws skeleton rows while it is read, then each token with its prefix, access and dates", async () => {
-    vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
-    onTestFinished(() => { vi.useRealTimers(); });
-    tokens = seeded();
     let answer: (value: AccessTokenList) => void = () => {};
     api.listAccessTokens.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     draw();
