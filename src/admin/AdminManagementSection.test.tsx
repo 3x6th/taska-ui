@@ -591,6 +591,7 @@ it.each([
   { status: 409, code: "ABORTED", details: { code: "VERSION_CONFLICT" } },
   { status: 409, code: "VERSION_CONFLICT" },
   { status: 412, code: "PRECONDITION_FAILED" },
+  { status: 412 },
   { status: 428, code: "PRECONDITION_REQUIRED" },
 ])("keeps a conflicted unconfirmed replay honest and unchanged after $status $code", async refusal => {
   execute.mockImplementationOnce(async command => { model.execute(command); throw new TypeError("lost"); });
@@ -602,12 +603,12 @@ it.each([
   fireEvent.click(retry);
   const dialog = screen.getByRole("dialog");
   const note = await within(dialog).findByRole("alert");
-  expect(note).toHaveTextContent(/^This retry has a version conflict\. We still can’t confirm the original result\. Retry the same request or Cancel to check the record\. New actions stay blocked\.$/);
+  expect(note).toHaveTextContent(/^This retry has a version conflict\. We still can’t confirm the original result\. Retry the same request or Cancel and refresh the original record\. New actions stay blocked\.$/);
   expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
   expect(within(dialog).queryByText(/We couldn’t confirm whether this went through/)).not.toBeInTheDocument();
   expect(dialog).not.toHaveTextContent("Close, check the new values, then try again");
   expect(dialog.querySelector(".error-note-detail")).toHaveTextContent("The expected version is stale.");
-  expect(dialog.querySelector(".error-note-detail")).toHaveTextContent(refusal.details?.code ?? refusal.code);
+  if (refusal.code) expect(dialog.querySelector(".error-note-detail")).toHaveTextContent(refusal.details?.code ?? refusal.code);
   expect(within(dialog).getByRole("button", { name: "Copy request id replay-conflict-id" })).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Back" })).toBeDisabled();
   expect(retry).toBeEnabled();
@@ -615,9 +616,11 @@ it.each([
   expect(execute.mock.calls[1][0]).toEqual(original);
   expect(api.readAdminManagement).toHaveBeenCalledTimes(reads);
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("region", { name: "Selected record" })).toHaveTextContent("Active");
   expect(screen.getByRole("button", { name: "Block account" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Unblock account" })).toBeDisabled());
+  expect(screen.getByRole("region", { name: "Selected record" })).toHaveTextContent("Blocked");
   ui.rerender("flags");
   fireEvent.click(await screen.findByRole("button", { name: "Resume original request" }));
   expect(screen.getByRole("dialog")).toHaveTextContent("Reason: Verified reason");

@@ -140,7 +140,7 @@ function Failure({ error, resource, unconfirmed = false, ref, violationId, field
   };
   const explanation = isVersionConflict(error)
     ? unconfirmed
-      ? "This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel to check the record. New actions stay blocked."
+      ? "This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel and refresh the original record. New actions stay blocked."
       : `This record changed since you opened it. Close, check the new values, then try again.${resource === "plans" ? " This draft must be checked again before publication." : ""}`
     : violations.length ? "Check the details below." : explanations[refusalCode(error) ?? ""] ?? facts.message ?? "The request could not be completed.";
   return <ErrorNote live="alert" ref={ref} requestId={facts.requestId} serverWords={[facts.message !== explanation ? facts.message : null, diagnosticCode !== facts.message ? diagnosticCode : null].filter(Boolean).join(" · ") || undefined}>

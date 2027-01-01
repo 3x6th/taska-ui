@@ -159,7 +159,7 @@ test(`TAS-626 unconfirmed replay conflict ${refusal.status} stays honest and rec
   }, refusal);
   await dialog.getByRole("button", { name: "Retry same request" }).click();
   const note = dialog.locator(".error-note");
-  await expect(note.getByRole("alert")).toHaveText("This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel to check the record. New actions stay blocked.");
+  await expect(note.getByRole("alert")).toHaveText("This retry has a version conflict. We still can’t confirm the original result. Retry the same request or Cancel and refresh the original record. New actions stay blocked.");
   await expect(dialog.getByRole("alert")).toHaveCount(1);
   await expect(dialog.getByRole("status").filter({ hasText: /We couldn’t confirm whether this went through/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("Close, check the new values, then try again");
@@ -171,8 +171,10 @@ test(`TAS-626 unconfirmed replay conflict ${refusal.status} stays honest and rec
   expect(await managementCalls(page)).toBe(2);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Resume original request" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Active");
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("button", { name: "Unblock account", exact: true })).toBeDisabled();
+  await expect(page.getByRole("region", { name: "Selected record" })).toContainText("Blocked");
   await page.getByRole("link", { name: "Flags", exact: true }).click();
   await page.getByRole("button", { name: "Resume original request" }).click();
   await expect(dialog).toContainText("Reason: Verified account review");
