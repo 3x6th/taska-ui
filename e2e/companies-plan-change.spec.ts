@@ -340,6 +340,7 @@ test("a 412 from a second tab on Change plan and Cancel renewal: said, read agai
 
 test("a 412 from a second tab on Turn off and Resume renewal: said, read again, and a new press goes through", async ({ page }) => {
   await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  await prepareBillingProfile(page, COMPANY.umbrella);
   await openCompanyZone(page, COMPANY.umbrella, "Billing");
   const group = page.getByRole("region", { name: "Automatic payments" });
   const other = await page.context().newPage();
