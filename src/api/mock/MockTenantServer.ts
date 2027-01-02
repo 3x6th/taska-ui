@@ -447,9 +447,10 @@ export const MOCK_SERVER_KEY = "taska.mockServer.v21";
  *   hook out never restores them;
  * - `autopayConsentEnabled` (default `true`): `false` refuses
  *   `setAutopayConsent` 403 `CAPABILITY_DISABLED` (the AUTOPAY flag);
- * - `clockOffsetMs` also runs the renewal calendar — a RENEWAL issued 7 days
- *   before `paidThrough`, due at it, only with renewal on and no change
- *   active — and a NEXT_PERIOD change's boundary: paid, the plan switches
+ * - `clockOffsetMs` also runs the renewal calendar — its window opens 7 days
+ *   before `paidThrough`; a RENEWAL records its actual issue time and is due
+ *   at `paidThrough`, only with renewal on and no change active — and a
+ *   NEXT_PERIOD change's boundary: paid, the plan switches
  *   there with a month from it; unpaid, the date goes and the plan id stays.
  *
  * The company's bank-transfer invoices, their documents and refunds (TAS-514,
@@ -2289,7 +2290,7 @@ const BREACH_KINDS: readonly string[] = ["SEAT", "PROJECT", "STORAGE_BYTES", "TA
 
 /** How long a paid period the mock starts on a confirmed first payment lasts — its own choice (TAS-504). */
 const PAID_PERIOD_MS = 30 * DAY;
-/** TAS-515, the mock's own choices: an AFTER_PAYMENT invoice is due a week after the change; the calendar's RENEWAL is issued a week before the end. */
+/** TAS-515, the mock's own choices: an AFTER_PAYMENT invoice is due a week after the change; the RENEWAL window opens a week before the end, with actual issue time recorded. */
 const PLAN_CHANGE_DUE_MS = 7 * DAY;
 const RENEWAL_LEAD_MS = 7 * DAY;
 /** The restrictions the AUTOPAY profile refuses `setAutopayConsent` under (`CapabilityEvaluator.java:456-462`, A68). */
@@ -2567,16 +2568,20 @@ export function bindMockInvoiceBuyer(
   profile: Pick<BillingProfile, "version" | "buyer"> | undefined,
   request: { buyer?: BillingBuyer; billingProfileVersion?: string } = {},
 ): { buyer: BillingBuyer; billingProfileVersion?: string } {
+  const copyBuyer = (buyer: BillingBuyer): BillingBuyer => {
+    try { return billingBuyerBody(buyer); }
+    catch { throw problem(400, "VALIDATION_FAILED", "Invalid billing details"); }
+  };
   const version = profile?.version ?? "0";
   if (request.billingProfileVersion !== undefined && request.billingProfileVersion !== version) {
     throw problem(412, "VERSION_CONFLICT", "Billing profile changed");
   }
   if (!profile?.buyer) {
     if (version !== "0" || !request.buyer) throw problem(400, "BILLING_PROFILE_REQUIRED", "Billing details are required");
-    return { buyer: billingBuyerBody(request.buyer), ...(request.billingProfileVersion === undefined ? {} : { billingProfileVersion: request.billingProfileVersion }) };
+    return { buyer: copyBuyer(request.buyer), ...(request.billingProfileVersion === undefined ? {} : { billingProfileVersion: request.billingProfileVersion }) };
   }
-  const buyer = billingBuyerBody(profile.buyer);
-  if (request.buyer && JSON.stringify(billingBuyerBody(request.buyer)) !== JSON.stringify(buyer)) {
+  const buyer = copyBuyer(profile.buyer);
+  if (request.buyer && JSON.stringify(copyBuyer(request.buyer)) !== JSON.stringify(buyer)) {
     throw problem(412, "VERSION_CONFLICT", "Billing profile changed");
   }
   return { buyer, billingProfileVersion: version };
@@ -10429,7 +10434,8 @@ export class MockTenantServer {
 
   /**
    * The renewal calendar (invented, guard §6): a RENEWAL of the plan it is on,
-   * issued 7 days before `paidThrough` and due at it, once per period — only
+   * eligible 7 days before `paidThrough`, issued when evaluated and due at it,
+   * once per period — only
    * with renewal on, no plan change in force, and the period not yet over (no
    * invoice is issued after an unpaid boundary, `RenewalCalendar.java:68-73`).
    */
@@ -10452,7 +10458,7 @@ export class MockTenantServer {
       if (error instanceof MockProblemError && error.code === "BILLING_PROFILE_REQUIRED") return false;
       throw error;
     }
-    this.issueInvoice(state, tenant, "RENEWAL", sub.planVersionId, through - RENEWAL_LEAD_MS, through, source);
+    this.issueInvoice(state, tenant, "RENEWAL", sub.planVersionId, now, through, source);
     tenant.subscription = { ...sub, renewalIssuedFor: sub.paidThrough };
     return true;
   }
