@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, INVOICE, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks, signIn } from "./companiesFixtures";
+import { TEST_BILLING_BUYER, B2B, COMPANY, INVOICE, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks, signIn } from "./companiesFixtures";
 
 /*
  * Bank-transfer invoices, their document and refunds in the companies build
@@ -324,7 +324,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
   await signIn(page, "nina@example.com");
   await expect(page).toHaveURL(`${B2B}/companies`);
   // Who picks the method of an issued invoice is the server (A78): this mock's hook, for any company.
-  await setHooks(page, { issueMethod: { "*": "WIRE" } });
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER, issueMethod: { "*": "WIRE" } });
   await page.getByRole("link", { name: "Create a company" }).click();
   await page.getByLabel("Company name").fill("Acme Wire");
   await page.getByRole("radio", { name: /^Team/ }).check();
@@ -353,7 +353,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
     { id: tenantId, key: MOCK_SERVER_KEY },
   );
   await setHooks(page, {
-    issueMethod: { "*": "WIRE" },
+    initialInvoiceBuyer: TEST_BILLING_BUYER, issueMethod: { "*": "WIRE" },
     clockOffsetMs: 8 * DAY,
     wireReceipts: [{ id: "r-first", tenantId, amountMinor: "2000" }],
     confirmWire: { "r-first": invoiceId },
@@ -371,7 +371,7 @@ test("the never-opened card with a wire first invoice: its bank details, no Pay 
 test("a first transfer matched while the company's own read lags: «matched», Ladzu is opening it — no slot line, amount, PDF or bank details", async ({ page }) => {
   await signIn(page, "nina@example.com");
   await expect(page).toHaveURL(`${B2B}/companies`);
-  await setHooks(page, { issueMethod: { "*": "WIRE" } });
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER, issueMethod: { "*": "WIRE" } });
   await page.getByRole("link", { name: "Create a company" }).click();
   await page.getByLabel("Company name").fill("Acme Matched");
   await page.getByRole("radio", { name: /^Team/ }).check();
@@ -388,7 +388,7 @@ test("a first transfer matched while the company's own read lags: «matched», L
   );
   // The admin confirms a full, timely transfer; the company's own read is slow to say it opened.
   await setHooks(page, {
-    issueMethod: { "*": "WIRE" },
+    initialInvoiceBuyer: TEST_BILLING_BUYER, issueMethod: { "*": "WIRE" },
     wireReceipts: [{ id: "r-full", tenantId, amountMinor: "2000" }],
     confirmWire: { "r-full": invoiceId },
     delayMs: { getTenant: 15_000 },

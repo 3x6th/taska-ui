@@ -3613,6 +3613,15 @@ the existing owner-only Billing entry point. The gateway independently authorize
 The mock profile also permits an MFA-verified administrative session scoped to that company. The ordinary
 company administrator role alone does not grant access. Newly issued mock invoices copy the buyer at issue time.
 
+TAS-635 aligns the mock's buyer selection with `BillingProfiles.bind` at `a5afe23b`. A new paid company and a
+paid plan change still issue invoices inside the mock command (A53 and A62 below). The public commands have no
+buyer field. A paid creation test can supply an explicit buyer to the internal first-invoice command through
+`initialInvoiceBuyer`. A paid change that issues an invoice requires a saved buyer. Without a permitted source,
+the mock returns `BILLING_PROFILE_REQUIRED` before applying the command. A stale profile version or a different
+buyer alongside a saved one gives `VERSION_CONFLICT`. Only a profile at version zero can use a buyer supplied
+instead of a saved one. Existing fixture invoices keep their historical snapshots. These mock outcomes do not
+establish how the deployed gateway handles creation or a plan change.
+
 The profile may have no buyer even at a positive version after a transfer. PUT uses the quoted GET version and
 a UUID idempotency key. A repeat with the original content and key can return the original result. A new
 decision uses a fresh version and key. `policyUnavailable` concerns market options. A saved address is not proof

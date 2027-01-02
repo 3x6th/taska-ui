@@ -62,8 +62,8 @@ Sources: the three first-run review verdicts (2026-08-03) unless noted.
 
 - Backend ask, contract only: `OWNERSHIP_TRANSFER_PENDING` is missing from `ErrorCodeDto` and from the 409 of GET and
   PUT `/billing/profile`.
-- The mock issues an invoice with a made-up buyer when the company has no saved one (`buyerOf(tenant)`); the server
-  answers `BILLING_PROFILE_REQUIRED`.
+- ~~The mock issues an invoice with a made-up buyer when the company has no saved one (`buyerOf(tenant)`); the server
+  answers `BILLING_PROFILE_REQUIRED`.~~ [TAS-635](https://jira.ozero.dev/browse/TAS-635)
 - A saved country code `UK` reads as "United Kingdom" in the view: `Intl.DisplayNames` resolves the alias.
 - If the one-recheck rule of `billingAccess.ts` is ever removed, its tests hang instead of failing.
 

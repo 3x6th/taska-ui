@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import type { Checkout, ChangePlanInput } from "../billing";
@@ -43,6 +44,7 @@ async function inCompany(email: string, tenantId: string, hooks: Record<string, 
   const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
   await api.signIn({ email, password: "x" });
   await api.enterCompany(tenantId);
+  if ((await api.getTenant(tenantId)).ownerId === api.currentAccountId()) await api.putBillingProfile(tenantId, TEST_BILLING_BUYER, "0", key());
   const setHooks = (value: Record<string, unknown>) =>
     local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ ...JSON.parse(local.getItem(MOCK_TENANT_HOOKS_KEY) ?? "{}"), ...value }));
   const desk = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });

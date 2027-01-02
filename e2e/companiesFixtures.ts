@@ -1,3 +1,5 @@
+import { TEST_BILLING_BUYER } from "../src/api/mock/billingBuyer.fixture";
+export { TEST_BILLING_BUYER };
 import { expect, type Page } from "@playwright/test";
 
 /*
@@ -171,4 +173,14 @@ export async function setHooks(page: Page, hooks: Record<string, unknown> | null
     if (value === null) window.localStorage.removeItem("taska.mockTenantHooks");
     else window.localStorage.setItem("taska.mockTenantHooks", JSON.stringify(value));
   }, hooks);
+}
+
+/** Arrange a saved buyer for successful invoice tests; does not change historical invoice snapshots. */
+export async function prepareBillingProfile(page: Page, tenantId: string) {
+  await page.evaluate(({ key, tenantId, buyer }) => {
+    const state = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const tenant = state.tenants.find((row: { id: string }) => row.id === tenantId);
+    tenant.billingProfile = { tenantId, version: "1", buyer, configuredOptions: [{ currency: "EUR", paymentMethod: "PSP" }, { currency: "EUR", paymentMethod: "WIRE" }], policyUnavailable: false };
+    localStorage.setItem(key, JSON.stringify(state));
+  }, { key: MOCK_SERVER_KEY, tenantId, buyer: TEST_BILLING_BUYER });
 }

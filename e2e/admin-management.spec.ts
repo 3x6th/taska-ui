@@ -79,6 +79,10 @@ test("draft creation and publication are separate commands without an invented e
     const api = createCompaniesMockApi({ events: null, latencyMs: 0 });
     await api.signIn({ email: "anna@example.com", password: "mock" });
     const plan = (await api.listBillingPlans({ limit: 100 })).items.find(row => row.code === "PILOT")!;
+    // Explicit buyer for the mock's internal initial invoice command, absent from createTenant's public DTO.
+    localStorage.setItem("taska.mockTenantHooks", JSON.stringify({ ...JSON.parse(localStorage.getItem("taska.mockTenantHooks") ?? "{}"), initialInvoiceBuyer: {
+      kind: "BUSINESS", name: "Pilot Buyer", email: "billing@example.test", address: { country: "ES", postalCode: "28001", city: "Madrid", line1: "Example Street 1" },
+    } }));
     const made = await api.createTenant({ name: "Published pilot company", planVersionId: plan.id! }, crypto.randomUUID());
     await api.enterCompany(made.tenant.id);
     const invoices = await api.listInvoices(made.tenant.id, {});

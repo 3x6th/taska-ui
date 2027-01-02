@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { fullRefundReasonText, type Checkout } from "../billing";
@@ -93,6 +94,7 @@ describe("the INITIAL invoice (addendum Q1, A53)", () => {
     const local = new MemoryStorage();
     const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
     await api.signIn({ email: "nina@example.com", password: "x" });
+    local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ initialInvoiceBuyer: TEST_BILLING_BUYER }));
     const paid = await api.createTenant({ name: "Acme", planVersionId: MOCK_PLAN_IDS.team }, key());
     await api.enterCompany(paid.tenant.id);
     const [initial, ...rest] = (await api.listInvoices(paid.tenant.id)).items;

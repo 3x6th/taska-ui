@@ -637,6 +637,9 @@ export interface MockRefusalHook {
 }
 
 export interface MockTenantHooks {
+  /** TAS-635: explicit buyer on the internal first-invoice command, test-only.
+   * No public createTenant field and no default buyer. Never used for plan changes. */
+  initialInvoiceBuyer?: BillingBuyer;
   billingProfilePolicyUnavailable?: boolean;
   /** TAS-619: no commercial profile is published — a new `putBillingProfile` is 503 `POLICY_NOT_CONFIGURED`, after the replay check and before any write. */
   billingProfileNotConfigured?: boolean;
@@ -2559,7 +2562,27 @@ function markReturnRequired(state: ServerState, invoiceId: string): void {
 
 /* --------------------------------------- an invoice's snapshots (TAS-514, F1) */
 
-/** Who the mock bills: the company's name at issuance — every company the same placeholder address but Cyberdyne. */
+/** BillingProfiles.bind at backend a5afe23b; only internal invoice commands carry these fields. */
+export function bindMockInvoiceBuyer(
+  profile: Pick<BillingProfile, "version" | "buyer"> | undefined,
+  request: { buyer?: BillingBuyer; billingProfileVersion?: string } = {},
+): { buyer: BillingBuyer; billingProfileVersion?: string } {
+  const version = profile?.version ?? "0";
+  if (request.billingProfileVersion !== undefined && request.billingProfileVersion !== version) {
+    throw problem(412, "VERSION_CONFLICT", "Billing profile changed");
+  }
+  if (!profile?.buyer) {
+    if (version !== "0" || !request.buyer) throw problem(400, "BILLING_PROFILE_REQUIRED", "Billing details are required");
+    return { buyer: billingBuyerBody(request.buyer), ...(request.billingProfileVersion === undefined ? {} : { billingProfileVersion: request.billingProfileVersion }) };
+  }
+  const buyer = billingBuyerBody(profile.buyer);
+  if (request.buyer && JSON.stringify(billingBuyerBody(request.buyer)) !== JSON.stringify(buyer)) {
+    throw problem(412, "VERSION_CONFLICT", "Billing profile changed");
+  }
+  return { buyer, billingProfileVersion: version };
+}
+
+/** Historical seed snapshots only; never a source for an invoice command. */
 function buyerOf(tenant: Pick<StoredTenant, "id" | "name">): StoredBuyer {
   if (tenant.id === MOCK_TENANT_IDS.cyberdyne) {
     return {
@@ -5155,6 +5178,15 @@ export class MockTenantServer {
         updatedAt: createdAt,
       };
       tenant.creationOperationId = operation.id;
+      // Validate and issue before writing the company, membership, operation or receipt:
+      // write() persists even on refusal. No buyer is accepted by the public creation DTO.
+      if (!free) {
+        const deadline = Date.parse(tenant.creationDeadline!);
+        const wire = this.methodFor(tenant) === "WIRE";
+        this.issueInvoice(state, tenant, "INITIAL", plan.id, createdMs, wire ? Math.min(createdMs + WIRE_DUE_MS, deadline) : deadline, {
+          buyer: this.hooks().initialInvoiceBuyer,
+        });
+      }
       state.tenants.push(tenant);
       state.memberships.push({
         id: uuid(),
@@ -5167,14 +5199,6 @@ export class MockTenantServer {
       });
       state.operations.push(operation);
       if (free) state.freeLedger[grant.userId] = tenant.id;
-      // TAS-513: a paid company's first invoice, issued by the server with the
-      // company — the blueprint names no issuer (A53); due at its deadline —
-      // TAS-514: by bank transfer, a week on, never after it.
-      if (!free) {
-        const deadline = Date.parse(tenant.creationDeadline ?? new Date(createdMs + this.creationWindowMs()).toISOString());
-        const wire = this.methodFor(tenant) === "WIRE";
-        this.issueInvoice(state, tenant, "INITIAL", plan.id, createdMs, wire ? Math.min(createdMs + WIRE_DUE_MS, deadline) : deadline);
-      }
       state.creations[receiptKey] = { hash, tenantId: tenant.id, operationId: operation.id };
       // TAS-524: the company's first record, at its creation.
       this.recordActivity(state, tenant.id, "TENANT_CREATED", this.activityActor(grant.userId), { type: "TENANT", id: tenant.id, displayName: input.name }, undefined, createdAt);
@@ -7607,6 +7631,8 @@ export class MockTenantServer {
         tenant.subscription = { ...tenant.subscription, version: nextVersion(tenant.subscription.version) };
         effectiveAt = new Date(now).toISOString();
       } else {
+        // A missing buyer must not VOID existing invoices or withdraw a pending change.
+        bindMockInvoiceBuyer(tenant.billingProfile);
         this.supersede(state, tenant, true);
         effectiveAt = effect === "NEXT_PERIOD" ? sub.paidThrough : undefined;
         const invoice = this.issueInvoice(state, tenant, "PLAN_CHANGE", target.id, now, effectiveAt === undefined ? now + PLAN_CHANGE_DUE_MS : Date.parse(effectiveAt), {
@@ -7815,7 +7841,7 @@ export class MockTenantServer {
    * TAS-515: a PLAN_CHANGE at the command, a RENEWAL by the calendar; TAS-514:
    * a replacement INITIAL after a late first payment) — OPEN, the plan's
    * price, by the method `methodFor` says. **Its snapshots are taken now and
-   * never again** (F1): the buyer the company is now, the plan's name now, and
+   * never again** (F1): the validated billing buyer now, the plan's name now, and
    * on a wire one in euros its bank details.
    */
   private issueInvoice(
@@ -7825,9 +7851,10 @@ export class MockTenantServer {
     planVersionId: string,
     issuedAt: number,
     dueAt: number,
-    options: { replacesInvoiceId?: string; method?: string } = {},
+    options: { replacesInvoiceId?: string; method?: string; buyer?: BillingBuyer; billingProfileVersion?: string } = {},
   ): StoredInvoice {
     const { replacesInvoiceId } = options;
+    const buyer = bindMockInvoiceBuyer(tenant.billingProfile, options);
     const total = this.planPrice(planVersionId);
     const number = invoiceNumber(state.invoiceSeq);
     // A plan change's request names its method (TAS-515's always PSP); everything else is the server's pick.
@@ -7848,8 +7875,7 @@ export class MockTenantServer {
       paymentMethod: wire ? "WIRE" : "PSP",
       version: 1,
       ...(replacesInvoiceId === undefined ? {} : { replacesInvoiceId }),
-      buyer: tenant.billingProfile?.buyer ? billingBuyerBody(tenant.billingProfile.buyer) : buyerOf(tenant),
-      ...(tenant.billingProfile?.buyer ? { billingProfileVersion: tenant.billingProfile.version } : {}),
+      ...buyer,
       seller: { ...MOCK_SELLER, address: { ...MOCK_SELLER.address } },
       lines: this.planLines(planVersionId, total),
       ...(wire ? { wireInstructions: wireDetails(number, this.hooks().wireDetailsVariant) } : {}),
@@ -10413,7 +10439,20 @@ export class MockTenantServer {
     if (tenant.lifecycle !== "ACTIVE" || !Number.isFinite(through) || sub.renewalCancelled || sub.activeChange !== undefined) return false;
     if (this.isFreePlan(sub.planVersionId) || sub.renewalIssuedFor === sub.paidThrough || now < through - RENEWAL_LEAD_MS || now >= through) return false;
     if (state.invoices.some((invoice) => invoice.tenantId === tenant.id && invoice.purpose === "RENEWAL" && invoice.state === "OPEN")) return false;
-    this.issueInvoice(state, tenant, "RENEWAL", sub.planVersionId, through - RENEWAL_LEAD_MS, through);
+    // WireRenewals may reuse a paid period's legacy snapshot only before the first profile save.
+    const period = state.periods.find((period) => period.tenantId === tenant.id && period.state === "GRANTED" && period.endsAt === sub.paidThrough);
+    const previous = this.methodFor(tenant) === "WIRE" && period
+      ? state.invoices.find((invoice) => invoice.id === period.invoiceId && invoice.tenantId === tenant.id && invoice.state === "PAID" && invoice.paymentMethod === "WIRE")
+      : undefined;
+    const source = !tenant.billingProfile?.buyer && (tenant.billingProfile?.version ?? "0") === "0" && previous
+      ? { buyer: previous.buyer } : {};
+    try {
+      bindMockInvoiceBuyer(tenant.billingProfile, source);
+    } catch (error) {
+      if (error instanceof MockProblemError && error.code === "BILLING_PROFILE_REQUIRED") return false;
+      throw error;
+    }
+    this.issueInvoice(state, tenant, "RENEWAL", sub.planVersionId, through - RENEWAL_LEAD_MS, through, source);
     tenant.subscription = { ...sub, renewalIssuedFor: sub.paidThrough };
     return true;
   }
@@ -10658,6 +10697,14 @@ export class MockTenantServer {
       if (tenant.lifecycle === "AWAITING_PAYMENT" && !arrivedBy) {
         // Late while the creation is still open (D238): nothing activates, the invoice ends, a new one is
         // issued — due a week on, never after the deadline, which does not move — and the money goes back.
+        const source = !tenant.billingProfile?.buyer && (tenant.billingProfile?.version ?? "0") === "0"
+          ? { buyer: invoice.buyer } : {};
+        try {
+          bindMockInvoiceBuyer(tenant.billingProfile, source);
+        } catch (error) {
+          if (error instanceof MockProblemError && error.code === "BILLING_PROFILE_REQUIRED") return false;
+          throw error;
+        }
         if (PAYABLE_BY_WIRE.has(invoice.state)) {
           invoice.state = "EXPIRED";
           invoice.version += 1;
@@ -10665,7 +10712,7 @@ export class MockTenantServer {
         }
         const another = state.invoices.some((item) => item.tenantId === tenant.id && item.purpose === "INITIAL" && PAYABLE_BY_WIRE.has(item.state));
         if (!another) {
-          this.issueInvoice(state, tenant, "INITIAL", invoice.planVersionId, now, Math.min(now + WIRE_DUE_MS, deadline), { replacesInvoiceId: invoice.id, method: "WIRE" });
+          this.issueInvoice(state, tenant, "INITIAL", invoice.planVersionId, now, Math.min(now + WIRE_DUE_MS, deadline), { replacesInvoiceId: invoice.id, method: "WIRE", ...source });
         }
         return done("LATE_FIRST_PAYMENT", receipt.amount);
       }
