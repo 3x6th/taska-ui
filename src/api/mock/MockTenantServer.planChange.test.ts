@@ -364,7 +364,7 @@ describe("automatic payments (consent: false only)", () => {
 });
 
 describe("the renewal calendar (invented, §6)", () => {
-  it("issues a RENEWAL a week before the paid-through, due at it, once — none with renewal cancelled or a change in force", async () => {
+  it("issues a RENEWAL within the final week before the paid-through, due at it, once — none with renewal cancelled or a change in force", async () => {
     const { api, local, setHooks } = await inCompany("sofia@example.com", IN, { clockOffsetMs: 26 * DAY });
     const through = (await api.getSubscription(IN)).paidThrough as string;
     const renewals = () => stateOf(local).invoices.filter((invoice) => invoice.tenantId === IN && invoice.purpose === "RENEWAL");

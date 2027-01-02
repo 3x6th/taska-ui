@@ -3787,8 +3787,9 @@ The following notes describe the November baseline. TAS-619 above supersedes its
 - **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v13` since the 2026-12-01 merge train — v7 on its own branch; every mock session is
   signed out once): Starter €10 and Business €40 published plans; the PLAN_CHANGE invoice issued at command time and
   returned in `invoiceId` (NEXT_PERIOD: due at `effectiveAt`); older-selection invoices VOIDed by a new selection; a
-  plan change ends when its invoice expires; 30-day periods; a minimal renewal calendar (RENEWAL at `paidThrough` − 7
-  days, due 7 days later, only with renewal on and no change active); an `autopaySuspended` hook; the FREE ledger from
+  plan change ends when its invoice expires; 30-day periods; a minimal renewal calendar (the window opens seven days before
+  `paidThrough`, with renewal on and no change active. The mock timestamps a RENEWAL when it issues the invoice
+  and keeps `paidThrough` as the due date); an `autopaySuspended` hook; the FREE ledger from
   the fixtures; develop's codes mapped (`INITIAL_PAYMENT_REQUIRED`, `PAID_SUBSCRIPTION_REQUIRED`,
   `PLAN_TERMS_CHANGE_REQUIRES_NOTICE`, `PLAN_SELECTION_CHANGED`, `FREE_ADMISSION_REJECTED`, `FREE_TRANSITION_PENDING`
   → 409 `INVALID_STATE`; `EXPECTED_VERSION_REQUIRED` → 428; FREE admission unavailable → 503 `DEPENDENCY_UNAVAILABLE`);
