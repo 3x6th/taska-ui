@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, INVOICE, LONG_NAME, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks } from "./companiesFixtures";
+import { prepareBillingProfile, B2B, COMPANY, INVOICE, LONG_NAME, MOCK_SERVER_KEY, companyPath, inCompany, openCompanyZone, setHooks } from "./companiesFixtures";
 
 /*
  * A plan change, its renewal and automatic payments in the companies build
@@ -39,6 +39,7 @@ const server = (page: Page) =>
 const subscriptionOf = async (page: Page, tenantId: string) => (await server(page)).tenants.find((tenant) => tenant.id === tenantId)?.subscription;
 
 async function openPlan(page: Page, companyId: string) {
+  await prepareBillingProfile(page, companyId);
   await openCompanyZone(page, companyId, "Plan");
   await expect(page.getByRole("heading", { level: 1, name: /Plan/ })).toBeFocused();
   await expect(page.getByText(/^The plan .* is on and what it uses\./)).toBeVisible();
@@ -339,6 +340,7 @@ test("a 412 from a second tab on Change plan and Cancel renewal: said, read agai
 
 test("a 412 from a second tab on Turn off and Resume renewal: said, read again, and a new press goes through", async ({ page }) => {
   await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  await prepareBillingProfile(page, COMPANY.umbrella);
   await openCompanyZone(page, COMPANY.umbrella, "Billing");
   const group = page.getByRole("region", { name: "Automatic payments" });
   const other = await page.context().newPage();
@@ -571,4 +573,53 @@ test("published FREE plans can be selected successively in the bound company wit
   await expect(reopened.getByRole("radio", { name: "Pilot Free Eleven", exact: true })).toBeDisabled();
   expect((await subscriptionOf(page, COMPANY.umbrella))?.planVersionId).toBe(published[1]);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
+});
+
+test("TAS-635: no saved buyer refuses a new paid plan without voiding old invoices; saving details then permits issuance and payment", async ({ page }) => {
+  await inCompany(page, "Umbrella", COMPANY.umbrella, "tom@example.com");
+  // Deliberately omit the successful-test billing profile fixture.
+  await openCompanyZone(page, COMPANY.umbrella, "Plan");
+  const before = await server(page);
+  await setHooks(page, { count: ["changeSubscriptionPlan"] });
+  const change = await openChange(page);
+  await change.getByRole("radio", { name: /^Starter/ }).check();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await answer(page).click();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks")!).calls?.changeSubscriptionPlan)).toBe(attempt + 1);
+    await expect(answer(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expect(change.getByRole("alert")).toContainText("Umbrella’s plan wasn’t changed.");
+    await expect(change.getByText("Billing details are required", { exact: false })).toBeVisible();
+    await expect(change.getByRole("radio", { name: /^Starter/ })).toBeChecked();
+    const after = await server(page);
+    expect(after.tenants).toEqual(before.tenants);
+    expect(after.invoices).toEqual(before.invoices);
+    expect(after.billingReceipts).toEqual(before.billingReceipts);
+  }
+  await change.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("navigation", { name: "Company", exact: true }).getByRole("link", { name: "Billing", exact: true }).click();
+  const details = page.getByRole("region", { name: "Billing details", exact: true });
+  await details.getByRole("button", { name: "View billing details" }).click();
+  await details.getByRole("button", { name: "Add billing details" }).click();
+  await details.getByLabel("Buyer type").selectOption("BUSINESS");
+  await details.getByLabel("Name", { exact: true }).fill("Invoice Buyer");
+  await details.getByLabel("Billing email").fill("invoice@example.test");
+  await details.getByLabel("Country").selectOption("ES");
+  await details.getByLabel("Postal code").fill("28001");
+  await details.getByLabel("City").fill("Madrid");
+  await details.getByLabel("Address line 1").fill("Invoice Street 1");
+  await details.getByRole("button", { name: "Save billing details" }).click();
+  await expect(details.getByText("Billing details saved for future invoices.")).toBeVisible();
+  await page.getByRole("navigation", { name: "Company", exact: true }).getByRole("link", { name: "Plan", exact: true }).click();
+  const retry = await openChange(page);
+  await retry.getByRole("radio", { name: /^Starter/ }).check();
+  await answer(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const issued = (await server(page)).invoices.find(invoice => !before.invoices.some(old => old.id === invoice.id))!;
+  const snapshot = await page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key)!).invoices.find((invoice: { id: string }) => invoice.id === id), { key: MOCK_SERVER_KEY, id: issued.id });
+  expect(snapshot).toMatchObject({ buyer: { name: "Invoice Buyer" }, billingProfileVersion: "1" });
+  await page.goto(companyPath(COMPANY.umbrella, `/company/billing/${issued.id}`));
+  await page.getByRole("button", { name: "Pay €10.00" }).click();
+  await expect(page.getByRole("heading", { name: "Test checkout — no real payment" })).toBeVisible();
+  await page.getByRole("button", { name: "Payment succeeds" }).click();
+  await expect(page.locator(".company-payment-state")).toContainText("Umbrella is now on Starter.", { timeout: 15_000 });
 });

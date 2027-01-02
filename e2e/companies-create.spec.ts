@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signIn } from "./companiesFixtures";
+import { MOCK_SERVER_KEY, TEST_BILLING_BUYER, B2B, COMPANY, companyPath, companyRow, inCompany, setHooks, signIn } from "./companiesFixtures";
 
 /*
  * TAS-501's acceptance criteria against the companies build (DESIGN.md §4.36,
@@ -121,6 +121,7 @@ test("AC2: a paid creation spends no FREE and lands on «Awaiting first payment�
 }) => {
   await openForm(page, "nina@example.com");
   await nameField(page).fill("Stark Labs");
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER });
   await teamPlan(page).check();
   await page.getByRole("button", { name: "Create company" }).click();
   await expect(page).toHaveURL(COMPANY_ADDRESS);
@@ -156,7 +157,7 @@ test("AC2: a paid creation spends no FREE and lands on «Awaiting first payment�
 test("AC3: a lost answer and a reload return the same company — never a second one", async ({ page }) => {
   await openForm(page, "nina@example.com");
   // The creation commits, and its answer never arrives.
-  await setHooks(page, { loseAnswer: ["createTenant"] });
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER, loseAnswer: ["createTenant"] });
   await nameField(page).fill("Twice Co");
   await teamPlan(page).check();
   await page.getByRole("button", { name: "Create company" }).click();
@@ -184,7 +185,7 @@ test("AC3: Cancel while the creation is out — the answer still lands: the comp
   await signIn(page, "tom@example.com");
   await expect(page).toHaveURL(`${B2B}/companies`);
   // The creation's answer is held 2.5 s (release-reviewer's probe).
-  await setHooks(page, { delayMs: { createTenant: 2500 } });
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER, delayMs: { createTenant: 2500 } });
   await page.getByRole("link", { name: "Create a company" }).click();
   await nameField(page).fill("Raced Co");
   await teamPlan(page).check();
@@ -355,4 +356,35 @@ test("TAS-592 (§4.59 R8): an address not confirmed for FREE is refused with «C
   await nameField(page).fill("Tom Free");
   await page.getByRole("button", { name: "Create company" }).click();
   await expect(page).toHaveURL(COMPANY_ADDRESS);
+});
+
+test("TAS-635: paid creation without an invoice buyer refuses, preserves all records and retries after explicit internal input", async ({ page }) => {
+  await openForm(page, "nina@example.com");
+  await nameField(page).fill("Buyer Required Co");
+  await teamPlan(page).check();
+  const records = () => page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    return { tenants: state.tenants, operations: state.operations, memberships: state.memberships, invoices: state.invoices, invoiceSeq: state.invoiceSeq,
+      creations: state.creations, checkouts: state.checkouts, paymentFacts: state.paymentFacts, periods: state.periods };
+  }, MOCK_SERVER_KEY);
+  const before = await records();
+  await setHooks(page, { count: ["createTenant"] });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole("button", { name: "Create company" }).click();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("taska.mockTenantHooks")!).calls?.createTenant)).toBe(attempt + 1);
+    await expect(page.getByRole("button", { name: "Create company", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("alert")).toHaveText("This company was not created.");
+    await expect(nameField(page)).toHaveValue("Buyer Required Co");
+    await expect(page).toHaveURL(`${B2B}/companies/new`);
+    expect(await records()).toEqual(before);
+  }
+  await setHooks(page, { initialInvoiceBuyer: TEST_BILLING_BUYER });
+  await page.getByRole("button", { name: "Create company" }).click();
+  await expect(page).toHaveURL(COMPANY_ADDRESS);
+  await expect(setupHeading(page)).toContainText("Awaiting first payment");
+  const after = await records();
+  expect(after.tenants).toHaveLength(before.tenants.length + 1);
+  expect(after.operations).toHaveLength(before.operations.length + 1);
+  expect(after.invoices).toHaveLength(before.invoices.length + 1);
+  expect(after.invoices.at(-1)).toMatchObject({ buyer: TEST_BILLING_BUYER, purpose: "INITIAL" });
 });

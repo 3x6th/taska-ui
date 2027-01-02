@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import type { Checkout, ChangePlanInput } from "../billing";
@@ -43,6 +44,7 @@ async function inCompany(email: string, tenantId: string, hooks: Record<string, 
   const api = createCompaniesMockApi({ local, session: new MemoryStorage(), locks: createLocalLockManager(), events: null, latencyMs: 0, ownershipWaitMs: 25 });
   await api.signIn({ email, password: "x" });
   await api.enterCompany(tenantId);
+  if ((await api.getTenant(tenantId)).ownerId === api.currentAccountId()) await api.putBillingProfile(tenantId, TEST_BILLING_BUYER, "0", key());
   const setHooks = (value: Record<string, unknown>) =>
     local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ ...JSON.parse(local.getItem(MOCK_TENANT_HOOKS_KEY) ?? "{}"), ...value }));
   const desk = new MockTenantServer({ storage: local, accountStore: new MockTaskaStore(), latencyMs: 0 });
@@ -362,7 +364,7 @@ describe("automatic payments (consent: false only)", () => {
 });
 
 describe("the renewal calendar (invented, §6)", () => {
-  it("issues a RENEWAL a week before the paid-through, due at it, once — none with renewal cancelled or a change in force", async () => {
+  it("issues a RENEWAL within the final week before the paid-through, due at it, once — none with renewal cancelled or a change in force", async () => {
     const { api, local, setHooks } = await inCompany("sofia@example.com", IN, { clockOffsetMs: 26 * DAY });
     const through = (await api.getSubscription(IN)).paidThrough as string;
     const renewals = () => stateOf(local).invoices.filter((invoice) => invoice.tenantId === IN && invoice.purpose === "RENEWAL");

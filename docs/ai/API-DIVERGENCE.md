@@ -3613,6 +3613,15 @@ the existing owner-only Billing entry point. The gateway independently authorize
 The mock profile also permits an MFA-verified administrative session scoped to that company. The ordinary
 company administrator role alone does not grant access. Newly issued mock invoices copy the buyer at issue time.
 
+TAS-635 aligns the mock's buyer selection with `BillingProfiles.bind` at `a5afe23b`. A new paid company and a
+paid plan change still issue invoices inside the mock command (A53 and A62 below). The public commands have no
+buyer field. A paid creation test can supply an explicit buyer to the internal first-invoice command through
+`initialInvoiceBuyer`. A paid change that issues an invoice requires a saved buyer. Without a permitted source,
+the mock returns `BILLING_PROFILE_REQUIRED` before applying the command. A stale profile version or a different
+buyer alongside a saved one gives `VERSION_CONFLICT`. Only a profile at version zero can use a buyer supplied
+instead of a saved one. Existing fixture invoices keep their historical snapshots. These mock outcomes do not
+establish how the deployed gateway handles creation or a plan change.
+
 The profile may have no buyer even at a positive version after a transfer. PUT uses the quoted GET version and
 a UUID idempotency key. A repeat with the original content and key can return the original result. A new
 decision uses a fresh version and key. `policyUnavailable` concerns market options. A saved address is not proof
@@ -3778,8 +3787,9 @@ The following notes describe the November baseline. TAS-619 above supersedes its
 - **Mock answers where the blueprint is silent** (`MockTenantServer.ts`, `taska.mockServer.v13` since the 2026-12-01 merge train — v7 on its own branch; every mock session is
   signed out once): Starter €10 and Business €40 published plans; the PLAN_CHANGE invoice issued at command time and
   returned in `invoiceId` (NEXT_PERIOD: due at `effectiveAt`); older-selection invoices VOIDed by a new selection; a
-  plan change ends when its invoice expires; 30-day periods; a minimal renewal calendar (RENEWAL at `paidThrough` − 7
-  days, due 7 days later, only with renewal on and no change active); an `autopaySuspended` hook; the FREE ledger from
+  plan change ends when its invoice expires; 30-day periods; a minimal renewal calendar (the window opens seven days before
+  `paidThrough`, with renewal on and no change active. The mock timestamps a RENEWAL when it issues the invoice
+  and keeps `paidThrough` as the due date); an `autopaySuspended` hook; the FREE ledger from
   the fixtures; develop's codes mapped (`INITIAL_PAYMENT_REQUIRED`, `PAID_SUBSCRIPTION_REQUIRED`,
   `PLAN_TERMS_CHANGE_REQUIRES_NOTICE`, `PLAN_SELECTION_CHANGED`, `FREE_ADMISSION_REJECTED`, `FREE_TRANSITION_PENDING`
   → 409 `INVALID_STATE`; `EXPECTED_VERSION_REQUIRED` → 428; FREE admission unavailable → 503 `DEPENDENCY_UNAVAILABLE`);

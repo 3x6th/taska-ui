@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { MANAGEMENT_MOCK_KEY, type ManagementCommand } from "../adminManagement";
@@ -15,6 +16,7 @@ const NW = MOCK_TENANT_IDS.northwind;
 const profile = { accountKey: "taska.admin.webSession", refreshLock: "management-integration", companies: false };
 async function setup(email = "anna@example.com") {
   const local = new MemoryStorage();
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ initialInvoiceBuyer: TEST_BILLING_BUYER }));
   const admin = createAccountSessionMockApi({ profile, local, session: new MemoryStorage(), events: null, locks: createLocalLockManager(), latencyMs: 0 });
   const start = await admin.signIn({ email: "mark@example.com", password: "mock" });
   if (start.status !== "ADMIN_MFA_REQUIRED") throw new Error("Expected administrator verification");
@@ -146,6 +148,7 @@ describe("management writes share the product mock backend", () => {
     const input = { planVersionId: free.id, currency: "EUR", paymentMethod: "PSP" } as const;
     await product.changeSubscriptionPlan(tenantId, input, paid.version!, key());
     const before = await product.getSubscription(tenantId);
+    await product.putBillingProfile(tenantId, TEST_BILLING_BUYER, "0", key());
     const pending = await product.changeSubscriptionPlan(tenantId, { ...input, planVersionId: MOCK_PLAN_IDS.business }, before.version!, key());
     expect(pending.effect).toBe("AFTER_PAYMENT");
     const current = await product.getSubscription(tenantId);

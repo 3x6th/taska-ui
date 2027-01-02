@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { UnreadableAnswerError } from "../billing";
@@ -125,13 +126,15 @@ describe("Cyberdyne's fixtures (B17)", () => {
 });
 
 describe("snapshots stored at issuance (F1)", () => {
-  it("a rename and a transfer leave issued invoices as they were; a new invoice takes the name then", async () => {
+  it("a rename and transfer preserve old snapshots; a new invoice takes the saved billing buyer", async () => {
     const { api, local, setHooks } = await inCyberdyne();
     const before = await api.getInvoice(CY, RENEWAL);
     const tenant = await api.getTenant(CY);
     const renamed = await api.renameTenant(CY, "Cyberdyne Labs", tenant.version ?? "", key());
     expect((await api.getInvoice(CY, RENEWAL)).buyer).toEqual(before.buyer);
-    // Paid on time, renewed early; then the calendar issues the next renewal to the company as it is called now.
+    // A company rename is not billing input: explicitly save the next invoice buyer.
+    await api.putBillingProfile(CY, { ...TEST_BILLING_BUYER, name: "Cyberdyne Labs" }, "0", key());
+    // Paid on time, renewed early; then the calendar issues from the saved profile.
     setHooks(confirm("r-20", "2000"));
     expect(await api.getInvoice(CY, RENEWAL)).toMatchObject({ state: "PAID" });
     setHooks({ clockOffsetMs: 28 * DAY });
@@ -349,6 +352,7 @@ describe("the admin's hooks (§7.3–7.5)", () => {
 describe("a first payment by bank transfer (§7.3, D238, D216)", () => {
   async function created(hooks: Record<string, unknown> = {}) {
     const tab = await signedIn("nina@example.com", { issueMethod: { "*": "WIRE" }, ...hooks });
+    tab.setHooks({ initialInvoiceBuyer: TEST_BILLING_BUYER });
     const { tenant } = await tab.api.createTenant({ name: "Acme Wire", planVersionId: MOCK_PLAN_IDS.team }, key());
     await tab.api.enterCompany(tenant.id);
     const [first] = (await tab.api.listInvoices(tenant.id)).items;

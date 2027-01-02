@@ -1,3 +1,4 @@
+import { TEST_BILLING_BUYER } from "./billingBuyer.fixture";
 import { describe, expect, it } from "vitest";
 import { MemoryStorage } from "../../test/memoryStorage";
 import { WorkspaceClosedError, apiErrorFacts, refusalCode, refusalReasons, refusalRetryAfter } from "../errors";
@@ -28,12 +29,13 @@ const key = () => crypto.randomUUID();
 
 function browser(now: () => number = Date.now) {
   const local = new MemoryStorage();
+  local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ initialInvoiceBuyer: TEST_BILLING_BUYER }));
   const locks = createLocalLockManager();
   const open = (session = new MemoryStorage()) => ({
     api: createCompaniesMockApi({ local, session, locks, events: null, latencyMs: 0, ownershipWaitMs: 25, now }),
     session,
   });
-  const hooks = (value: Record<string, unknown>) => local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify(value));
+  const hooks = (value: Record<string, unknown>) => local.setItem(MOCK_TENANT_HOOKS_KEY, JSON.stringify({ initialInvoiceBuyer: TEST_BILLING_BUYER, ...value }));
   return { local, open, hooks };
 }
 
@@ -264,7 +266,7 @@ describe("the same key (B2): a durable receipt, not the 60-second one", () => {
     const refused = await caught(api.createTenant({ name: "Acme", planVersionId: MOCK_PLAN_IDS.team }, key()));
     expect(apiErrorFacts(refused)).toMatchObject({ status: 429, code: "RATE_LIMITED", requestId: expect.any(String) });
     expect(refusalRetryAfter(refused)).toBe(30);
-    expect(JSON.parse(local.getItem(MOCK_TENANT_HOOKS_KEY) as string)).toEqual({ refuseNext: {} });
+    expect(JSON.parse(local.getItem(MOCK_TENANT_HOOKS_KEY) as string)).toEqual({ initialInvoiceBuyer: TEST_BILLING_BUYER, refuseNext: {} });
     await expect(api.createTenant({ name: "Acme", planVersionId: MOCK_PLAN_IDS.team }, key())).resolves.toBeTruthy();
   });
 
